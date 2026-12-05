@@ -1,0 +1,45 @@
+# Akış macOS platform belgesi
+
+Kapsam: `MDM-GELISTIRME-PROMPTU.md` §5.1. Swift 0.7.0'ın macOS'ta zaten doğru yaptıkları (App Sandbox, karantina, SwiftUI'nin yerel menüleri ve erişilebilirliği) Tauri sürümünde **gerilemeyecek** şekilde yeniden sağlanır.
+
+## Dağıtım
+
+- En düşük sürüm: macOS 13 (Swift sürümü 14 istiyordu; `SMAppService` ve App Intents 13 ile gelir).
+- universal2 (arm64 + x86_64): `tauri build --target universal-apple-darwin`.
+- Developer ID imzası, hardened runtime, notarization + stapling. Kimlik `AKIS_SIGNING_IDENTITY`, noter profili `AKIS_NOTARY_PROFILE` ortam değişkenleriyle verilir; tanımlı değilse yerel ad-hoc imza kullanılır ve derleme bunu açıkça yazar.
+- CI: `codesign -dv --verbose=4`, `spctl -a -vv`, `xcrun stapler validate`.
+- Paket kimliği `local.akis.downloads` olarak korunur (mevcut kullanıcı verisiyle sürekliliği için); yayından önce ters alan adlı kalıcı bir kimliğe geçiş kararı verilecek.
+
+## Info.plist
+
+- `CFBundleURLTypes`: `akis-download` (Swift sürümünden), `magnet` (M4'te, isteğe bağlı rol).
+- `CFBundleDocumentTypes`: `.torrent`, `.meta4`, `.metalink` (M4).
+- `LSApplicationCategoryType = public.app-category.utilities`, `LSFileQuarantineEnabled = true`.
+
+## Sandbox ve yetkiler
+
+Swift sürümü App Sandbox içinde çalışıyordu. Tauri sürümünde:
+- `com.apple.security.app-sandbox`, `network.client`, `files.user-selected.read-write`, `files.bookmarks.app-scope`.
+- Sandbox, native messaging host'un tarayıcı klasörlerine yazılmasını engeller. Bu yüzden host kaydı, Swift sürümündeki gibi kullanıcının çalıştırdığı kayıt komutuyla veya sandbox dışı imzalı bir yardımcıyla, **yalnızca kullanıcı onayıyla** yapılır (prompt §2 satır 18).
+- Mac App Store sürümü ayrı yapılandırmadır; `temporary-exception` yetkisi kullanılmaz.
+
+## Sistem entegrasyonu (M2)
+
+| Gereksinim | Uygulama |
+|---|---|
+| Yerel menü çubuğu (Uygulama, Dosya, Düzen, Görünüm, Pencere, Yardım), Türkçe | Tauri `Menu` API'si (`NSMenu` üretir) |
+| Bildirimler, eylemli | `tauri-plugin-notification`; eylemler için `objc2-user-notifications` köprüsü |
+| Oturum açılışında başlatma | `SMAppService` (`objc2-service-management`); LaunchAgent dosyası yazılmaz |
+| İndirme sürerken uyku engeli | `IOPMAssertionCreateWithName` (`objc2-io-kit`); `caffeinate` kullanılmaz |
+| Menü çubuğu paneli | Tauri tray (`NSStatusItem`) + küçük pencere |
+| Dock ilerlemesi ve rozet | `NSDockTile` özel görünüm |
+| Quick Look, Paylaş, Finder etiketleri, Shortcuts | M6 (§13 madde 24) |
+| Ölçülü bağlantı | `NWPathMonitor` `isExpensive` / `isConstrained` |
+
+## Erişilebilirlik
+
+WKWebView içeriği VoiceOver'a erişilebilirlik ağacıyla açılır: her kontrol gerçek HTML öğesi (button, table, tree) ve `aria-*` etiketleriyle. CI'da `axe-core`; sürüm öncesi VoiceOver kontrol listesi. Swift sürümündeki `accessibilityLabel`'lar karşılık olarak taşınır.
+
+## Performans bütçesi (macOS ölçümü)
+
+İlk anlamlı çizim ≤ 500 ms; çekirdek süreç ≤ 40 MB, WebView süreçleri dahil ≤ 150 MB; boşta CPU < %0,5.

@@ -1,0 +1,400 @@
+//! Saf segment planlayıcı. Ağ ve diskten habersizdir; `docs/ENGINE.md` kurallarını uygular.
+//!
+//! Her bayt şu kümelerden tam olarak birindedir: tamam, bir segmentte (henüz alınmamış),
+//! atanmamış. Segmentler her zaman sınırlı `[start, end)` aralığıdır.
+
+/// Planlayıcı ayarları.
+#[derive(Debug, Clone, Copy)]
+pub struct PlanConfig {
+    /// Hizalama (bayt). Kesim noktaları bunun katıdır.
+    pub align: u64,
+    /// Bir segmentin bölünebilmesi için kalan en küçük boyut.
+    pub min_split: u64,
+    /// Kesim noktasının, sahibin konumundan en az bu kadar ileride olması (yolda olan veri).
+    pub guard: u64,
+    /// Hız biliniyorsa koruma payı en az `hız × guard_secs` olur (RTT + soket arabellekleri).
+    pub guard_secs: f64,
+    /// Kalan süresi bundan kısa segment bölünmez; yeni bağlantı kurmak kazançtan pahalıdır.
+    pub min_steal_eta: f64,
+}
+
+impl Default for PlanConfig {
+    fn default() -> Self {
+        Self {
+            align: 4096,
+            min_split: 1 << 20,
+            guard: 256 << 10,
+            guard_secs: 0.3,
+            min_steal_eta: 1.5,
+        }
+    }
+}
+
+pub type SegId = u64;
+
+/// Bir bağlantıya verilen iş: `[start, end)` aralığını iste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Assignment {
+    pub seg: SegId,
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Gelen veri parçası için karar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accept {
+    /// Diske yazılacak konum.
+    pub offset: u64,
+    /// Yazılacak bayt sayısı (segment sınırına kırpılmış).
+    pub len: u64,
+    /// Segment bitti (veya kısaltıldı ve sona ulaşıldı); bağlantı bu yanıtı bırakmalı.
+    pub stop: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Seg {
+    id: SegId,
+    pos: u64,
+    end: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Planner {
+    size: u64,
+    cfg: PlanConfig,
+    segs: Vec<Seg>,
+    /// Sıralı, kesişmeyen atanmamış aralıklar.
+    free: Vec<(u64, u64)>,
+    done_bytes: u64,
+    next_id: SegId,
+}
+
+impl Planner {
+    /// `done` daha önce tamamlanmış aralıklardır (devam etme). Sıralı ve kesişmez olmalıdır.
+    pub fn new(size: u64, cfg: PlanConfig, done: &[(u64, u64)]) -> Self {
+        let mut free = Vec::new();
+        let mut cur = 0;
+        let mut done_bytes = 0;
+        for &(a, b) in done {
+            let (a, b) = (a.min(size), b.min(size));
+            if a > cur {
+                free.push((cur, a));
+            }
+            done_bytes += b.saturating_sub(a.max(cur));
+            cur = cur.max(b);
+        }
+        if cur < size {
+            free.push((cur, size));
+        }
+        Self {
+            size,
+            cfg,
+            segs: Vec::new(),
+            free,
+            done_bytes,
+            next_id: 0,
+        }
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub fn done_bytes(&self) -> u64 {
+        self.done_bytes
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.done_bytes == self.size
+    }
+
+    pub fn active_segments(&self) -> usize {
+        self.segs.len()
+    }
+
+    fn align_up(&self, v: u64) -> u64 {
+        let a = self.cfg.align.max(1);
+        v.div_ceil(a) * a
+    }
+
+    fn new_seg(&mut self, start: u64, end: u64) -> Assignment {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.segs.push(Seg {
+            id,
+            pos: start,
+            end,
+        });
+        Assignment {
+            seg: id,
+            start,
+            end,
+        }
+    }
+
+    /// İlk dağıtım: atanmamış alanı `conns` bağlantıya eşit ve hizalı böler.
+    pub fn initial(&mut self, conns: usize) -> Vec<Assignment> {
+        let total: u64 = self.free.iter().map(|(a, b)| b - a).sum();
+        if total == 0 || conns == 0 {
+            return Vec::new();
+        }
+        let wanted = (conns as u64).min(total.div_ceil(self.cfg.min_split).max(1));
+        let share = self.align_up(total.div_ceil(wanted)).max(self.cfg.align);
+        let mut out = Vec::new();
+        while out.len() < conns {
+            let Some(&(a, b)) = self.free.first() else {
+                break;
+            };
+            let end = if b - a > share + self.cfg.min_split / 2 {
+                self.align_up(a + share).min(b)
+            } else {
+                b
+            };
+            if end >= b {
+                self.free.remove(0);
+            } else {
+                self.free[0].0 = end;
+            }
+            out.push(self.new_seg(a, end));
+        }
+        out
+    }
+
+    /// Boşalan bağlantı için iş: önce atanmamış alan, yoksa en uzun sürecek segmenti böl.
+    /// `rate(seg)` o segmentin ölçülen hızıdır (bayt/sn). 0 = henüz ölçülmedi: böyle bir
+    /// segmentin yanıtı yolda olabilir, bölünmez (takılırsa zaman aşımı onu serbest bırakır).
+    pub fn next(&mut self, rate: impl Fn(SegId) -> f64) -> Option<Assignment> {
+        if let Some(&(a, b)) = self.free.first() {
+            self.free.remove(0);
+            return Some(self.new_seg(a, b));
+        }
+        // İş çalma: kalan süresi en uzun segment.
+        let min_split = self.cfg.min_split;
+        let mut best: Option<(usize, f64, u64)> = None;
+        for (i, s) in self.segs.iter().enumerate() {
+            let remaining = s.end.saturating_sub(s.pos);
+            let r = rate(s.id);
+            if r <= 0.0 {
+                continue;
+            }
+            let guard = self.cfg.guard.max((r * self.cfg.guard_secs) as u64);
+            if remaining < guard + 2 * min_split {
+                continue;
+            }
+            let eta = remaining as f64 / r;
+            if eta < self.cfg.min_steal_eta {
+                continue;
+            }
+            if best.is_none_or(|(_, k, _)| eta > k) {
+                best = Some((i, eta, guard));
+            }
+        }
+        let (i, _, guard) = best?;
+        let (pos, end) = (self.segs[i].pos, self.segs[i].end);
+        let cut = self.align_up(pos + guard + (end - pos - guard) / 2);
+        if cut + min_split > end || cut < pos + guard {
+            return None;
+        }
+        self.segs[i].end = cut;
+        Some(self.new_seg(cut, end))
+    }
+
+    /// `seg` için `len` bayt geldi. Segment sonunu aşan kısım yazılmaz (fazla indirme).
+    pub fn accept(&mut self, seg: SegId, len: u64) -> Accept {
+        let Some(s) = self.segs.iter_mut().find(|s| s.id == seg) else {
+            return Accept {
+                offset: 0,
+                len: 0,
+                stop: true,
+            };
+        };
+        let take = len.min(s.end - s.pos);
+        let offset = s.pos;
+        s.pos += take;
+        self.done_bytes += take;
+        let stop = s.pos >= s.end;
+        if stop {
+            self.segs.retain(|x| x.id != seg);
+        }
+        Accept {
+            offset,
+            len: take,
+            stop,
+        }
+    }
+
+    /// Bağlantı koptu veya iptal edildi: alınmamış kısım atanmamışa döner.
+    pub fn abort(&mut self, seg: SegId) {
+        if let Some(i) = self.segs.iter().position(|s| s.id == seg) {
+            let s = self.segs.remove(i);
+            if s.pos < s.end {
+                self.release(s.pos, s.end);
+            }
+        }
+    }
+
+    /// Segment yanıtı erken bitti (sunucu daha az gönderdi): `abort` ile aynı.
+    pub fn short(&mut self, seg: SegId) {
+        self.abort(seg);
+    }
+
+    fn release(&mut self, a: u64, b: u64) {
+        let i = self.free.partition_point(|&(x, _)| x < a);
+        self.free.insert(i, (a, b));
+        // Bitişik aralıkları birleştir.
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(self.free.len());
+        for &(x, y) in &self.free {
+            match merged.last_mut() {
+                Some(last) if last.1 == x => last.1 = y,
+                _ => merged.push((x, y)),
+            }
+        }
+        self.free = merged;
+    }
+
+    /// Tamamlanan aralıklar (devam etme durumu için). `[0,size)` eksi atanmamış ve segmentlerin kalanı.
+    pub fn done_ranges(&self) -> Vec<(u64, u64)> {
+        let mut holes: Vec<(u64, u64)> = self.free.clone();
+        holes.extend(
+            self.segs
+                .iter()
+                .filter(|s| s.pos < s.end)
+                .map(|s| (s.pos, s.end)),
+        );
+        holes.sort_unstable();
+        let mut out = Vec::new();
+        let mut cur = 0;
+        for (a, b) in holes {
+            if a > cur {
+                out.push((cur, a));
+            }
+            cur = cur.max(b);
+        }
+        if cur < self.size {
+            out.push((cur, self.size));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const MB: u64 = 1 << 20;
+
+    #[test]
+    fn initial_split_is_aligned_and_covers_file() {
+        let mut p = Planner::new(100 * MB + 7, PlanConfig::default(), &[]);
+        let a = p.initial(8);
+        assert_eq!(a.len(), 8);
+        assert_eq!(a[0].start, 0);
+        assert_eq!(a.last().unwrap().end, 100 * MB + 7);
+        for w in a.windows(2) {
+            assert_eq!(w[0].end, w[1].start);
+            assert_eq!(w[0].end % 4096, 0);
+        }
+    }
+
+    #[test]
+    fn small_file_gets_one_segment() {
+        let mut p = Planner::new(300 * 1024, PlanConfig::default(), &[]);
+        assert_eq!(p.initial(8).len(), 1);
+    }
+
+    #[test]
+    fn steal_cuts_ahead_of_guard_and_clips_owner() {
+        let cfg = PlanConfig::default();
+        let mut p = Planner::new(64 * MB, cfg, &[]);
+        let a = p.initial(1)[0];
+        p.accept(a.seg, MB);
+        let b = p.next(|_| 1.0).expect("bölünmeli");
+        assert!(b.start >= MB + cfg.guard);
+        // Sahip yeni sınırı aşan veriyi yazamaz.
+        let acc = p.accept(a.seg, 64 * MB);
+        assert_eq!(acc.offset + acc.len, b.start);
+        assert!(acc.stop);
+    }
+
+    #[test]
+    fn fast_segments_are_not_stolen_and_guard_scales_with_rate() {
+        let cfg = PlanConfig::default();
+        let mut p = Planner::new(64 * MB, cfg, &[]);
+        let a = p.initial(1)[0];
+        // Hız ölçülmeden bölünmez (yanıt yolda olabilir).
+        assert_eq!(p.next(|_| 0.0), None);
+        // 1 GB/s: kalan 64 MiB ~0,07 sn sürer, bölmeye değmez.
+        assert_eq!(p.next(|_| 1e9), None);
+        // 8 MB/s: bölünür, koruma payı 0,3 sn × 8 MB = 2,4 MB.
+        let b = p.next(|_| 8e6).expect("bölünmeli");
+        assert!(b.start >= a.start + 2_400_000);
+    }
+
+    #[test]
+    fn resume_skips_done_ranges() {
+        let p = Planner::new(
+            10 * MB,
+            PlanConfig::default(),
+            &[(0, 4 * MB), (6 * MB, 10 * MB)],
+        );
+        assert_eq!(p.done_bytes(), 8 * MB);
+        assert_eq!(p.done_ranges(), vec![(0, 4 * MB), (6 * MB, 10 * MB)]);
+    }
+
+    /// Rastgele hızlar, kopmalar ve parça boyutlarıyla simülasyon.
+    fn simulate(size: u64, conns: usize, speeds: Vec<u64>, drops: Vec<bool>) -> (Vec<u8>, u64) {
+        let cfg = PlanConfig {
+            align: 4096,
+            min_split: 64 * 1024,
+            guard: 16 * 1024,
+            guard_secs: 0.0,
+            min_steal_eta: 0.0,
+        };
+        let mut p = Planner::new(size, cfg, &[]);
+        let mut written = vec![0u8; size as usize];
+        let mut slots: Vec<Option<Assignment>> = p.initial(conns).into_iter().map(Some).collect();
+        slots.resize(conns, None);
+        let mut received = 0u64;
+        let mut tick = 0usize;
+        while !p.is_complete() {
+            tick += 1;
+            assert!(tick < 1_000_000, "ilerlemiyor");
+            for (c, slot) in slots.iter_mut().enumerate() {
+                let Some(asg) = *slot else {
+                    *slot = p.next(|id| speeds[id as usize % speeds.len()] as f64);
+                    continue;
+                };
+                if drops[(tick + c) % drops.len()] && tick.is_multiple_of(7) {
+                    p.abort(asg.seg);
+                    *slot = None;
+                    continue;
+                }
+                let chunk = speeds[c % speeds.len()].max(1);
+                received += chunk;
+                let acc = p.accept(asg.seg, chunk);
+                for b in acc.offset..acc.offset + acc.len {
+                    written[b as usize] += 1;
+                }
+                if acc.stop {
+                    *slot = None;
+                }
+            }
+        }
+        (written, received)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        #[test]
+        fn every_byte_written_exactly_once(
+            size in 1u64..3_000_000,
+            conns in 1usize..12,
+            speeds in proptest::collection::vec(512u64..200_000, 1..8),
+            drops in proptest::collection::vec(any::<bool>(), 1..16),
+        ) {
+            let (written, _) = simulate(size, conns, speeds, drops);
+            prop_assert!(written.iter().all(|&n| n == 1));
+        }
+    }
+}

@@ -1,0 +1,50 @@
+# Akış güvenlik modeli
+
+Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları korunur; MDM eşdeğerliği için gereken geniş yetenekler **isteğe bağlı ve varsayılan kapalı** gelir.
+
+## Varsayılanlar
+
+| Alan | Varsayılan | Açılınca |
+|---|---|---|
+| Şifresiz HTTP, HTTPS → HTTP yönlendirme | Kapalı | Kayıtta "şifresiz" rozeti |
+| FTP (şifresiz) | Kapalı | Aynı |
+| Tarayıcı çerezi aktarımı | Kapalı | Eklenti `cookies` iznini o anda, gerekçesiyle ister |
+| Tarayıcıdan otomatik yakalama | Kapalı (sağ tık ile gönderme açık) | İzin verilen sitelerde, en küçük boyut ve tür kurallarıyla |
+| Pano izleme | Kapalı | Yalnızca tür listesine uyan bağlantılar |
+| Uzaktan kontrol, aria2 RPC, otomasyon API'si | Kapalı | Yalnızca yerel ağ / yerel; gizli anahtar zorunlu |
+
+## Süreçler arası iletişim
+
+- Tarayıcı köprüsü (native messaging host) ile uygulama arasında TCP yok.
+  - macOS ve Linux: `0600` izinli Unix soketi, `getpeereid` / `SO_PEERCRED` ile aynı kullanıcı denetimi.
+  - Windows: yalnızca geçerli kullanıcı SID'ine açık ACL'li named pipe.
+- Token dosyada tutulmaz. Köprü, çağıranın eklenti kimliğini manifest kökeniyle ayrıca denetler.
+
+## Tarayıcı eklentisi
+
+- Zorunlu izinler: `contextMenus`, `nativeMessaging`, `storage` (Swift sürümündeki gibi dar).
+- İsteğe bağlı: `downloads` (otomatik yakalama), `cookies`, `webRequest`, `scripting`, `optional_host_permissions`.
+- Video düğmesi betiği yalnızca izin verilen sitelerde enjekte edilir.
+
+## Dosya sistemi
+
+- Sunucudan, torrentten veya sayfadan gelen her ad temizlenir: yol ayırıcıları, `..`, kontrol karakterleri, Windows aygıt adları, yol uzunluğu.
+- Kaynak etiketi: macOS `com.apple.quarantine` + `kMDItemWhereFroms`, Windows `Zone.Identifier`, Linux `user.xdg.origin.url`.
+- Arşiv çıkarma Swift sürümündeki sınırları korur: 8 GiB, 20.000 öğe, şifreli öğe / bağlantı / hedef dışı yol reddi, çalıştırma izni kapalı.
+- Veri klasörü `0700`, içindeki dosyalar `0600` (yedekler ve günlükler dahil).
+
+## Sırlar
+
+macOS Keychain, Windows Credential Manager, Linux Secret Service (`keyring` crate). Ayar dışa aktarımına sır yazılmaz.
+
+## Dış araçlar
+
+yt-dlp, ffmpeg, gallery-dl, 7-Zip yalnızca imza veya imzalı özet listesiyle doğrulanarak kurulur ve güncellenir; sabit yoldan, ayrı çalışma klasöründe, sınırlı ortam değişkenleriyle çalışır.
+
+## Tedarik zinciri
+
+`cargo-auditable`, CycloneDX SBOM, `cargo-deny`, imzalı sürümler. Ayrıştırıcılar için `cargo-fuzz` hedefleri (HTML, ZIP dizini, arşiv, torrent, Metalink, HLS, aria2 RPC, Click'n'Load, yt-dlp JSON, imza, dosya adı).
+
+## Açık bildirimi
+
+Kök dizindeki `SECURITY.md` (M0 sonunda) özel bildirim kanalını ve yanıt süresini tanımlar.

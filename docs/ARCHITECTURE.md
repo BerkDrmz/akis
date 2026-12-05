@@ -1,0 +1,53 @@
+# Akış mimarisi
+
+Akış; Rust çekirdeği, Tauri 2 masaüstü kabuğu ve React arayüzünden oluşan, macOS, Windows ve Linux'ta çalışan bir indirme yöneticisidir. Bu belge, `MDM-GELISTIRME-PROMPTU.md` §3, §4.1 ve §10 gereksinimlerinin Akış'taki karşılığıdır.
+
+## Katmanlar
+
+```
+apps/desktop (Tauri 2)
+ ├─ web arayüzü: React + TS + Vite, Tailwind, shadcn/ui, motion
+ └─ src-tauri: komutlar ve olaylar (yalnızca köprü, iş mantığı yok)
+        │  Tauri IPC (invoke / event)
+crates/akis-core  ← iş mantığının tamamı, UI'den bağımsız
+ ├─ planner     saf segment planlayıcı (I/O yok, proptest ile test)
+ ├─ transport   HTTP/1.1 + HTTP/2 (reqwest/hyper, rustls); ileride h3, FTP, SFTP, WebDAV, S3
+ ├─ storage     .akis.part dosyası, konumlu yazma, önceden ayırma, atomik yayımlama
+ ├─ integrity   SHA-256 akışı, beklenen özet, sunucu özetleri
+ ├─ state       SQLite (WAL) durum deposu ve olay günlüğü
+ └─ download    her indirme bir tokio görevi (actor); kanallarla konuşur
+crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
+```
+
+## İlkeler
+
+1. **UI hiçbir zaman I/O beklemez.** Tauri komutları çekirdeğe mesaj gönderir ve hemen döner; ilerleme olay akışıyla gelir.
+2. **Paylaşılan değiştirilebilir durum yok.** Her indirme kendi görevinde; `Manager` görevi listeyi tutar, diğerleri kanalla konuşur.
+3. **Planner saftır.** Ağ ve diskten habersizdir; girdi olarak segment durumu ve ölçümleri alır, eylem listesi döndürür. Bu sayede simülasyonla ve `proptest` ile test edilir.
+4. **Dosya başına 1.500 satır sınırı.** UI bileşenleri iş mantığı içermez.
+5. **Olay güdümlü çizim.** İlerleme en çok saniyede 4 kez yayımlanır; boşta çizim yoktur (hedef: boşta CPU < %0,5).
+
+## Veri akışı (bir indirme)
+
+1. `add(url, seçenekler)` → `state` kaydı oluşturur → `Manager` yeni actor başlatır.
+2. Actor `probe` ile boyut, `ETag`, `Last-Modified`, `Accept-Ranges`, ad ve sunucu özetini öğrenir.
+3. `planner` ilk segmentleri verir; her segment **sınırlı** bir `Range` isteğidir.
+4. Gelen baytlar `storage` ile kendi konumlarına yazılır, `integrity` sırayla özetler.
+5. Biten veya yavaşlayan bağlantı için `planner` iş çalma kararı verir; kesim noktası istek gönderilmeden belirlenir.
+6. Tamamlanınca özet doğrulanır, dosya hedefe atomik taşınır, kaynak etiketleri yazılır (karantina / MOTW / xattr).
+
+## Swift 0.7.0'dan taşınan davranışlar
+
+| Swift'teki davranış | Yeni yeri |
+|---|---|
+| Güçlü ETag ile parçalı indirme, yalnızca eksik parçaları yeniden alma | `planner` + `storage` (genelleştirildi: 1–32 bağlantı) |
+| Geçici hatada 2 / 8 / 30 sn geri çekilme, `Retry-After`, 5 dk üstünde durma | `download::retry` |
+| Aynalar arasında SHA-256 ile geçiş | `download::mirrors` (M1 sonu) |
+| HTTPS dışına yönlendirmeyi reddetme | `transport` politikası; şifresiz HTTP isteğe bağlı ve varsayılan kapalı |
+| Yayımlamadan önce SHA-256 ve numaralı ad | `storage::publish` |
+| Güvenli arşiv çıkarma (sınır, yol kaçışı, karantina) | `akis-extract` (M4) |
+| GitHub release listesi ve özet doğrulama | `sources::github` (M4) |
+
+## Kilometre taşları
+
+`docs/PARITY.md` ve `docs/FEATURES.md` her taşın kapsamını madde madde tutar. Sıra: M0 iskelet → M1 motor + CLI → M2 masaüstü arayüz → M3 tarayıcı → M4 protokoller ve kaynaklar → M5 otomasyon → M6 medya ve uzaktan → M7 mobil.

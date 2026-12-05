@@ -1,0 +1,15 @@
+[package]
+name = "akis-cli"
+description = "Akış komut satırı: akis get URL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "akis"
+path = "src/main.rs"
+
+[dependencies]
+akis-core = { path = "../akis-core" }
+tokio.workspace = true
+serde_json.workspace = true

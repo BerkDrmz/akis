@@ -1,0 +1,42 @@
+# Akış: MDM'de olmayan yeni özellikler
+
+Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir testle bağlanır.
+
+| # | Öncelik | Özellik | Durum | Test |
+|---|---|---|---|---|
+| 1 | P0 | HTTP/2 ve HTTP/3 (QUIC) | yok | |
+| 2 | P0 | Fazla indirmesiz planlayıcı | yok | |
+| 3 | P0 | Metalink 4 ve RFC 6249 | yok | |
+| 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | yok | |
+| 5 | P0 | macOS yerelliği | yok | |
+| 6 | P0 | Onaylı tarayıcı entegrasyonu | yok | |
+| 7 | P0 | Güvenli IPC | yok | |
+| 8 | P0 | SQLite durum deposu (WAL) | yok | |
+| 9 | P0 | Kaynak etiketleri | yok | |
+| 10 | P0 | Hata açıklayıcı ve ağ teşhisi | yok | |
+| 11 | P1 | Kural motoru ve "tamamlanınca" işlem hattı | yok | |
+| 12 | P1 | Antivirüs taraması | yok | |
+| 13 | P1 | Bildirim kanalları | yok | |
+| 14 | P1 | Öncelik sınıfları ve adil paylaşım | yok | |
+| 15 | P1 | Ölçülü bağlantı farkındalığı | yok | |
+| 16 | P1 | Yeni protokoller | yok | |
+| 17 | P1 | BitTorrent v2 ve hybrid (BEP 52), webseed (BEP 19), NAT-PMP/PCP. | yok | |
+| 18 | P1 | İçerik özetiyle kopya tespiti | yok | |
+| 19 | P1 | Yan dosyadan otomatik özet bulma | yok | |
+| 20 | P1 | İstatistik paneli | yok | |
+| 21 | P1 | İndirme başına olay zaman çizelgesi | yok | |
+| 22 | P1 | Komut paleti | yok | |
+| 23 | P1 | HLS/DASH indirilirken önizleme | yok | |
+| 24 | P1 | macOS ekosistemi | yok | |
+| 25 | P1 | Windows ekosistemi | yok | |
+| 26 | P1 | Linux ekosistemi | yok | |
+| 27 | P1 | Zengin MCP ve REST | yok | |
+| 28 | P1 | Tedarik zinciri şeffaflığı | yok | |
+| 29 | P2 | WASM eklenti sistemi | yok | |
+| 30 | P2 | Başka yöneticilerden içe aktarma | yok | |
+| 31 | P2 | Torrent akış sunucusu | yok | |
+| 32 | P2 | Ayarların şifreli eşitlenmesi | yok | |
+| 33 | P2 | iOS uygulaması | yok | |
+| 34 | P2 | Sunucu haritası görselleştirmesi | yok | |
+| 35 | P2 | Topluluk çevirisi | yok | |
+| 36 | P2 | Açık benchmark paketi | yok | |

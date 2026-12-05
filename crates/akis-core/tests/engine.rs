@@ -1,0 +1,189 @@
+//! Uçtan uca motor testleri: yerel test sunucusuna karşı gerçek indirme.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use akis_core::{DownloadOptions, download};
+use akis_lab::{Faults, content, start};
+use sha2::{Digest, Sha256};
+
+const MB: u64 = 1 << 20;
+
+fn tmpdir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("akis-test-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+async fn get(
+    tag: &str,
+    size: u64,
+    faults: Faults,
+    conns: usize,
+) -> (akis_core::Outcome, u64, Vec<u8>) {
+    let body = content(size);
+    let lab = start(body.clone(), faults).await;
+    let mut o = DownloadOptions::new(lab.url("dosya.bin"), tmpdir(tag));
+    o.allow_insecure_http = true;
+    o.connections = conns;
+    o.expected_sha256 = Some(hex::encode(Sha256::digest(&body)));
+    let out = download::run(o, None, Arc::new(AtomicBool::new(false)))
+        .await
+        .expect("indirme");
+    let sent = lab.sent.load(std::sync::atomic::Ordering::Relaxed);
+    (out, sent, body)
+}
+
+fn overfetch(sent: u64, size: u64) -> f64 {
+    (sent as f64 - size as f64) / size as f64
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fast_link_is_exact_and_verified() {
+    let (out, sent, body) = get("fast", 64 * MB, Faults::default(), 8).await;
+    assert_eq!(std::fs::read(&out.path).unwrap(), body);
+    assert!(
+        overfetch(sent, 64 * MB) <= 0.01,
+        "fazla indirme {}",
+        overfetch(sent, 64 * MB)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uneven_speeds_stay_within_overfetch_budget() {
+    // MDM senaryosu: her üç bağlantıdan biri çok yavaş.
+    let f = Faults {
+        rate: 4 * MB,
+        slow_every: 3,
+        slow_rate: 128 * 1024,
+        ..Default::default()
+    };
+    let (out, sent, _) = get("slow", 32 * MB, f, 8).await;
+    assert_eq!(out.size, 32 * MB);
+    assert!(
+        overfetch(sent, 32 * MB) <= 0.01,
+        "fazla indirme {}",
+        overfetch(sent, 32 * MB)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recovers_from_dropped_connections() {
+    // MDM senaryosu: her ikinci bağlantı 2 MiB sonra kopuyor.
+    let f = Faults {
+        rate: 16 * MB,
+        drop_every: 2,
+        drop_after: 2 * MB,
+        ..Default::default()
+    };
+    let (out, _, body) = get("drops", 24 * MB, f, 8).await;
+    assert_eq!(std::fs::read(&out.path).unwrap(), body);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn latency_with_rate_cap() {
+    // MDM senaryosu: 150 ms gecikme, bağlantı başına 4 MB/s.
+    let f = Faults {
+        rate: 4 * MB,
+        latency: Duration::from_millis(150),
+        ..Default::default()
+    };
+    let (out, sent, _) = get("latency", 32 * MB, f, 8).await;
+    assert_eq!(out.size, 32 * MB);
+    assert!(
+        overfetch(sent, 32 * MB) <= 0.01,
+        "fazla indirme {}",
+        overfetch(sent, 32 * MB)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn server_without_ranges_falls_back_to_one_stream() {
+    let f = Faults {
+        ignore_ranges: true,
+        ..Default::default()
+    };
+    let (out, sent, body) = get("noranges", 3 * MB, f, 8).await;
+    assert_eq!(std::fs::read(&out.path).unwrap(), body);
+    // Yoklama yanıtı atılmaz, dosya ondan okunur: ikinci istek yok.
+    assert_eq!(sent, 3 * MB);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn small_file() {
+    let (out, _, body) = get("small", 256 * 1024, Faults::default(), 8).await;
+    assert_eq!(std::fs::read(&out.path).unwrap(), body);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_checksum_is_rejected_and_not_published() {
+    let body = content(MB);
+    let lab = start(body, Faults::default()).await;
+    let dir = tmpdir("badsum");
+    let mut o = DownloadOptions::new(lab.url("x.bin"), &dir);
+    o.allow_insecure_http = true;
+    o.expected_sha256 = Some("00".repeat(32));
+    let err = download::run(o, None, Arc::new(AtomicBool::new(false)))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, akis_core::DownloadError::Checksum { .. }));
+    assert!(!dir.join("x.bin").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_http_is_refused_by_default() {
+    let o = DownloadOptions::new("http://127.0.0.1:9/x", tmpdir("insecure"));
+    let err = download::run(o, None, Arc::new(AtomicBool::new(false)))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, akis_core::DownloadError::InsecureRefused));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_then_resume_continues_where_it_left() {
+    let size = 32 * MB;
+    let body = content(size);
+    let lab = start(
+        body.clone(),
+        Faults {
+            rate: 4 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = tmpdir("resume");
+    let sum = hex::encode(Sha256::digest(&body));
+    let opts = || {
+        let mut o = DownloadOptions::new(lab.url("devam.bin"), &dir);
+        o.allow_insecure_http = true;
+        o.expected_sha256 = Some(sum.clone());
+        o
+    };
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        c.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let err = download::run(opts(), None, cancel).await.unwrap_err();
+    assert!(matches!(err, akis_core::DownloadError::Paused), "{err:?}");
+    assert!(
+        dir.join("devam.bin.akis.part.json").exists(),
+        "devam durumu yazılmalı"
+    );
+    assert!(!dir.join("devam.bin").exists());
+
+    let out = download::run(opts(), None, Arc::new(AtomicBool::new(false)))
+        .await
+        .expect("devam");
+    assert_eq!(std::fs::read(&out.path).unwrap(), body);
+    assert!(
+        out.received < size,
+        "ikinci tur yalnızca eksikleri almalı: {}",
+        out.received
+    );
+    assert!(!dir.join("devam.bin.akis.part.json").exists());
+}

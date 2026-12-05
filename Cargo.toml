@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/akis-core", "crates/akis-lab", "crates/akis-cli"]
+
+[workspace.package]
+version = "0.8.0-dev"
+edition = "2024"
+rust-version = "1.90"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream"] }
+futures-util = "0.3"
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+url = "2"
+proptest = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# Bağımlılıklar geliştirme derlemesinde de iyileştirilir (SHA-256, TLS); testler gerçekçi hızda koşar.
+[profile.dev.package."*"]
+opt-level = 2

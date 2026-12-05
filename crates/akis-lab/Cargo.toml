@@ -1,0 +1,9 @@
+[package]
+name = "akis-lab"
+description = "Akış test sunucusu: Range destekli, bağlantı başına hız, gecikme ve kopma enjeksiyonu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokio.workspace = true
