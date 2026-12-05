@@ -11,6 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
+use crate::rules::DownloadSettings;
+
 pub type DownloadId = i64;
 
 #[derive(Debug, thiserror::Error)]
@@ -80,6 +82,29 @@ pub struct Record {
     pub created_at: i64,
     pub updated_at: i64,
     pub finished_at: Option<i64>,
+    /// İndirmenin kendi bağlantı ayarları (UA, başlıklar, proxy, aynalar).
+    #[serde(default)]
+    pub settings: DownloadSettings,
+    /// Bağlantının süresi dolmuş görünüyor; yeni adres bekleniyor (C10).
+    #[serde(default)]
+    pub needs_link: bool,
+}
+
+/// Sunucu profili (§4.2): öğrenilen bağlantı sınırı, ilk yanıt süresi, protokol, aralık desteği,
+/// site başına geri çekilme.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostProfile {
+    pub host: String,
+    /// Sunucunun aynı anda kaldırdığı bağlantı sayısı (kendiliğinden öğrenildi).
+    pub max_connections: Option<usize>,
+    pub ttfb_ms: Option<u64>,
+    pub protocol: Option<String>,
+    pub ranges: Option<bool>,
+    /// Bu zamana (Unix ms) kadar siteye yeni indirme başlatılmaz.
+    pub backoff_until: Option<i64>,
+    /// Üst üste ret sayısı (üstel geri çekilme basamağı).
+    pub backoff_level: u32,
+    pub updated_at: i64,
 }
 
 /// Yeni kayıt için girdi.
@@ -90,6 +115,7 @@ pub struct NewDownload {
     pub name: Option<String>,
     pub connections: usize,
     pub expected_sha256: Option<String>,
+    pub settings: DownloadSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,18 +160,31 @@ const MIGRATIONS: &[&str] = &[
         value      TEXT NOT NULL,
         updated_at INTEGER NOT NULL
     );",
+    // 3: indirme başına ayarlar, yeni bağlantı bekleme, sunucu profilleri
+    "ALTER TABLE downloads ADD COLUMN settings TEXT;
+    ALTER TABLE downloads ADD COLUMN needs_link INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE hosts (
+        host            TEXT PRIMARY KEY,
+        max_connections INTEGER,
+        ttfb_ms         INTEGER,
+        protocol        TEXT,
+        ranges          INTEGER,
+        backoff_until   INTEGER,
+        backoff_level   INTEGER NOT NULL DEFAULT 0,
+        updated_at      INTEGER NOT NULL
+    );",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
 
-const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at";
+const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link";
 
 fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
     Ok(Record {
@@ -164,6 +203,31 @@ fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
         finished_at: row.get(14)?,
+        settings: row
+            .get::<_, Option<String>>(15)?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
+        needs_link: row.get::<_, i64>(16)? != 0,
+    })
+}
+
+fn settings_json(s: &DownloadSettings) -> Option<String> {
+    (!s.is_empty()).then(|| serde_json::to_string(s).unwrap_or_default())
+}
+
+const HOST_COLUMNS: &str =
+    "host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at";
+
+fn host_profile(row: &Row<'_>) -> rusqlite::Result<HostProfile> {
+    Ok(HostProfile {
+        host: row.get(0)?,
+        max_connections: row.get::<_, Option<i64>>(1)?.map(|v| v as usize),
+        ttfb_ms: row.get::<_, Option<i64>>(2)?.map(|v| v as u64),
+        protocol: row.get(3)?,
+        ranges: row.get::<_, Option<i64>>(4)?.map(|v| v != 0),
+        backoff_until: row.get(5)?,
+        backoff_level: row.get::<_, i64>(6)? as u32,
+        updated_at: row.get(7)?,
     })
 }
 
@@ -235,9 +299,9 @@ impl Store {
         let t = now_ms();
         let id = self.with(|c| {
             c.execute(
-                "INSERT INTO downloads (url, dir, name, status, connections, expected_sha256, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-                params![d.url, path_text(&d.dir), d.name, status.as_str(), d.connections as i64, d.expected_sha256, t],
+                "INSERT INTO downloads (url, dir, name, status, connections, expected_sha256, settings, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+                params![d.url, path_text(&d.dir), d.name, status.as_str(), d.connections as i64, d.expected_sha256, settings_json(&d.settings), t],
             )?;
             Ok(c.last_insert_rowid())
         })?;
@@ -283,6 +347,102 @@ impl Store {
             return Err(StoreError::NotFound(id));
         }
         self.log(id, status.as_str(), error)
+    }
+
+    /// Süresi dolmuş bağlantı: duraklatılır ve yeni adres beklenir.
+    pub fn mark_needs_link(&self, id: DownloadId, why: &str) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET status = 'paused', needs_link = 1, error = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, why, now_ms()],
+            )
+        })?;
+        self.log(id, "needs_link", Some(why))
+    }
+
+    /// Yeni adres (aynı dosya olduğu denetlendikten sonra); bekleme işareti kalkar.
+    pub fn set_url(&self, id: DownloadId, url: &str) -> Result<(), StoreError> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET url = ?2, needs_link = 0, updated_at = ?3 WHERE id = ?1",
+                params![id, url, now_ms()],
+            )
+        })?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id));
+        }
+        self.log(id, "link", Some(url))
+    }
+
+    /// İndirmenin kendi ayarları ve bağlantı sayısı.
+    pub fn set_settings(
+        &self,
+        id: DownloadId,
+        settings: &DownloadSettings,
+        connections: usize,
+    ) -> Result<(), StoreError> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET settings = ?2, connections = ?3, updated_at = ?4 WHERE id = ?1",
+                params![id, settings_json(settings), connections as i64, now_ms()],
+            )
+        })?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id));
+        }
+        self.log(id, "settings", None)
+    }
+
+    pub fn host(&self, host: &str) -> Result<Option<HostProfile>, StoreError> {
+        self.with(|c| {
+            c.query_row(
+                &format!("SELECT {HOST_COLUMNS} FROM hosts WHERE host = ?1"),
+                [host.to_ascii_lowercase()],
+                host_profile,
+            )
+            .optional()
+        })
+    }
+
+    pub fn hosts(&self) -> Result<Vec<HostProfile>, StoreError> {
+        self.with(|c| {
+            let mut st = c.prepare(&format!("SELECT {HOST_COLUMNS} FROM hosts ORDER BY host"))?;
+            st.query_map([], host_profile)?.collect()
+        })
+    }
+
+    pub fn put_host(&self, p: &HostProfile) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO hosts (host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(host) DO UPDATE SET max_connections = excluded.max_connections,
+                   ttfb_ms = excluded.ttfb_ms, protocol = excluded.protocol, ranges = excluded.ranges,
+                   backoff_until = excluded.backoff_until, backoff_level = excluded.backoff_level,
+                   updated_at = excluded.updated_at",
+                params![
+                    p.host.to_ascii_lowercase(),
+                    p.max_connections.map(|v| v as i64),
+                    p.ttfb_ms.map(|v| v as i64),
+                    p.protocol,
+                    p.ranges.map(i64::from),
+                    p.backoff_until,
+                    p.backoff_level as i64,
+                    now_ms()
+                ],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Öğrenilenleri unutur (sunucunun sınırı kalktıysa).
+    pub fn forget_host(&self, host: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|c| {
+            c.execute(
+                "DELETE FROM hosts WHERE host = ?1",
+                [host.to_ascii_lowercase()],
+            )
+        })? > 0)
     }
 
     /// Yaklaşık ilerleme; olay günlüğüne yazılmaz.
@@ -524,6 +684,67 @@ mod tests {
         assert_eq!(s.setting::<Vec<u32>>("x").unwrap(), Some(vec![3]));
         // Biçimi değişmiş eski değer hata değil, yok sayılır.
         assert_eq!(s.setting::<String>("x").unwrap(), None);
+    }
+
+    #[test]
+    fn settings_links_and_host_profiles() {
+        let s = Store::in_memory().unwrap();
+        let mut d = new("https://h/a");
+        d.settings.mirrors = vec!["https://m/a".into()];
+        let r = s.insert(&d, Status::Running).unwrap();
+        assert_eq!(r.settings.mirrors, ["https://m/a"]);
+        s.mark_needs_link(r.id, "süresi doldu").unwrap();
+        let w = s.get(r.id).unwrap();
+        assert!(w.needs_link && w.status == Status::Paused);
+        s.set_url(r.id, "https://h/b").unwrap();
+        let w = s.get(r.id).unwrap();
+        assert!(!w.needs_link);
+        assert_eq!(w.url, "https://h/b");
+        s.set_settings(r.id, &Default::default(), 3).unwrap();
+        let w = s.get(r.id).unwrap();
+        assert!(w.settings.is_empty());
+        assert_eq!(w.connections, 3);
+
+        assert_eq!(s.host("ex.com").unwrap(), None);
+        s.put_host(&HostProfile {
+            host: "Ex.com".into(),
+            max_connections: Some(2),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(s.host("EX.COM").unwrap().unwrap().max_connections, Some(2));
+        assert_eq!(s.hosts().unwrap().len(), 1);
+        assert!(s.forget_host("ex.com").unwrap());
+        assert!(s.hosts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_schema_two_database_upgrades_in_place() {
+        let path = std::env::temp_dir().join(format!("akis-store-v2-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut c = Connection::open(&path).unwrap();
+            for (i, sql) in MIGRATIONS.iter().take(2).enumerate() {
+                let tx = c.transaction().unwrap();
+                tx.execute_batch(sql).unwrap();
+                tx.pragma_update(None, "user_version", i as i64 + 1)
+                    .unwrap();
+                tx.commit().unwrap();
+            }
+            c.execute(
+                "INSERT INTO downloads (url, dir, status, connections, created_at, updated_at) VALUES ('https://a/x', '/tmp', 'paused', 8, 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+        let r = &s.list().unwrap()[0];
+        assert!(r.settings.is_empty() && !r.needs_link);
+        drop(s);
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+        }
     }
 
     #[test]

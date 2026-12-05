@@ -3,12 +3,18 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
-use std::sync::Arc;
+mod switches;
 
-use akis_core::net::TestReport;
-use akis_core::{AddRequest, DownloadId, Manager, Network, NetworkConfig, Record, Store};
-use serde::Deserialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use akis_core::net::{CertCheck, TestReport};
+use akis_core::{
+    AddRequest, DownloadId, DownloadSettings, HostProfile, Manager, Network, NetworkConfig,
+    Preferences, Record, SiteRule, Store,
+};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager as _, State};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -16,12 +22,29 @@ const EVENT: &str = "akis://event";
 
 type Mgr = Arc<Manager>;
 
+/// Onay bekleyen dış komut (IDM `/d` sessiz değilken): arayüz ekleme alanını doldurur.
+#[derive(Debug, Clone, Serialize)]
+struct Prefill {
+    url: String,
+    dir: Option<PathBuf>,
+    name: Option<String>,
+    queue: bool,
+}
+
+#[derive(Default)]
+struct Pending(Mutex<Option<Prefill>>);
+
 #[derive(Debug, Deserialize)]
 struct AddArgs {
     url: String,
     dir: Option<PathBuf>,
+    name: Option<String>,
     connections: Option<usize>,
     sha256: Option<String>,
+    #[serde(default)]
+    settings: DownloadSettings,
+    #[serde(default)]
+    queue: bool,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -46,9 +69,11 @@ async fn add_download(m: State<'_, Mgr>, req: AddArgs) -> Result<Record, String>
     m.add(AddRequest {
         url: req.url,
         dir: req.dir,
-        name: None,
+        name: req.name.filter(|n| !n.trim().is_empty()),
         connections: req.connections,
         expected_sha256: req.sha256,
+        settings: req.settings,
+        queue: req.queue,
     })
     .map_err(err)
 }
@@ -59,6 +84,32 @@ async fn resume_download(m: State<'_, Mgr>, id: DownloadId) -> Result<Record, St
 }
 
 #[tauri::command]
+async fn restart_download(m: State<'_, Mgr>, id: DownloadId) -> Result<Record, String> {
+    m.restart(id).map_err(err)
+}
+
+#[tauri::command]
+async fn start_queue(m: State<'_, Mgr>) -> Result<usize, String> {
+    m.start_queue().map_err(err)
+}
+
+/// Süresi dolan bağlantının yerine yeni adres; aynı dosya olduğu denetlenir.
+#[tauri::command]
+async fn refresh_link(m: State<'_, Mgr>, id: DownloadId, url: String) -> Result<Record, String> {
+    let m = m.inner().clone();
+    m.refresh_link(id, &url).await.map_err(err)
+}
+
+#[tauri::command]
+fn update_download_settings(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+    settings: DownloadSettings,
+) -> Result<Record, String> {
+    m.update_settings(id, settings).map_err(err)
+}
+
+#[tauri::command]
 fn pause_download(m: State<'_, Mgr>, id: DownloadId) -> bool {
     m.pause(id)
 }
@@ -66,6 +117,55 @@ fn pause_download(m: State<'_, Mgr>, id: DownloadId) -> bool {
 #[tauri::command]
 fn remove_download(m: State<'_, Mgr>, id: DownloadId, delete_partial: bool) -> Result<(), String> {
     m.remove(id, delete_partial).map_err(err)
+}
+
+#[tauri::command]
+fn get_site_rules(m: State<'_, Mgr>) -> Vec<SiteRule> {
+    m.site_rules()
+}
+
+#[tauri::command]
+fn set_site_rules(m: State<'_, Mgr>, rules: Vec<SiteRule>) -> Result<(), String> {
+    m.set_site_rules(rules).map_err(err)
+}
+
+#[tauri::command]
+fn get_preferences(m: State<'_, Mgr>) -> Preferences {
+    m.preferences()
+}
+
+#[tauri::command]
+fn set_preferences(m: State<'_, Mgr>, prefs: Preferences) -> Result<(), String> {
+    m.set_preferences(prefs).map_err(err)
+}
+
+#[tauri::command]
+fn list_hosts(m: State<'_, Mgr>) -> Result<Vec<HostProfile>, String> {
+    m.hosts().map_err(err)
+}
+
+#[tauri::command]
+fn forget_host(m: State<'_, Mgr>, host: String) -> Result<bool, String> {
+    m.forget_host(&host).map_err(err)
+}
+
+/// Sitenin sertifikasını gösterir (geçerliyse de); onay penceresi parmak izini buradan alır.
+#[tauri::command]
+async fn check_certificate(m: State<'_, Mgr>, url: String) -> Result<CertCheck, String> {
+    let n = m.network();
+    akis_core::net::certificate(&n, &url).await
+}
+
+/// Kullanıcı onayladı: yalnızca bu parmak izi, yalnızca bu site için.
+#[tauri::command]
+fn trust_certificate(m: State<'_, Mgr>, host: String, sha256: String) -> Result<(), String> {
+    m.trust_certificate(&host, &sha256).map_err(err)
+}
+
+/// Arayüz açılırken bekleyen dış komutu alır (uygulama `/d` ile başlatıldıysa).
+#[tauri::command]
+fn take_pending(p: State<'_, Pending>) -> Option<Prefill> {
+    p.0.lock().unwrap().take()
 }
 
 #[tauri::command]
@@ -112,9 +212,100 @@ fn reveal_in_folder(path: PathBuf) -> Result<(), String> {
     r.map(|_| ()).map_err(err)
 }
 
+/// Dış komutu yürütür: ilk açılışta da, çalışan örneğe gelen komutta da.
+fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
+    let m: Mgr = app.state::<Mgr>().inner().clone();
+    let window = app.get_webview_window("main");
+    if cmd.exit {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            // Sürenler duraklatılır; açılışta kaldıkları yerden sürdürülebilir.
+            m.pause_all();
+            m.wait_idle(Duration::from_secs(5)).await;
+            app.exit(0);
+        });
+        return;
+    }
+    if let Some(url) = cmd.url {
+        if cmd.silent {
+            let req = AddRequest {
+                url,
+                dir: cmd.dir,
+                name: cmd.name,
+                queue: cmd.queue,
+                ..Default::default()
+            };
+            let m2 = m.clone();
+            let app2 = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = m2.add(req) {
+                    let _ = app2.emit(
+                        EVENT,
+                        serde_json::json!({ "kind": "notice", "text": e.to_string() }),
+                    );
+                }
+            });
+        } else {
+            let p = Prefill {
+                url,
+                dir: cmd.dir,
+                name: cmd.name,
+                queue: cmd.queue,
+            };
+            // Arayüz henüz yüklenmediyse açılınca alır; yüklendiyse olayla gelir.
+            *app.state::<Pending>().0.lock().unwrap() = Some(p.clone());
+            let _ = app.emit(
+                EVENT,
+                serde_json::json!({ "kind": "prefill", "request": p }),
+            );
+        }
+    }
+    if cmd.start_queue {
+        let m2 = m.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = m2.start_queue();
+        });
+    }
+    if let Some(w) = window {
+        if cmd.startup {
+            // Çalışan örnek olduğu gibi kalır; ilk açılışta simge durumunda başlar.
+            if first_launch {
+                let _ = w.minimize();
+            }
+        } else {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
+}
+
 fn main() {
+    let cmd = match switches::parse(std::env::args().skip(1)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("akis-desktop: {e}");
+            std::process::exit(2);
+        }
+    };
+    if cmd.self_check {
+        // Pencere açmadan ve veri klasörüne dokunmadan.
+        let r = switches::self_check();
+        println!("{}", r.line);
+        std::process::exit(r.code);
+    }
     tauri::Builder::default()
-        .setup(|app| {
+        // Akış zaten çalışıyorsa komut ona gider; bu süreç hemen kapanır.
+        .plugin(tauri_plugin_single_instance::init(
+            |app, argv, _cwd| match switches::parse(argv.into_iter().skip(1)) {
+                Ok(c) => run_command(app, c, false),
+                Err(e) => {
+                    let _ = app.emit(EVENT, serde_json::json!({ "kind": "notice", "text": e }));
+                }
+            },
+        ))
+        .manage(Pending::default())
+        .setup(move |app| {
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -140,6 +331,9 @@ fn main() {
                 }
             });
             app.manage(manager);
+            if !cmd.is_empty() {
+                run_command(app.handle(), cmd.clone(), true);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -147,13 +341,26 @@ fn main() {
             list_downloads,
             add_download,
             resume_download,
+            restart_download,
+            start_queue,
+            refresh_link,
+            update_download_settings,
             pause_download,
             remove_download,
             reveal_in_folder,
             get_network,
             set_network,
             test_network,
-            list_interfaces
+            list_interfaces,
+            get_site_rules,
+            set_site_rules,
+            get_preferences,
+            set_preferences,
+            list_hosts,
+            forget_host,
+            check_certificate,
+            trust_certificate,
+            take_pending
         ])
         .run(tauri::generate_context!())
         .expect("Akış başlatılamadı");

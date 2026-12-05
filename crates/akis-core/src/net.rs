@@ -4,7 +4,7 @@
 //! `Network` bir kez kurulur ve paylaşılır: DoH/DoT bağlantısı ve DNS önbelleği tektir.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hickory_resolver::TokioResolver;
@@ -206,9 +206,30 @@ impl Network {
         &self.cfg
     }
 
+    /// Aynı DNS ve bağdaştırıcıyla, başka proxy seçimiyle (site kuralı veya indirmenin kendi
+    /// ayarı). Genel "proxy'siz adresler" listesi burada uygulanmaz: seçim zaten siteye özeldir.
+    pub fn with_proxy(&self, proxy: Proxy) -> Network {
+        let mut n = self.clone();
+        n.cfg.proxy = proxy;
+        n.cfg.no_proxy.clear();
+        n
+    }
+
     /// Akış'ın tüm istekleri için istemci. Her çağrı yeni bağlantı havuzu (yeni TCP) demektir;
     /// çözümleyici paylaşılır.
     pub fn client(&self, allow_insecure_http: bool) -> Result<reqwest::Client, NetError> {
+        self.client_with(allow_insecure_http, &[], None)
+    }
+
+    /// `trusted`: kullanıcının bu site için onayladığı sertifika parmak izleri; doğrulama
+    /// başarısız olursa yalnızca bunlar kabul edilir. `seen`: sunucunun gösterdiği uç
+    /// sertifikanın parmak izi buraya yazılır (onay penceresi için).
+    pub fn client_with(
+        &self,
+        allow_insecure_http: bool,
+        trusted: &[String],
+        seen: Option<Arc<Mutex<Option<String>>>>,
+    ) -> Result<reqwest::Client, NetError> {
         let policy = reqwest::redirect::Policy::custom(move |a| {
             if a.previous().len() >= 10 {
                 a.error("çok fazla yönlendirme")
@@ -220,7 +241,7 @@ impl Network {
         });
         let mut b = reqwest::Client::builder()
             .redirect(policy)
-            .user_agent(concat!("Akis/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(20));
         b = match &self.cfg.proxy {
             Proxy::None => b.no_proxy(),
@@ -236,6 +257,9 @@ impl Network {
         if let Some(r) = &self.resolver {
             b = b.dns_resolver(Arc::new(Hickory(r.clone())));
         }
+        if !trusted.is_empty() || seen.is_some() {
+            b = b.use_preconfigured_tls(tls::config(trusted, seen)?);
+        }
         if let Some(iface) = &self.cfg.interface {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
@@ -248,6 +272,165 @@ impl Network {
             }
         }
         b.build().map_err(|e| NetError::Client(e.to_string()))
+    }
+}
+
+/// Akış'ın kendini tanıttığı ad (aynalara giden tek kimlik bilgisi de budur).
+pub const USER_AGENT: &str = concat!("Akis/", env!("CARGO_PKG_VERSION"));
+
+/// Sertifika sabitleme: önce her zamanki doğrulama (sistem kökleri + Mozilla kökleri); olmazsa
+/// yalnızca kullanıcının onayladığı uç sertifika parmak izi kabul edilir. Doğrulama hiçbir
+/// zaman genel olarak kapatılmaz.
+mod tls {
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use rustls::client::WebPkiServerVerifier;
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
+    use sha2::{Digest, Sha256};
+
+    use super::NetError;
+
+    #[allow(deprecated)] // reqwest de ring sağlayıcısını kullanır; aynısı.
+    fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+        static P: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
+        P.get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+            .clone()
+    }
+
+    fn roots() -> Arc<RootCertStore> {
+        static R: OnceLock<Arc<RootCertStore>> = OnceLock::new();
+        R.get_or_init(|| {
+            let mut store = RootCertStore::empty();
+            store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            for c in rustls_native_certs::load_native_certs().certs {
+                let _ = store.add(c);
+            }
+            Arc::new(store)
+        })
+        .clone()
+    }
+
+    #[derive(Debug)]
+    struct Pinning {
+        inner: Arc<WebPkiServerVerifier>,
+        trusted: Vec<String>,
+        seen: Option<Arc<Mutex<Option<String>>>>,
+    }
+
+    impl ServerCertVerifier for Pinning {
+        fn verify_server_cert(
+            &self,
+            end_entity: &CertificateDer<'_>,
+            intermediates: &[CertificateDer<'_>],
+            server_name: &ServerName<'_>,
+            ocsp: &[u8],
+            now: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            let fp = hex::encode(Sha256::digest(end_entity.as_ref()));
+            if let Some(seen) = &self.seen {
+                *seen.lock().unwrap() = Some(fp.clone());
+            }
+            match self
+                .inner
+                .verify_server_cert(end_entity, intermediates, server_name, ocsp, now)
+            {
+                Ok(v) => Ok(v),
+                Err(_) if self.trusted.contains(&fp) => Ok(ServerCertVerified::assertion()),
+                Err(e) => Err(e),
+            }
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            self.inner.verify_tls12_signature(message, cert, dss)
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            self.inner.verify_tls13_signature(message, cert, dss)
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.inner.supported_verify_schemes()
+        }
+    }
+
+    pub(super) fn config(
+        trusted: &[String],
+        seen: Option<Arc<Mutex<Option<String>>>>,
+    ) -> Result<rustls::ClientConfig, NetError> {
+        let inner = WebPkiServerVerifier::builder_with_provider(roots(), provider())
+            .build()
+            .map_err(|e| NetError::Client(e.to_string()))?;
+        let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| NetError::Client(e.to_string()))?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinning {
+                inner,
+                trusted: trusted.to_vec(),
+                seen,
+            }))
+            .with_no_client_auth();
+        // Önceden kurulmuş TLS'te ALPN'i reqwest eklemez.
+        cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        Ok(cfg)
+    }
+}
+
+/// Bir HTTPS adresinin sunduğu uç sertifika: parmak izi ve doğrulamanın sonucu.
+#[derive(Debug, Clone, Serialize)]
+pub struct CertCheck {
+    pub host: String,
+    /// SHA-256, küçük harf onaltılık.
+    pub sha256: String,
+    /// Sertifika her zamanki doğrulamadan geçiyor mu?
+    pub valid: bool,
+    /// Geçmiyorsa nedeni.
+    pub error: Option<String>,
+}
+
+/// Sertifikayı görmek için tek istek (proxy, DNS ve bağdaştırıcı ayarlarıyla). Kullanıcı
+/// parmak izini onaylarsa site kuralına eklenir.
+pub async fn certificate(network: &Network, url: &str) -> Result<CertCheck, String> {
+    let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("yalnızca https:// adresleri".into());
+    }
+    let seen = Arc::new(Mutex::new(None));
+    let client = network
+        .client_with(false, &[], Some(seen.clone()))
+        .map_err(|e| e.to_string())?;
+    let res = tokio::time::timeout(Duration::from_secs(20), client.head(parsed.clone()).send())
+        .await
+        .map_err(|_| "20 saniyede yanıt gelmedi".to_string())?;
+    let sha = seen.lock().unwrap().clone();
+    let host = parsed.host_str().unwrap_or_default().to_string();
+    match (sha, res) {
+        (Some(sha256), Ok(_)) => Ok(CertCheck {
+            host,
+            sha256,
+            valid: true,
+            error: None,
+        }),
+        (Some(sha256), Err(e)) => Ok(CertCheck {
+            host,
+            sha256,
+            valid: false,
+            error: Some(crate::download::explain(&e)),
+        }),
+        (None, Err(e)) => Err(crate::download::explain(&e)),
+        (None, Ok(_)) => Err("sertifika görülemedi (proxy TLS'i sonlandırıyor olabilir)".into()),
     }
 }
 

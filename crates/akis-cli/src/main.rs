@@ -1,29 +1,33 @@
 //! Akış komut satırı. Uygulamayla aynı veritabanını kullanır (`AKIS_DB` veya `--db` ile değişir).
 //!
-//! ```text
-//! akis get URL [-o KLASÖR] [-c N] [--sha256 ÖZET] [--name AD] [--allow-http] [--json]
-//! akis list [--json]
-//! akis resume ID [--allow-http] [--json]
-//! akis rm ID [--keep-partial]
-//! akis net show | set [AĞ] | test [URL] [AĞ]
-//! AĞ: --proxy none|system|URL  --no-proxy LİSTE  --dns system|doh:SAĞLAYICI|dot:SAĞLAYICI  --interface AD|none
-//! ```
+//! Komutlar ve seçenekler için `USAGE`'a bakın.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use akis_core::rules::parse_header_line;
 use akis_core::{
-    AddRequest, Dns, DnsServer, DownloadId, Event, Manager, Network, NetworkConfig, Proxy, Record,
-    Status, Store,
+    AddRequest, Dns, DnsServer, DownloadId, DownloadSettings, Event, Manager, Network,
+    NetworkConfig, Proxy, Record, RuleProxy, SiteRule, Status, Store,
 };
 
 const USAGE: &str = "kullanım:
-  akis get URL [-o KLASÖR] [-c BAĞLANTI] [--sha256 ÖZET] [--name AD] [--allow-http] [--json]
+  akis get URL [-o KLASÖR] [-c BAĞLANTI] [--sha256 ÖZET] [--name AD] [--queue] [BAĞLANTI AYARI]
   akis list [--json]
-  akis resume ID [--allow-http] [--json]
+  akis resume ID [--json]
+  akis start-queue              sıradaki indirmeleri başlat
+  akis refresh ID URL           süresi dolan bağlantının yerine yeni adres (aynı dosya denetlenir)
+  akis restart ID               dosya sunucuda değiştiyse: eldekini sil, baştan indir
+  akis set ID [BAĞLANTI AYARI] [--clear]   durmuş indirmenin kendi ayarları
   akis rm ID [--keep-partial]
+  akis rules [show]             site kuralları (sırayla; ilk tutan kural kazanır)
+  akis rules add SİTE [BAĞLANTI AYARI]     en üste ekler; SİTE: example.com, *.example.com
+  akis rules rm SİTE
+  akis hosts [forget SUNUCU]    öğrenilen sunucu profilleri (bağlantı sınırı, geri çekilme)
+  akis cert URL [--trust]       sitenin sertifikası; --trust yalnızca bu parmak izine güvenir
+  akis prefs [set] [--connections N] [--allow-more on|off] [--ignore-mtime on|off]
   akis net show                 kayıtlı ağ ayarı
   akis net set [AĞ]             ağ ayarını kaydet (uygulama da kullanır)
   akis net test [URL] [AĞ]      ayarla tek istek; çıkış IP'si ve süre
@@ -32,7 +36,10 @@ ağ (get/resume/test'te yalnızca o komut için):
   --no-proxy LİSTE              proxy'siz adresler, virgülle (localhost,.yerel)
   --dns system|doh:SAĞLAYICI|dot:SAĞLAYICI   sağlayıcı: cloudflare, google, quad9
   --interface AD|none           yalnızca bu bağdaştırıcıdan çık (ör. en0, utun3)
-ortak: --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB ile de verilebilir)";
+bağlantı ayarı (get, set, rules add):
+  -H \"Ad: değer\"  (tekrarlanabilir)   --user-agent UA   -r/--referer URL   --cookie METİN
+  --mirror URL (tekrarlanabilir; yalnızca get/set)   --direct (proxy'siz)   --via PROXY
+ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)";
 
 /// Çıkış kodları: 0 tamam, 1 indirme hatası, 2 kullanım hatası, 3 duraklatıldı.
 fn die(msg: &str) -> ! {
@@ -66,6 +73,16 @@ struct Args {
     no_proxy: Option<String>,
     dns: Option<String>,
     interface: Option<String>,
+    headers: Vec<(String, String)>,
+    user_agent: Option<String>,
+    mirrors: Vec<String>,
+    direct: bool,
+    via: Option<String>,
+    queue: bool,
+    clear: bool,
+    trust: bool,
+    yes: bool,
+    switches: Vec<(String, String)>,
 }
 
 fn parse(raw: &[String]) -> Args {
@@ -93,6 +110,27 @@ fn parse(raw: &[String]) -> Args {
             "--no-proxy" => a.no_proxy = Some(val()),
             "--dns" => a.dns = Some(val()),
             "--interface" => a.interface = Some(val()),
+            "-H" | "--header" => {
+                let v = val();
+                let h = parse_header_line(&v)
+                    .unwrap_or_else(|| die(&format!("başlık \"Ad: değer\" biçiminde olmalı: {v}")));
+                a.headers.push(h);
+            }
+            "-r" | "--referer" => a.headers.push(("Referer".into(), val())),
+            "--cookie" => a.headers.push(("Cookie".into(), val())),
+            "--user-agent" => a.user_agent = Some(val()),
+            "--mirror" => a.mirrors.push(val()),
+            "--via" => a.via = Some(val()),
+            "--direct" => a.direct = true,
+            "--queue" => a.queue = true,
+            "--clear" => a.clear = true,
+            "--trust" => a.trust = true,
+            "--yes" => a.yes = true,
+            "--allow-more" | "--ignore-mtime" => {
+                let v = val();
+                a.switches
+                    .push((arg.trim_start_matches('-').to_string(), v));
+            }
             "--allow-http" => a.allow_http = true,
             "--json" => a.json = true,
             "--keep-partial" => a.keep_partial = true,
@@ -179,6 +217,38 @@ fn apply_overrides(m: &Manager, a: &Args) {
     }
 }
 
+/// Komut satırındaki bağlantı ayarları (indirme veya site kuralı için).
+fn settings_from(a: &Args) -> DownloadSettings {
+    DownloadSettings {
+        connections: a.connections,
+        user_agent: a.user_agent.clone(),
+        headers: a.headers.clone(),
+        proxy: if a.direct {
+            Some(RuleProxy::Direct)
+        } else {
+            a.via.clone().map(|url| RuleProxy::Manual { url })
+        },
+        mirrors: a.mirrors.clone(),
+    }
+}
+
+fn on_off(v: &str) -> bool {
+    match v {
+        "on" | "açık" | "evet" | "1" | "true" => true,
+        "off" | "kapalı" | "hayır" | "0" | "false" => false,
+        _ => die(&format!("on veya off bekleniyor: {v}")),
+    }
+}
+
+fn fail(e: impl std::fmt::Display) -> i32 {
+    eprintln!("hata: {e}");
+    1
+}
+
+fn print_json<T: serde::Serialize>(v: &T) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
 fn id_arg(a: &Args) -> DownloadId {
     a.positional
         .get(1)
@@ -227,6 +297,12 @@ async fn follow(
                     let _ = std::io::stderr().flush();
                 }
             }
+            Ok(Event::Updated { record }) if record.id == id && record.status == Status::Queued => {
+                // Site dinlendiriliyor; sırası gelince kendiliğinden başlar.
+                if !json && let Some(why) = &record.error {
+                    eprintln!("\r{why}");
+                }
+            }
             Ok(Event::Updated { record })
                 if record.id == id && record.status != Status::Running =>
             {
@@ -258,6 +334,16 @@ fn report(r: &Record, json: bool) -> i32 {
             }
             0
         }
+        Status::Paused if r.needs_link => {
+            if !json {
+                eprintln!(
+                    "\n{}\nyeni bağlantıyla sürdürmek için: akis refresh {} YENİ_URL",
+                    r.error.as_deref().unwrap_or(""),
+                    r.id
+                );
+            }
+            3
+        }
         Status::Paused => {
             if !json {
                 eprintln!("\nduraklatıldı; sürdürmek için: akis resume {}", r.id);
@@ -274,6 +360,10 @@ fn report(r: &Record, json: bool) -> i32 {
             1
         }
     }
+}
+
+fn return_code(code: i32) -> i32 {
+    std::process::exit(code)
 }
 
 fn status_text(s: Status) -> &'static str {
@@ -306,13 +396,326 @@ async fn main() {
                 name: a.name.clone(),
                 connections: a.connections,
                 expected_sha256: a.sha256.clone(),
+                settings: settings_from(&a),
+                queue: a.queue,
             }) {
+                Ok(r) if a.queue => {
+                    eprintln!(
+                        "sıraya eklendi: {} (başlatmak için: akis start-queue)",
+                        r.id
+                    );
+                    0
+                }
                 Ok(r) => follow(&m, rx, r.id, a.json).await,
-                Err(e) => {
-                    eprintln!("hata: {e}");
-                    1
+                Err(e) => fail(e),
+            }
+        }
+        Some("start-queue") => {
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            let mut rx = m.subscribe();
+            match m.start_queue() {
+                Ok(0) => {
+                    eprintln!("sırada indirme yok");
+                    0
+                }
+                Ok(n) => {
+                    eprintln!("{n} indirme başladı");
+                    // Hepsi bitene kadar bekler; Ctrl-C hepsini duraklatır.
+                    let m2 = m.clone();
+                    tokio::spawn(async move {
+                        if tokio::signal::ctrl_c().await.is_ok() {
+                            m2.pause_all();
+                        }
+                    });
+                    let mut code = 0;
+                    loop {
+                        match rx.recv().await {
+                            Ok(Event::Updated { record })
+                                if !matches!(record.status, Status::Running | Status::Queued) =>
+                            {
+                                code = code.max(report(&record, a.json));
+                                if m.list()
+                                    .unwrap_or_default()
+                                    .iter()
+                                    .all(|r| !m.is_active(r.id))
+                                {
+                                    break code;
+                                }
+                            }
+                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(_) => break 1,
+                        }
+                    }
+                }
+                Err(e) => fail(e),
+            }
+        }
+        Some("refresh") => {
+            let id = id_arg(&a);
+            let url = a
+                .positional
+                .get(2)
+                .cloned()
+                .unwrap_or_else(|| die("yeni bağlantıyı verin"));
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            let rx = m.subscribe();
+            match m.refresh_link(id, &url).await {
+                Ok(_) => follow(&m, rx, id, a.json).await,
+                Err(e) => fail(e),
+            }
+        }
+        Some("restart") => {
+            let id = id_arg(&a);
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            let rx = m.subscribe();
+            match m.restart(id) {
+                Ok(_) => follow(&m, rx, id, a.json).await,
+                Err(e) => fail(e),
+            }
+        }
+        Some("set") => {
+            let id = id_arg(&a);
+            let m = open(&a);
+            let mut s = if a.clear {
+                DownloadSettings::default()
+            } else {
+                m.store().get(id).map(|r| r.settings).unwrap_or_default()
+            };
+            let new = settings_from(&a);
+            if new.connections.is_some() {
+                s.connections = new.connections;
+            }
+            if new.user_agent.is_some() {
+                s.user_agent = new.user_agent;
+            }
+            for (k, v) in new.headers {
+                s.headers.retain(|(x, _)| !x.eq_ignore_ascii_case(&k));
+                s.headers.push((k, v));
+            }
+            if new.proxy.is_some() {
+                s.proxy = new.proxy;
+            }
+            s.mirrors.extend(new.mirrors);
+            match m.update_settings(id, s) {
+                Ok(r) => {
+                    print_json(&r.settings);
+                    0
+                }
+                Err(e) => fail(e),
+            }
+        }
+        Some("rules") => {
+            let m = open(&a);
+            let mut rules = m.site_rules();
+            match a.positional.get(1).map(String::as_str) {
+                Some("show") | None => {
+                    if a.json {
+                        print_json(&rules);
+                    } else if rules.is_empty() {
+                        eprintln!("site kuralı yok");
+                    } else {
+                        for r in &rules {
+                            let mut parts = Vec::new();
+                            if let Some(c) = r.connections {
+                                parts.push(format!("{c} bağlantı"));
+                            }
+                            if let Some(ua) = &r.user_agent {
+                                parts.push(format!("UA \"{ua}\""));
+                            }
+                            for (k, v) in &r.headers {
+                                parts.push(format!("{k}: {v}"));
+                            }
+                            match &r.proxy {
+                                Some(RuleProxy::Direct) => parts.push("proxy'siz".into()),
+                                Some(RuleProxy::Manual { url }) => {
+                                    parts.push(format!("proxy {url}"))
+                                }
+                                None => {}
+                            }
+                            for fp in &r.trusted_certs {
+                                parts.push(format!(
+                                    "güvenilen sertifika {}…",
+                                    &fp[..16.min(fp.len())]
+                                ));
+                            }
+                            println!("{:<28} {}", r.site, parts.join(" · "));
+                        }
+                    }
+                    0
+                }
+                Some("add") => {
+                    let site = a
+                        .positional
+                        .get(2)
+                        .cloned()
+                        .unwrap_or_else(|| die("site adını verin"));
+                    let s = settings_from(&a);
+                    if !s.mirrors.is_empty() {
+                        die("--mirror site kuralında kullanılmaz; indirmeye verin");
+                    }
+                    rules.retain(|r| !r.site.eq_ignore_ascii_case(&site));
+                    rules.insert(
+                        0,
+                        SiteRule {
+                            site,
+                            user_agent: s.user_agent,
+                            headers: s.headers,
+                            connections: s.connections,
+                            proxy: s.proxy,
+                            trusted_certs: Vec::new(),
+                        },
+                    );
+                    match m.set_site_rules(rules) {
+                        Ok(()) => 0,
+                        Err(e) => {
+                            eprintln!("hata: {e}");
+                            2
+                        }
+                    }
+                }
+                Some("rm") => {
+                    let site = a
+                        .positional
+                        .get(2)
+                        .cloned()
+                        .unwrap_or_else(|| die("site adını verin"));
+                    let before = rules.len();
+                    rules.retain(|r| !r.site.eq_ignore_ascii_case(&site));
+                    if rules.len() == before {
+                        return_code(fail(format!("{site} için kural yok")))
+                    } else {
+                        m.set_site_rules(rules).map_or_else(fail, |()| 0)
+                    }
+                }
+                Some(other) => die(&format!("bilinmeyen rules komutu: {other}")),
+            }
+        }
+        Some("hosts") => {
+            let m = open(&a);
+            match a.positional.get(1).map(String::as_str) {
+                Some("forget") => {
+                    let h = a
+                        .positional
+                        .get(2)
+                        .cloned()
+                        .unwrap_or_else(|| die("sunucu adını verin"));
+                    match m.forget_host(&h) {
+                        Ok(true) => 0,
+                        Ok(false) => fail(format!("{h} için öğrenilmiş bilgi yok")),
+                        Err(e) => fail(e),
+                    }
+                }
+                None | Some("show") => {
+                    let hosts = m.hosts().unwrap_or_default();
+                    if a.json {
+                        print_json(&hosts);
+                    } else if hosts.is_empty() {
+                        eprintln!("henüz öğrenilmiş sunucu yok");
+                    } else {
+                        let now = akis_core::state::now_ms();
+                        for h in hosts {
+                            let mut parts = Vec::new();
+                            if let Some(c) = h.max_connections {
+                                parts.push(format!("en çok {c} bağlantı (otomatik)"));
+                            }
+                            if let Some(p) = &h.protocol {
+                                parts.push(p.clone());
+                            }
+                            if let Some(t) = h.ttfb_ms {
+                                parts.push(format!("ilk yanıt {t} ms"));
+                            }
+                            if h.ranges == Some(false) {
+                                parts.push("parça göndermiyor".into());
+                            }
+                            if let Some(u) = h.backoff_until.filter(|&u| u > now) {
+                                parts.push(format!("{} sn dinleniyor", (u - now) / 1000 + 1));
+                            }
+                            println!("{:<32} {}", h.host, parts.join(" · "));
+                        }
+                    }
+                    0
+                }
+                Some(other) => die(&format!("bilinmeyen hosts komutu: {other}")),
+            }
+        }
+        Some("cert") => {
+            let url = a
+                .positional
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| die("bir https:// adresi verin"));
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            match akis_core::net::certificate(&m.network(), &url).await {
+                Err(e) => fail(e),
+                Ok(c) => {
+                    if a.json && !a.trust {
+                        print_json(&c);
+                    } else {
+                        eprintln!(
+                            "{}: SHA-256 {}\n{}",
+                            c.host,
+                            c.sha256,
+                            c.error
+                                .as_deref()
+                                .map(|e| format!("doğrulanamadı: {e}"))
+                                .unwrap_or_else(|| "sertifika geçerli".into())
+                        );
+                    }
+                    if !a.trust {
+                        0
+                    } else if c.valid {
+                        eprintln!("sertifika zaten geçerli; güven eklemeye gerek yok");
+                        0
+                    } else {
+                        let ok = a.yes
+                            || {
+                                eprint!(
+                                    "Yalnızca bu parmak izine, yalnızca {} için güvenilsin mi? (evet/hayır) ",
+                                    c.host
+                                );
+                                let _ = std::io::stderr().flush();
+                                let mut line = String::new();
+                                let _ = std::io::stdin().read_line(&mut line);
+                                matches!(line.trim(), "evet" | "e" | "yes" | "y")
+                            };
+                        if ok {
+                            m.trust_certificate(&c.host, &c.sha256)
+                                .map_or_else(fail, |()| {
+                                    eprintln!("eklendi: akis rules show");
+                                    0
+                                })
+                        } else {
+                            eprintln!("vazgeçildi");
+                            1
+                        }
+                    }
                 }
             }
+        }
+        Some("prefs") => {
+            let m = open(&a);
+            let mut p = m.preferences();
+            if a.positional.get(1).map(String::as_str) == Some("set") {
+                if let Some(c) = a.connections {
+                    p.connections = c;
+                }
+                for (k, v) in &a.switches {
+                    match k.as_str() {
+                        "allow-more" => p.allow_more_connections = on_off(v),
+                        "ignore-mtime" => p.ignore_mtime = on_off(v),
+                        _ => {}
+                    }
+                }
+                if let Err(e) = m.set_preferences(p) {
+                    return_code(fail(e));
+                }
+            }
+            print_json(&m.preferences());
+            0
         }
         Some("resume") => {
             let id = id_arg(&a);
@@ -321,10 +724,7 @@ async fn main() {
             let rx = m.subscribe();
             match m.resume(id) {
                 Ok(_) => follow(&m, rx, id, a.json).await,
-                Err(e) => {
-                    eprintln!("hata: {e}");
-                    1
-                }
+                Err(e) => fail(e),
             }
         }
         Some("list") => {

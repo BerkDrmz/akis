@@ -1,7 +1,8 @@
 //! İndirme yöneticisi: listeyi depoda tutar, her indirmeyi kendi tokio görevinde çalıştırır,
 //! değişiklikleri tek bir yayın kanalından bildirir. Arayüz ve CLI yalnızca bunu kullanır.
 //!
-//! `add` ve `resume` bir tokio çalışma zamanı içinden çağrılmalıdır (görev başlatırlar).
+//! `add`, `resume`, `start_queue` ve `refresh_link` bir tokio çalışma zamanı içinden
+//! çağrılmalıdır (görev başlatırlar).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -9,16 +10,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
-use crate::download::{self, DownloadError, DownloadOptions, Progress};
+use crate::download::{self, DownloadError, DownloadOptions, Progress, RunReport};
 use crate::net::{NetError, Network, NetworkConfig};
-use crate::state::{DownloadId, NewDownload, Record, Status, Store, StoreError};
+use crate::rules::{self, DownloadSettings, RuleError, SiteRule};
+use crate::state::{
+    DownloadId, HostProfile, NewDownload, Record, Status, Store, StoreError, now_ms,
+};
 use crate::storage::PART_SUFFIX;
 
 /// İlerleme veritabanına en çok bu sıklıkta yazılır (gerçek devam durumu yan dosyadadır).
 const SAVE_EVERY: Duration = Duration::from_secs(1);
+/// Site başına geri çekilme: 30 sn'den başlar, her retle iki katı, en çok 30 dk (§4.2).
+const SITE_BACKOFF_BASE: Duration = Duration::from_secs(30);
+const SITE_BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
+
+/// Ayar tablosundaki anahtarlar.
+pub const NETWORK_KEY: &str = "network";
+pub const RULES_KEY: &str = "site_rules";
+pub const PREFS_KEY: &str = "preferences";
 
 #[derive(Debug, Clone, Default)]
 pub struct AddRequest {
@@ -26,10 +38,49 @@ pub struct AddRequest {
     /// Boşsa yöneticinin varsayılan klasörü.
     pub dir: Option<PathBuf>,
     pub name: Option<String>,
+    /// Bu indirmenin kendi bağlantı sayısı; yoksa site kuralı veya genel ayar.
     pub connections: Option<usize>,
     pub expected_sha256: Option<String>,
+    /// UA, başlıklar, proxy, aynalar.
+    pub settings: DownloadSettings,
+    /// Başlatmadan sıraya ekle (IDM `/a`).
+    pub queue: bool,
 }
 
+/// Genel indirme tercihleri.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    /// Varsayılan bağlantı sayısı (1–32; kilit açıksa 128).
+    pub connections: usize,
+    /// 32'den fazla bağlantıya izin.
+    pub allow_more_connections: bool,
+    /// Devam ederken dosyanın yalnızca değişiklik tarihi farklıysa aynı dosya sayılır (C10).
+    pub ignore_mtime: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            connections: download::DEFAULT_CONNECTIONS,
+            allow_more_connections: false,
+            ignore_mtime: false,
+        }
+    }
+}
+
+impl Preferences {
+    fn max(&self) -> usize {
+        if self.allow_more_connections {
+            download::MAX_CONNECTIONS_UNLOCKED
+        } else {
+            download::MAX_CONNECTIONS
+        }
+    }
+}
+
+// Olaylar seyrek ve kısa ömürlü; kaydı kutulamak arayüz kodunu karmaşıklaştırır.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Event {
@@ -65,6 +116,10 @@ pub enum ManagerError {
     Finished,
     #[error(transparent)]
     Net(#[from] NetError),
+    #[error(transparent)]
+    Rule(#[from] RuleError),
+    #[error(transparent)]
+    Download(#[from] DownloadError),
 }
 
 pub struct Manager {
@@ -78,10 +133,9 @@ pub struct Manager {
     _owner: Option<std::fs::File>,
     /// Yeni başlayan indirmeler bu ağ ayarını kullanır; sürenler kendi kopyasıyla devam eder.
     network: RwLock<Network>,
+    rules: RwLock<Vec<SiteRule>>,
+    prefs: RwLock<Preferences>,
 }
-
-/// Ayar tablosundaki anahtar.
-pub const NETWORK_KEY: &str = "network";
 
 impl Manager {
     /// Veritabanının sahibi olunabildiyse yarım kalmış "running" kayıtları duraklatılmışa çevirir.
@@ -108,6 +162,13 @@ impl Manager {
         // Kayıtlı ayar bozuksa veya artık geçersizse varsayılanla açılır; uygulama açılmaz hale gelmez.
         let cfg: NetworkConfig = store.setting(NETWORK_KEY)?.unwrap_or_default();
         let network = Network::new(cfg).unwrap_or_default();
+        let rules: Vec<SiteRule> = store
+            .setting::<Vec<SiteRule>>(RULES_KEY)?
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.validate().is_ok())
+            .collect();
+        let prefs: Preferences = store.setting(PREFS_KEY)?.unwrap_or_default();
         Ok(Arc::new(Self {
             store,
             default_dir,
@@ -116,6 +177,8 @@ impl Manager {
             allow_insecure_http: AtomicBool::new(false),
             _owner: owner,
             network: RwLock::new(network),
+            rules: RwLock::new(rules),
+            prefs: RwLock::new(prefs),
         }))
     }
 
@@ -134,6 +197,65 @@ impl Manager {
     /// Yalnızca bu süreç için (kaydetmeden) ağ ayarı; CLI seçenekleri için.
     pub fn override_network(&self, n: Network) {
         *self.network.write().unwrap() = n;
+    }
+
+    pub fn site_rules(&self) -> Vec<SiteRule> {
+        self.rules.read().unwrap().clone()
+    }
+
+    /// Kuralları sırasıyla kaydeder (dar kural genişin üstünde olmalı).
+    pub fn set_site_rules(&self, rules: Vec<SiteRule>) -> Result<(), ManagerError> {
+        for r in &rules {
+            r.validate()?;
+        }
+        self.store.set_setting(RULES_KEY, &rules)?;
+        *self.rules.write().unwrap() = rules;
+        Ok(())
+    }
+
+    /// Kullanıcının onayladığı sertifikayı o sitenin kuralına ekler (yoksa kural açar).
+    /// Yalnızca bu parmak izi kabul edilir; doğrulama genel olarak kapanmaz.
+    pub fn trust_certificate(&self, host: &str, fingerprint: &str) -> Result<(), ManagerError> {
+        let fp = rules::normalize_fingerprint(fingerprint)
+            .ok_or_else(|| RuleError::BadFingerprint(fingerprint.into()))?;
+        let host = host.trim().to_ascii_lowercase();
+        let mut list = self.site_rules();
+        match list
+            .iter_mut()
+            .find(|r| r.site.trim().eq_ignore_ascii_case(&host))
+        {
+            Some(r) if r.trusted_certs.contains(&fp) => return Ok(()),
+            Some(r) => r.trusted_certs.push(fp),
+            None => list.insert(
+                0,
+                SiteRule {
+                    site: host,
+                    trusted_certs: vec![fp],
+                    ..Default::default()
+                },
+            ),
+        }
+        self.set_site_rules(list)
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        self.prefs.read().unwrap().clone()
+    }
+
+    pub fn set_preferences(&self, mut p: Preferences) -> Result<(), ManagerError> {
+        p.connections = p.connections.clamp(1, p.max());
+        self.store.set_setting(PREFS_KEY, &p)?;
+        *self.prefs.write().unwrap() = p;
+        Ok(())
+    }
+
+    /// Öğrenilen sunucu profilleri (bağlantı sınırları "(otomatik)", geri çekilmeler).
+    pub fn hosts(&self) -> Result<Vec<HostProfile>, StoreError> {
+        self.store.hosts()
+    }
+
+    pub fn forget_host(&self, host: &str) -> Result<bool, StoreError> {
+        self.store.forget_host(host)
     }
 
     /// Bu süreç veritabanının sahibi mi (başka Akış süreci yok)?
@@ -162,6 +284,12 @@ impl Manager {
         let _ = self.events.send(e);
     }
 
+    fn emit_record(&self, id: DownloadId) {
+        if let Ok(record) = self.store.get(id) {
+            self.emit(Event::Updated { record });
+        }
+    }
+
     fn check_url(&self, raw: &str) -> Result<String, ManagerError> {
         let url = url::Url::parse(raw.trim())
             .map_err(|_| ManagerError::Refused("Geçersiz bağlantı.".into()))?;
@@ -175,30 +303,59 @@ impl Manager {
         }
     }
 
-    /// Kaydı oluşturur ve hemen başlatır.
+    /// Kaydı oluşturur; `queue` değilse hemen başlatır.
     pub fn add(self: &Arc<Self>, req: AddRequest) -> Result<Record, ManagerError> {
         let url = self.check_url(&req.url)?;
+        let mut settings = req.settings;
+        if req.connections.is_some() {
+            settings.connections = req.connections;
+        }
+        settings.validate()?;
+        let prefs = self.preferences();
         let rec = self.store.insert(
             &NewDownload {
                 url,
                 dir: req.dir.unwrap_or_else(|| self.default_dir.clone()),
                 name: req.name.as_deref().and_then(crate::name::sanitize),
-                connections: req.connections.unwrap_or(download::DEFAULT_CONNECTIONS),
+                connections: settings.connections.unwrap_or(prefs.connections),
                 expected_sha256: req
                     .expected_sha256
                     .map(|s| s.trim().to_ascii_lowercase())
                     .filter(|s| !s.is_empty()),
+                settings,
             },
-            Status::Running,
+            if req.queue {
+                Status::Queued
+            } else {
+                Status::Running
+            },
         )?;
         self.emit(Event::Updated {
             record: rec.clone(),
         });
-        self.launch(rec.clone());
+        if !req.queue {
+            self.launch(rec.clone());
+        }
         Ok(rec)
     }
 
-    /// Duraklatılmış veya başarısız indirmeyi kaldığı yerden sürdürür.
+    /// Sıradaki (başlatılmamış) indirmeleri başlatır (IDM `/s`). Başlayanların sayısı.
+    pub fn start_queue(self: &Arc<Self>) -> Result<usize, ManagerError> {
+        let queued: Vec<DownloadId> = self
+            .store
+            .list()?
+            .into_iter()
+            .rev()
+            .filter(|r| r.status == Status::Queued && !self.is_active(r.id))
+            .map(|r| r.id)
+            .collect();
+        for &id in &queued {
+            self.resume(id)?;
+        }
+        Ok(queued.len())
+    }
+
+    /// Duraklatılmış, sıradaki veya başarısız indirmeyi kaldığı yerden sürdürür.
     pub fn resume(self: &Arc<Self>, id: DownloadId) -> Result<Record, ManagerError> {
         if self.is_active(id) {
             return Err(ManagerError::Busy);
@@ -222,6 +379,69 @@ impl Manager {
         Ok(rec)
     }
 
+    fn stopped(&self, id: DownloadId) -> Result<Record, ManagerError> {
+        if self.is_active(id) {
+            return Err(ManagerError::Busy);
+        }
+        let rec = self.store.get(id)?;
+        if rec.status == Status::Running {
+            return Err(ManagerError::ElsewhereRunning);
+        }
+        Ok(rec)
+    }
+
+    /// Durmuş indirmenin kendi ayarları (UA, başlıklar, proxy, bağlantı sayısı, aynalar).
+    /// Sürdürüldüğünde önce aynı dosya olduğu denetlenir.
+    pub fn update_settings(
+        &self,
+        id: DownloadId,
+        settings: DownloadSettings,
+    ) -> Result<Record, ManagerError> {
+        let rec = self.stopped(id)?;
+        if rec.status == Status::Done {
+            return Err(ManagerError::Finished);
+        }
+        settings.validate()?;
+        let conns = settings.connections.unwrap_or(rec.connections);
+        self.store.set_settings(id, &settings, conns)?;
+        self.emit_record(id);
+        Ok(self.store.get(id)?)
+    }
+
+    /// Süresi dolan bağlantının yerine yeni adres (C10): aynı dosya olduğu (boyut, ETag,
+    /// değişiklik tarihi) yazmadan önce denetlenir, sonra kaldığı yerden sürer.
+    pub async fn refresh_link(
+        self: &Arc<Self>,
+        id: DownloadId,
+        url: &str,
+    ) -> Result<Record, ManagerError> {
+        let rec = self.stopped(id)?;
+        if rec.status == Status::Done {
+            return Err(ManagerError::Finished);
+        }
+        let url = self.check_url(url)?;
+        let mut opts = self.options(&Record { url, ..rec.clone() });
+        opts.url = opts.url.trim().to_string();
+        let size = rec.size.filter(|_| rec.downloaded > 0);
+        let final_url = download::check_new_link(&opts, rec.name.as_deref(), size).await?;
+        // Denetim sürerken başka biri başlatmış olabilir.
+        self.stopped(id)?;
+        self.store.set_url(id, &final_url)?;
+        self.resume(id)
+    }
+
+    /// Dosya sunucuda değiştiyse: eldeki kısmı siler ve baştan başlar.
+    pub fn restart(self: &Arc<Self>, id: DownloadId) -> Result<Record, ManagerError> {
+        let rec = self.stopped(id)?;
+        if rec.status == Status::Done {
+            return Err(ManagerError::Finished);
+        }
+        delete_partial(&rec);
+        self.store.update_progress(id, 0, None, None)?;
+        self.store.log(id, "restart", None)?;
+        self.resume(id)
+    }
+
     /// Sürüyorsa durdurur; yan dosya kalır, sonra `resume` ile devam edilir.
     pub fn pause(&self, id: DownloadId) -> bool {
         match self.active.lock().unwrap().get(&id) {
@@ -233,44 +453,98 @@ impl Manager {
         }
     }
 
+    /// Bu süreçte sürenlerin hepsini duraklatır (çıkışta). Duraklatılanların sayısı.
+    pub fn pause_all(&self) -> usize {
+        let active = self.active.lock().unwrap();
+        for c in active.values() {
+            c.store(true, Ordering::SeqCst);
+        }
+        active.len()
+    }
+
+    /// Bu süreçte süren indirme kalmayana kadar bekler (en çok `limit`).
+    pub async fn wait_idle(&self, limit: Duration) {
+        let until = Instant::now() + limit;
+        while !self.active.lock().unwrap().is_empty() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// Listeden siler. `delete_partial` ise yarım `.akis.part` ve yan dosyası da silinir;
     /// tamamlanmış dosyaya asla dokunulmaz.
     pub fn remove(&self, id: DownloadId, delete_partial: bool) -> Result<(), ManagerError> {
-        if self.is_active(id) {
-            return Err(ManagerError::Busy);
-        }
-        let rec = self.store.get(id)?;
-        if rec.status == Status::Running {
-            return Err(ManagerError::ElsewhereRunning);
-        }
-        if delete_partial
-            && rec.status != Status::Done
-            && let Some(name) = &rec.name
-        {
-            let part = rec.dir.join(format!("{name}{PART_SUFFIX}"));
-            let _ = std::fs::remove_file(part.with_extension("part.json"));
-            let _ = std::fs::remove_file(part);
+        let rec = self.stopped(id)?;
+        if delete_partial && rec.status != Status::Done {
+            self::delete_partial(&rec);
         }
         self.store.remove(id)?;
         self.emit(Event::Removed { id });
         Ok(())
     }
 
+    /// Kayıttan motor seçenekleri: indirmenin kendi ayarı → site kuralı → genel ayar.
+    fn options(&self, rec: &Record) -> DownloadOptions {
+        let prefs = self.preferences();
+        let mut opts = DownloadOptions::new(rec.url.clone(), rec.dir.clone());
+        opts.name = rec.name.clone();
+        opts.expected_sha256 = rec.expected_sha256.clone();
+        opts.allow_insecure_http = self.allow_insecure_http.load(Ordering::Relaxed);
+        opts.allow_more_connections = prefs.allow_more_connections;
+        opts.ignore_mtime = prefs.ignore_mtime;
+        opts.mirrors = rec.settings.mirrors.clone();
+        let base = self.network();
+        let Ok(url) = url::Url::parse(&rec.url) else {
+            opts.network = base;
+            return opts;
+        };
+        let eff = rules::resolve(&self.rules.read().unwrap(), &url, &rec.settings);
+        opts.headers = eff.headers;
+        if let Some(ua) = eff.user_agent {
+            opts.headers
+                .retain(|(k, _)| !k.eq_ignore_ascii_case("user-agent"));
+            opts.headers.push(("User-Agent".into(), ua));
+        }
+        opts.network = match eff.proxy {
+            Some(p) => base.with_proxy(p.to_proxy()),
+            None => base,
+        };
+        opts.trusted_certs = eff.trusted_certs;
+        opts.connections = match eff.connections {
+            Some(n) => n,
+            // Kullanıcı sayı vermediyse sunucunun öğrenilen sınırı da gözetilir (C06).
+            None => {
+                let learned = url
+                    .host_str()
+                    .and_then(|h| self.store.host(h).ok().flatten())
+                    .and_then(|p| p.max_connections);
+                learned.map_or(prefs.connections, |l| prefs.connections.min(l.max(1)))
+            }
+        };
+        opts
+    }
+
     fn launch(self: &Arc<Self>, rec: Record) {
         let id = rec.id;
         let cancel = Arc::new(AtomicBool::new(false));
         self.active.lock().unwrap().insert(id, cancel.clone());
-
-        let mut opts = DownloadOptions::new(rec.url, rec.dir);
-        opts.name = rec.name;
-        opts.connections = rec.connections;
-        opts.expected_sha256 = rec.expected_sha256;
-        opts.allow_insecure_http = self.allow_insecure_http.load(Ordering::Relaxed);
-        opts.network = self.network();
+        let opts = self.options(&rec);
+        let host = url::Url::parse(&rec.url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+        let had_progress = rec.downloaded > 0;
 
         let (tx, mut rx) = watch::channel(Progress::default());
         let me = self.clone();
         tokio::spawn(async move {
+            // Site istekleri geri çeviriyorsa sırası gelene kadar dinlenir (§4.2).
+            if let Some(h) = &host
+                && !me.rest_site(id, h, &cancel).await
+            {
+                let _ = me.store.set_status(id, Status::Paused, None);
+                me.active.lock().unwrap().remove(&id);
+                me.emit_record(id);
+                return;
+            }
             let fwd = {
                 let me = me.clone();
                 tokio::spawn(async move {
@@ -300,24 +574,137 @@ impl Manager {
                     last
                 })
             };
+            let report = opts.report.clone();
             let result = download::run(opts, Some(tx), cancel).await;
             // `tx` run ile düştü; son ilerleme sonuçtan önce işlenir.
+            let mut progressed = had_progress;
             if let Ok(Some(p)) = fwd.await {
+                progressed |= p.downloaded > 0;
                 let _ = me
                     .store
                     .update_progress(id, p.downloaded, p.total, p.name.as_deref());
             }
+            let report = report.lock().unwrap().clone();
+            if let Some(h) = &host {
+                me.learn(h, &report, &result);
+            }
+            me.log_report(id, &report);
             let _ = match &result {
                 Ok(o) => me.store.finish(id, &o.path, o.size, &o.sha256),
                 Err(DownloadError::Paused) => me.store.set_status(id, Status::Paused, None),
+                // Yarıda kalmış indirmenin adresi artık dosyayı vermiyor: süresi dolmuş
+                // bağlantı. Yeni adres beklenir (C10).
+                Err(e @ DownloadError::Status(401 | 403 | 404 | 410)) if progressed => {
+                    me.store.mark_needs_link(
+                        id,
+                        &format!(
+                            "Bağlantının süresi dolmuş görünüyor ({e}). Yeni bağlantıyı verin; aynı dosya olduğu doğrulanıp kaldığı yerden sürer."
+                        ),
+                    )
+                }
                 Err(e) => me
                     .store
                     .set_status(id, Status::Failed, Some(&e.to_string())),
             };
             me.active.lock().unwrap().remove(&id);
-            if let Ok(record) = me.store.get(id) {
-                me.emit(Event::Updated { record });
-            }
+            me.emit_record(id);
         });
+    }
+
+    /// Site dinlendiriliyorsa bekler (kayıt "sırada" görünür). Duraklatılırsa `false`.
+    async fn rest_site(&self, id: DownloadId, host: &str, cancel: &AtomicBool) -> bool {
+        let until = match self.store.host(host) {
+            Ok(Some(HostProfile {
+                backoff_until: Some(t),
+                ..
+            })) if t > now_ms() => t,
+            _ => return true,
+        };
+        let secs = (until - now_ms()) / 1000 + 1;
+        let _ = self.store.set_status(
+            id,
+            Status::Queued,
+            Some(&format!(
+                "{host} istekleri geri çevirdi; site {secs} sn dinlendiriliyor, sonra kendiliğinden başlar."
+            )),
+        );
+        self.emit_record(id);
+        while now_ms() < until {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let _ = self.store.set_status(id, Status::Running, None);
+        self.emit_record(id);
+        true
+    }
+
+    /// Sunucu profilini günceller: bağlantı sınırı, ilk yanıt süresi, protokol, geri çekilme.
+    fn learn(&self, host: &str, r: &RunReport, result: &Result<download::Outcome, DownloadError>) {
+        let mut p = self
+            .store
+            .host(host)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| HostProfile {
+                host: host.into(),
+                ..Default::default()
+            });
+        p.ttfb_ms = r.ttfb_ms.or(p.ttfb_ms);
+        p.protocol = r.protocol.clone().or(p.protocol);
+        p.ranges = r.ranges.or(p.ranges);
+        if let Some(l) = r.limit {
+            p.max_connections = Some(l);
+        }
+        let refused = matches!(result, Err(DownloadError::RateLimited { .. }));
+        if refused {
+            let step = SITE_BACKOFF_BASE.saturating_mul(1 << p.backoff_level.min(10));
+            let wait = step
+                .max(Duration::from_secs(r.retry_after_secs.unwrap_or(0)))
+                .min(SITE_BACKOFF_MAX);
+            p.backoff_until = Some(now_ms() + wait.as_millis() as i64);
+            p.backoff_level = p.backoff_level.saturating_add(1);
+        } else if result.is_ok() {
+            p.backoff_until = None;
+            p.backoff_level = 0;
+        }
+        let _ = self.store.put_host(&p);
+    }
+
+    fn log_report(&self, id: DownloadId, r: &RunReport) {
+        for m in &r.mirrors {
+            let text = match (&m.note, m.used) {
+                (Some(n), _) => format!("{}: {n} ({} bayt)", m.url, m.bytes),
+                (None, true) => format!("{}: kullanıldı, {} bayt", m.url, m.bytes),
+                (None, false) => format!("{}: kullanılmadı", m.url),
+            };
+            let _ = self.store.log(id, "mirror", Some(&text));
+        }
+        if let Some(l) = r.limit {
+            let _ = self.store.log(
+                id,
+                "server_limit",
+                Some(&format!("sunucu en çok {l} bağlantı kabul ediyor")),
+            );
+        }
+        if r.reopened > 0 {
+            let _ = self.store.log(
+                id,
+                "reopened",
+                Some(&format!(
+                    "{} yavaş veya susan bağlantı yenilendi",
+                    r.reopened
+                )),
+            );
+        }
+    }
+}
+
+fn delete_partial(rec: &Record) {
+    if let Some(name) = &rec.name {
+        let part = rec.dir.join(format!("{name}{PART_SUFFIX}"));
+        let _ = std::fs::remove_file(part.with_extension("part.json"));
+        let _ = std::fs::remove_file(part);
     }
 }

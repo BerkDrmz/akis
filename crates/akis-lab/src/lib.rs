@@ -1,11 +1,12 @@
 //! Yalnızca 127.0.0.1'e bağlanan, hata enjekte eden HTTP/1.1 Range sunucusu.
 //! MDM'in benchmark senaryolarını (hız, gecikme, yavaş bağlantı, bağlantı sınırı, kopma) üretir.
 
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Debug, Clone, Default)]
@@ -22,19 +23,64 @@ pub struct Faults {
     /// Her `drop_every`'inci bağlantı `drop_after` bayttan sonra kesilir.
     pub drop_every: usize,
     pub drop_after: u64,
+    /// Her `stall_every`'inci bağlantı `stall_after` bayttan sonra susar (bağlantı açık kalır).
+    pub stall_every: usize,
+    pub stall_after: u64,
     /// Range başlığını yok say (200 ile tamamını gönder).
     pub ignore_ranges: bool,
+    /// Dosya yerine HTML sayfası döndür (ör. süresi dolmuş bağlantının giriş sayfası).
+    pub html: bool,
+    /// ETag (boşsa `"lab-1"`); `no_etag` ile hiç gönderilmez.
+    pub etag: Option<String>,
+    pub no_etag: bool,
+    pub last_modified: Option<String>,
+    /// 503 yanıtlarındaki Retry-After değeri (boşsa `1`).
+    pub retry_after: Option<String>,
+    /// İlk bu kadar istek 429 alır (nezaket testleri).
+    pub refuse_first: usize,
+}
+
+/// Sunucuya gelen bir istek.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub path: String,
+    /// Küçük harfli ad, değer.
+    pub headers: Vec<(String, String)>,
+}
+
+impl Request {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let name = name.to_ascii_lowercase();
+        self.headers
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.as_str())
+    }
 }
 
 pub struct Lab {
     pub addr: std::net::SocketAddr,
     pub sent: Arc<AtomicU64>,
     pub connections: Arc<AtomicUsize>,
+    pub requests: Arc<Mutex<Vec<Request>>>,
+    /// Bu yollar 403 alır (süresi dolmuş bağlantı).
+    pub revoked: Arc<Mutex<HashSet<String>>>,
+    /// HTTPS sunucusunun sertifikası (DER); düz HTTP'de boş.
+    pub cert_der: Vec<u8>,
+    scheme: &'static str,
 }
 
 impl Lab {
     pub fn url(&self, name: &str) -> String {
-        format!("http://{}/{name}", self.addr)
+        format!("{}://{}/{name}", self.scheme, self.addr)
+    }
+
+    pub fn revoke(&self, name: &str) {
+        self.revoked.lock().unwrap().insert(format!("/{name}"));
+    }
+
+    pub fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
     }
 }
 
@@ -43,25 +89,81 @@ pub fn content(size: u64) -> Vec<u8> {
     (0..size).map(|i| ((i * 31 + 7) % 251) as u8).collect()
 }
 
+struct Shared {
+    body: Vec<u8>,
+    faults: Faults,
+    sent: Arc<AtomicU64>,
+    requests: Arc<Mutex<Vec<Request>>>,
+    revoked: Arc<Mutex<HashSet<String>>>,
+    served: AtomicUsize,
+}
+
 pub async fn start(body: Vec<u8>, faults: Faults) -> Lab {
+    launch(body, faults, None).await
+}
+
+/// HTTPS sürümü: `localhost` ve `127.0.0.1` için kendinden imzalı sertifika.
+pub async fn start_tls(body: Vec<u8>, faults: Faults) -> Lab {
+    let ck = rcgen::generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()])
+        .expect("sertifika");
+    let der = ck.cert.der().to_vec();
+    let key = rustls::pki_types::PrivateKeyDer::try_from(ck.signing_key.serialize_der()).unwrap();
+    #[allow(deprecated)] // ring sağlayıcısı reqwest ile aynı; test için yeterli.
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![der.clone().into()], key)
+    .expect("tls");
+    let mut lab = launch(
+        body,
+        faults,
+        Some(tokio_rustls::TlsAcceptor::from(Arc::new(cfg))),
+    )
+    .await;
+    lab.cert_der = der;
+    lab
+}
+
+async fn launch(body: Vec<u8>, faults: Faults, tls: Option<tokio_rustls::TlsAcceptor>) -> Lab {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().unwrap();
-    let body = Arc::new(body);
     let sent = Arc::new(AtomicU64::new(0));
     let connections = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let revoked = Arc::new(Mutex::new(HashSet::new()));
+    let shared = Arc::new(Shared {
+        body,
+        faults,
+        sent: sent.clone(),
+        requests: requests.clone(),
+        revoked: revoked.clone(),
+        served: AtomicUsize::new(0),
+    });
     let active = Arc::new(AtomicUsize::new(0));
-    let (s, c) = (sent.clone(), connections.clone());
+    let c = connections.clone();
+    let scheme = if tls.is_some() { "https" } else { "http" };
     tokio::spawn(async move {
         loop {
             let Ok((sock, _)) = listener.accept().await else {
                 break;
             };
             let n = c.fetch_add(1, Ordering::SeqCst) + 1;
-            let (body, faults, sent, active) =
-                (body.clone(), faults.clone(), s.clone(), active.clone());
+            let (shared, active, tls) = (shared.clone(), active.clone(), tls.clone());
             tokio::spawn(async move {
                 let now = active.fetch_add(1, Ordering::SeqCst) + 1;
-                let _ = serve(sock, n, now, &body, &faults, &sent).await;
+                match tls {
+                    Some(acc) => {
+                        if let Ok(s) = acc.accept(sock).await {
+                            let _ = serve(s, n, now, &shared).await;
+                        }
+                    }
+                    None => {
+                        let _ = serve(sock, n, now, &shared).await;
+                    }
+                }
                 active.fetch_sub(1, Ordering::SeqCst);
             });
         }
@@ -70,29 +172,37 @@ pub async fn start(body: Vec<u8>, faults: Faults) -> Lab {
         addr,
         sent,
         connections,
+        requests,
+        revoked,
+        cert_der: Vec::new(),
+        scheme,
     }
 }
 
-async fn serve(
-    sock: TcpStream,
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
+    sock: S,
     n: usize,
     active: usize,
-    body: &[u8],
-    f: &Faults,
-    sent: &AtomicU64,
+    sh: &Shared,
 ) -> std::io::Result<()> {
-    let (r, mut w) = sock.into_split();
+    let (r, mut w) = tokio::io::split(sock);
     let mut r = BufReader::new(r);
+    let (body, f, sent) = (&sh.body, &sh.faults, &sh.sent);
     loop {
         let mut range = None;
         let mut line = String::new();
         if r.read_line(&mut line).await? == 0 {
             return Ok(());
         }
+        let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+        let mut headers = Vec::new();
         loop {
             let mut h = String::new();
             if r.read_line(&mut h).await? == 0 || h == "\r\n" {
                 break;
+            }
+            if let Some((k, v)) = h.trim_end().split_once(':') {
+                headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
             }
             if let Some(v) = h.to_ascii_lowercase().strip_prefix("range: bytes=") {
                 let v = v.trim();
@@ -100,12 +210,34 @@ async fn serve(
                 range = Some((a.parse::<u64>().unwrap_or(0), b.parse::<u64>().ok()));
             }
         }
+        sh.requests.lock().unwrap().push(Request {
+            path: path.clone(),
+            headers,
+        });
+        let nth = sh.served.fetch_add(1, Ordering::SeqCst) + 1;
         if !f.latency.is_zero() {
             tokio::time::sleep(f.latency).await;
         }
+        if nth <= f.refuse_first {
+            let ra = f.retry_after.as_deref().unwrap_or("1");
+            w.write_all(format!("HTTP/1.1 429 Too Many Requests\r\nRetry-After: {ra}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await?;
+            continue;
+        }
+        if sh.revoked.lock().unwrap().contains(&path) {
+            w.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                .await?;
+            continue;
+        }
         if f.max_conns > 0 && active > f.max_conns {
-            w.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            let ra = f.retry_after.as_deref().unwrap_or("1");
+            w.write_all(format!("HTTP/1.1 503 Service Unavailable\r\nRetry-After: {ra}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
             return Ok(());
+        }
+        if f.html {
+            let page = b"<!doctype html><title>Oturum</title><p>Giri\xc5\x9f yap\xc4\xb1n</p>";
+            w.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n", page.len()).as_bytes()).await?;
+            w.write_all(page).await?;
+            continue;
         }
         let size = body.len() as u64;
         let (start, end, head) = match range {
@@ -122,8 +254,16 @@ async fn serve(
             }
             _ => (0, size, "HTTP/1.1 200 OK\r\n".to_string()),
         };
+        let mut validators = String::new();
+        if !f.no_etag {
+            let tag = f.etag.as_deref().unwrap_or("\"lab-1\"");
+            validators.push_str(&format!("ETag: {tag}\r\n"));
+        }
+        if let Some(lm) = &f.last_modified {
+            validators.push_str(&format!("Last-Modified: {lm}\r\n"));
+        }
         let head = format!(
-            "{head}Content-Length: {}\r\nAccept-Ranges: bytes\r\nETag: \"lab-1\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+            "{head}Content-Length: {}\r\nAccept-Ranges: bytes\r\n{validators}Content-Type: application/octet-stream\r\n\r\n",
             end - start
         );
         w.write_all(head.as_bytes()).await?;
@@ -133,6 +273,8 @@ async fn serve(
             f.rate
         };
         let drop_at = (f.drop_every > 0 && n.is_multiple_of(f.drop_every)).then_some(f.drop_after);
+        let stall_at =
+            (f.stall_every > 0 && n.is_multiple_of(f.stall_every)).then_some(f.stall_after);
         let t0 = tokio::time::Instant::now();
         let mut off = start;
         let mut this = 0u64;
@@ -140,10 +282,16 @@ async fn serve(
             let chunk = (end - off).min(16 * 1024);
             w.write_all(&body[off as usize..(off + chunk) as usize])
                 .await?;
+            w.flush().await?;
             off += chunk;
             this += chunk;
             sent.fetch_add(chunk, Ordering::Relaxed);
             if drop_at.is_some_and(|d| this >= d) {
+                return Ok(());
+            }
+            if stall_at.is_some_and(|d| this >= d) {
+                // Bağlantıyı açık tutup susar; istemci vazgeçince okuma hatasıyla biter.
+                tokio::time::sleep(Duration::from_secs(600)).await;
                 return Ok(());
             }
             if rate > 0 {

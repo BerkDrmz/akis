@@ -223,6 +223,14 @@ impl Planner {
         }
     }
 
+    /// Segmentin henüz alınmamış bayt sayısı (segment bittiyse `None`).
+    pub fn remaining(&self, seg: SegId) -> Option<u64> {
+        self.segs
+            .iter()
+            .find(|s| s.id == seg)
+            .map(|s| s.end.saturating_sub(s.pos))
+    }
+
     /// Bağlantı koptu veya iptal edildi: alınmamış kısım atanmamışa döner.
     pub fn abort(&mut self, seg: SegId) {
         if let Some(i) = self.segs.iter().position(|s| s.id == seg) {
