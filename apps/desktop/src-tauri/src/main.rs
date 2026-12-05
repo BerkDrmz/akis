@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use akis_core::{AddRequest, DownloadId, Manager, Record, Store};
+use akis_core::net::TestReport;
+use akis_core::{AddRequest, DownloadId, Manager, Network, NetworkConfig, Record, Store};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager as _, State};
 use tokio::sync::broadcast::error::RecvError;
@@ -65,6 +66,28 @@ fn pause_download(m: State<'_, Mgr>, id: DownloadId) -> bool {
 #[tauri::command]
 fn remove_download(m: State<'_, Mgr>, id: DownloadId, delete_partial: bool) -> Result<(), String> {
     m.remove(id, delete_partial).map_err(err)
+}
+
+#[tauri::command]
+fn get_network(m: State<'_, Mgr>) -> NetworkConfig {
+    m.network().config().clone()
+}
+
+#[tauri::command]
+fn set_network(m: State<'_, Mgr>, cfg: NetworkConfig) -> Result<(), String> {
+    m.set_network(cfg).map_err(err)
+}
+
+/// Kaydetmeden önce deneme: verilen ayarla tek istek.
+#[tauri::command]
+async fn test_network(cfg: NetworkConfig) -> Result<TestReport, String> {
+    let n = Network::new(cfg).map_err(err)?;
+    akis_core::net::test(&n, akis_core::net::TEST_URL).await
+}
+
+#[tauri::command]
+fn list_interfaces() -> Vec<String> {
+    akis_core::net::interfaces()
 }
 
 /// Dosyayı sistem dosya yöneticisinde seçili gösterir. Yalnızca var olan dosya kabul edilir.
@@ -126,7 +149,11 @@ fn main() {
             resume_download,
             pause_download,
             remove_download,
-            reveal_in_folder
+            reveal_in_folder,
+            get_network,
+            set_network,
+            test_network,
+            list_interfaces
         ])
         .run(tauri::generate_context!())
         .expect("Akış başlatılamadı");

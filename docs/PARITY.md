@@ -18,6 +18,8 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §12 (142 madde). Her satır yeni (Rust + Ta
 
 ## Tablo
 
+Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla sonraya bırakıldı).
+
 | Kimlik | Madde | Durum | Taş | Swift 0.7.0 | Fark | Test |
 |---|---|---|---|---|---|---|
 | A01 | Bağlantı ekleme penceresi: panodaki adresle önceden dolsun, son 20 adres, kimlik doğrulama (kullanıcı adı/paro… | yok | M2 | çok satırlı ekleme |  | |
@@ -63,13 +65,13 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §12 (142 madde). Her satır yeni (Rust + Ta
 | C08 | Site kuralları: UA, istek başlıkları, bağlantı sayısı, site başına proxy (veya proxy'siz), sitenin kendi serti… | yok | M1 |  | evet | |
 | C09 | İndirme başına ayarlar ve aynalar: eşitlik denetimi, aynaya çerez gönderilmemesi, kötü aynayı düşürme, CLI'da … | yok | M1 | aynalar (SHA-256 zorunlu) |  | |
 | C10 | Devam etme: yeniden deneme, sunucudaki dosyanın değiştiğini algılama, "mtime değişimini yok say" ayarı, süresi… | kısmi | M1 | bağlantı yenileme | If-Range + yan dosya ile devam, 2/8/30 sn deneme; mtime ayarı ve süresi dolan bağlantı yok | pause_then_resume… |
-| C11 | Hız sınırlayıcı: dosya başına, genel, indirme başına (hatırlanan), torrent ve web arasında paylaşım, "yalnızca… | yok | M1 | genel hız sınırı (sıralı) |  | |
-| C12 | İndirme miktarı sınırı: "her N saatte en fazla X". | yok | M1 |  |  | |
-| D01 | Proxy: yok / sistem / PAC (adres veya dosya) / elle HTTP, HTTPS, SOCKS4, SOCKS5; "Sistemden al"; "Test" düğmes… | yok | M1 |  |  | |
-| D02 | Tarayıcının isteğindeki proxy'yi kullan (uzantıdan gelen indirmelerde; VPN uzantıları dahil). Firefox'ta açık … | yok | M1 |  |  | |
-| D03 | Ağ bağdaştırıcısına bağlama ve kill switch (bağdaştırıcı düşerse hiçbir bağlantı açılmasın); video ve galeri i… | yok | M1 |  |  | |
-| D04 | DNS seçimi: sistem, DoH, DoT; uygulamanın kendi indirmeleri (yardımcı araçlar, güncellemeler) ve FTP dahil. | yok | M1 |  |  | |
-| D05 | CA sertifikası olmayan Linux sistemlerinde açıklayıcı hata; sertifika hataları için yönlendirme. | yok | M1 |  |  | |
+| C11 | Hız sınırlayıcı: dosya başına, genel, indirme başına (hatırlanan), torrent ve web arasında paylaşım, "yalnızca… | ertelendi | M1 | genel hız sınırı (sıralı) | Kullanıcı kararı (2026-12-05): şimdilik yapılmayacak | — |
+| C12 | İndirme miktarı sınırı: "her N saatte en fazla X". | ertelendi | M1 |  | Kullanıcı kararı (2026-12-05): şimdilik yapılmayacak | — |
+| D01 | Proxy: yok / sistem / PAC (adres veya dosya) / elle HTTP, HTTPS, SOCKS4, SOCKS5; "Sistemden al"; "Test" düğmes… | kısmi | M1 |  | yok / sistem / elle (HTTP, HTTPS, SOCKS4, SOCKS4a, SOCKS5, SOCKS5h), proxy'siz liste, Test düğmesi; PAC ve proxy kimlik doğrulaması yok | tests/network.rs, elle (Cloudflare trace) |
+| D02 | Tarayıcının isteğindeki proxy'yi kullan (uzantıdan gelen indirmelerde; VPN uzantıları dahil). Firefox'ta açık … | yok | M1 |  | tarayıcı uzantısı gelince (M3) |  |
+| D03 | Ağ bağdaştırıcısına bağlama ve kill switch (bağdaştırıcı düşerse hiçbir bağlantı açılmasın); video ve galeri i… | kısmi | M1 |  | bağdaştırıcıya bağlama = kill switch (macOS, Linux); Windows yok; DNS sorguları bağdaştırıcıya bağlanmıyor | interface_binding_acts_as_kill_switch |
+| D04 | DNS seçimi: sistem, DoH, DoT; uygulamanın kendi indirmeleri (yardımcı araçlar, güncellemeler) ve FTP dahil. | kısmi | M1 |  | sistem / DoH / DoT (Cloudflare, Google, Quad9); özel sunucu yalnızca JSON'da; FTP yok | doh_and_dot_resolve_real_names (ağ), elle |
+| D05 | CA sertifikası olmayan Linux sistemlerinde açıklayıcı hata; sertifika hataları için yönlendirme. | var | M1 |  | webpki + sistem kök sertifikaları birlikte; sertifika, proxy, DNS, bağdaştırıcı hataları açıklayıcı ve yeniden denenmeden | dead_proxy…, socks5h… |
 | E01 | Ana kuyruk, Senkronizasyon kuyruğu (bitenler içinde kalır), kullanıcı kuyrukları; yerleşik ikisi silinemez. | yok | M2 |  |  | |
 | E02 | Araç çubuğundan ve menüden kuyruk başlat/durdur; ok menüsünde tüm kuyruklar. | yok | M2 |  |  | |
 | E03 | Zamanlama: uygulama açılışında başlat, belirli saatte (günlük, seçili günler veya bir kez), belirli saatte dur… | yok | M2 | bir seferlik zamanlama |  | |

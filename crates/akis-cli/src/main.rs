@@ -5,6 +5,8 @@
 //! akis list [--json]
 //! akis resume ID [--allow-http] [--json]
 //! akis rm ID [--keep-partial]
+//! akis net show | set [AĞ] | test [URL] [AĞ]
+//! AĞ: --proxy none|system|URL  --no-proxy LİSTE  --dns system|doh:SAĞLAYICI|dot:SAĞLAYICI  --interface AD|none
 //! ```
 
 use std::io::Write;
@@ -12,13 +14,24 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use akis_core::{AddRequest, DownloadId, Event, Manager, Record, Status, Store};
+use akis_core::{
+    AddRequest, Dns, DnsServer, DownloadId, Event, Manager, Network, NetworkConfig, Proxy, Record,
+    Status, Store,
+};
 
 const USAGE: &str = "kullanım:
   akis get URL [-o KLASÖR] [-c BAĞLANTI] [--sha256 ÖZET] [--name AD] [--allow-http] [--json]
   akis list [--json]
   akis resume ID [--allow-http] [--json]
   akis rm ID [--keep-partial]
+  akis net show                 kayıtlı ağ ayarı
+  akis net set [AĞ]             ağ ayarını kaydet (uygulama da kullanır)
+  akis net test [URL] [AĞ]      ayarla tek istek; çıkış IP'si ve süre
+ağ (get/resume/test'te yalnızca o komut için):
+  --proxy none|system|URL       URL: http, https, socks4, socks4a, socks5, socks5h
+  --no-proxy LİSTE              proxy'siz adresler, virgülle (localhost,.yerel)
+  --dns system|doh:SAĞLAYICI|dot:SAĞLAYICI   sağlayıcı: cloudflare, google, quad9
+  --interface AD|none           yalnızca bu bağdaştırıcıdan çık (ör. en0, utun3)
 ortak: --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB ile de verilebilir)";
 
 /// Çıkış kodları: 0 tamam, 1 indirme hatası, 2 kullanım hatası, 3 duraklatıldı.
@@ -49,6 +62,10 @@ struct Args {
     json: bool,
     keep_partial: bool,
     db: Option<PathBuf>,
+    proxy: Option<String>,
+    no_proxy: Option<String>,
+    dns: Option<String>,
+    interface: Option<String>,
 }
 
 fn parse(raw: &[String]) -> Args {
@@ -72,6 +89,10 @@ fn parse(raw: &[String]) -> Args {
             "--sha256" => a.sha256 = Some(val()),
             "--name" => a.name = Some(val()),
             "--db" => a.db = Some(val().into()),
+            "--proxy" => a.proxy = Some(val()),
+            "--no-proxy" => a.no_proxy = Some(val()),
+            "--dns" => a.dns = Some(val()),
+            "--interface" => a.interface = Some(val()),
             "--allow-http" => a.allow_http = true,
             "--json" => a.json = true,
             "--keep-partial" => a.keep_partial = true,
@@ -101,6 +122,61 @@ fn open(a: &Args) -> Arc<Manager> {
     });
     m.allow_insecure_http.store(a.allow_http, Ordering::Relaxed);
     m
+}
+
+/// Kayıtlı ayarın üzerine komut satırı seçeneklerini uygular.
+fn network_from(base: &NetworkConfig, a: &Args) -> NetworkConfig {
+    let mut c = base.clone();
+    if let Some(p) = &a.proxy {
+        c.proxy = match p.as_str() {
+            "none" => Proxy::None,
+            "system" => Proxy::System,
+            url => Proxy::Manual { url: url.into() },
+        };
+    }
+    if let Some(n) = &a.no_proxy {
+        c.no_proxy = n.clone();
+    }
+    if let Some(d) = &a.dns {
+        let server = |name: &str| match name {
+            "cloudflare" => DnsServer::Cloudflare,
+            "google" => DnsServer::Google,
+            "quad9" => DnsServer::Quad9,
+            other => die(&format!(
+                "bilinmeyen DNS sağlayıcısı: {other} (cloudflare, google, quad9)"
+            )),
+        };
+        c.dns = match d.split_once(':') {
+            None if d == "system" => Dns::System,
+            Some(("doh", p)) => Dns::Doh { server: server(p) },
+            Some(("dot", p)) => Dns::Dot { server: server(p) },
+            _ => die(&format!(
+                "--dns biçimi: system, doh:SAĞLAYICI veya dot:SAĞLAYICI ({d})"
+            )),
+        };
+    }
+    if let Some(i) = &a.interface {
+        c.interface = (i != "none").then(|| i.clone());
+    }
+    c
+}
+
+fn has_network_flags(a: &Args) -> bool {
+    a.proxy.is_some() || a.no_proxy.is_some() || a.dns.is_some() || a.interface.is_some()
+}
+
+/// Komut satırında ağ seçeneği varsa yalnızca bu süreç için uygular.
+fn apply_overrides(m: &Manager, a: &Args) {
+    if has_network_flags(a) {
+        let cfg = network_from(m.network().config(), a);
+        match Network::new(cfg) {
+            Ok(n) => m.override_network(n),
+            Err(e) => {
+                eprintln!("hata: {e}");
+                std::process::exit(2)
+            }
+        }
+    }
 }
 
 fn id_arg(a: &Args) -> DownloadId {
@@ -222,6 +298,7 @@ async fn main() {
                 .cloned()
                 .unwrap_or_else(|| die("bir bağlantı verin"));
             let m = open(&a);
+            apply_overrides(&m, &a);
             let rx = m.subscribe();
             match m.add(AddRequest {
                 url,
@@ -240,6 +317,7 @@ async fn main() {
         Some("resume") => {
             let id = id_arg(&a);
             let m = open(&a);
+            apply_overrides(&m, &a);
             let rx = m.subscribe();
             match m.resume(id) {
                 Ok(_) => follow(&m, rx, id, a.json).await,
@@ -283,6 +361,61 @@ async fn main() {
                     eprintln!("hata: {e}");
                     1
                 }
+            }
+        }
+        Some("net") => {
+            let m = open(&a);
+            match a.positional.get(1).map(String::as_str) {
+                Some("show") | None => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(m.network().config()).unwrap_or_default()
+                    );
+                    0
+                }
+                Some("set") => {
+                    let cfg = network_from(m.network().config(), &a);
+                    match m.set_network(cfg) {
+                        Ok(()) => {
+                            println!(
+                                "{}",
+                                serde_json::to_string_pretty(m.network().config())
+                                    .unwrap_or_default()
+                            );
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("hata: {e}");
+                            2
+                        }
+                    }
+                }
+                Some("test") => {
+                    apply_overrides(&m, &a);
+                    let url = a
+                        .positional
+                        .get(2)
+                        .map(String::as_str)
+                        .unwrap_or(akis_core::net::TEST_URL);
+                    match akis_core::net::test(&m.network(), url).await {
+                        Ok(r) => {
+                            if a.json {
+                                println!("{}", serde_json::to_string(&r).unwrap_or_default());
+                            } else {
+                                println!(
+                                    "HTTP {} · {} ms · {}\n{}",
+                                    r.status, r.millis, r.url, r.body
+                                );
+                            }
+                            0
+                        }
+                        Err(e) => {
+                            eprintln!("hata: {e}");
+                            1
+                        }
+                    }
+                }
+                Some(other) => die(&format!("bilinmeyen net komutu: {other}")),
             }
         }
         Some(other) => die(&format!("bilinmeyen komut: {other}")),

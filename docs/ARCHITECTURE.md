@@ -61,3 +61,12 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Gerçek devam bilgisi `.akis.part.json` yan dosyasındadır; depodaki `downloaded` saniyede en çok bir kez yazılan yaklaşık değerdir.
 - `Manager` her indirmeyi kendi görevinde çalıştırır; sonuç önce depoya yazılır, sonra `Updated` olayı yayımlanır. Arayüz kayıtları olay geldikçe yerine koyar; geride kalırsa (`resync`) listeyi depodan yeniden okur.
 - Henüz yok: süreçler arası canlı olay (CLI'nin başlattığı indirme açık uygulamada ancak yeniden açılışta görünür), eşzamanlı indirme sınırı ve kuyruk (M2).
+
+## Ağ (0.8.0-dev)
+
+- `akis-core::net::NetworkConfig` ayar tablosunda `network` anahtarıyla JSON olarak saklanır; uygulama ve CLI paylaşır. Bozuk veya geçersiz kayıt açılışı engellemez, varsayılana düşer.
+- Varsayılan: sistem proxy'si (macOS SystemConfiguration, Windows kayıt defteri, `*_PROXY` ortam değişkenleri) ve sistem DNS'i.
+- `Network` bir kez kurulur; DoH/DoT çözümleyicisi (hickory) tüm istemcilerce paylaşılır. Her işçi yine kendi TCP bağlantısını açar.
+- Bağdaştırıcıya bağlama (`IP_BOUND_IF` / `SO_BINDTODEVICE`): bağdaştırıcı yoksa bağlantı kurulmaz ve hata yeniden denenmez; böylece trafik başka yoldan sızmaz. DoH/DoT sorguları henüz bağlanmıyor.
+- Hata sınıfları: sertifika, proxy, var olmayan ad ve bağdaştırıcı **kalıcı** (`Unreachable`, hemen gösterilir); zaman aşımı, geçici DNS hatası, ağa ulaşılamama **geçici** (2/8/30 sn yeniden deneme).
+- Yok: PAC, proxy kimlik doğrulaması (parola anahtar zincirinde tutulacak), tarayıcının proxy'sini kullanma (D02), Windows'ta bağdaştırıcıya bağlama.

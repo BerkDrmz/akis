@@ -153,3 +153,111 @@ async fn serve(
         }
     }
 }
+
+/// Test proxy'si: kaç bağlantı geldiğini sayar.
+pub struct ProxyLab {
+    pub addr: std::net::SocketAddr,
+    pub connections: Arc<AtomicUsize>,
+}
+
+/// Düz HTTP ileri proxy'si (mutlak biçimli istek). Hedef her zaman `127.0.0.1:<istekteki port>`.
+pub async fn http_proxy() -> ProxyLab {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let c = connections.clone();
+    tokio::spawn(async move {
+        while let Ok((sock, _)) = listener.accept().await {
+            c.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut sock = BufReader::new(sock);
+                let mut line = String::new();
+                if sock.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                // "GET http://host:port/yol HTTP/1.1"
+                let port = line
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|u| u.strip_prefix("http://"))
+                    .and_then(|r| r.split('/').next())
+                    .and_then(|hp| hp.rsplit_once(':'))
+                    .and_then(|(_, p)| p.parse::<u16>().ok());
+                let Some(port) = port else { return };
+                let Ok(mut up) = TcpStream::connect(("127.0.0.1", port)).await else {
+                    return;
+                };
+                if up.write_all(line.as_bytes()).await.is_err() {
+                    return;
+                }
+                // Okunmuş ama tüketilmemiş baytlar da iletilmeli.
+                let buffered = sock.buffer().to_vec();
+                let _ = up.write_all(&buffered).await;
+                let mut inner = sock.into_inner();
+                let _ = tokio::io::copy_bidirectional(&mut inner, &mut up).await;
+            });
+        }
+    });
+    ProxyLab { addr, connections }
+}
+
+/// En küçük SOCKS5 proxy'si (kimlik doğrulamasız, yalnızca CONNECT). Alan adı gelirse
+/// `127.0.0.1`'e çözer: `socks5h` ile adın gerçekten proxy'de çözüldüğünü sınamak için.
+pub async fn socks5_proxy() -> ProxyLab {
+    use tokio::io::AsyncReadExt;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let c = connections.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            c.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut head = [0u8; 2];
+                if sock.read_exact(&mut head).await.is_err() || head[0] != 5 {
+                    return;
+                }
+                let mut methods = vec![0u8; head[1] as usize];
+                if sock.read_exact(&mut methods).await.is_err()
+                    || sock.write_all(&[5, 0]).await.is_err()
+                {
+                    return;
+                }
+                let mut req = [0u8; 4];
+                if sock.read_exact(&mut req).await.is_err() || req[1] != 1 {
+                    return;
+                }
+                let skip = match req[3] {
+                    1 => 4,
+                    4 => 16,
+                    3 => {
+                        let mut n = [0u8; 1];
+                        if sock.read_exact(&mut n).await.is_err() {
+                            return;
+                        }
+                        n[0] as usize
+                    }
+                    _ => return,
+                };
+                let mut rest = vec![0u8; skip + 2];
+                if sock.read_exact(&mut rest).await.is_err() {
+                    return;
+                }
+                let port = u16::from_be_bytes([rest[skip], rest[skip + 1]]);
+                let Ok(mut up) = TcpStream::connect(("127.0.0.1", port)).await else {
+                    let _ = sock.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+                    return;
+                };
+                if sock
+                    .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                let _ = tokio::io::copy_bidirectional(&mut sock, &mut up).await;
+            });
+        }
+    });
+    ProxyLab { addr, connections }
+}

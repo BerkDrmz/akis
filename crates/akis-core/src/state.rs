@@ -128,6 +128,12 @@ const MIGRATIONS: &[&str] = &[
         detail      TEXT
     );
     CREATE INDEX events_download ON events(download_id, at);",
+    // 2: ayarlar (anahtar → JSON değer)
+    "CREATE TABLE settings (
+        key        TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+    );",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -347,6 +353,33 @@ impl Store {
         Ok(())
     }
 
+    /// Ayar okur; yoksa veya çözülemiyorsa `None` (çağıran varsayılanı kullanır).
+    pub fn setting<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<T>, StoreError> {
+        let raw: Option<String> = self.with(|c| {
+            c.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+        })?;
+        Ok(raw.and_then(|v| serde_json::from_str(&v).ok()))
+    }
+
+    pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<(), StoreError> {
+        let json =
+            serde_json::to_string(value).map_err(|e| StoreError::Io(std::io::Error::other(e)))?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![key, json, now_ms()],
+            )
+        })?;
+        Ok(())
+    }
+
     pub fn history(&self, id: DownloadId) -> Result<Vec<LogEntry>, StoreError> {
         self.with(|c| {
             let mut st = c.prepare(
@@ -480,6 +513,17 @@ mod tests {
         assert_eq!(s.get(b.id).unwrap().status, Status::Paused);
         assert_eq!(s.get(c.id).unwrap().status, Status::Done);
         assert_eq!(s.recover().unwrap(), 0);
+    }
+
+    #[test]
+    fn settings_round_trip_and_overwrite() {
+        let s = Store::in_memory().unwrap();
+        assert_eq!(s.setting::<Vec<u32>>("x").unwrap(), None);
+        s.set_setting("x", &vec![1u32, 2]).unwrap();
+        s.set_setting("x", &vec![3u32]).unwrap();
+        assert_eq!(s.setting::<Vec<u32>>("x").unwrap(), Some(vec![3]));
+        // Biçimi değişmiş eski değer hata değil, yok sayılır.
+        assert_eq!(s.setting::<String>("x").unwrap(), None);
     }
 
     #[test]

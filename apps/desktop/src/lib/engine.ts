@@ -29,6 +29,23 @@ export type EngineEvent =
   | { kind: "removed"; id: number }
   | { kind: "resync" };
 
+export type DnsServer = { kind: "cloudflare" } | { kind: "google" } | { kind: "quad9" } | { kind: "custom"; ip: string; name: string; path?: string | null };
+
+/** `akis_core::net::NetworkConfig` ile aynı biçim. */
+export interface NetworkConfig {
+  proxy: { mode: "none" } | { mode: "system" } | { mode: "manual"; url: string };
+  no_proxy: string;
+  dns: { mode: "system" } | { mode: "doh"; server: DnsServer } | { mode: "dot"; server: DnsServer };
+  interface: string | null;
+}
+
+export interface TestReport {
+  url: string;
+  status: number;
+  millis: number;
+  body: string;
+}
+
 export interface AddRequest {
   url: string;
   dir?: string;
@@ -44,5 +61,9 @@ export const engine = {
   remove: (id: number, deletePartial: boolean) => invoke<void>("remove_download", { id, deletePartial }),
   reveal: (path: string) => invoke<void>("reveal_in_folder", { path }),
   defaultDir: () => invoke<string>("default_download_dir"),
+  getNetwork: () => invoke<NetworkConfig>("get_network"),
+  setNetwork: (cfg: NetworkConfig) => invoke<void>("set_network", { cfg }),
+  testNetwork: (cfg: NetworkConfig) => invoke<TestReport>("test_network", { cfg }),
+  interfaces: () => invoke<string[]>("list_interfaces"),
   onEvent: (cb: (e: EngineEvent) => void): Promise<UnlistenFn> => listen<EngineEvent>("akis://event", (m) => cb(m.payload)),
 };

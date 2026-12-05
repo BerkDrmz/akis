@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::name;
+use crate::net::Network;
 use crate::planner::{Assignment, PlanConfig, Planner, SegId};
 use crate::storage::{self, PartFile};
 
@@ -45,6 +46,8 @@ pub struct DownloadOptions {
     pub allow_insecure_http: bool,
     pub headers: Vec<(String, String)>,
     pub plan: PlanConfig,
+    /// Proxy, DNS ve bağdaştırıcı ayarları (paylaşılan çözümleyiciyle).
+    pub network: Network,
 }
 
 impl DownloadOptions {
@@ -58,6 +61,7 @@ impl DownloadOptions {
             expected_sha256: None,
             allow_insecure_http: false,
             headers: Vec::new(),
+            network: Network::default(),
             plan: PlanConfig::default(),
         }
     }
@@ -95,6 +99,9 @@ pub enum DownloadError {
     Changed,
     #[error("SHA-256 uyuşmuyor: beklenen {expected}, gelen {actual}")]
     Checksum { expected: String, actual: String },
+    /// Proxy, DNS, sertifika veya bağdaştırıcı: yeniden denenmez.
+    #[error("{0}")]
+    Unreachable(String),
     #[error("duraklatıldı")]
     Paused,
     #[error("ağ hatası: {0}")]
@@ -105,7 +112,92 @@ pub enum DownloadError {
 
 impl From<reqwest::Error> for DownloadError {
     fn from(e: reqwest::Error) -> Self {
-        DownloadError::Network(e.to_string())
+        let (msg, kind) = classify(&e);
+        match kind {
+            // Ayar veya güven sorunu: yeniden denemek aynı sonucu verir, kullanıcı hemen görsün.
+            Kind::Permanent => DownloadError::Unreachable(msg),
+            Kind::Transient => DownloadError::Network(msg),
+        }
+    }
+}
+
+enum Kind {
+    Transient,
+    Permanent,
+}
+
+/// reqwest hatasını kullanıcının anlayacağı metne çevirir (MDM D05).
+pub fn explain(e: &reqwest::Error) -> String {
+    classify(e).0
+}
+
+fn classify(e: &reqwest::Error) -> (String, Kind) {
+    let mut chain = Vec::new();
+    let mut cur: Option<&dyn std::error::Error> = Some(e);
+    while let Some(c) = cur {
+        chain.push(c.to_string());
+        cur = c.source();
+    }
+    let all = chain.join(": ").to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| all.contains(w));
+    let detail = chain.last().cloned().unwrap_or_else(|| e.to_string());
+    let with = |hint: &str, kind| (format!("{hint} ({detail})"), kind);
+    use Kind::{Permanent, Transient};
+
+    if has(&["certificate", "unknownissuer"]) {
+        with(
+            "Sunucunun sertifikası doğrulanamadı. Saat yanlışsa düzeltin; kurum ağındaysanız kurumun kök sertifikasının sisteme yüklü olduğundan emin olun.",
+            Permanent,
+        )
+    } else if has(&["proxy", "socks"]) {
+        with(
+            "Proxy'ye bağlanılamadı veya proxy isteği reddetti. Ağ ayarlarındaki proxy adresini ve \"Test\" sonucunu kontrol edin.",
+            Permanent,
+        )
+    } else if has(&[
+        "device not configured",
+        "no such device",
+        "os error 6)",
+        "os error 19)",
+    ]) {
+        with(
+            "Seçili ağ bağdaştırıcısı yok veya kapalı. Bağdaştırıcıya bağlama açık olduğu için trafik başka yoldan gönderilmedi.",
+            Permanent,
+        )
+    } else if has(&["temporary failure", "try again", "server misbehaving"])
+        && has(&["dns", "resolve", "lookup", "name"])
+    {
+        with(
+            "Ad şu an çözümlenemiyor (DNS geçici olarak yanıt vermiyor).",
+            Transient,
+        )
+    } else if has(&[
+        "dns",
+        "failed to lookup",
+        "no record",
+        "nodename nor servname",
+        "name or service not known",
+        "no such host",
+    ]) {
+        with(
+            "Ad çözümlenemedi (DNS). Bağlantıyı ve Ağ ayarlarındaki DNS seçimini kontrol edin.",
+            Permanent,
+        )
+    } else if e.is_timeout() || has(&["timed out"]) {
+        with("Sunucu zamanında yanıt vermedi.", Transient)
+    } else if has(&["connection refused"]) {
+        with("Sunucu bağlantıyı reddetti.", Transient)
+    } else if has(&[
+        "network is unreachable",
+        "no route to host",
+        "network is down",
+    ]) {
+        with(
+            "Ağa ulaşılamıyor; bağlantı geri gelince yeniden denenecek.",
+            Transient,
+        )
+    } else {
+        (detail, Transient)
     }
 }
 
@@ -131,24 +223,6 @@ struct Probe {
     full_body: Option<reqwest::Response>,
 }
 
-pub fn client(allow_insecure_http: bool) -> reqwest::Client {
-    let policy = reqwest::redirect::Policy::custom(move |a| {
-        if a.previous().len() >= 10 {
-            a.error("çok fazla yönlendirme")
-        } else if !allow_insecure_http && a.url().scheme() != "https" {
-            a.error("HTTPS dışına yönlendirme reddedildi")
-        } else {
-            a.follow()
-        }
-    });
-    reqwest::Client::builder()
-        .redirect(policy)
-        .user_agent(concat!("Akis/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(20))
-        .build()
-        .expect("istemci kurulamadı")
-}
-
 /// Bir indirmeyi baştan sona yürütür. `cancel` true olunca duraklatır ve devam bilgisini yazar.
 pub async fn run(
     opts: DownloadOptions,
@@ -162,7 +236,10 @@ pub async fn run(
         "http" => return Err(DownloadError::InsecureRefused),
         s => return Err(DownloadError::BadUrl(format!("desteklenmeyen şema: {s}"))),
     }
-    let http = client(opts.allow_insecure_http);
+    let http = opts
+        .network
+        .client(opts.allow_insecure_http)
+        .map_err(|e| DownloadError::Network(e.to_string()))?;
     let mut probe = with_retry(&cancel, || probe(&http, &url, &opts.headers)).await?;
     let file_name = opts
         .name
@@ -206,6 +283,7 @@ pub async fn run(
             let ctx = Ctx {
                 http: http.clone(),
                 allow_insecure_http: opts.allow_insecure_http,
+                network: opts.network.clone(),
                 url: probe.url.clone(),
                 headers: opts.headers.clone(),
                 if_range: probe
@@ -436,6 +514,7 @@ fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
 struct Ctx {
     http: reqwest::Client,
     allow_insecure_http: bool,
+    network: Network,
     url: reqwest::Url,
     headers: Vec<(String, String)>,
     if_range: Option<String>,
@@ -457,7 +536,10 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
             // Her işçinin kendi istemcisi = kendi TCP bağlantısı. Ortak istemcide HTTP/2 tüm
             // aralıkları tek bağlantıda çoklar; akış başına hız sınırı olan sunucularda kazanç kalmaz.
             if i > 0 {
-                ctx.http = client(ctx.allow_insecure_http);
+                // Ayarlar başta denetlendi; burada kurulamazsa ortak istemciyle devam edilir.
+                if let Ok(c) = ctx.network.client(ctx.allow_insecure_http) {
+                    ctx.http = c;
+                }
             }
             tasks.push(tokio::spawn(async move {
                 // Bağlantılar biraz aralıklı açılır; sunucuyu bir anda yüklememek için.

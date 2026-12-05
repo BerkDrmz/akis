@@ -17,6 +17,7 @@ serde_json.workspace = true
 percent-encoding.workspace = true
 url.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "https-ring", "tls-ring", "webpki-roots"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

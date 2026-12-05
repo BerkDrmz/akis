@@ -6,13 +6,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::sync::{broadcast, watch};
 
 use crate::download::{self, DownloadError, DownloadOptions, Progress};
+use crate::net::{NetError, Network, NetworkConfig};
 use crate::state::{DownloadId, NewDownload, Record, Status, Store, StoreError};
 use crate::storage::PART_SUFFIX;
 
@@ -62,6 +63,8 @@ pub enum ManagerError {
     ElsewhereRunning,
     #[error("tamamlanmış indirme sürdürülemez")]
     Finished,
+    #[error(transparent)]
+    Net(#[from] NetError),
 }
 
 pub struct Manager {
@@ -73,7 +76,12 @@ pub struct Manager {
     pub allow_insecure_http: AtomicBool,
     /// Veritabanının sahibi olan süreç bu kilidi tutar (`<db>.lock`, özel kilit).
     _owner: Option<std::fs::File>,
+    /// Yeni başlayan indirmeler bu ağ ayarını kullanır; sürenler kendi kopyasıyla devam eder.
+    network: RwLock<Network>,
 }
+
+/// Ayar tablosundaki anahtar.
+pub const NETWORK_KEY: &str = "network";
 
 impl Manager {
     /// Veritabanının sahibi olunabildiyse yarım kalmış "running" kayıtları duraklatılmışa çevirir.
@@ -97,6 +105,9 @@ impl Manager {
             store.recover()?;
         }
         let (events, _) = broadcast::channel(512);
+        // Kayıtlı ayar bozuksa veya artık geçersizse varsayılanla açılır; uygulama açılmaz hale gelmez.
+        let cfg: NetworkConfig = store.setting(NETWORK_KEY)?.unwrap_or_default();
+        let network = Network::new(cfg).unwrap_or_default();
         Ok(Arc::new(Self {
             store,
             default_dir,
@@ -104,7 +115,25 @@ impl Manager {
             events,
             allow_insecure_http: AtomicBool::new(false),
             _owner: owner,
+            network: RwLock::new(network),
         }))
+    }
+
+    pub fn network(&self) -> Network {
+        self.network.read().unwrap().clone()
+    }
+
+    /// Ağ ayarını denetler, kaydeder ve yeni indirmelere uygular.
+    pub fn set_network(&self, cfg: NetworkConfig) -> Result<(), ManagerError> {
+        let n = Network::new(cfg.clone())?;
+        self.store.set_setting(NETWORK_KEY, &cfg)?;
+        *self.network.write().unwrap() = n;
+        Ok(())
+    }
+
+    /// Yalnızca bu süreç için (kaydetmeden) ağ ayarı; CLI seçenekleri için.
+    pub fn override_network(&self, n: Network) {
+        *self.network.write().unwrap() = n;
     }
 
     /// Bu süreç veritabanının sahibi mi (başka Akış süreci yok)?
@@ -237,6 +266,7 @@ impl Manager {
         opts.connections = rec.connections;
         opts.expected_sha256 = rec.expected_sha256;
         opts.allow_insecure_http = self.allow_insecure_http.load(Ordering::Relaxed);
+        opts.network = self.network();
 
         let (tx, mut rx) = watch::channel(Progress::default());
         let me = self.clone();

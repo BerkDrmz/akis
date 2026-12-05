@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDownToLine, CheckCircle2, FolderOpen, Pause, Play, Plus, TriangleAlert, X } from "lucide-react";
+import { ArrowDownToLine, CheckCircle2, FolderOpen, Network, Pause, Play, Plus, TriangleAlert, X } from "lucide-react";
+import { NetworkSettings } from "@/components/NetworkSettings";
 import { Button } from "@/components/ui/button";
 import { engine, type EngineEvent, type Record } from "@/lib/engine";
 import { cn, formatBytes, formatEta } from "@/lib/utils";
@@ -27,6 +28,7 @@ export default function App() {
   const [items, setItems] = useState<Item[]>([]);
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [showNetwork, setShowNetwork] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -98,6 +100,9 @@ export default function App() {
         <span className="ml-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
           {totals.active > 0 ? `${totals.active} etkin · ${formatBytes(totals.bps)}/s` : "Boşta"}
         </span>
+        <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label="Ağ ayarları" title="Ağ ayarları">
+          <Network />
+        </Button>
       </header>
 
       <form onSubmit={add} className="flex gap-2 px-5 py-3">
@@ -145,6 +150,7 @@ export default function App() {
           </ul>
         )}
       </main>
+      <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} />}</AnimatePresence>
     </div>
   );
 }

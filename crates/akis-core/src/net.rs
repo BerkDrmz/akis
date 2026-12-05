@@ -1,0 +1,405 @@
+//! Ağ ayarları: proxy (yok / sistem / elle HTTP, HTTPS, SOCKS4, SOCKS5), DNS (sistem / DoH / DoT)
+//! ve bir ağ bağdaştırıcısına bağlama. MDM eşdeğerleri: D01, D03, D04.
+//!
+//! `Network` bir kez kurulur ve paylaşılır: DoH/DoT bağlantısı ve DNS önbelleği tektir.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use hickory_resolver::TokioResolver;
+use hickory_resolver::config::{
+    CLOUDFLARE, GOOGLE, NameServerConfig, QUAD9, ResolverConfig, ServerGroup,
+};
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum Proxy {
+    /// Hiçbir proxy kullanılmaz (ortam değişkenleri dahil).
+    None,
+    /// İşletim sisteminin ayarı: macOS Ağ ayarları, Windows kayıt defteri, `HTTP(S)_PROXY`/`ALL_PROXY`.
+    /// PAC betikleri henüz desteklenmiyor.
+    #[default]
+    System,
+    /// `http://`, `https://`, `socks4://`, `socks4a://`, `socks5://` veya `socks5h://` adresi.
+    /// `socks5h` ve `socks4a` ad çözümlemesini proxy'ye bırakır.
+    Manual { url: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum DnsServer {
+    Cloudflare,
+    Google,
+    Quad9,
+    /// `name` TLS sertifikasındaki ad (ör. `dns.example`); DoH için `path` varsayılanı `/dns-query`.
+    Custom {
+        ip: IpAddr,
+        name: String,
+        #[serde(default)]
+        path: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum Dns {
+    #[default]
+    System,
+    /// DNS over HTTPS.
+    Doh { server: DnsServer },
+    /// DNS over TLS.
+    Dot { server: DnsServer },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub proxy: Proxy,
+    /// Proxy'siz gidilecek adresler, virgülle: `localhost,.sirket.local,10.0.0.0/8`.
+    #[serde(default)]
+    pub no_proxy: String,
+    #[serde(default)]
+    pub dns: Dns,
+    /// İndirme bağlantıları yalnızca bu bağdaştırıcıdan çıkar (ör. `en0`, `utun3`). Bağdaştırıcı
+    /// düşerse bağlantı kurulamaz; başka yoldan veri akmaz. macOS ve Linux'ta.
+    #[serde(default)]
+    pub interface: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NetError {
+    #[error("proxy adresi geçersiz: {0}")]
+    BadProxy(String),
+    #[error("DNS ayarı geçersiz: {0}")]
+    BadDns(String),
+    #[error("bağdaştırıcıya bağlama bu işletim sisteminde desteklenmiyor")]
+    InterfaceUnsupported,
+    #[error("ağ istemcisi kurulamadı: {0}")]
+    Client(String),
+}
+
+const PROXY_SCHEMES: [&str; 6] = ["http", "https", "socks4", "socks4a", "socks5", "socks5h"];
+
+impl NetworkConfig {
+    /// Kaydetmeden önce denetim; hatalar kullanıcıya gösterilecek Türkçe metindir.
+    pub fn validate(&self) -> Result<(), NetError> {
+        if let Proxy::Manual { url } = &self.proxy {
+            let u = url::Url::parse(url.trim()).map_err(|_| NetError::BadProxy(url.clone()))?;
+            if !PROXY_SCHEMES.contains(&u.scheme()) {
+                return Err(NetError::BadProxy(format!(
+                    "desteklenen şemalar: {}",
+                    PROXY_SCHEMES.join(", ")
+                )));
+            }
+            if u.host_str().is_none_or(str::is_empty) {
+                return Err(NetError::BadProxy("sunucu adı eksik".into()));
+            }
+        }
+        if let Dns::Doh {
+            server: DnsServer::Custom { name, .. },
+        }
+        | Dns::Dot {
+            server: DnsServer::Custom { name, .. },
+        } = &self.dns
+            && name.trim().is_empty()
+        {
+            return Err(NetError::BadDns(
+                "sunucu adı (sertifikadaki ad) gerekli".into(),
+            ));
+        }
+        if let Some(i) = &self.interface {
+            if i.trim().is_empty() {
+                return Err(NetError::BadProxy("bağdaştırıcı adı boş".into()));
+            }
+            if !cfg!(any(target_os = "macos", target_os = "linux")) {
+                return Err(NetError::InterfaceUnsupported);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn group(s: &DnsServer) -> Option<&'static ServerGroup<'static>> {
+    match s {
+        DnsServer::Cloudflare => Some(&CLOUDFLARE),
+        DnsServer::Google => Some(&GOOGLE),
+        DnsServer::Quad9 => Some(&QUAD9),
+        DnsServer::Custom { .. } => None,
+    }
+}
+
+fn resolver_config(dns: &Dns) -> Option<ResolverConfig> {
+    match dns {
+        Dns::System => None,
+        Dns::Doh { server } => Some(match (group(server), server) {
+            (Some(g), _) => ResolverConfig::https(g),
+            (None, DnsServer::Custom { ip, name, path }) => {
+                ResolverConfig::from_name_servers(vec![NameServerConfig::https(
+                    *ip,
+                    name.as_str().into(),
+                    Some(path.as_deref().unwrap_or("/dns-query").into()),
+                )])
+            }
+            _ => unreachable!(),
+        }),
+        Dns::Dot { server } => {
+            Some(match (group(server), server) {
+                (Some(g), _) => ResolverConfig::tls(g),
+                (None, DnsServer::Custom { ip, name, .. }) => ResolverConfig::from_name_servers(
+                    vec![NameServerConfig::tls(*ip, name.as_str().into())],
+                ),
+                _ => unreachable!(),
+            })
+        }
+    }
+}
+
+/// reqwest'in ad çözümleyicisi olarak hickory (DoH/DoT).
+struct Hickory(Arc<TokioResolver>);
+
+impl reqwest::dns::Resolve for Hickory {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let r = self.0.clone();
+        Box::pin(async move {
+            let ips = r
+                .lookup_ip(name.as_str())
+                .await
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+            let addrs: Vec<SocketAddr> = ips.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect();
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Network {
+    cfg: NetworkConfig,
+    resolver: Option<Arc<TokioResolver>>,
+}
+
+impl std::fmt::Debug for Network {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Network")
+            .field("cfg", &self.cfg)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Network {
+    pub fn new(cfg: NetworkConfig) -> Result<Self, NetError> {
+        cfg.validate()?;
+        let resolver = match resolver_config(&cfg.dns) {
+            Some(rc) => Some(Arc::new(
+                TokioResolver::builder_with_config(rc, TokioRuntimeProvider::default())
+                    .build()
+                    .map_err(|e| NetError::BadDns(e.to_string()))?,
+            )),
+            None => None,
+        };
+        Ok(Self { cfg, resolver })
+    }
+
+    pub fn config(&self) -> &NetworkConfig {
+        &self.cfg
+    }
+
+    /// Akış'ın tüm istekleri için istemci. Her çağrı yeni bağlantı havuzu (yeni TCP) demektir;
+    /// çözümleyici paylaşılır.
+    pub fn client(&self, allow_insecure_http: bool) -> Result<reqwest::Client, NetError> {
+        let policy = reqwest::redirect::Policy::custom(move |a| {
+            if a.previous().len() >= 10 {
+                a.error("çok fazla yönlendirme")
+            } else if !allow_insecure_http && a.url().scheme() != "https" {
+                a.error("HTTPS dışına yönlendirme reddedildi")
+            } else {
+                a.follow()
+            }
+        });
+        let mut b = reqwest::Client::builder()
+            .redirect(policy)
+            .user_agent(concat!("Akis/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(20));
+        b = match &self.cfg.proxy {
+            Proxy::None => b.no_proxy(),
+            // reqwest varsayılanı: sistem ayarı ve ortam değişkenleri.
+            Proxy::System => b,
+            Proxy::Manual { url } => {
+                let p = reqwest::Proxy::all(url.trim())
+                    .map_err(|e| NetError::BadProxy(e.to_string()))?;
+                let p = p.no_proxy(reqwest::NoProxy::from_string(&self.cfg.no_proxy));
+                b.no_proxy().proxy(p)
+            }
+        };
+        if let Some(r) = &self.resolver {
+            b = b.dns_resolver(Arc::new(Hickory(r.clone())));
+        }
+        if let Some(iface) = &self.cfg.interface {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                b = b.interface(iface);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            {
+                let _ = iface;
+                return Err(NetError::InterfaceUnsupported);
+            }
+        }
+        b.build().map_err(|e| NetError::Client(e.to_string()))
+    }
+}
+
+/// Sistemdeki ağ bağdaştırıcılarının adları (bağlama seçimi için). Yalnızca macOS ve Linux.
+pub fn interfaces() -> Vec<String> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let mut out = Vec::new();
+        // SAFETY: if_nameindex sıfırla biten dizi döndürür; if_freenameindex ile serbest bırakılır.
+        unsafe {
+            let list = libc::if_nameindex();
+            if list.is_null() {
+                return out;
+            }
+            let mut p = list;
+            while (*p).if_index != 0 && !(*p).if_name.is_null() {
+                out.push(
+                    std::ffi::CStr::from_ptr((*p).if_name)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                p = p.add(1);
+            }
+            libc::if_freenameindex(list);
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Vec::new()
+    }
+}
+
+/// "Test" düğmesinin sonucu.
+#[derive(Debug, Clone, Serialize)]
+pub struct TestReport {
+    pub url: String,
+    pub status: u16,
+    pub millis: u64,
+    /// Yanıtın ilk satırları (Cloudflare `cdn-cgi/trace` ise çıkış IP'si ve konumu dahil).
+    pub body: String,
+}
+
+/// Varsayılan test adresi: çıkış IP'sini ve kullanılan protokolü düz metin döndürür.
+pub const TEST_URL: &str = "https://www.cloudflare.com/cdn-cgi/trace";
+
+/// Ayarlarla tek bir istek yapar; proxy veya DNS hatasını açıklayıcı metinle döndürür.
+pub async fn test(network: &Network, url: &str) -> Result<TestReport, String> {
+    let client = network.client(false).map_err(|e| e.to_string())?;
+    let t0 = std::time::Instant::now();
+    let resp = tokio::time::timeout(Duration::from_secs(20), client.get(url).send())
+        .await
+        .map_err(|_| "20 saniyede yanıt gelmedi".to_string())?
+        .map_err(|e| crate::download::explain(&e))?;
+    let status = resp.status().as_u16();
+    let text = resp.text().await.unwrap_or_default();
+    let body: String = text.lines().take(12).collect::<Vec<_>>().join("\n");
+    Ok(TestReport {
+        url: url.into(),
+        status,
+        millis: t0.elapsed().as_millis() as u64,
+        body,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn lists_loopback_interface() {
+        let all = interfaces();
+        assert!(all.iter().any(|i| i == "lo0" || i == "lo"), "{all:?}");
+    }
+
+    #[test]
+    fn default_is_system_proxy_and_system_dns() {
+        let c = NetworkConfig::default();
+        assert_eq!(c.proxy, Proxy::System);
+        assert_eq!(c.dns, Dns::System);
+        // Eski veya eksik kayıt da varsayılana düşer.
+        let parsed: NetworkConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed, c);
+    }
+
+    #[test]
+    fn validates_proxy_urls() {
+        let with = |url: &str| NetworkConfig {
+            proxy: Proxy::Manual { url: url.into() },
+            ..Default::default()
+        };
+        for ok in [
+            "http://10.0.0.1:3128",
+            "socks5h://127.0.0.1:9050",
+            "socks4a://p:1080",
+            "https://proxy.example",
+        ] {
+            assert!(with(ok).validate().is_ok(), "{ok}");
+        }
+        for bad in ["ftp://x", "nonsense", "socks5://"] {
+            assert!(with(bad).validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn json_shape_is_stable() {
+        let c = NetworkConfig {
+            proxy: Proxy::Manual {
+                url: "socks5h://127.0.0.1:9050".into(),
+            },
+            no_proxy: "localhost".into(),
+            dns: Dns::Doh {
+                server: DnsServer::Quad9,
+            },
+            interface: Some("en0".into()),
+        };
+        let j = serde_json::to_value(&c).unwrap();
+        assert_eq!(j["proxy"]["mode"], "manual");
+        assert_eq!(j["dns"]["mode"], "doh");
+        assert_eq!(j["dns"]["server"]["kind"], "quad9");
+        assert_eq!(serde_json::from_value::<NetworkConfig>(j).unwrap(), c);
+    }
+
+    #[test]
+    fn builds_clients_for_every_mode() {
+        for dns in [
+            Dns::System,
+            Dns::Doh {
+                server: DnsServer::Cloudflare,
+            },
+            Dns::Dot {
+                server: DnsServer::Google,
+            },
+        ] {
+            for proxy in [
+                Proxy::None,
+                Proxy::System,
+                Proxy::Manual {
+                    url: "socks5://127.0.0.1:1080".into(),
+                },
+            ] {
+                let n = Network::new(NetworkConfig {
+                    proxy,
+                    dns: dns.clone(),
+                    ..Default::default()
+                })
+                .unwrap();
+                n.client(false).unwrap();
+            }
+        }
+    }
+}
