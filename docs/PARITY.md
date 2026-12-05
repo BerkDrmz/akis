@@ -16,6 +16,12 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §12 (142 madde). Her satır yeni (Rust + Ta
 | Kapsam | §12'nin tamamı ve §13'ün tamamı, kilometre taşı sırasıyla |
 | Swift sürümü | `main` dalında ve `swift-0.7.0` etiketinde; bu dalda `legacy/swift/` altında referans |
 
+## Nezaket (§4.2)
+
+- `Retry-After` (saniye veya HTTP tarihi) uyulur; 300 sn'den uzunsa beklemeden hata verir. Bekleme duraklatmaya hemen yanıt verir.
+- Site başına üstel geri çekilme: 30 sn × 2^düzey, en çok 30 dk, en az `Retry-After`. Bu sürede o sitenin indirmeleri "Sırada — site dinleniyor" olur, başka siteler etkilenmez.
+- Test: `tests/sites.rs` retry_after_is_honoured, too_long_retry_after_stops_at_once, refusing_site_is_rested.
+
 ## Tablo
 
 Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla sonraya bırakıldı).
@@ -60,11 +66,11 @@ Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla so
 | C03 | Sunucu konumu: yerel GeoIP tablosu, ülke adı ve bayrağı, RTT (yakın/orta/uzak), proxy/CDN/LAN algılama. | yok | M2 |  |  | |
 | C04 | İlerleme penceresinde hız sınırlayıcı ve "bitince" sekmeleri; sekmeleri gizleme. | yok | M2 |  |  | |
 | C05 | "İndirme tamamlandı" penceresi (ayarla kapatılabilir): Aç, Birlikte aç, Klasör, sürükleme kutusu; birlikte ekl… | yok | M2 |  |  | |
-| C06 | Bağlantı sayısı: varsayılan 8, 1–32, kilit açılınca 128; sunucu başına joker karakterli istisnalar; sunucu sın… | kısmi | M1 | en çok 4 parça | 8 varsayılan, 1–32, kilitle 128 var; sunucu başına istisna yok | engine.rs |
-| C07 | Dinamik bölme, yavaş bağlantıyı bırakma, sona yakın durgun bağlantının işini devralma (fazla indirme ≤ %1 şart… | kısmi | M1 |  | iş çalma + hıza bağlı koruma payı; fazla indirme ≤ %1 testli; durgun bağlantı devri yok | planner proptest, engine.rs |
-| C08 | Site kuralları: UA, istek başlıkları, bağlantı sayısı, site başına proxy (veya proxy'siz), sitenin kendi serti… | yok | M1 |  | evet | |
-| C09 | İndirme başına ayarlar ve aynalar: eşitlik denetimi, aynaya çerez gönderilmemesi, kötü aynayı düşürme, CLI'da … | yok | M1 | aynalar (SHA-256 zorunlu) |  | |
-| C10 | Devam etme: yeniden deneme, sunucudaki dosyanın değiştiğini algılama, "mtime değişimini yok say" ayarı, süresi… | kısmi | M1 | bağlantı yenileme | If-Range + yan dosya ile devam, 2/8/30 sn deneme; mtime ayarı ve süresi dolan bağlantı yok | pause_then_resume… |
+| C06 | Bağlantı sayısı: varsayılan 8, 1–32, kilit açılınca 128; sunucu başına joker karakterli istisnalar; sunucu sın… | var | M1 | en çok 4 parça | Bağlantı sayısı: indirmenin kendi ayarı → site kuralı (`*.ornek.com`, `files*.ornek.net`, port) → genel. Sunucu fazla bağlantıyı 429/503 ile reddedince canlı akış sayısı sınır olarak `hosts` tablosuna yazılır; sonraki indirmede genel varsayılanı kısar, "Unut" ile silinir | `tests/sites.rs` server_limit_is_learned…, `rules.rs` birim |
+| C07 | Dinamik bölme, yavaş bağlantıyı bırakma, sona yakın durgun bağlantının işini devralma (fazla indirme ≤ %1 şart… | var | M1 |  | Diğerleri akarken 2 sn sessiz kalan bağlantı ve en az 3 sn sonra diğerlerinin ortancasından 8 kat yavaş bağlantı yeniden açılır (hata sayılmaz); işi kalan kısım üzerinden sürer, fazla indirme ≤ %1 korunur | `tests/sites.rs` quiet_connection…, far_slower_connection… |
+| C08 | Site kuralları: UA, istek başlıkları, bağlantı sayısı, site başına proxy (veya proxy'siz), sitenin kendi serti… | kısmi | M1 |  | Kurallar: UA, başlıklar, bağlantı, site başına proxy veya proxy'siz, onaylı sertifika parmak izi (yalnızca o site, kullanıcı onayıyla; doğrulama genel olarak kapanmaz; TLS taklidi yok). Eksik: tarayıcıdan gelen indirmeye kural uygulama (M3) | `tests/sites.rs` site_rule…, rule_proxy_direct…, self_signed_certificate… |
+| C09 | İndirme başına ayarlar ve aynalar: eşitlik denetimi, aynaya çerez gönderilmemesi, kötü aynayı düşürme, CLI'da … | var | M1 | aynalar (SHA-256 zorunlu) | İndirme başına UA/başlık/proxy/bağlantı/aynalar (durmuş indirmede değiştirilebilir). Ayna: aynı boyut + baştaki/ortadaki/sondaki 16 KiB örnek eşitliği; aynaya çerez, başlık, Referer gitmez; yanlış durum/HTML/200 → hemen, 3 ardışık hata → bırakılır. CLI `--mirror` | `tests/sites.rs` good_mirror…, same_size_mirror…, breaking_mirror…, stopped_download… |
+| C10 | Devam etme: yeniden deneme, sunucudaki dosyanın değiştiğini algılama, "mtime değişimini yok say" ayarı, süresi… | var | M1 | bağlantı yenileme | Sunucuda değişen dosya sürdürmeyi durdurur, yarım dosyaya dokunmaz ("baştan başla" ayrı). "mtime'ı yok say" ayarı (ETag yoksa tarih farkını kabul eder). Süresi dolan bağlantı (ilerlemeden sonra 401/403/404/410) "yeni bağlantı bekliyor" olur; yeni adres boyut/ETag/aralık ile doğrulanıp kalan yerden sürer | `tests/sites.rs` expired_link…, changed_file… |
 | C11 | Hız sınırlayıcı: dosya başına, genel, indirme başına (hatırlanan), torrent ve web arasında paylaşım, "yalnızca… | ertelendi | M1 | genel hız sınırı (sıralı) | Kullanıcı kararı (2026-12-05): şimdilik yapılmayacak | — |
 | C12 | İndirme miktarı sınırı: "her N saatte en fazla X". | ertelendi | M1 |  | Kullanıcı kararı (2026-12-05): şimdilik yapılmayacak | — |
 | D01 | Proxy: yok / sistem / PAC (adres veya dosya) / elle HTTP, HTTPS, SOCKS4, SOCKS5; "Sistemden al"; "Test" düğmes… | kısmi | M1 |  | yok / sistem / elle (HTTP, HTTPS, SOCKS4, SOCKS4a, SOCKS5, SOCKS5h), proxy'siz liste, Test düğmesi; PAC ve proxy kimlik doğrulaması yok | tests/network.rs, elle (Cloudflare trace) |
@@ -132,7 +138,7 @@ Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla so
 | L11 | Uygulama kapalıysa native host uygulamayı başlatsın (≈ 20 sn bekleme); ulaşamazsa indirme tarayıcıda kalsın. | yok | M3 |  |  | |
 | L12 | "Tarayıcı entegrasyonunu test et" teşhis aracı ve tek tıkla onarım. | yok | M3 |  |  | |
 | L13 | Linux'ta Snap ve Flatpak tarayıcı durumlarını açıklama; AppImage'da native host kopyası. | yok | M3 |  | evet | |
-| M01 | IDM uyumlu uygulama anahtarları: /d, /p, /f, /a, /n, /s, /exit, /startup; çalışabilirlik denetimi ve çıkış kod… | yok | M1 |  |  | |
+| M01 | IDM uyumlu uygulama anahtarları: /d, /p, /f, /a, /n, /s, /exit, /startup; çalışabilirlik denetimi ve çıkış kod… | kısmi | M1 |  | `/d /p /f /a /n /s /exit /startup`, `-` öneki ve çıplak URL; tek örnek (ikinci başlatma komutu çalışana iletir); `/n` dışında adres onaya önceden doldurulur. `--self-check` → `akis-self-check/1 code=…` ve 0/10/11/12/20 çıkış kodu. Eksik: tepsi simgesi (`/startup` şimdilik simge durumuna küçültür) | `src-tauri/src/switches.rs` birim; gerçek çalıştırmada `code=0` |
 | M02 | Ayrı CLI: get, resume, video-info, video-get, playlist-info, playlist-get, gallery-get, torrent-info, torrent-… | kısmi | M1 |  | get, list, resume, rm; uygulamayla aynı veritabanı. video/playlist/torrent yok | elle (kernel.org, Ctrl-C + resume) |
 | M03 | Yerel otomasyon API'si: indirme listesi (durum, boyut, hız, kategori, dosyanın diskte olup olmadığı), eylemler… | yok | M5 |  |  | |
 | M04 | aria2 JSON-RPC: addUri, addTorrent, pause/unpause/remove ailesi, tell, getFiles/getUris/getServers/getPeers/ge… | yok | M5 |  | evet | |

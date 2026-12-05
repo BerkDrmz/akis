@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDownToLine, CheckCircle2, FolderOpen, Network, Pause, Play, Plus, TriangleAlert, X } from "lucide-react";
+import { ArrowDownToLine, CheckCircle2, Clock, FolderOpen, Link2, ListStart, Network, Pause, Play, Plus, RotateCcw, ShieldAlert, SlidersHorizontal, TriangleAlert, Waypoints, X } from "lucide-react";
+import { ConnectionsDialog } from "@/components/ConnectionsDialog";
+import { CertificateDialog, DownloadSettingsDialog } from "@/components/DownloadDialogs";
 import { NetworkSettings } from "@/components/NetworkSettings";
 import { Button } from "@/components/ui/button";
-import { engine, type EngineEvent, type Record } from "@/lib/engine";
+import { field } from "@/components/ui/dialog";
+import { engine, type EngineEvent, type Prefill, type Record } from "@/lib/engine";
 import { cn, formatBytes, formatEta } from "@/lib/utils";
 
 /** Depodaki kayıt + yalnızca canlıyken anlamlı alanlar. */
@@ -29,7 +32,18 @@ export default function App() {
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [showNetwork, setShowNetwork] = useState(false);
+  const [showConnections, setShowConnections] = useState(false);
+  const [settingsFor, setSettingsFor] = useState<Record | null>(null);
+  const [certFor, setCertFor] = useState<Record | null>(null);
+  // Dış komuttan (/d) gelen ekleme: kullanıcı "Ekle" ile onaylar.
+  const [prefill, setPrefill] = useState<Prefill | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const applyPrefill = (p: Prefill) => {
+    setPrefill(p);
+    setUrl(p.url);
+    inputRef.current?.focus();
+  };
 
   useEffect(() => {
     const reload = () =>
@@ -38,8 +52,16 @@ export default function App() {
         .then((list) => setItems((cur) => list.map((r) => toItem(r, cur.find((x) => x.id === r.id)))))
         .catch((e) => setError(String(e)));
     reload();
+    engine.takePending().then((p) => p && applyPrefill(p));
     const off = engine.onEvent((e: EngineEvent) => {
       switch (e.kind) {
+        case "prefill":
+          engine.takePending();
+          applyPrefill(e.request);
+          return;
+        case "notice":
+          setError(e.text);
+          return;
         case "resync":
           reload();
           return;
@@ -83,13 +105,15 @@ export default function App() {
     const links = url.split(/\s+/).map((s) => s.trim()).filter(Boolean);
     if (links.length === 0) return;
     setUrl("");
-    for (const l of links) await act(engine.add({ url: l }));
+    const p = prefill?.url === links[0] ? prefill : null;
+    setPrefill(null);
+    for (const l of links) await act(engine.add(p && l === p.url ? { url: l, dir: p.dir, name: p.name, queue: p.queue } : { url: l }));
     inputRef.current?.focus();
   }
 
   const totals = useMemo(() => {
     const active = items.filter((i) => i.status === "running");
-    return { active: active.length, bps: active.reduce((s, i) => s + i.bps, 0) };
+    return { active: active.length, bps: active.reduce((s, i) => s + i.bps, 0), queued: items.filter((i) => i.status === "queued" && !i.error).length };
   }, [items]);
 
   return (
@@ -100,6 +124,14 @@ export default function App() {
         <span className="ml-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
           {totals.active > 0 ? `${totals.active} etkin · ${formatBytes(totals.bps)}/s` : "Boşta"}
         </span>
+        {totals.queued > 0 && (
+          <Button variant="secondary" size="sm" onClick={() => act(engine.startQueue())} title="Sıradaki indirmeleri başlat">
+            <ListStart aria-hidden /> Sırayı başlat ({totals.queued})
+          </Button>
+        )}
+        <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label="Bağlantılar ve site kuralları" title="Bağlantılar ve site kuralları">
+          <SlidersHorizontal />
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label="Ağ ayarları" title="Ağ ayarları">
           <Network />
         </Button>
@@ -118,9 +150,26 @@ export default function App() {
           className="h-9 flex-1 rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
         <Button type="submit" disabled={!url.trim()}>
-          <Plus aria-hidden /> Ekle
+          <Plus aria-hidden /> {prefill?.queue ? "Sıraya ekle" : "Ekle"}
         </Button>
       </form>
+      {prefill && (
+        <p className="mx-5 mb-2 flex items-center gap-2 rounded-md bg-secondary px-3 py-2 text-xs text-secondary-foreground">
+          <span className="min-w-0 flex-1 truncate">
+            Başka bir programdan geldi{prefill.name ? ` · ad: ${prefill.name}` : ""}{prefill.dir ? ` · klasör: ${prefill.dir}` : ""}. Onaylamak için {prefill.queue ? "Sıraya ekle" : "Ekle"}'ye basın.
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setPrefill(null);
+              setUrl("");
+            }}
+          >
+            Vazgeç
+          </Button>
+        </p>
+      )}
       {error && (
         <p role="alert" className="mx-5 mb-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {error}
@@ -144,6 +193,10 @@ export default function App() {
                   onResume={() => act(engine.resume(it.id))}
                   onReveal={() => it.path && act(engine.reveal(it.path))}
                   onRemove={() => act(engine.remove(it.id, it.status !== "done"))}
+                  onRestart={() => act(engine.restart(it.id))}
+                  onSettings={() => setSettingsFor(it)}
+                  onCertificate={() => setCertFor(it)}
+                  onRefresh={(link) => engine.refreshLink(it.id, link)}
                 />
               ))}
             </AnimatePresence>
@@ -151,22 +204,78 @@ export default function App() {
         )}
       </main>
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} />}</AnimatePresence>
+      <AnimatePresence>{showConnections && <ConnectionsDialog onClose={() => setShowConnections(false)} />}</AnimatePresence>
+      <AnimatePresence>{settingsFor && <DownloadSettingsDialog record={settingsFor} onClose={() => setSettingsFor(null)} />}</AnimatePresence>
+      <AnimatePresence>
+        {certFor && (
+          <CertificateDialog
+            record={certFor}
+            onClose={() => setCertFor(null)}
+            onTrusted={() => {
+              const id = certFor.id;
+              setCertFor(null);
+              act(engine.resume(id));
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
-function Row({ item, onPause, onResume, onReveal, onRemove }: { item: Item; onPause: () => void; onResume: () => void; onReveal: () => void; onRemove: () => void }) {
+type RowProps = {
+  item: Item;
+  onPause: () => void;
+  onResume: () => void;
+  onReveal: () => void;
+  onRemove: () => void;
+  onRestart: () => void;
+  onSettings: () => void;
+  onCertificate: () => void;
+  onRefresh: (url: string) => Promise<unknown>;
+};
+
+const isCertError = (e: string | null) => !!e && /sertifika/i.test(e);
+const isChanged = (e: string | null) => !!e && e.includes("sunucuda değişti");
+
+function Row({ item, onPause, onResume, onReveal, onRemove, onRestart, onSettings, onCertificate, onRefresh }: RowProps) {
+  const [link, setLink] = useState("");
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const total = item.size;
   const pct = total ? Math.min(100, (item.downloaded / total) * 100) : null;
   const eta = total && item.bps > 0 ? (total - item.downloaded) / item.bps : NaN;
+  const sizeText = `${formatBytes(item.downloaded)}${total ? ` / ${formatBytes(total)}` : ""}`;
   const status =
     item.status === "done"
       ? `Tamamlandı · ${formatBytes(item.downloaded)}`
-      : item.status === "paused"
-        ? `${item.error ? "Yarıda kaldı" : "Duraklatıldı"} · ${formatBytes(item.downloaded)}${total ? ` / ${formatBytes(total)}` : ""}`
-        : item.status === "failed"
-          ? item.error ?? "Hata"
-          : `${formatBytes(item.downloaded)}${total ? ` / ${formatBytes(total)}` : ""} · ${formatBytes(item.bps)}/s · ${formatEta(eta)} · ${item.live} bağlantı`;
+      : item.needs_link
+        ? `Yeni bağlantı bekleniyor · ${sizeText}`
+        : item.status === "queued"
+          ? item.error ?? `Sırada${item.downloaded ? ` · ${sizeText}` : ""}`
+          : item.status === "paused"
+            ? `${item.error ? "Yarıda kaldı" : "Duraklatıldı"} · ${sizeText}`
+            : item.status === "failed"
+              ? item.error ?? "Hata"
+              : `${sizeText} · ${formatBytes(item.bps)}/s · ${formatEta(eta)} · ${item.live} bağlantı`;
+  // Site dinlendirilirken kayıt "sırada" görünür ama görevi sürer: duraklatılabilir.
+  const resting = item.status === "queued" && !!item.error;
+  const stopped = item.status === "paused" || item.status === "failed" || (item.status === "queued" && !resting);
+  const mirrors = item.settings.mirrors.length;
+
+  async function submitLink(e: React.FormEvent) {
+    e.preventDefault();
+    setLinkError(null);
+    setChecking(true);
+    try {
+      await onRefresh(link.trim());
+      setLink("");
+    } catch (err) {
+      setLinkError(String(err));
+    } finally {
+      setChecking(false);
+    }
+  }
 
   return (
     <motion.li
@@ -182,26 +291,46 @@ function Row({ item, onPause, onResume, onReveal, onRemove }: { item: Item; onPa
           <CheckCircle2 className="size-4 shrink-0 text-success" aria-label="Tamamlandı" />
         ) : item.status === "failed" ? (
           <TriangleAlert className="size-4 shrink-0 text-destructive" aria-label="Hata" />
+        ) : item.needs_link ? (
+          <Link2 className="size-4 shrink-0 text-primary" aria-label="Yeni bağlantı bekleniyor" />
+        ) : item.status === "queued" ? (
+          <Clock className="size-4 shrink-0 text-muted-foreground" aria-label="Sırada" />
         ) : (
           <ArrowDownToLine className="size-4 shrink-0 text-primary" aria-hidden />
         )}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium" title={item.url}>{displayName(item)}</p>
+          <p className="flex items-center gap-1.5 truncate text-sm font-medium" title={item.url}>
+            <span className="truncate">{displayName(item)}</span>
+            {mirrors > 0 && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-normal text-muted-foreground" title={`${mirrors} ayna`}>
+                <Waypoints className="size-3" aria-hidden /> {mirrors}
+              </span>
+            )}
+          </p>
           <p className={cn("truncate text-xs tabular-nums", item.status === "failed" ? "text-destructive" : "text-muted-foreground")} title={item.error ?? undefined}>
             {status}
           </p>
         </div>
         <div className="flex gap-1">
-          {item.status === "running" && (
+          {(item.status === "running" || resting) && (
             <Button variant="ghost" size="icon" onClick={onPause} aria-label="Duraklat"><Pause /></Button>
           )}
-          {(item.status === "paused" || item.status === "failed") && (
-            <Button variant="ghost" size="icon" onClick={onResume} aria-label="Sürdür"><Play /></Button>
+          {item.status === "failed" && isCertError(item.error) && (
+            <Button variant="ghost" size="icon" onClick={onCertificate} aria-label="Sitenin sertifikasına bak" title="Sitenin sertifikasına bak"><ShieldAlert /></Button>
+          )}
+          {item.status === "failed" && isChanged(item.error) && (
+            <Button variant="ghost" size="icon" onClick={onRestart} aria-label="Baştan indir (eldeki kısım silinir)" title="Baştan indir (eldeki kısım silinir)"><RotateCcw /></Button>
+          )}
+          {stopped && !item.needs_link && (
+            <Button variant="ghost" size="icon" onClick={onResume} aria-label={item.status === "queued" ? "Başlat" : "Sürdür"}><Play /></Button>
+          )}
+          {stopped && (
+            <Button variant="ghost" size="icon" onClick={onSettings} aria-label="Bağlantı ayarları" title="Bağlantı ayarları"><SlidersHorizontal /></Button>
           )}
           {item.status === "done" && (
             <Button variant="ghost" size="icon" onClick={onReveal} aria-label="Klasörde göster"><FolderOpen /></Button>
           )}
-          {item.status !== "running" && (
+          {item.status !== "running" && !resting && (
             <Button
               variant="ghost"
               size="icon"
@@ -214,10 +343,21 @@ function Row({ item, onPause, onResume, onReveal, onRemove }: { item: Item; onPa
           )}
         </div>
       </div>
+      {item.needs_link && (
+        <form onSubmit={submitLink} className="mt-2 grid gap-1">
+          <p className="text-xs text-muted-foreground">{item.error}</p>
+          <div className="flex gap-2">
+            <label htmlFor={`link-${item.id}`} className="sr-only">Yeni bağlantı</label>
+            <input id={`link-${item.id}`} className={cn(field, "h-8 text-xs")} value={link} spellCheck={false} placeholder="İndirmeyi sayfasından yeniden başlatıp yeni bağlantıyı buraya yapıştırın" onChange={(e) => setLink(e.target.value)} />
+            <Button size="sm" type="submit" disabled={!link.trim() || checking}>{checking ? "Denetleniyor…" : "Sürdür"}</Button>
+          </div>
+          {linkError && <p role="alert" className="text-xs text-destructive">{linkError}</p>}
+        </form>
+      )}
       {item.status !== "done" && (
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
           <motion.div
-            className={cn("h-full rounded-full", item.status === "failed" ? "bg-destructive" : item.status === "paused" ? "bg-muted-foreground" : "bg-primary")}
+            className={cn("h-full rounded-full", item.status === "failed" ? "bg-destructive" : item.status === "running" ? "bg-primary" : "bg-muted-foreground")}
             animate={{ width: `${pct ?? 100}%`, opacity: pct === null && item.status === "running" ? [0.4, 1, 0.4] : 1 }}
             transition={{ width: { duration: 0.25, ease: "linear" }, opacity: { duration: 1.2, repeat: pct === null ? Infinity : 0 } }}
           />

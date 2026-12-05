@@ -70,3 +70,10 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Bağdaştırıcıya bağlama (`IP_BOUND_IF` / `SO_BINDTODEVICE`): bağdaştırıcı yoksa bağlantı kurulmaz ve hata yeniden denenmez; böylece trafik başka yoldan sızmaz. DoH/DoT sorguları henüz bağlanmıyor.
 - Hata sınıfları: sertifika, proxy, var olmayan ad ve bağdaştırıcı **kalıcı** (`Unreachable`, hemen gösterilir); zaman aşımı, geçici DNS hatası, ağa ulaşılamama **geçici** (2/8/30 sn yeniden deneme).
 - Yok: PAC, proxy kimlik doğrulaması (parola anahtar zincirinde tutulacak), tarayıcının proxy'sini kullanma (D02), Windows'ta bağdaştırıcıya bağlama.
+
+## Kurallar ve sunucu profili (0.8.0-dev, şema 3)
+
+- Öncelik her ayar için ayrı: indirmenin kendi ayarı (`downloads.settings`) → siteyi tutan ilk kural (`site_rules`) → genel (`preferences`, `network`). Açık bağlantı sayısı verilmemişse öğrenilmiş sunucu sınırı genel varsayılanı kısar.
+- Şema 3: `downloads.settings` (JSON), `downloads.needs_link`, `hosts` tablosu (sınır, ilk yanıt süresi, protokol, aralık, geri çekilme). v2 → v3 göçü test edilir.
+- Sertifika: özel rustls doğrulayıcı önce webpki + sistem köklerine bakar; yalnızca başarısız olursa ve uç sertifikanın SHA-256'sı o sitenin kuralında onaylıysa kabul eder. Genel "doğrulamayı kapat" yok.
+- Masaüstü: `tauri-plugin-single-instance` ikinci başlatmanın argümanlarını çalışan örneğe iletir; anahtarlar `switches.rs`'te çözülür. `--self-check` Tauri başlamadan çalışır.

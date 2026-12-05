@@ -50,3 +50,13 @@ Benchmark senaryoları `MDM-GELISTIRME-PROMPTU.md` §11'deki 7 senaryodur; `crat
 - **Her işçinin kendi istemcisi var.** Ortak `reqwest::Client` HTTP/2'de bütün aralıkları tek TCP bağlantısında çokluyordu. kernel.org (Fastly) üzerinde 134,7 MB: ortak istemci 60,4 sn, işçi başına istemci 51,9 sn; aynı hatta curl 60 sn'de 104,6 MB.
 - **Aralık desteklemeyen sunucuda yoklama yanıtı atılmaz;** 200 dönen yoklamanın gövdesi tek akış olarak okunur, ikinci istek açılmaz.
 - Ölçümler: `crates/akis-core/tests/engine.rs` (yerel `akis-lab`), fazla indirme hızlı hatta %0, eşit olmayan hızlarda %0,1.
+
+## Kaynaklar, aynalar ve bağlantı yönetimi (0.8.0-dev, M1)
+
+- **Kaynak listesi:** ana adres + doğrulanmış aynalar. İşçiler kaynakları sırayla paylaşır. Ayna doğrulaması: aralık yoklaması, aynı boyut, HTML değil, baştaki/ortadaki/sondaki 16 KiB ana adresle aynı. Aynaya site başlıkları, çerez ve Referer gitmez. Yanlış durum, HTML ya da 200 dönen ayna hemen; 3 ardışık hata veren ayna bırakılır (sayaç yalnızca segment bitince sıfırlanır).
+- **`Fail` sınıfları:** `Reopen` (sessiz, çok yavaş ya da ilerledikten sonra kopan bağlantı, ayna sorunu: hata sayılmaz, hemen yeniden açılır, en çok bağlantı × 2 kez); `Retire` (başka akışlar canlıyken 429/503: işçi çekilir, canlı akış zirvesi sunucu sınırı olarak öğrenilir); `Error` (2/8/30 sn yeniden deneme).
+- **Durgun/yavaş bağlantı:** 500 ms'de bir bakılır. Diğerleri akarken 2 sn bayt gelmeyen, ilk bayt için 30 sn bekleyen ya da en az 3 sn yaşında olup diğerlerinin (son 10 sn'de bitenler dahil) ortancasından 8 kat yavaş bağlantı yeniden açılır.
+- **Retry-After:** saniye veya HTTP tarihi; 300 sn'yi aşarsa beklemeden hata. Yönetici sitenin geri çekilme düzeyini artırır (30 sn × 2^düzey, ≤ 30 dk).
+- **Devam:** `Resume::{Fresh, Same, Changed}`. `Changed` yarım dosyaya dokunmadan durur. `ignore_mtime` ETag yoksa farklı Last-Modified'ı kabul eder ve tarihe dayalı If-Range göndermez. Yeni bağlantı `check_new_link` ile doğrulanır: HTML değil, aynı boyut, ETag/Last-Modified tutarlı, aralık destekli.
+- **RunReport:** protokol, ilk yanıt süresi, aralık desteği, öğrenilen sınır, Retry-After, yeniden açma sayısı, ayna sonuçları. Yönetici bunu `hosts` tablosuna ve olay günlüğüne yazar.
+- Testler: `crates/akis-core/tests/sites.rs` (16 senaryo, yerel `akis-lab` hata enjeksiyonuyla: TLS, hız, kopma, takılma, 429 + Retry-After, iptal edilen adres).

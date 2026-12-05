@@ -12,7 +12,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 6 | P0 | Onaylı tarayıcı entegrasyonu | yok | |
 | 7 | P0 | Güvenli IPC | yok | |
 | 8 | P0 | SQLite durum deposu (WAL) | var | `state.rs` birim, `tests/manager.rs` (çökme, yeniden açılış, sahiplik kilidi) |
-| 9 | P0 | Kaynak etiketleri | yok | |
+| 9 | P0 | Kaynak etiketleri | kısmi | macOS: karantina + `kMDItemWhereFroms` (indirme adresi; `storage.rs` testi plutil ile çözer). Linux: `user.xdg.origin.url`. Eksik: Referer/kaynak sayfa etiketi, Windows Zone.Identifier |
 | 10 | P0 | Hata açıklayıcı ve ağ teşhisi | yok | |
 | 11 | P1 | Kural motoru ve "tamamlanınca" işlem hattı | yok | |
 | 12 | P1 | Antivirüs taraması | yok | |

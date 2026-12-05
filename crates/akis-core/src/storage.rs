@@ -178,9 +178,72 @@ pub fn mark_origin(path: &Path, source_url: Option<&str>) {
     };
     set("com.apple.quarantine", value.as_bytes());
     if let Some(url) = source_url {
-        // kMDItemWhereFroms ikili plist bekler; şimdilik yalnızca karantina yazılır (M2'de plist kodlayıcı).
-        let _ = url;
+        // Finder'ın "Nereden" satırı ve Spotlight; Safari ile aynı biçim (dize dizisi, ikili plist).
+        set(
+            "com.apple.metadata:kMDItemWhereFroms",
+            &binary_plist_strings(&[url]),
+        );
     }
+}
+
+/// Yalnızca dize dizisi içeren ikili plist (`bplist00`). `kMDItemWhereFroms` için yeterli;
+/// ASCII dışı dizeler UTF-16BE yazılır.
+pub fn binary_plist_strings(items: &[&str]) -> Vec<u8> {
+    fn len_marker(out: &mut Vec<u8>, kind: u8, n: usize) {
+        if n < 15 {
+            out.push(kind | n as u8);
+        } else {
+            out.push(kind | 0x0f);
+            match n {
+                0..=0xff => out.extend([0x10, n as u8]),
+                0x100..=0xffff => {
+                    out.push(0x11);
+                    out.extend((n as u16).to_be_bytes());
+                }
+                _ => {
+                    out.push(0x12);
+                    out.extend((n as u32).to_be_bytes());
+                }
+            }
+        }
+    }
+    let count = items.len() + 1;
+    // Nesne başvuruları tek baytta: en çok 255 nesne (fazlası kesilir).
+    let items = &items[..items.len().min(254)];
+    let mut out = b"bplist00".to_vec();
+    let mut offsets = Vec::with_capacity(count);
+    offsets.push(out.len());
+    len_marker(&mut out, 0xa0, items.len());
+    out.extend((1..=items.len()).map(|i| i as u8));
+    for s in items {
+        offsets.push(out.len());
+        if s.is_ascii() {
+            len_marker(&mut out, 0x50, s.len());
+            out.extend(s.as_bytes());
+        } else {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            len_marker(&mut out, 0x60, units.len());
+            for u in units {
+                out.extend(u.to_be_bytes());
+            }
+        }
+    }
+    let table = out.len();
+    let size: u8 = match table {
+        0..=0xff => 1,
+        0x100..=0xffff => 2,
+        _ => 4,
+    };
+    for o in &offsets {
+        out.extend(&(*o as u32).to_be_bytes()[4 - size as usize..]);
+    }
+    out.extend([0u8; 6]);
+    out.push(size);
+    out.push(1);
+    out.extend((offsets.len() as u64).to_be_bytes());
+    out.extend(0u64.to_be_bytes());
+    out.extend((table as u64).to_be_bytes());
+    out
 }
 
 #[cfg(target_os = "linux")]
@@ -219,6 +282,61 @@ pub fn mark_origin(_path: &Path, _source_url: Option<&str>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_plist_has_header_and_trailer() {
+        let b = binary_plist_strings(&["https://a/x"]);
+        assert!(b.starts_with(b"bplist00"));
+        // Son 8 bayt ofset tablosunun konumu, ondan önceki 8 bayt kök (0).
+        let table = u64::from_be_bytes(b[b.len() - 8..].try_into().unwrap()) as usize;
+        assert_eq!(b[table], 8, "kök nesne başlıktan hemen sonra");
+        assert_eq!(b[8], 0xa1, "tek elemanlı dizi");
+    }
+
+    /// macOS'un kendi okuyucusuyla doğrulama (uzun, ASCII dışı ve çok elemanlı).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn plutil_reads_where_froms() {
+        let long = format!("https://ornek.com/{}", "a".repeat(300));
+        let items = ["https://ornek.com/dosya.zip", "https://ornek.com/İndirme sayfası", long.as_str()];
+        let path = std::env::temp_dir().join(format!("akis-plist-{}.plist", std::process::id()));
+        fs::write(&path, binary_plist_strings(&items)).unwrap();
+        let out = std::process::Command::new("plutil")
+            .args(["-convert", "json", "-o", "-"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let _ = fs::remove_file(&path);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let got: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(got, items);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn published_file_carries_quarantine_and_where_froms() {
+        let dir = std::env::temp_dir().join(format!("akis-origin-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("x.bin.akis.part");
+        fs::write(&part, b"veri").unwrap();
+        let path = publish(&part, &dir, "x.bin", Some("https://ornek.com/x.bin")).unwrap();
+        let read = |attr: &str| {
+            std::process::Command::new("xattr")
+                .args(["-px", attr])
+                .arg(&path)
+                .output()
+                .unwrap()
+        };
+        assert!(read("com.apple.quarantine").status.success());
+        let wf = read("com.apple.metadata:kMDItemWhereFroms");
+        assert!(wf.status.success());
+        let hex: String = String::from_utf8_lossy(&wf.stdout)
+            .split_whitespace()
+            .collect::<String>()
+            .to_ascii_lowercase();
+        assert_eq!(hex, hex::encode(binary_plist_strings(&["https://ornek.com/x.bin"])));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn free_name_numbers_duplicates() {
