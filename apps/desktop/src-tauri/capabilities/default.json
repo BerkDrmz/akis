@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Ana pencere: yalnızca olay dinleme ve Akış komutları.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/akis-core", "crates/akis-lab", "crates/akis-cli"]
+members = ["crates/akis-core", "crates/akis-lab", "crates/akis-cli",
+    "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.8.0-dev"

@@ -1,0 +1,16 @@
+[package]
+name = "akis-desktop"
+description = "Akış masaüstü uygulaması (Tauri 2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+akis-core = { path = "../../../crates/akis-core" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
