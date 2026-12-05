@@ -2,31 +2,24 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDownToLine, CheckCircle2, FolderOpen, Pause, Play, Plus, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { engine, type EngineEvent } from "@/lib/engine";
+import { engine, type EngineEvent, type Record } from "@/lib/engine";
 import { cn, formatBytes, formatEta } from "@/lib/utils";
 
-type Status = "running" | "paused" | "done" | "failed";
-
-interface Item {
-  id: number;
-  url: string;
-  name: string;
-  status: Status;
-  downloaded: number;
-  total: number | null;
+/** Depodaki kayıt + yalnızca canlıyken anlamlı alanlar. */
+interface Item extends Record {
   bps: number;
-  connections: number;
-  path?: string;
-  sha256?: string;
-  error?: string;
+  live: number;
 }
 
-function nameFromUrl(url: string) {
+const toItem = (r: Record, prev?: Item): Item => ({ ...r, bps: r.status === "running" ? (prev?.bps ?? 0) : 0, live: r.status === "running" ? (prev?.live ?? 0) : 0 });
+
+function displayName(it: Item) {
+  if (it.name) return it.name;
   try {
-    const last = new URL(url).pathname.split("/").filter(Boolean).pop();
-    return last ? decodeURIComponent(last) : url;
+    const last = new URL(it.url).pathname.split("/").filter(Boolean).pop();
+    return last ? decodeURIComponent(last) : it.url;
   } catch {
-    return url;
+    return it.url;
   }
 }
 
@@ -37,36 +30,47 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const off = engine.onEvent((e: EngineEvent) =>
-      setItems((list) =>
-        list.map((it) => {
-          if (it.id !== e.id) return it;
-          switch (e.kind) {
-            case "progress":
+    const reload = () =>
+      engine
+        .list()
+        .then((list) => setItems((cur) => list.map((r) => toItem(r, cur.find((x) => x.id === r.id)))))
+        .catch((e) => setError(String(e)));
+    reload();
+    const off = engine.onEvent((e: EngineEvent) => {
+      switch (e.kind) {
+        case "resync":
+          reload();
+          return;
+        case "removed":
+          setItems((l) => l.filter((x) => x.id !== e.id));
+          return;
+        case "updated":
+          setItems((l) => {
+            const prev = l.find((x) => x.id === e.record.id);
+            const next = toItem(e.record, prev);
+            return prev ? l.map((x) => (x.id === next.id ? next : x)) : [next, ...l];
+          });
+          return;
+        case "progress":
+          setItems((l) =>
+            l.map((x) =>
               // Sonuçtan sonra gelen gecikmiş ilerleme durumu geri almasın.
-              if (it.status !== "running") return it;
-              return { ...it, status: "running", downloaded: e.downloaded, total: e.total, bps: e.bps, connections: e.connections, name: e.name ?? it.name };
-            case "done":
-              return { ...it, status: "done", downloaded: e.size, total: e.size, bps: 0, connections: 0, path: e.path, sha256: e.sha256, name: e.path.split(/[\\/]/).pop() ?? it.name };
-            case "failed":
-              return { ...it, status: e.paused ? "paused" : "failed", bps: 0, connections: 0, error: e.paused ? undefined : e.message };
-          }
-        }),
-      ),
-    );
+              x.id !== e.id || x.status !== "running"
+                ? x
+                : { ...x, downloaded: e.downloaded, size: e.total ?? x.size, bps: e.bps, live: e.connections, name: e.name ?? x.name },
+            ),
+          );
+      }
+    });
     return () => {
       off.then((f) => f());
     };
   }, []);
 
-  async function start(link: string, existing?: Item) {
+  async function act(p: Promise<unknown>) {
     setError(null);
     try {
-      const id = await engine.start({ url: link });
-      const base: Item = existing
-        ? { ...existing, id, status: "running", error: undefined }
-        : { id, url: link, name: nameFromUrl(link), status: "running", downloaded: 0, total: null, bps: 0, connections: 0 };
-      setItems((list) => (existing ? list.map((x) => (x.id === existing.id ? base : x)) : [base, ...list]));
+      await p;
     } catch (e) {
       setError(String(e));
     }
@@ -77,7 +81,7 @@ export default function App() {
     const links = url.split(/\s+/).map((s) => s.trim()).filter(Boolean);
     if (links.length === 0) return;
     setUrl("");
-    for (const l of links) await start(l);
+    for (const l of links) await act(engine.add({ url: l }));
     inputRef.current?.focus();
   }
 
@@ -131,10 +135,10 @@ export default function App() {
                 <Row
                   key={it.id}
                   item={it}
-                  onPause={() => engine.cancel(it.id)}
-                  onResume={() => start(it.url, it)}
-                  onReveal={() => it.path && engine.reveal(it.path)}
-                  onRemove={() => setItems((l) => l.filter((x) => x.id !== it.id))}
+                  onPause={() => act(engine.pause(it.id))}
+                  onResume={() => act(engine.resume(it.id))}
+                  onReveal={() => it.path && act(engine.reveal(it.path))}
+                  onRemove={() => act(engine.remove(it.id, it.status !== "done"))}
                 />
               ))}
             </AnimatePresence>
@@ -146,16 +150,17 @@ export default function App() {
 }
 
 function Row({ item, onPause, onResume, onReveal, onRemove }: { item: Item; onPause: () => void; onResume: () => void; onReveal: () => void; onRemove: () => void }) {
-  const pct = item.total ? Math.min(100, (item.downloaded / item.total) * 100) : null;
-  const eta = item.total && item.bps > 0 ? (item.total - item.downloaded) / item.bps : NaN;
+  const total = item.size;
+  const pct = total ? Math.min(100, (item.downloaded / total) * 100) : null;
+  const eta = total && item.bps > 0 ? (total - item.downloaded) / item.bps : NaN;
   const status =
     item.status === "done"
       ? `Tamamlandı · ${formatBytes(item.downloaded)}`
       : item.status === "paused"
-        ? `Duraklatıldı · ${formatBytes(item.downloaded)}${item.total ? ` / ${formatBytes(item.total)}` : ""}`
+        ? `${item.error ? "Yarıda kaldı" : "Duraklatıldı"} · ${formatBytes(item.downloaded)}${total ? ` / ${formatBytes(total)}` : ""}`
         : item.status === "failed"
           ? item.error ?? "Hata"
-          : `${formatBytes(item.downloaded)}${item.total ? ` / ${formatBytes(item.total)}` : ""} · ${formatBytes(item.bps)}/s · ${formatEta(eta)} · ${item.connections} bağlantı`;
+          : `${formatBytes(item.downloaded)}${total ? ` / ${formatBytes(total)}` : ""} · ${formatBytes(item.bps)}/s · ${formatEta(eta)} · ${item.live} bağlantı`;
 
   return (
     <motion.li
@@ -175,8 +180,10 @@ function Row({ item, onPause, onResume, onReveal, onRemove }: { item: Item; onPa
           <ArrowDownToLine className="size-4 shrink-0 text-primary" aria-hidden />
         )}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium" title={item.url}>{item.name}</p>
-          <p className={cn("truncate text-xs tabular-nums", item.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{status}</p>
+          <p className="truncate text-sm font-medium" title={item.url}>{displayName(item)}</p>
+          <p className={cn("truncate text-xs tabular-nums", item.status === "failed" ? "text-destructive" : "text-muted-foreground")} title={item.error ?? undefined}>
+            {status}
+          </p>
         </div>
         <div className="flex gap-1">
           {item.status === "running" && (
@@ -189,7 +196,15 @@ function Row({ item, onPause, onResume, onReveal, onRemove }: { item: Item; onPa
             <Button variant="ghost" size="icon" onClick={onReveal} aria-label="Klasörde göster"><FolderOpen /></Button>
           )}
           {item.status !== "running" && (
-            <Button variant="ghost" size="icon" onClick={onRemove} aria-label="Listeden kaldır"><X /></Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onRemove}
+              aria-label={item.status === "done" ? "Listeden kaldır (dosya kalır)" : "Kaldır ve yarım dosyayı sil"}
+              title={item.status === "done" ? "Listeden kaldır (dosya kalır)" : "Kaldır ve yarım dosyayı sil"}
+            >
+              <X />
+            </Button>
           )}
         </div>
       </div>

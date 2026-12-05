@@ -187,6 +187,14 @@ pub async fn run(
             let _ = tx.send(p);
         }
     };
+    // Ad ve boyut hemen bildirilir: yönetici yarım dosyayı bulabilsin (ilk rapor 250 ms sonra).
+    report(Progress {
+        downloaded: 0,
+        total: probe.size,
+        bytes_per_sec: 0.0,
+        connections: 0,
+        name: Some(file_name.clone()),
+    });
 
     let size = match (probe.size, probe.ranges) {
         (Some(size), true) => {

@@ -1,13 +1,31 @@
-//! `akis get URL [-o KLASÖR] [-c N] [--sha256 ÖZET] [--name AD] [--allow-http] [--json]`
+//! Akış komut satırı. Uygulamayla aynı veritabanını kullanır (`AKIS_DB` veya `--db` ile değişir).
+//!
+//! ```text
+//! akis get URL [-o KLASÖR] [-c N] [--sha256 ÖZET] [--name AD] [--allow-http] [--json]
+//! akis list [--json]
+//! akis resume ID [--allow-http] [--json]
+//! akis rm ID [--keep-partial]
+//! ```
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use akis_core::{DownloadOptions, Progress, run};
-use tokio::sync::watch;
+use akis_core::{AddRequest, DownloadId, Event, Manager, Record, Status, Store};
 
-const USAGE: &str = "kullanım: akis get URL [-o KLASÖR] [-c BAĞLANTI] [--sha256 ÖZET] [--name AD] [--allow-http] [--json]";
+const USAGE: &str = "kullanım:
+  akis get URL [-o KLASÖR] [-c BAĞLANTI] [--sha256 ÖZET] [--name AD] [--allow-http] [--json]
+  akis list [--json]
+  akis resume ID [--allow-http] [--json]
+  akis rm ID [--keep-partial]
+ortak: --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB ile de verilebilir)";
+
+/// Çıkış kodları: 0 tamam, 1 indirme hatası, 2 kullanım hatası, 3 duraklatıldı.
+fn die(msg: &str) -> ! {
+    eprintln!("{msg}\n\n{USAGE}");
+    std::process::exit(2)
+}
 
 fn human(n: f64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"];
@@ -20,105 +38,255 @@ fn human(n: f64) -> String {
     format!("{v:.1} {}", units[i])
 }
 
-#[tokio::main]
-async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) != Some("get") || args.len() < 2 {
-        eprintln!("{USAGE}");
-        std::process::exit(2);
-    }
-    let mut o = DownloadOptions::new(args[1].clone(), std::env::current_dir().unwrap_or_default());
-    let mut json = false;
-    let mut it = args[2..].iter();
-    while let Some(a) = it.next() {
+#[derive(Default)]
+struct Args {
+    positional: Vec<String>,
+    out: Option<PathBuf>,
+    connections: Option<usize>,
+    sha256: Option<String>,
+    name: Option<String>,
+    allow_http: bool,
+    json: bool,
+    keep_partial: bool,
+    db: Option<PathBuf>,
+}
+
+fn parse(raw: &[String]) -> Args {
+    let mut a = Args::default();
+    let mut it = raw.iter();
+    while let Some(arg) = it.next() {
         let mut val = || {
-            it.next().cloned().unwrap_or_else(|| {
-                eprintln!("{a} değer ister\n{USAGE}");
-                std::process::exit(2)
-            })
+            it.next()
+                .cloned()
+                .unwrap_or_else(|| die(&format!("{arg} bir değer ister")))
         };
-        match a.as_str() {
-            "-o" | "--out" => o.dir = val().into(),
+        match arg.as_str() {
+            "-o" | "--out" => a.out = Some(val().into()),
             "-c" | "--connections" => {
-                o.connections = val().parse().unwrap_or_else(|_| {
-                    eprintln!("bağlantı sayısı sayı olmalı");
-                    std::process::exit(2)
-                })
+                a.connections = Some(
+                    val()
+                        .parse()
+                        .unwrap_or_else(|_| die("bağlantı sayısı sayı olmalı")),
+                )
             }
-            "--sha256" => o.expected_sha256 = Some(val().to_ascii_lowercase()),
-            "--name" => o.name = Some(val()),
-            "--allow-http" => o.allow_insecure_http = true,
-            "--unlock" => o.allow_more_connections = true,
-            "--json" => json = true,
-            _ => {
-                eprintln!("bilinmeyen seçenek: {a}\n{USAGE}");
-                std::process::exit(2)
-            }
+            "--sha256" => a.sha256 = Some(val()),
+            "--name" => a.name = Some(val()),
+            "--db" => a.db = Some(val().into()),
+            "--allow-http" => a.allow_http = true,
+            "--json" => a.json = true,
+            "--keep-partial" => a.keep_partial = true,
+            s if s.starts_with('-') => die(&format!("bilinmeyen seçenek: {s}")),
+            s => a.positional.push(s.to_string()),
         }
     }
+    a
+}
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    let c = cancel.clone();
+fn open(a: &Args) -> Arc<Manager> {
+    let db =
+        a.db.clone()
+            .or_else(akis_core::default_db_path)
+            .unwrap_or_else(|| die("veritabanı konumu bulunamadı; --db verin"));
+    let store = Store::open(&db).unwrap_or_else(|e| {
+        eprintln!("hata: {e}");
+        std::process::exit(1)
+    });
+    let dir = a
+        .out
+        .clone()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let m = Manager::new(Arc::new(store), dir).unwrap_or_else(|e| {
+        eprintln!("hata: {e}");
+        std::process::exit(1)
+    });
+    m.allow_insecure_http.store(a.allow_http, Ordering::Relaxed);
+    m
+}
+
+fn id_arg(a: &Args) -> DownloadId {
+    a.positional
+        .get(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| die("bir kayıt numarası (ID) verin"))
+}
+
+/// Kaydın sonucunu bekler; Ctrl-C duraklatır. Çıkış kodunu döndürür.
+async fn follow(
+    m: &Arc<Manager>,
+    mut rx: tokio::sync::broadcast::Receiver<Event>,
+    id: DownloadId,
+    json: bool,
+) -> i32 {
+    let m2 = m.clone();
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
-            c.store(true, Ordering::SeqCst);
+            m2.pause(id);
         }
     });
-
-    let (tx, mut rx) = watch::channel(Progress::default());
-    let printer = tokio::spawn(async move {
-        while rx.changed().await.is_ok() {
-            let p = rx.borrow().clone();
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"event":"progress","downloaded":p.downloaded,"total":p.total,"bps":p.bytes_per_sec,"connections":p.connections})
-                );
-            } else {
-                let pct = p
-                    .total
-                    .map(|t| format!("{:5.1}%", p.downloaded as f64 * 100.0 / t.max(1) as f64))
-                    .unwrap_or_default();
-                eprint!(
-                    "\r{pct} {} / {}  {}/s  {} bağlantı   ",
-                    human(p.downloaded as f64),
-                    p.total.map(|t| human(t as f64)).unwrap_or("?".into()),
-                    human(p.bytes_per_sec),
-                    p.connections
-                );
-                let _ = std::io::stderr().flush();
+    loop {
+        match rx.recv().await {
+            Ok(Event::Progress {
+                id: pid,
+                downloaded,
+                total,
+                bps,
+                connections,
+                ..
+            }) if pid == id => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({"event":"progress","id":id,"downloaded":downloaded,"total":total,"bps":bps,"connections":connections})
+                    );
+                } else {
+                    let pct = total
+                        .map(|t| format!("{:5.1}%", downloaded as f64 * 100.0 / t.max(1) as f64))
+                        .unwrap_or_default();
+                    let tot = total.map(|t| human(t as f64)).unwrap_or_else(|| "?".into());
+                    eprint!(
+                        "\r{pct} {} / {tot}  {}/s  {connections} bağlantı   ",
+                        human(downloaded as f64),
+                        human(bps)
+                    );
+                    let _ = std::io::stderr().flush();
+                }
             }
-        }
-    });
-
-    let result = run(o, Some(tx), cancel).await;
-    let _ = printer.await;
-    match result {
-        Ok(out) => {
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"event":"done","path":out.path,"size":out.size,"sha256":out.sha256,"received":out.received})
-                );
-            } else {
-                eprintln!(
-                    "\ntamam: {} ({}, sha256 {})",
-                    out.path.display(),
-                    human(out.size as f64),
-                    out.sha256
-                );
+            Ok(Event::Updated { record })
+                if record.id == id && record.status != Status::Running =>
+            {
+                return report(&record, json);
             }
-        }
-        Err(e) => {
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"event":"error","message":e.to_string()})
-                );
-            } else {
-                eprintln!("\nhata: {e}");
-            }
-            std::process::exit(1);
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(_) => return 1,
         }
     }
+}
+
+fn report(r: &Record, json: bool) -> i32 {
+    if json {
+        println!("{}", serde_json::json!({"event": "result", "record": r}));
+    }
+    match r.status {
+        Status::Done => {
+            if !json {
+                let path = r
+                    .path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                eprintln!(
+                    "\ntamam: {path} ({}, sha256 {})",
+                    human(r.size.unwrap_or(0) as f64),
+                    r.sha256.as_deref().unwrap_or("?")
+                );
+            }
+            0
+        }
+        Status::Paused => {
+            if !json {
+                eprintln!("\nduraklatıldı; sürdürmek için: akis resume {}", r.id);
+            }
+            3
+        }
+        _ => {
+            if !json {
+                eprintln!(
+                    "\nhata: {}",
+                    r.error.as_deref().unwrap_or("bilinmeyen hata")
+                );
+            }
+            1
+        }
+    }
+}
+
+fn status_text(s: Status) -> &'static str {
+    match s {
+        Status::Queued => "sırada",
+        Status::Running => "sürüyor",
+        Status::Paused => "duraklatıldı",
+        Status::Done => "tamam",
+        Status::Failed => "hata",
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let a = parse(&raw);
+    let code = match a.positional.first().map(String::as_str) {
+        Some("get") => {
+            let url = a
+                .positional
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| die("bir bağlantı verin"));
+            let m = open(&a);
+            let rx = m.subscribe();
+            match m.add(AddRequest {
+                url,
+                dir: a.out.clone(),
+                name: a.name.clone(),
+                connections: a.connections,
+                expected_sha256: a.sha256.clone(),
+            }) {
+                Ok(r) => follow(&m, rx, r.id, a.json).await,
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    1
+                }
+            }
+        }
+        Some("resume") => {
+            let id = id_arg(&a);
+            let m = open(&a);
+            let rx = m.subscribe();
+            match m.resume(id) {
+                Ok(_) => follow(&m, rx, id, a.json).await,
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    1
+                }
+            }
+        }
+        Some("list") => {
+            let m = open(&a);
+            let list = m.list().unwrap_or_default();
+            if a.json {
+                println!("{}", serde_json::to_string(&list).unwrap_or_default());
+            } else if list.is_empty() {
+                eprintln!("liste boş");
+            } else {
+                for r in list {
+                    let size = r
+                        .size
+                        .map(|s| human(s as f64))
+                        .unwrap_or_else(|| "?".into());
+                    let name = r.name.clone().unwrap_or_else(|| r.url.clone());
+                    println!(
+                        "{:>5}  {:<12}  {:>9} / {:<9}  {name}",
+                        r.id,
+                        status_text(r.status),
+                        human(r.downloaded as f64),
+                        size
+                    );
+                }
+            }
+            0
+        }
+        Some("rm") => {
+            let id = id_arg(&a);
+            let m = open(&a);
+            match m.remove(id, !a.keep_partial) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    1
+                }
+            }
+        }
+        Some(other) => die(&format!("bilinmeyen komut: {other}")),
+        None => die("bir komut verin"),
+    };
+    std::process::exit(code);
 }

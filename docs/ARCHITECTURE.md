@@ -51,3 +51,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 ## Kilometre taşları
 
 `docs/PARITY.md` ve `docs/FEATURES.md` her taşın kapsamını madde madde tutar. Sıra: M0 iskelet → M1 motor + CLI → M2 masaüstü arayüz → M3 tarayıcı → M4 protokoller ve kaynaklar → M5 otomasyon → M6 medya ve uzaktan → M7 mobil.
+
+## Durum deposu (0.8.0-dev)
+
+- `akis-core::state::Store`: SQLite, WAL, `synchronous=NORMAL`, yabancı anahtarlar açık. Göçler `user_version` ile sırayla uygulanır; daha yeni şemalı veritabanı açılmaz (eski sürüm yeni veriyi bozmasın).
+- Tablolar: `downloads` (liste), `events` (olay günlüğü: added, running, paused, done, failed; kayıtla birlikte silinir).
+- Konum: macOS `~/Library/Application Support/local.akis.downloads/akis.db` (Linux `$XDG_DATA_HOME`, Windows `%APPDATA%`); `AKIS_DB` önceliklidir. Uygulama ve CLI aynı dosyayı kullanır.
+- **Sahiplik kilidi:** `<db>.lock` üzerinde özel kilit tutan süreç sahiptir. Yalnızca sahip açılışta "running" kalan kayıtları "paused" yapar; böylece uygulama açıkken çalışan CLI uygulamanın indirmelerini durdurmuş saymaz. Başka süreçte "running" görünen kayıt silinemez ve sürdürülemez.
+- Gerçek devam bilgisi `.akis.part.json` yan dosyasındadır; depodaki `downloaded` saniyede en çok bir kez yazılan yaklaşık değerdir.
+- `Manager` her indirmeyi kendi görevinde çalıştırır; sonuç önce depoya yazılır, sonra `Updated` olayı yayımlanır. Arayüz kayıtları olay geldikçe yerine koyar; geride kalırsa (`resync`) listeyi depodan yeniden okur.
+- Henüz yok: süreçler arası canlı olay (CLI'nin başlattığı indirme açık uygulamada ancak yeniden açılışta görünür), eşzamanlı indirme sınırı ve kuyruk (M2).

@@ -1,148 +1,77 @@
-//! Akış masaüstü kabuğu: arayüz ile `akis-core` arasındaki köprü.
-//! Arayüze tek olay kanalı (`akis://event`) açılır; komutlar dar tutulur.
+//! Akış masaüstü kabuğu: arayüz ile `akis_core::Manager` arasındaki ince köprü.
+//! Tüm durum çekirdekte ve SQLite'tadır; arayüze tek olay kanalı (`akis://event`) açılır.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use akis_core::{DownloadError, DownloadOptions, Progress};
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::watch;
+use akis_core::{AddRequest, DownloadId, Manager, Record, Store};
+use serde::Deserialize;
+use tauri::{AppHandle, Emitter, Manager as _, State};
+use tokio::sync::broadcast::error::RecvError;
 
-#[derive(Default)]
-struct Downloads {
-    next_id: AtomicU64,
-    cancels: Mutex<HashMap<u64, Arc<AtomicBool>>>,
-}
+const EVENT: &str = "akis://event";
+
+type Mgr = Arc<Manager>;
 
 #[derive(Debug, Deserialize)]
-struct StartRequest {
+struct AddArgs {
     url: String,
     dir: Option<PathBuf>,
     connections: Option<usize>,
     sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum Event {
-    Progress {
-        id: u64,
-        downloaded: u64,
-        total: Option<u64>,
-        bps: f64,
-        connections: usize,
-        name: Option<String>,
-    },
-    Done {
-        id: u64,
-        path: PathBuf,
-        size: u64,
-        sha256: String,
-    },
-    Failed {
-        id: u64,
-        message: String,
-        paused: bool,
-    },
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
 }
 
-const EVENT: &str = "akis://event";
-
-fn download_dir(app: &AppHandle) -> PathBuf {
+#[tauri::command]
+fn default_download_dir(app: AppHandle) -> PathBuf {
     app.path()
         .download_dir()
         .unwrap_or_else(|_| std::env::temp_dir())
 }
 
 #[tauri::command]
-fn default_download_dir(app: AppHandle) -> PathBuf {
-    download_dir(&app)
+fn list_downloads(m: State<'_, Mgr>) -> Result<Vec<Record>, String> {
+    m.list().map_err(err)
+}
+
+// Görev başlatan komutlar async: tokio çalışma zamanında koşmaları gerekir.
+#[tauri::command]
+async fn add_download(m: State<'_, Mgr>, req: AddArgs) -> Result<Record, String> {
+    m.add(AddRequest {
+        url: req.url,
+        dir: req.dir,
+        name: None,
+        connections: req.connections,
+        expected_sha256: req.sha256,
+    })
+    .map_err(err)
 }
 
 #[tauri::command]
-fn start_download(
-    app: AppHandle,
-    state: State<'_, Downloads>,
-    req: StartRequest,
-) -> Result<u64, String> {
-    let url = req.url.trim().to_string();
-    // Kurala uymayan bağlantı kuyruğa hiç girmez; ayrıntılı hata çekirdekten de gelir.
-    if !url.starts_with("https://") {
-        return Err(if url.starts_with("http://") {
-            "Şifresiz HTTP varsayılan olarak kapalı. Ayarlardan açılabilir (henüz arayüzde yok)."
-                .into()
-        } else {
-            "Yalnızca https:// bağlantıları destekleniyor.".into()
-        });
-    }
-    let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-    let cancel = Arc::new(AtomicBool::new(false));
-    state.cancels.lock().unwrap().insert(id, cancel.clone());
-
-    let mut opts = DownloadOptions::new(url, req.dir.unwrap_or_else(|| download_dir(&app)));
-    if let Some(c) = req.connections {
-        opts.connections = c;
-    }
-    opts.expected_sha256 = req.sha256.filter(|s| !s.is_empty());
-
-    let (tx, mut rx) = watch::channel(Progress::default());
-    let forward = app.clone();
-    let forwarder = tauri::async_runtime::spawn(async move {
-        while rx.changed().await.is_ok() {
-            let p = rx.borrow_and_update().clone();
-            let _ = forward.emit(
-                EVENT,
-                Event::Progress {
-                    id,
-                    downloaded: p.downloaded,
-                    total: p.total,
-                    bps: p.bytes_per_sec,
-                    connections: p.connections,
-                    name: p.name,
-                },
-            );
-        }
-    });
-    tauri::async_runtime::spawn(async move {
-        let result = akis_core::run(opts, Some(tx), cancel).await;
-        // `tx` run içinde düştü; son ilerleme olayı sonuç olayından önce gitsin.
-        let _ = forwarder.await;
-        let event = match result {
-            Ok(o) => Event::Done {
-                id,
-                path: o.path,
-                size: o.size,
-                sha256: o.sha256,
-            },
-            Err(e) => Event::Failed {
-                id,
-                paused: matches!(e, DownloadError::Paused),
-                message: e.to_string(),
-            },
-        };
-        let _ = app.emit(EVENT, event);
-        app.state::<Downloads>().cancels.lock().unwrap().remove(&id);
-    });
-    Ok(id)
+async fn resume_download(m: State<'_, Mgr>, id: DownloadId) -> Result<Record, String> {
+    m.resume(id).map_err(err)
 }
 
 #[tauri::command]
-fn cancel_download(state: State<'_, Downloads>, id: u64) {
-    if let Some(c) = state.cancels.lock().unwrap().get(&id) {
-        c.store(true, Ordering::SeqCst);
-    }
+fn pause_download(m: State<'_, Mgr>, id: DownloadId) -> bool {
+    m.pause(id)
+}
+
+#[tauri::command]
+fn remove_download(m: State<'_, Mgr>, id: DownloadId, delete_partial: bool) -> Result<(), String> {
+    m.remove(id, delete_partial).map_err(err)
 }
 
 /// Dosyayı sistem dosya yöneticisinde seçili gösterir. Yalnızca var olan dosya kabul edilir.
 #[tauri::command]
 fn reveal_in_folder(path: PathBuf) -> Result<(), String> {
     if !path.is_file() {
-        return Err("Dosya bulunamadı.".into());
+        return Err("Dosya bulunamadı; taşınmış veya silinmiş olabilir.".into());
     }
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open")
@@ -157,17 +86,47 @@ fn reveal_in_folder(path: PathBuf) -> Result<(), String> {
     let r = std::process::Command::new("xdg-open")
         .arg(path.parent().unwrap_or(&path))
         .status();
-    r.map(|_| ()).map_err(|e| e.to_string())
+    r.map(|_| ()).map_err(err)
 }
 
 fn main() {
     tauri::Builder::default()
-        .manage(Downloads::default())
+        .setup(|app| {
+            let db = akis_core::default_db_path()
+                .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
+                .ok_or("veritabanı konumu bulunamadı")?;
+            let downloads = app
+                .path()
+                .download_dir()
+                .unwrap_or_else(|_| std::env::temp_dir());
+            let manager = Manager::new(Arc::new(Store::open(&db)?), downloads)?;
+            let mut rx = manager.subscribe();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(e) => {
+                            let _ = handle.emit(EVENT, e);
+                        }
+                        // Arayüz geride kaldıysa ilerleme olayları atlanır; durum olayları kayıttan yeniden okunur.
+                        Err(RecvError::Lagged(_)) => {
+                            let _ = handle.emit(EVENT, serde_json::json!({ "kind": "resync" }));
+                        }
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
+            app.manage(manager);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            start_download,
-            cancel_download,
-            reveal_in_folder,
-            default_download_dir
+            default_download_dir,
+            list_downloads,
+            add_download,
+            resume_download,
+            pause_download,
+            remove_download,
+            reveal_in_folder
         ])
         .run(tauri::generate_context!())
         .expect("Akış başlatılamadı");

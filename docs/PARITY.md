@@ -131,7 +131,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §12 (142 madde). Her satır yeni (Rust + Ta
 | L12 | "Tarayıcı entegrasyonunu test et" teşhis aracı ve tek tıkla onarım. | yok | M3 |  |  | |
 | L13 | Linux'ta Snap ve Flatpak tarayıcı durumlarını açıklama; AppImage'da native host kopyası. | yok | M3 |  | evet | |
 | M01 | IDM uyumlu uygulama anahtarları: /d, /p, /f, /a, /n, /s, /exit, /startup; çalışabilirlik denetimi ve çıkış kod… | yok | M1 |  |  | |
-| M02 | Ayrı CLI: get, resume, video-info, video-get, playlist-info, playlist-get, gallery-get, torrent-info, torrent-… | kısmi | M1 |  | yalnızca `akis get` | elle (kernel.org) |
+| M02 | Ayrı CLI: get, resume, video-info, video-get, playlist-info, playlist-get, gallery-get, torrent-info, torrent-… | kısmi | M1 |  | get, list, resume, rm; uygulamayla aynı veritabanı. video/playlist/torrent yok | elle (kernel.org, Ctrl-C + resume) |
 | M03 | Yerel otomasyon API'si: indirme listesi (durum, boyut, hız, kategori, dosyanın diskte olup olmadığı), eylemler… | yok | M5 |  |  | |
 | M04 | aria2 JSON-RPC: addUri, addTorrent, pause/unpause/remove ailesi, tell, getFiles/getUris/getServers/getPeers/ge… | yok | M5 |  | evet | |
 | M05 | MCP: MDM'in 7 aracının yetenekleri (listele, ekle, duraklat, sürdür, kaldır, kuyruk başlat, kuyruk durdur; kuy… | yok | M5 |  |  | |

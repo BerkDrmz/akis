@@ -5,13 +5,13 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | # | Öncelik | Özellik | Durum | Test |
 |---|---|---|---|---|
 | 1 | P0 | HTTP/2 ve HTTP/3 (QUIC) | yok | |
-| 2 | P0 | Fazla indirmesiz planlayıcı | yok | |
+| 2 | P0 | Fazla indirmesiz planlayıcı | var | planner proptest, `tests/engine.rs` (≤ %1) |
 | 3 | P0 | Metalink 4 ve RFC 6249 | yok | |
 | 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | yok | |
 | 5 | P0 | macOS yerelliği | yok | |
 | 6 | P0 | Onaylı tarayıcı entegrasyonu | yok | |
 | 7 | P0 | Güvenli IPC | yok | |
-| 8 | P0 | SQLite durum deposu (WAL) | yok | |
+| 8 | P0 | SQLite durum deposu (WAL) | var | `state.rs` birim, `tests/manager.rs` (çökme, yeniden açılış, sahiplik kilidi) |
 | 9 | P0 | Kaynak etiketleri | yok | |
 | 10 | P0 | Hata açıklayıcı ve ağ teşhisi | yok | |
 | 11 | P1 | Kural motoru ve "tamamlanınca" işlem hattı | yok | |
