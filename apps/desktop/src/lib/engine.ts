@@ -23,7 +23,45 @@ export interface Record {
   settings: DownloadSettings;
   /** Bağlantının süresi dolmuş görünüyor; yeni adres bekleniyor. */
   needs_link: boolean;
+  queue_id: number | null;
+  queue_pos: number | null;
+  category: string | null;
+  note: string | null;
+  /** Tamamlanmış ama dosya diskte yok. */
+  missing: boolean;
 }
+
+export const MAIN_QUEUE = 1;
+
+/** `akis_core::state::Queue` ile aynı biçim. */
+export interface Queue {
+  id: number;
+  name: string;
+  kind: "main" | "sync" | "user";
+  max_active: number;
+  running: boolean;
+}
+
+/** `akis_core::categories::Category` ile aynı biçim. */
+export interface Category {
+  id: string;
+  name: string;
+  extensions: string[];
+  sites: string[];
+  dir: string | null;
+  builtin: boolean;
+}
+
+export type DuplicatePolicy = "ask" | "number" | "replace" | "reuse";
+
+/** `add` hatası: yinelenen bağlantıda var olan kayıt da gelir. */
+export interface AddError {
+  message: string;
+  duplicate: Record | null;
+}
+
+export const isAddError = (e: unknown): e is AddError => typeof e === "object" && e !== null && "message" in e;
+export const errorText = (e: unknown) => (isAddError(e) ? e.message : String(e));
 
 /** Kural veya indirme için proxy seçimi; `null` = genel ağ ayarı. */
 export type RuleProxy = { mode: "direct" } | { mode: "manual"; url: string } | null;
@@ -51,6 +89,8 @@ export interface Preferences {
   connections: number;
   allow_more_connections: boolean;
   ignore_mtime: boolean;
+  duplicates: DuplicatePolicy;
+  category_folders: boolean;
 }
 
 export interface HostProfile {
@@ -99,6 +139,8 @@ export type EngineEvent =
   | { kind: "updated"; record: Record }
   | { kind: "progress"; id: number; downloaded: number; total: number | null; bps: number; connections: number; name: string | null }
   | { kind: "removed"; id: number }
+  | { kind: "queues"; queues: Queue[] }
+  | { kind: "queuedone"; id: number; name: string }
   | { kind: "prefill"; request: Prefill }
   | { kind: "notice"; text: string }
   | { kind: "resync" };
@@ -128,6 +170,10 @@ export interface AddRequest {
   sha256?: string;
   settings?: DownloadSettings;
   queue?: boolean;
+  queue_id?: number | null;
+  category?: string | null;
+  note?: string | null;
+  on_duplicate?: DuplicatePolicy | null;
 }
 
 export const engine = {
@@ -143,7 +189,25 @@ export const engine = {
   testNetwork: (cfg: NetworkConfig) => invoke<TestReport>("test_network", { cfg }),
   interfaces: () => invoke<string[]>("list_interfaces"),
   restart: (id: number) => invoke<Record>("restart_download", { id }),
-  startQueue: () => invoke<number>("start_queue"),
+  startQueue: (id: number = MAIN_QUEUE) => invoke<number>("start_queue", { id }),
+  stopQueue: (id: number) => invoke<number>("stop_queue", { id }),
+  queues: () => invoke<Queue[]>("list_queues"),
+  createQueue: (name: string, maxActive: number) => invoke<Queue>("create_queue", { name, maxActive }),
+  updateQueue: (id: number, name: string, maxActive: number) => invoke<Queue>("update_queue", { id, name, maxActive }),
+  deleteQueue: (id: number) => invoke<void>("delete_queue", { id }),
+  moveToQueue: (ids: number[], queue: number | null) => invoke<void>("move_to_queue", { ids, queue }),
+  reorderQueue: (queue: number, ids: number[]) => invoke<void>("reorder_queue", { queue, ids }),
+  categories: () => invoke<Category[]>("get_categories"),
+  setCategories: (list: Category[]) => invoke<Category[]>("set_categories", { list }),
+  restoreCategories: () => invoke<Category[]>("restore_categories"),
+  setCategory: (ids: number[], category: string | null) => invoke<void>("set_category", { ids, category }),
+  setNote: (id: number, note: string | null) => invoke<Record>("set_note", { id, note }),
+  deleteDownloads: (ids: number[], withFile: boolean) => invoke<number>("delete_downloads", { ids, withFile }),
+  undoDelete: (ids: number[]) => invoke<Record[]>("undo_delete", { ids }),
+  deleteMissing: () => invoke<number[]>("delete_missing"),
+  undoWindowMs: () => invoke<number>("undo_window_ms"),
+  pauseAll: () => invoke<number>("pause_all"),
+  openFile: (path: string) => invoke<void>("open_file", { path }),
   refreshLink: (id: number, url: string) => invoke<Record>("refresh_link", { id, url }),
   updateSettings: (id: number, settings: DownloadSettings) => invoke<Record>("update_download_settings", { id, settings }),
   getRules: () => invoke<SiteRule[]>("get_site_rules"),

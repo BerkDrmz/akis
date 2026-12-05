@@ -7,7 +7,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 1 | P0 | HTTP/2 ve HTTP/3 (QUIC) | yok | |
 | 2 | P0 | Fazla indirmesiz planlayıcı | var | planner proptest, `tests/engine.rs` (≤ %1) |
 | 3 | P0 | Metalink 4 ve RFC 6249 | yok | |
-| 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | yok | |
+| 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | var | 10 sn geri alma, sonra sistem çöpü; `tests/queues.rs` delete_undo_and_trash |
 | 5 | P0 | macOS yerelliği | yok | |
 | 6 | P0 | Onaylı tarayıcı entegrasyonu | yok | |
 | 7 | P0 | Güvenli IPC | yok | |

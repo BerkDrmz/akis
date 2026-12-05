@@ -298,7 +298,11 @@ mod tests {
     #[test]
     fn plutil_reads_where_froms() {
         let long = format!("https://ornek.com/{}", "a".repeat(300));
-        let items = ["https://ornek.com/dosya.zip", "https://ornek.com/İndirme sayfası", long.as_str()];
+        let items = [
+            "https://ornek.com/dosya.zip",
+            "https://ornek.com/İndirme sayfası",
+            long.as_str(),
+        ];
         let path = std::env::temp_dir().join(format!("akis-plist-{}.plist", std::process::id()));
         fs::write(&path, binary_plist_strings(&items)).unwrap();
         let out = std::process::Command::new("plutil")
@@ -307,7 +311,11 @@ mod tests {
             .output()
             .unwrap();
         let _ = fs::remove_file(&path);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         let got: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(got, items);
     }
@@ -334,7 +342,10 @@ mod tests {
             .split_whitespace()
             .collect::<String>()
             .to_ascii_lowercase();
-        assert_eq!(hex, hex::encode(binary_plist_strings(&["https://ornek.com/x.bin"])));
+        assert_eq!(
+            hex,
+            hex::encode(binary_plist_strings(&["https://ornek.com/x.bin"]))
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

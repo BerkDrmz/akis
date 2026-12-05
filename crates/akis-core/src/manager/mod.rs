@@ -1,10 +1,13 @@
 //! İndirme yöneticisi: listeyi depoda tutar, her indirmeyi kendi tokio görevinde çalıştırır,
 //! değişiklikleri tek bir yayın kanalından bildirir. Arayüz ve CLI yalnızca bunu kullanır.
 //!
-//! `add`, `resume`, `start_queue` ve `refresh_link` bir tokio çalışma zamanı içinden
+//! `add`, `resume`, `start_queue`, `delete` ve `refresh_link` bir tokio çalışma zamanı içinden
 //! çağrılmalıdır (görev başlatırlar).
 
-use std::collections::HashMap;
+mod queues;
+mod trash;
+
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -13,11 +16,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
+use crate::categories::{self, Category, CategoryError};
 use crate::download::{self, DownloadError, DownloadOptions, Progress, RunReport};
 use crate::net::{NetError, Network, NetworkConfig};
 use crate::rules::{self, DownloadSettings, RuleError, SiteRule};
 use crate::state::{
-    DownloadId, HostProfile, NewDownload, Record, Status, Store, StoreError, now_ms,
+    DownloadId, HostProfile, MAIN_QUEUE, NewDownload, Queue, QueueId, Record, Status, Store,
+    StoreError, now_ms,
 };
 use crate::storage::PART_SUFFIX;
 
@@ -31,6 +36,22 @@ const SITE_BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
 pub const NETWORK_KEY: &str = "network";
 pub const RULES_KEY: &str = "site_rules";
 pub const PREFS_KEY: &str = "preferences";
+pub const CATEGORIES_KEY: &str = "categories";
+
+/// Aynı adres yeniden eklenince ne yapılır (A13).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DuplicatePolicy {
+    /// `ManagerError::Duplicate` döner; arayüz kullanıcıya sorar.
+    #[default]
+    Ask,
+    /// Yeni kayıt; dosya numaralı adla yayımlanır.
+    Number,
+    /// Eski kayıt kaldırılır, bitmiş dosyası çöpe gider, aynı adla yeniden indirilir.
+    Replace,
+    /// Bitmişse var olan kayıt döner (arayüz dosyayı açar), yarım kaldıysa o sürdürülür.
+    Reuse,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct AddRequest {
@@ -43,8 +64,15 @@ pub struct AddRequest {
     pub expected_sha256: Option<String>,
     /// UA, başlıklar, proxy, aynalar.
     pub settings: DownloadSettings,
-    /// Başlatmadan sıraya ekle (IDM `/a`).
+    /// Başlatmadan sıraya ekle (IDM `/a`). `queue_id` yoksa ana kuyruğa.
     pub queue: bool,
+    /// İndirmenin kuyruğu; `queue` değilse yine de o kuyruğa ait olur ama hemen başlar.
+    pub queue_id: Option<QueueId>,
+    /// Kategori kimliği; yoksa ad, uzantı ve siteye göre seçilir.
+    pub category: Option<String>,
+    pub note: Option<String>,
+    /// Bu ekleme için yinelenen bağlantı kararı; yoksa genel tercih.
+    pub on_duplicate: Option<DuplicatePolicy>,
 }
 
 /// Genel indirme tercihleri.
@@ -57,6 +85,10 @@ pub struct Preferences {
     pub allow_more_connections: bool,
     /// Devam ederken dosyanın yalnızca değişiklik tarihi farklıysa aynı dosya sayılır (C10).
     pub ignore_mtime: bool,
+    /// Yinelenen bağlantı politikası (A13).
+    pub duplicates: DuplicatePolicy,
+    /// Kategorinin klasörü varsa oraya kaydet; kapalıysa her şey genel klasöre (F02).
+    pub category_folders: bool,
 }
 
 impl Default for Preferences {
@@ -65,6 +97,8 @@ impl Default for Preferences {
             connections: download::DEFAULT_CONNECTIONS,
             allow_more_connections: false,
             ignore_mtime: false,
+            duplicates: DuplicatePolicy::Ask,
+            category_folders: true,
         }
     }
 }
@@ -100,6 +134,15 @@ pub enum Event {
     Removed {
         id: DownloadId,
     },
+    /// Kuyruk listesi veya bir kuyruğun durumu değişti.
+    Queues {
+        queues: Vec<Queue>,
+    },
+    /// Başlatılan kuyrukta yapılacak iş kalmadı (E05 "kuyruk bitince" buna bağlanır).
+    QueueDone {
+        id: QueueId,
+        name: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -120,6 +163,11 @@ pub enum ManagerError {
     Rule(#[from] RuleError),
     #[error(transparent)]
     Download(#[from] DownloadError),
+    #[error(transparent)]
+    Category(#[from] CategoryError),
+    /// Bu adres zaten listede; karar verilmeli (A13).
+    #[error("bu bağlantı listede zaten var")]
+    Duplicate(Box<Record>),
 }
 
 pub struct Manager {
@@ -135,6 +183,14 @@ pub struct Manager {
     network: RwLock<Network>,
     rules: RwLock<Vec<SiteRule>>,
     prefs: RwLock<Preferences>,
+    categories: RwLock<Vec<Category>>,
+    /// Kuyruk başlatmaları üst üste binmesin (aynı anda iki pompa fazla indirme başlatmasın).
+    pump_lock: Mutex<()>,
+    /// Kuyruk durdurulunca duraklatılan indirmeler "sırada"ya döner.
+    requeue: Mutex<HashSet<DownloadId>>,
+    /// Silme geri alma süresi ve dosyayı çöpe atan işlev (testlerde değiştirilir).
+    undo_window: Mutex<Duration>,
+    trash_fn: RwLock<trash::TrashFn>,
 }
 
 impl Manager {
@@ -158,6 +214,7 @@ impl Manager {
         if owner.is_some() || store.path().is_none() {
             store.recover()?;
         }
+        crate::net::prewarm();
         let (events, _) = broadcast::channel(512);
         // Kayıtlı ayar bozuksa veya artık geçersizse varsayılanla açılır; uygulama açılmaz hale gelmez.
         let cfg: NetworkConfig = store.setting(NETWORK_KEY)?.unwrap_or_default();
@@ -169,7 +226,21 @@ impl Manager {
             .filter(|r| r.validate().is_ok())
             .collect();
         let prefs: Preferences = store.setting(PREFS_KEY)?.unwrap_or_default();
-        Ok(Arc::new(Self {
+        let cats = store
+            .setting::<Vec<Category>>(CATEGORIES_KEY)?
+            .and_then(|l| categories::normalize(l).ok())
+            .unwrap_or_else(categories::defaults);
+        let owns = owner.is_some() || store.path().is_none();
+        if owns {
+            // Önceki oturumdan kalan kuyruk başlatmaları kendiliğinden sürmez; geri alma süresi
+            // geçmiş silmeler tamamlanır.
+            for q in store.queues()? {
+                if q.running {
+                    store.set_queue_running(q.id, false)?;
+                }
+            }
+        }
+        let me = Arc::new(Self {
             store,
             default_dir,
             active: Mutex::default(),
@@ -179,7 +250,16 @@ impl Manager {
             network: RwLock::new(network),
             rules: RwLock::new(rules),
             prefs: RwLock::new(prefs),
-        }))
+            categories: RwLock::new(cats),
+            pump_lock: Mutex::new(()),
+            requeue: Mutex::default(),
+            undo_window: Mutex::new(trash::UNDO_WINDOW),
+            trash_fn: RwLock::new(trash::system_trash()),
+        });
+        if owns {
+            me.purge_deleted(i64::MAX);
+        }
+        Ok(me)
     }
 
     pub fn network(&self) -> Network {
@@ -271,8 +351,49 @@ impl Manager {
         self.events.subscribe()
     }
 
+    /// Liste; tamamlanmış ama dosyası artık diskte olmayanlar `missing` işaretli.
     pub fn list(&self) -> Result<Vec<Record>, StoreError> {
-        self.store.list()
+        let mut l = self.store.list()?;
+        for r in &mut l {
+            r.missing = r.status == Status::Done && r.path.as_ref().is_some_and(|p| !p.exists());
+        }
+        Ok(l)
+    }
+
+    pub fn categories(&self) -> Vec<Category> {
+        self.categories.read().unwrap().clone()
+    }
+
+    pub fn set_categories(&self, list: Vec<Category>) -> Result<Vec<Category>, ManagerError> {
+        let list = categories::normalize(list)?;
+        self.store.set_setting(CATEGORIES_KEY, &list)?;
+        *self.categories.write().unwrap() = list.clone();
+        Ok(list)
+    }
+
+    /// Silinmiş yerleşik kategorileri geri getirir (değiştirilenlere dokunmaz).
+    pub fn restore_categories(&self) -> Result<Vec<Category>, ManagerError> {
+        self.set_categories(categories::restore_builtins(self.categories()))
+    }
+
+    /// Kategoriyi elle değiştirir (dosya taşınmaz).
+    pub fn set_category(
+        &self,
+        ids: &[DownloadId],
+        category: Option<&str>,
+    ) -> Result<(), ManagerError> {
+        for &id in ids {
+            self.store.set_category(id, category)?;
+            self.emit_record(id);
+        }
+        Ok(())
+    }
+
+    pub fn set_note(&self, id: DownloadId, note: Option<&str>) -> Result<Record, ManagerError> {
+        let note = note.map(str::trim).filter(|n| !n.is_empty());
+        self.store.set_note(id, note)?;
+        self.emit_record(id);
+        Ok(self.store.get(id)?)
     }
 
     pub fn is_active(&self, id: DownloadId) -> bool {
@@ -303,7 +424,8 @@ impl Manager {
         }
     }
 
-    /// Kaydı oluşturur; `queue` değilse hemen başlatır.
+    /// Kaydı oluşturur; `queue` değilse hemen başlatır. Aynı adres listede varsa yinelenen
+    /// bağlantı politikası uygulanır (A13).
     pub fn add(self: &Arc<Self>, req: AddRequest) -> Result<Record, ManagerError> {
         let url = self.check_url(&req.url)?;
         let mut settings = req.settings;
@@ -312,17 +434,73 @@ impl Manager {
         }
         settings.validate()?;
         let prefs = self.preferences();
+        let mut name = req.name.as_deref().and_then(crate::name::sanitize);
+
+        let existing = self.store.find_by_url(&url)?;
+        if let Some(old) = existing.first() {
+            match req.on_duplicate.unwrap_or(prefs.duplicates) {
+                DuplicatePolicy::Ask => return Err(ManagerError::Duplicate(Box::new(old.clone()))),
+                DuplicatePolicy::Number => {}
+                DuplicatePolicy::Reuse => {
+                    return match old.status {
+                        Status::Done => Ok(old.clone()),
+                        _ if self.is_active(old.id) || old.status == Status::Running => {
+                            Ok(old.clone())
+                        }
+                        _ => self.resume(old.id),
+                    };
+                }
+                DuplicatePolicy::Replace => {
+                    if existing.iter().any(|r| self.is_active(r.id)) {
+                        return Err(ManagerError::Busy);
+                    }
+                    for r in &existing {
+                        // Aynı adla yeniden yayımlanabilsin diye beklemeden: dosya çöpe.
+                        self.finish_delete(r, true);
+                        self.emit(Event::Removed { id: r.id });
+                    }
+                    // İlk eklenenin adı (sonrakiler numaralı olabilir).
+                    if name.is_none() {
+                        name = existing.last().and_then(|r| r.name.clone());
+                    }
+                }
+            }
+        }
+
+        let parsed = url::Url::parse(&url).ok();
+        let cats = self.categories();
+        let cat = match &req.category {
+            Some(id) => cats.iter().find(|c| &c.id == id),
+            None => categories::classify(&cats, name.as_deref(), parsed.as_ref()),
+        };
+        let dir = req
+            .dir
+            .or_else(|| {
+                cat.filter(|_| prefs.category_folders)
+                    .and_then(|c| c.dir.clone())
+            })
+            .unwrap_or_else(|| self.default_dir.clone());
+        let queue_id = req.queue_id.or(req.queue.then_some(MAIN_QUEUE));
+        if let Some(q) = queue_id {
+            self.store.queue(q)?;
+        }
         let rec = self.store.insert(
             &NewDownload {
                 url,
-                dir: req.dir.unwrap_or_else(|| self.default_dir.clone()),
-                name: req.name.as_deref().and_then(crate::name::sanitize),
+                dir,
+                name,
                 connections: settings.connections.unwrap_or(prefs.connections),
                 expected_sha256: req
                     .expected_sha256
                     .map(|s| s.trim().to_ascii_lowercase())
                     .filter(|s| !s.is_empty()),
                 settings,
+                queue_id,
+                category: cat.map(|c| c.id.clone()).or(req.category),
+                note: req
+                    .note
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty()),
             },
             if req.queue {
                 Status::Queued
@@ -335,24 +513,10 @@ impl Manager {
         });
         if !req.queue {
             self.launch(rec.clone());
+        } else if let Some(q) = queue_id {
+            self.pump(q);
         }
         Ok(rec)
-    }
-
-    /// Sıradaki (başlatılmamış) indirmeleri başlatır (IDM `/s`). Başlayanların sayısı.
-    pub fn start_queue(self: &Arc<Self>) -> Result<usize, ManagerError> {
-        let queued: Vec<DownloadId> = self
-            .store
-            .list()?
-            .into_iter()
-            .rev()
-            .filter(|r| r.status == Status::Queued && !self.is_active(r.id))
-            .map(|r| r.id)
-            .collect();
-        for &id in &queued {
-            self.resume(id)?;
-        }
-        Ok(queued.len())
     }
 
     /// Duraklatılmış, sıradaki veya başarısız indirmeyi kaldığı yerden sürdürür.
@@ -540,7 +704,13 @@ impl Manager {
             if let Some(h) = &host
                 && !me.rest_site(id, h, &cancel).await
             {
-                let _ = me.store.set_status(id, Status::Paused, None);
+                let requeue = me.requeue.lock().unwrap().remove(&id);
+                let status = if requeue {
+                    Status::Queued
+                } else {
+                    Status::Paused
+                };
+                let _ = me.store.set_status(id, status, None);
                 me.active.lock().unwrap().remove(&id);
                 me.emit_record(id);
                 return;
@@ -589,8 +759,16 @@ impl Manager {
                 me.learn(h, &report, &result);
             }
             me.log_report(id, &report);
+            let requeue = me.requeue.lock().unwrap().remove(&id);
             let _ = match &result {
-                Ok(o) => me.store.finish(id, &o.path, o.size, &o.sha256),
+                Ok(o) => {
+                    let r = me.store.finish(id, &o.path, o.size, &o.sha256);
+                    me.reclassify(id, &o.path);
+                    r
+                }
+                Err(DownloadError::Paused) if requeue => {
+                    me.store.set_status(id, Status::Queued, None)
+                }
                 Err(DownloadError::Paused) => me.store.set_status(id, Status::Paused, None),
                 // Yarıda kalmış indirmenin adresi artık dosyayı vermiyor: süresi dolmuş
                 // bağlantı. Yeni adres beklenir (C10).
@@ -607,8 +785,34 @@ impl Manager {
                     .set_status(id, Status::Failed, Some(&e.to_string())),
             };
             me.active.lock().unwrap().remove(&id);
-            me.emit_record(id);
+            // Geri alma süresindeki kayıt listede görünmez.
+            if !me.store.is_deleting(id).unwrap_or(false) {
+                me.emit_record(id);
+            }
+            if let Some(q) = rec.queue_id {
+                me.pump(q);
+            }
         });
+    }
+
+    /// Ad ilk yanıtta belli olduysa ve kategori Genel kaldıysa yeniden sınıflandırır
+    /// (dosya taşınmaz).
+    fn reclassify(&self, id: DownloadId, path: &std::path::Path) {
+        let Ok(rec) = self.store.get(id) else { return };
+        if rec
+            .category
+            .as_deref()
+            .is_some_and(|c| c != categories::GENERAL)
+        {
+            return;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let cats = self.categories();
+        if let Some(c) = categories::classify(&cats, name.as_deref(), None)
+            && rec.category.as_deref() != Some(c.id.as_str())
+        {
+            let _ = self.store.set_category(id, Some(&c.id));
+        }
     }
 
     /// Site dinlendiriliyorsa bekler (kayıt "sırada" görünür). Duraklatılırsa `false`.

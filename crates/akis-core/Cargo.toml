@@ -22,6 +22,7 @@ rustls-native-certs = "0.8"
 webpki-roots = "1"
 httpdate = "1"
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "https-ring", "tls-ring", "webpki-roots"] }
+trash = "5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

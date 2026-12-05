@@ -34,19 +34,19 @@ Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla so
 | A04 | Dosya bilgisi penceresi: ad, boyut, tür, kategori (yeni kategori oluşturma dahil), "Farklı kaydet" (son 20 kla… | yok | M2 |  |  | |
 | A05 | Dosya bilgisi penceresi kapatılabilsin (kapalıysa indirme doğrudan başlar veya kuyruğa girer). Pencere açıkken… | yok | M2 |  |  | |
 | A06 | ZIP önizleme: arşivin içinden yalnızca seçilen dosyaları indir, CRC ile doğrula. | yok | M2 |  |  | |
-| A07 | "Sonra indir" ve kuyruk seçme paneli. | yok | M2 | tarihli başlatma |  | |
+| A07 | "Sonra indir" ve kuyruk seçme paneli. | kısmi | M2 | tarihli başlatma | Ekleme alanının yanında "Hemen başlat" ya da "Sonra: <kuyruk>" seçimi; CLI `get --queue [ID]`. Eksik: tarihli başlatma (E03 ile) | `tests/queues.rs` queue_runs_in_order_with_a_limit |
 | A08 | Pano izleme (dosya türü listesine uyan bağlantılar). | yok | M2 |  | evet | |
 | A09 | Panodan toplu ekleme: düz liste, forum metni, Markdown ve <…> içindeki http/ftp/magnet bağlantıları; kaydetme … | yok | M2 |  |  | |
 | A10 | Bırakma hedefi (drop target) penceresi; ana listeye bağlantı ve dosya bırakma. | yok | M2 | pencereye bırakma |  | |
 | A11 | Toplu indirme şablonu:  joker, sayı ve harf aralığı, sayı genişliği (sıfır dolgusu), kimlik doğrulama. | yok | M2 |  |  | |
 | A12 | İçe aktarma: metin dosyası (UTF-8/UTF-16, 64 MB'a kadar), IDM .ef2 (referrer, çerez ve dosya adlarıyla). Dışa … | yok | M2 | TXT/M3U içe aktarma |  | |
-| A13 | Yinelenen bağlantı politikası: sor / numaralı adla ekle / üzerine yaz / bitmişi aç veya yarım kalanı sürdür. | yok | M2 |  |  | |
+| A13 | Yinelenen bağlantı politikası: sor / numaralı adla ekle / üzerine yaz / bitmişi aç veya yarım kalanı sürdür. | var | M2 |  | Politika: sor / numaralı adla / eskisinin yerine (eski dosya çöpe) / var olanı aç veya yarım kalanı sürdür. "Sor" iken masaüstünde seçim penceresi ve "bir daha sorma"; CLI `--dup`, sorulacaksa çıkış kodu 2 | `tests/queues.rs` duplicate_policies |
 | A14 | FTP/FTPS: site girişleri, %2F ile kök dizin, PASV açık/kapalı, SOCKS üzerinden FTP, devam ederken boyut ve mti… | yok | M2 |  |  | |
 | A15 | Elle eklenen indirmelerde varsayılan tarayıcının güncel User-Agent'ı (otomatik) ya da kullanıcı tanımlı UA. | yok | M2 |  |  | |
-| B01 | Sütunlar: kaynak simgesi, dosya adı (sistem dosya ikonu), kuyruk, boyut, durum (simgeli), kalan süre, indirme … | yok | M2 |  |  | |
-| B02 | Üç durumlu sıralama; sütun taşıma, boyutlandırma, otomatik sığdırma; sütun seçici ve klavyeyle kullanılabilen … | yok | M2 |  |  | |
+| B01 | Sütunlar: kaynak simgesi, dosya adı (sistem dosya ikonu), kuyruk, boyut, durum (simgeli), kalan süre, indirme … | kısmi | M2 |  | Sütunlar: ad (durum simgesi), boyut, durum, kalan süre, hız, kuyruk, eklenme; dar pencerede az önemli sütunlar gizlenir. Eksik: kaynak simgesi, sistem dosya ikonu, son deneme, açıklama sütunu | |
+| B02 | Üç durumlu sıralama; sütun taşıma, boyutlandırma, otomatik sığdırma; sütun seçici ve klavyeyle kullanılabilen … | kısmi | M2 |  | Üç durumlu sıralama, klavyeyle başlığa erişim, sanal liste (yalnızca görünen satırlar çizilir). Eksik: sütun taşıma/boyutlandırma/seçici | |
 | B03 | Sütun başına filtre (huni), tüm filtreleri temizleme. | yok | M2 |  |  | |
-| B04 | Kategori ağacı: Tümü / Bitmemiş / Bitmiş / Kuyruklar ve altlarında kategoriler, her düğümde indirme sayısı; ka… | yok | M2 |  |  | |
+| B04 | Kategori ağacı: Tümü / Bitmemiş / Bitmiş / Kuyruklar ve altlarında kategoriler, her düğümde indirme sayısı; ka… | var | M2 |  | Tümü / Bitmemiş / Bitmiş, kuyruklar ve kategoriler; her düğümde sayı; satırları kuyruğa sürükleyip bırakma | |
 | B05 | Önizleme paneli: küçük resim, dosyanın diskte durup durmadığı. | yok | M2 |  |  | |
 | B06 | Çift tıklama davranışı ayarı; Enter ile aç, Alt+Enter ile özellikler. | yok | M2 |  |  | |
 | B07 | İndirilirken önizleme: sıralı indirme ve oynatıcıya verilebilen geçici kopya. | yok | M2 |  |  | |
@@ -54,13 +54,13 @@ Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla so
 | B09 | Sağ tık menüsü: Aç, Birlikte aç, Önizle, Klasörü aç, Taşı/Yeniden adlandır (duraklatılmış indirme dahil), Yeni… | yok | M2 |  |  | |
 | B10 | Özellikler penceresi: taşı, adres, bağlantı ayarları (UA, başlıklar, proxy, bağlantı sayısı, aynalar), son den… | yok | M2 |  |  | |
 | B11 | Checksum: MD5, SHA-1, SHA-256, SHA-512, CRC32; sunucu özetlerini kendiliğinden kullan (Content-MD5, Digest, Re… | yok | M2 | yalnızca SHA-256 |  | |
-| B12 | Çoklu seçim; Bul (Ctrl+F / F3): ad, açıklama, site, bağlantı, kaynak sayfa ve referrer içinde; yazarak hızlı a… | yok | M2 | ad/sunucu/klasör araması |  | |
-| B13 | Silme: listeden kaldır / dosyayla birlikte sil, Shift+Delete, "Tamamlananları sil", "bir daha sorma" seçeneği. | yok | M2 |  | evet | |
+| B12 | Çoklu seçim; Bul (Ctrl+F / F3): ad, açıklama, site, bağlantı, kaynak sayfa ve referrer içinde; yazarak hızlı a… | var | M2 | ad/sunucu/klasör araması | Çoklu seçim (tık, ⌘-tık, Shift-tık, ⌘A, ok tuşları), ⌘F araması: ad, açıklama, site, bağlantı, referrer; yazarak hızlı atlama | |
+| B13 | Silme: listeden kaldır / dosyayla birlikte sil, Shift+Delete, "Tamamlananları sil", "bir daha sorma" seçeneği. | var | M2 |  | Listeden kaldır / dosyayla çöpe at (Shift+Delete); 10 sn "Geri al"; sonra bitmiş dosya sistem çöpüne gider, yarım parça silinir; "diskte olmayanları temizle". Sürmekte olan önce durdurulur | `tests/queues.rs` delete_undo_and_trash, deleting_a_running_download |
 | B14 | Ertelenmiş yeniden adlandırma: indirme sürerken yeni ad kaydedilir, bitince uygulanır. | yok | M2 |  |  | |
 | B15 | Görev çubuğu / Dock / Linux dock ilerlemesi (Windows'ta her ilerleme penceresinin kendi görev çubuğu düğmesind… | yok | M2 |  |  | |
 | B16 | Gizli pencereden gelen indirmeler listede kalsın ama çerezleri kaydedilmesin; satırda gizli simgesi olsun. | yok | M2 |  |  | |
-| B17 | Araç çubuğu: Bağlantı ekle, Torrent ekle (ok menüsüyle), Sürdür, Durdur, Tümünü durdur, Sil, Tamamlananları si… | yok | M2 |  |  | |
-| B18 | Listenin altında durum şeridi: gösterilen ve seçili indirme sayısı; boş liste nedenini söylesin ("filtreyi tem… | yok | M2 |  |  | |
+| B17 | Araç çubuğu: Bağlantı ekle, Torrent ekle (ok menüsüyle), Sürdür, Durdur, Tümünü durdur, Sil, Tamamlananları si… | kısmi | M2 |  | Araç çubuğu: Sürdür, Durdur, Tümünü durdur, Sil, Bitenleri seç; kuyruk görünümünde başlat/durdur ve sıra okları. Eksik: torrent, ayarlar menüsü | |
+| B18 | Listenin altında durum şeridi: gösterilen ve seçili indirme sayısı; boş liste nedenini söylesin ("filtreyi tem… | var | M2 |  | Durum şeridi: gösterilen ve seçili sayı, toplam hız, kuyruk bitti bildirimi; boş liste nedenini söyler (arama, görünüm, hiç yok) | |
 | C01 | İlerleme penceresi: durum, devam edilebilirlik, sunucu, bağlantı haritası çubuğu ve bağlantı tablosu, Duraklat… | yok | M2 |  |  | |
 | C02 | Sonu olmayan akışlar için "Durdur ve sakla". | yok | M2 |  |  | |
 | C03 | Sunucu konumu: yerel GeoIP tablosu, ülke adı ve bayrağı, RTT (yakın/orta/uzak), proxy/CDN/LAN algılama. | yok | M2 |  |  | |
@@ -78,14 +78,14 @@ Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla so
 | D03 | Ağ bağdaştırıcısına bağlama ve kill switch (bağdaştırıcı düşerse hiçbir bağlantı açılmasın); video ve galeri i… | kısmi | M1 |  | bağdaştırıcıya bağlama = kill switch (macOS, Linux); Windows yok; DNS sorguları bağdaştırıcıya bağlanmıyor | interface_binding_acts_as_kill_switch |
 | D04 | DNS seçimi: sistem, DoH, DoT; uygulamanın kendi indirmeleri (yardımcı araçlar, güncellemeler) ve FTP dahil. | kısmi | M1 |  | sistem / DoH / DoT (Cloudflare, Google, Quad9); özel sunucu yalnızca JSON'da; FTP yok | doh_and_dot_resolve_real_names (ağ), elle |
 | D05 | CA sertifikası olmayan Linux sistemlerinde açıklayıcı hata; sertifika hataları için yönlendirme. | var | M1 |  | webpki + sistem kök sertifikaları birlikte; sertifika, proxy, DNS, bağdaştırıcı hataları açıklayıcı ve yeniden denenmeden | dead_proxy…, socks5h… |
-| E01 | Ana kuyruk, Senkronizasyon kuyruğu (bitenler içinde kalır), kullanıcı kuyrukları; yerleşik ikisi silinemez. | yok | M2 |  |  | |
-| E02 | Araç çubuğundan ve menüden kuyruk başlat/durdur; ok menüsünde tüm kuyruklar. | yok | M2 |  |  | |
+| E01 | Ana kuyruk, Senkronizasyon kuyruğu (bitenler içinde kalır), kullanıcı kuyrukları; yerleşik ikisi silinemez. | kısmi | M2 |  | Ana kuyruk, Senkronizasyon (bitenler listede kalır), kullanıcı kuyrukları; yerleşikler silinemez, silinen kuyruğun indirmeleri ana kuyruğun sonuna geçer. Eksik: senkronizasyonda sunucudaki değişikliği yeniden denetleme | `tests/queues.rs` user_queues_can_be_created_moved_and_deleted |
+| E02 | Araç çubuğundan ve menüden kuyruk başlat/durdur; ok menüsünde tüm kuyruklar. | kısmi | M2 |  | Kenar çubuğunda ve araç çubuğunda kuyruk başlat/durdur; CLI `start-queue`, `stop-queue`. Eksik: menü çubuğu ve tepsi menüsü | `tests/queues.rs` stopped_queue_requeues_and_resumes |
 | E03 | Zamanlama: uygulama açılışında başlat, belirli saatte (günlük, seçili günler veya bir kez), belirli saatte dur… | yok | M2 | bir seferlik zamanlama |  | |
 | E04 | Bilgisayarı uykudan uyandırıp kuyruğu çalıştırma ve kuyruk sürerken uyanık tutma (Windows, macOS, Linux ayrı a… | yok | M2 |  |  | |
 | E05 | Kuyruk bitince: dosya aç, modem bağlantısını kes, uygulamadan çık, kapat / uyut / hazırda beklet (geri sayımlı… | yok | M2 |  |  | |
-| E06 | Kuyruktaki dosyaların sırasını sürükleyerek değiştirme; aynı anda N dosya. | yok | M2 |  |  | |
-| F01 | Yerleşik kategoriler (Sıkıştırılmış, Belgeler, Müzik, Programlar, Video, Torrent, Genel vb.) ve kullanıcı kate… | yok | M2 | tür kategorileri |  | |
-| F02 | "Son seçilen klasör kategorinin klasörü olsun" ayarı; her şeyi Genel klasörüne kaydetme seçeneği. | yok | M2 |  |  | |
+| E06 | Kuyruktaki dosyaların sırasını sürükleyerek değiştirme; aynı anda N dosya. | var | M2 |  | Sıra okları ve sürükle-bırak ile sıralama; kuyruk başına aynı anda 1–32 indirme | `tests/queues.rs` reorder_changes_launch_order |
+| F01 | Yerleşik kategoriler (Sıkıştırılmış, Belgeler, Müzik, Programlar, Video, Torrent, Genel vb.) ve kullanıcı kate… | var | M2 | tür kategorileri | Yerleşik: Sıkıştırılmış, Belgeler, E-kitaplar, Müzik, Video, Resimler, Programlar, Disk kalıpları, Yapay zekâ modelleri, 3D ve CAD, Torrent, Genel; kullanıcı kategorileri (ad, uzantılar `tar.gz` dahil, siteler, klasör, sıra); önce site sonra uzantı; yerleşikleri geri getirme | `categories.rs` birim |
+| F02 | "Son seçilen klasör kategorinin klasörü olsun" ayarı; her şeyi Genel klasörüne kaydetme seçeneği. | kısmi | M2 |  | "Kategorinin klasörü varsa oraya kaydet" ayarı; kapalıyken her şey genel klasöre. Eksik: "son seçilen klasör kategorinin klasörü olsun" (A04 penceresiyle) | `tests/queues.rs` categories_choose_the_folder |
 | F03 | Dosya oluşturma tarihini sunucunun bildirdiği tarihe ayarlama. | yok | M2 |  |  | |
 | F04 | İnternetten gelme işareti (MOTW / karantina / xattr), varsayılan açık; Windows'ta "bölge bilgisini koruma" gru… | yok | M2 | karantina işareti |  | |
 | G01 | Kaynaklar: sayfadaki tüm/seçili bağlantılar (uzantı), sayfanın resimleri, metin ve .ef2 dosyaları, pano, yapış… | yok | M4 |  |  | |

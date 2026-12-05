@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Akış", "width": 760, "height": 520, "minWidth": 520, "minHeight": 360 }
+      { "title": "Akış", "width": 1180, "height": 720, "minWidth": 820, "minHeight": 440 }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"

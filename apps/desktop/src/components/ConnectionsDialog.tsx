@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-re
 import { ConnectionFields, draftFrom, draftProxy, type ConnectionDraft } from "@/components/ConnectionFields";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
-import { engine, headersFromText, headersToText, type HostProfile, type Preferences, type SiteRule } from "@/lib/engine";
+import { engine, headersFromText, headersToText, type DuplicatePolicy, type HostProfile, type Preferences, type SiteRule } from "@/lib/engine";
 
 const blankRule = (): SiteRule => ({ site: "", user_agent: null, headers: [], connections: null, proxy: null, trusted_certs: [] });
 
@@ -25,7 +25,7 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
   const [hosts, setHosts] = useState<HostProfile[]>([]);
   const [editing, setEditing] = useState<{ index: number; site: string; draft: ConnectionDraft; certs: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const ids = { conns: useId(), more: useId(), mtime: useId(), site: useId() };
+  const ids = { conns: useId(), more: useId(), mtime: useId(), site: useId(), dup: useId() };
 
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
@@ -112,6 +112,20 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
               <span className="block text-xs text-muted-foreground">Boyut ve ETag yine denetlenir. Sunucu dosyaya dokunup içeriği değiştirmediğinde işe yarar.</span>
             </span>
           </label>
+          <div className="flex items-center gap-3">
+            <label htmlFor={ids.dup} className="text-sm">Aynı bağlantı yeniden eklenince</label>
+            <select
+              id={ids.dup}
+              className={`${field} ml-auto w-48`}
+              value={prefs.duplicates}
+              onChange={(e) => savePrefs({ ...prefs, duplicates: e.target.value as DuplicatePolicy })}
+            >
+              <option value="ask">Sor</option>
+              <option value="reuse">Var olanı aç / sürdür</option>
+              <option value="number">Yeni kopya (numaralı ad)</option>
+              <option value="replace">Eskisinin yerine indir</option>
+            </select>
+          </div>
         </section>
       )}
 

@@ -77,3 +77,11 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Şema 3: `downloads.settings` (JSON), `downloads.needs_link`, `hosts` tablosu (sınır, ilk yanıt süresi, protokol, aralık, geri çekilme). v2 → v3 göçü test edilir.
 - Sertifika: özel rustls doğrulayıcı önce webpki + sistem köklerine bakar; yalnızca başarısız olursa ve uç sertifikanın SHA-256'sı o sitenin kuralında onaylıysa kabul eder. Genel "doğrulamayı kapat" yok.
 - Masaüstü: `tauri-plugin-single-instance` ikinci başlatmanın argümanlarını çalışan örneğe iletir; anahtarlar `switches.rs`'te çözülür. `--self-check` Tauri başlamadan çalışır.
+
+## Kuyruklar, kategoriler ve güvenli silme (0.8.0-dev, şema 4, M2)
+
+- `queues` tablosu: 1 "Ana kuyruk", 2 "Senkronizasyon" (bitenler listede kalır) ve kullanıcı kuyrukları; her kuyrukta `max_active` (1–32) ve `running`. İndirmede `queue_id`, `queue_pos`, `category`, `note`, `deleting_at`, `delete_file` sütunları. Şema 3'ten gelen sıradaki indirmeler ana kuyruğa girer.
+- Kuyruk pompası (`manager/queues.rs`): çalışan kuyrukta `queue_pos` sırasıyla `max_active` sayısına kadar indirme başlatır. Kuyruğa ekleme, başlatma, taşıma, ayar değişikliği ve her indirmenin bitişi pompayı tetikler. İş kalmayınca kuyruk durur ve `QueueDone` olayı gider. Durdurulan kuyruğun etkin indirmeleri duraklatılıp yeniden sıraya döner. Sahip süreç açılışta tüm `running` bayraklarını sıfırlar.
+- Kategoriler (`categories.rs`): önce site kalıbı, sonra çok parçalı uzantı (`tar.gz`), yoksa Genel. Ayar açıksa kategorinin klasörü kullanılır; bitince adı değişen Genel indirmeler yeniden sınıflanır.
+- Güvenli silme (`manager/trash.rs`): silinen kayıt `deleting_at` ile gizlenir; geri alma süresi (varsayılan 10 sn) içinde geri getirilebilir. Süre dolunca bitmiş dosya sistem çöpüne taşınır, yarım parça kalıcı silinir, kayıt düşer. Bekleyen silmeler sahip açılışında tamamlanır.
+- Yinelenen bağlantı: `DuplicatePolicy` (sor / numaralı / yerine / var olanı kullan). "Sor" iken motor `ManagerError::Duplicate` döner; masaüstü seçim penceresi açar.

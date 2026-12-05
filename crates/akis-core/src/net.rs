@@ -257,9 +257,14 @@ impl Network {
         if let Some(r) = &self.resolver {
             b = b.dns_resolver(Arc::new(Hickory(r.clone())));
         }
-        if !trusted.is_empty() || seen.is_some() {
-            b = b.use_preconfigured_tls(tls::config(trusted, seen)?);
-        }
+        // Her zaman kendi TLS ayarımız: reqwest'in kendisi her istemcide sistem anahtar zincirini
+        // yeniden okur (macOS'ta ~80 ms; 8 bağlantıda indirme başına ~0,6 sn ve iş parçacığı
+        // bloke). Kökler bir kez yüklenir.
+        b = if trusted.is_empty() && seen.is_none() {
+            b.use_preconfigured_tls(tls::standard())
+        } else {
+            b.use_preconfigured_tls(tls::config(trusted, seen)?)
+        };
         if let Some(iface) = &self.cfg.interface {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
@@ -273,6 +278,13 @@ impl Network {
         }
         b.build().map_err(|e| NetError::Client(e.to_string()))
     }
+}
+
+/// Sertifika köklerini arka planda önceden yükler (ilk indirme beklemesin).
+pub fn prewarm() {
+    std::thread::spawn(|| {
+        let _ = tls::standard();
+    });
 }
 
 /// Akış'ın kendini tanıttığı ad (aynalara giden tek kimlik bilgisi de budur).
@@ -363,6 +375,21 @@ mod tls {
         fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
             self.inner.supported_verify_schemes()
         }
+    }
+
+    /// Onaylı sertifikası olmayan siteler için ortak, bir kez kurulan ayar.
+    pub(super) fn standard() -> rustls::ClientConfig {
+        static C: OnceLock<rustls::ClientConfig> = OnceLock::new();
+        C.get_or_init(|| {
+            let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
+                .with_safe_default_protocol_versions()
+                .expect("ring sağlayıcısı varsayılan TLS sürümlerini destekler")
+                .with_root_certificates(roots())
+                .with_no_client_auth();
+            cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            cfg
+        })
+        .clone()
     }
 
     pub(super) fn config(

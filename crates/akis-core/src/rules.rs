@@ -158,30 +158,36 @@ impl SiteRule {
 
     /// Kural bu adresi kapsıyor mu?
     pub fn matches(&self, url: &url::Url) -> bool {
-        let site = self.site.trim().to_ascii_lowercase();
-        let (scheme, pattern) = match site.split_once("://") {
-            Some((s, h)) => (Some(s.to_string()), h.to_string()),
-            None => (None, site),
-        };
-        if scheme.is_some_and(|s| s != url.scheme()) {
-            return false;
-        }
-        let Some(host) = url.host_str() else {
-            return false;
-        };
-        // Kalıpta port varsa o da eşleşmeli.
-        let (pattern, port) = match pattern.rsplit_once(':') {
-            Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => {
-                (h.to_string(), p.parse::<u16>().ok())
-            }
-            _ => (pattern, None),
-        };
-        if port.is_some() && port != url.port_or_known_default() {
-            return false;
-        }
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
-        glob(pattern.trim_end_matches('.').as_bytes(), host.as_bytes())
+        site_matches(&self.site, url)
     }
+}
+
+/// Site kalıbı (`ornek.com`, `*.ornek.com`, `https://files*.ornek.net:8443`) adresi kapsıyor mu?
+/// Site kuralları ve kategoriler ortak kullanır.
+pub fn site_matches(pattern: &str, url: &url::Url) -> bool {
+    let site = pattern.trim().to_ascii_lowercase();
+    let (scheme, pattern) = match site.split_once("://") {
+        Some((s, h)) => (Some(s.to_string()), h.to_string()),
+        None => (None, site),
+    };
+    if scheme.is_some_and(|s| s != url.scheme()) {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    // Kalıpta port varsa o da eşleşmeli.
+    let (pattern, port) = match pattern.rsplit_once(':') {
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => {
+            (h.to_string(), p.parse::<u16>().ok())
+        }
+        _ => (pattern, None),
+    };
+    if port.is_some() && port != url.port_or_known_default() {
+        return false;
+    }
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    glob(pattern.trim_end_matches('.').as_bytes(), host.as_bytes())
 }
 
 impl DownloadSettings {

@@ -31,6 +31,10 @@ const BACKOFF: [Duration; 3] = [
 const MAX_SERVER_WAIT: Duration = Duration::from_secs(300);
 /// Boştaki bağlantının bölünecek iş için yeniden bakma aralığı.
 const IDLE_POLL: Duration = Duration::from_millis(150);
+/// Yanıt beklerken duraklatmaya bakma aralığı.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+/// Veri gelmezken duraklatmaya ve takılmaya bakma aralığı (veri akarken maliyeti yok).
+const STREAM_POLL: Duration = Duration::from_millis(100);
 /// Hız ölçümü için en kısa süre.
 const RATE_WINDOW: Duration = Duration::from_millis(250);
 /// Akış okunurken bu aralıkla uyanılır (susma ve yavaşlık denetimi).
@@ -722,7 +726,10 @@ where
 {
     let mut attempt = 0;
     loop {
-        match f().await {
+        let Some(r) = or_cancel(cancel, f()).await else {
+            return Err(DownloadError::Paused);
+        };
+        match r {
             Ok(v) => return Ok(v),
             Err(e) if attempt < BACKOFF.len() && is_transient(&e) => {
                 let mut wait = BACKOFF[attempt];
@@ -751,6 +758,20 @@ where
                 }
                 return Err(e);
             }
+        }
+    }
+}
+
+/// Yanıt beklenirken de duraklatma hemen işlesin: `None` = duraklatıldı.
+async fn or_cancel<F: std::future::Future>(cancel: &AtomicBool, f: F) -> Option<F::Output> {
+    tokio::pin!(f);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        tokio::select! {
+            r = &mut f => return Some(r),
+            _ = tokio::time::sleep(CANCEL_POLL) => {}
         }
     }
 }
@@ -1185,7 +1206,10 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
     if let Some(v) = &src.if_range {
         rb = rb.header(header::IF_RANGE, v);
     }
-    let resp = match rb.send().await {
+    let Some(sent) = or_cancel(&ctx.cancel, rb.send()).await else {
+        return Err(DownloadError::Paused.into());
+    };
+    let resp = match sent {
         Ok(r) => r,
         Err(e) if src.mirror => return Err(mirror_trouble(ctx, si, explain(&e))),
         Err(e) => return Err(Fail::Error(e.into(), None)),
@@ -1253,7 +1277,7 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
     let mut last_slow_check = Instant::now();
     let mut stream = resp.bytes_stream();
     loop {
-        let item = match tokio::time::timeout(TICK, stream.next()).await {
+        let item = match tokio::time::timeout(STREAM_POLL, stream.next()).await {
             Ok(i) => i,
             Err(_) => {
                 if ctx.cancel.load(Ordering::Relaxed) {
@@ -1421,10 +1445,15 @@ async fn single_stream(
     let mut offset = 0u64;
     let started = Instant::now();
     let mut stream = resp.bytes_stream();
-    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(60), stream.next())
-        .await
-        .map_err(|_| DownloadError::Network("bağlantı takıldı".into()))?
-    {
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(60), stream.next());
+        let Some(item) = or_cancel(cancel, next).await else {
+            return Err(DownloadError::Paused);
+        };
+        let Some(chunk) = item.map_err(|_| DownloadError::Network("bağlantı takıldı".into()))?
+        else {
+            break;
+        };
         let chunk = chunk?;
         part.write_at(&chunk, offset)?;
         offset += chunk.len() as u64;

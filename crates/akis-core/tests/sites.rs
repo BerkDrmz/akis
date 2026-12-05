@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use akis_core::rules::RuleProxy;
 use akis_core::{
-    AddRequest, DownloadError, DownloadOptions, DownloadSettings, Event, Manager, ManagerError,
-    Record, SiteRule, Status, Store, download,
+    AddRequest, DownloadError, DownloadOptions, DownloadSettings, Event, MAIN_QUEUE, Manager,
+    ManagerError, Record, SiteRule, Status, Store, download,
 };
 use akis_lab::{Faults, Lab, content, start, start_tls};
 use sha2::{Digest, Sha256};
@@ -701,10 +701,10 @@ async fn queued_downloads_wait_until_the_queue_starts() {
     assert_eq!(rec.status, Status::Queued);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(lab.requests().is_empty());
-    assert_eq!(m.start_queue().unwrap(), 1);
+    assert_eq!(m.start_queue(MAIN_QUEUE).unwrap(), 1);
     let done = finished(&mut rx, rec.id).await;
     assert_eq!(done.status, Status::Done, "{:?}", done.error);
-    assert_eq!(m.start_queue().unwrap(), 0);
+    assert_eq!(m.start_queue(MAIN_QUEUE).unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -27,6 +27,8 @@ pub enum StoreError {
     TooNew { found: i64, supported: i64 },
     #[error("kayıt bulunamadı: {0}")]
     NotFound(DownloadId),
+    #[error("kuyruk bulunamadı: {0}")]
+    NoQueue(QueueId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +90,45 @@ pub struct Record {
     /// Bağlantının süresi dolmuş görünüyor; yeni adres bekleniyor (C10).
     #[serde(default)]
     pub needs_link: bool,
+    /// Ait olduğu kuyruk (E01); `None` elle başlatılan.
+    #[serde(default)]
+    pub queue_id: Option<QueueId>,
+    /// Kuyruktaki sıra (küçük önce).
+    #[serde(default)]
+    pub queue_pos: Option<i64>,
+    /// Kategori kimliği (F01).
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Kullanıcının açıklaması.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Tamamlanmış dosya diskte yok (taşınmış veya silinmiş). Depoda tutulmaz; listelerken bakılır.
+    #[serde(default)]
+    pub missing: bool,
+}
+
+pub type QueueId = i64;
+/// Yerleşik kuyruklar; silinemez.
+pub const MAIN_QUEUE: QueueId = 1;
+pub const SYNC_QUEUE: QueueId = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueueKind {
+    Main,
+    Sync,
+    User,
+}
+
+/// İndirme kuyruğu (E01, E06): aynı anda en çok `max_active` indirme, sırayla.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queue {
+    pub id: QueueId,
+    pub name: String,
+    pub kind: QueueKind,
+    pub max_active: usize,
+    /// Kullanıcı başlattı ve bitmedi.
+    pub running: bool,
 }
 
 /// Sunucu profili (§4.2): öğrenilen bağlantı sınırı, ilk yanıt süresi, protokol, aralık desteği,
@@ -116,6 +157,9 @@ pub struct NewDownload {
     pub connections: usize,
     pub expected_sha256: Option<String>,
     pub settings: DownloadSettings,
+    pub queue_id: Option<QueueId>,
+    pub category: Option<String>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,6 +217,24 @@ const MIGRATIONS: &[&str] = &[
         backoff_level   INTEGER NOT NULL DEFAULT 0,
         updated_at      INTEGER NOT NULL
     );",
+    // 4: kuyruklar, kategori, açıklama, geri alınabilir silme
+    "CREATE TABLE queues (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT    NOT NULL,
+        kind       TEXT    NOT NULL DEFAULT 'user' CHECK (kind IN ('main','sync','user')),
+        max_active INTEGER NOT NULL DEFAULT 3,
+        running    INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    INSERT INTO queues (id, name, kind, created_at) VALUES (1, 'Ana kuyruk', 'main', 0), (2, 'Senkronizasyon', 'sync', 0);
+    ALTER TABLE downloads ADD COLUMN queue_id INTEGER REFERENCES queues(id) ON DELETE SET NULL;
+    ALTER TABLE downloads ADD COLUMN queue_pos INTEGER;
+    ALTER TABLE downloads ADD COLUMN category TEXT;
+    ALTER TABLE downloads ADD COLUMN note TEXT;
+    ALTER TABLE downloads ADD COLUMN deleting_at INTEGER;
+    ALTER TABLE downloads ADD COLUMN delete_file INTEGER NOT NULL DEFAULT 0;
+    UPDATE downloads SET queue_id = 1, queue_pos = id WHERE status = 'queued';
+    CREATE INDEX downloads_queue ON downloads(queue_id, queue_pos);",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -184,7 +246,7 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link";
+const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link, queue_id, queue_pos, category, note";
 
 fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
     Ok(Record {
@@ -208,11 +270,30 @@ fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default(),
         needs_link: row.get::<_, i64>(16)? != 0,
+        queue_id: row.get(17)?,
+        queue_pos: row.get(18)?,
+        category: row.get(19)?,
+        note: row.get(20)?,
+        missing: false,
     })
 }
 
 fn settings_json(s: &DownloadSettings) -> Option<String> {
     (!s.is_empty()).then(|| serde_json::to_string(s).unwrap_or_default())
+}
+
+fn queue(row: &Row<'_>) -> rusqlite::Result<Queue> {
+    Ok(Queue {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: match row.get::<_, String>(2)?.as_str() {
+            "main" => QueueKind::Main,
+            "sync" => QueueKind::Sync,
+            _ => QueueKind::User,
+        },
+        max_active: row.get::<_, i64>(3)?.max(1) as usize,
+        running: row.get::<_, i64>(4)? != 0,
+    })
 }
 
 const HOST_COLUMNS: &str =
@@ -299,9 +380,11 @@ impl Store {
         let t = now_ms();
         let id = self.with(|c| {
             c.execute(
-                "INSERT INTO downloads (url, dir, name, status, connections, expected_sha256, settings, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-                params![d.url, path_text(&d.dir), d.name, status.as_str(), d.connections as i64, d.expected_sha256, settings_json(&d.settings), t],
+                "INSERT INTO downloads (url, dir, name, status, connections, expected_sha256, settings, created_at, updated_at, queue_id, queue_pos, category, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9,
+                   CASE WHEN ?9 IS NULL THEN NULL ELSE (SELECT COALESCE(MAX(queue_pos), 0) + 1 FROM downloads WHERE queue_id = ?9) END,
+                   ?10, ?11)",
+                params![d.url, path_text(&d.dir), d.name, status.as_str(), d.connections as i64, d.expected_sha256, settings_json(&d.settings), t, d.queue_id, d.category, d.note],
             )?;
             Ok(c.last_insert_rowid())
         })?;
@@ -321,14 +404,223 @@ impl Store {
         .ok_or(StoreError::NotFound(id))
     }
 
-    /// En yeni önce.
+    /// En yeni önce. Silinmeyi bekleyenler (geri alma süresindekiler) görünmez.
     pub fn list(&self) -> Result<Vec<Record>, StoreError> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {COLUMNS} FROM downloads ORDER BY created_at DESC, id DESC"
+                "SELECT {COLUMNS} FROM downloads WHERE deleting_at IS NULL ORDER BY created_at DESC, id DESC"
             ))?;
             st.query_map([], record)?.collect()
         })
+    }
+
+    /// Aynı adresli, silinmeyi beklemeyen kayıtlar (yinelenen bağlantı denetimi, A13).
+    pub fn find_by_url(&self, url: &str) -> Result<Vec<Record>, StoreError> {
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM downloads WHERE url = ?1 AND deleting_at IS NULL ORDER BY id DESC"
+            ))?;
+            st.query_map([url], record)?.collect()
+        })
+    }
+
+    /// Kuyruğun sıradaki (başlatılabilir) kayıtları, sırayla.
+    pub fn queue_waiting(&self, q: QueueId) -> Result<Vec<Record>, StoreError> {
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM downloads
+                 WHERE queue_id = ?1 AND deleting_at IS NULL AND needs_link = 0
+                   AND status IN ('queued','paused')
+                 ORDER BY queue_pos, id"
+            ))?;
+            st.query_map([q], record)?.collect()
+        })
+    }
+
+    pub fn queues(&self) -> Result<Vec<Queue>, StoreError> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, name, kind, max_active, running FROM queues ORDER BY CASE kind WHEN 'main' THEN 0 WHEN 'sync' THEN 1 ELSE 2 END, id",
+            )?;
+            st.query_map([], queue)?.collect()
+        })
+    }
+
+    pub fn queue(&self, id: QueueId) -> Result<Queue, StoreError> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT id, name, kind, max_active, running FROM queues WHERE id = ?1",
+                [id],
+                queue,
+            )
+            .optional()
+        })?
+        .ok_or(StoreError::NoQueue(id))
+    }
+
+    pub fn create_queue(&self, name: &str, max_active: usize) -> Result<Queue, StoreError> {
+        let id = self.with(|c| {
+            c.execute(
+                "INSERT INTO queues (name, kind, max_active, created_at) VALUES (?1, 'user', ?2, ?3)",
+                params![name, max_active as i64, now_ms()],
+            )?;
+            Ok(c.last_insert_rowid())
+        })?;
+        self.queue(id)
+    }
+
+    pub fn update_queue(
+        &self,
+        id: QueueId,
+        name: &str,
+        max_active: usize,
+    ) -> Result<(), StoreError> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE queues SET name = ?2, max_active = ?3 WHERE id = ?1",
+                params![id, name, max_active as i64],
+            )
+        })?;
+        if n == 0 {
+            return Err(StoreError::NoQueue(id));
+        }
+        Ok(())
+    }
+
+    pub fn set_queue_running(&self, id: QueueId, running: bool) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE queues SET running = ?2 WHERE id = ?1",
+                params![id, running as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Kullanıcı kuyruğunu siler; içindeki indirmeler ana kuyruğun sonuna geçer.
+    pub fn delete_queue(&self, id: QueueId) -> Result<(), StoreError> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE downloads SET queue_pos = (SELECT COALESCE(MAX(queue_pos), 0) FROM downloads WHERE queue_id = ?2) + queue_pos, queue_id = ?2 WHERE queue_id = ?1",
+                params![id, MAIN_QUEUE],
+            )?;
+            tx.execute("DELETE FROM queues WHERE id = ?1 AND kind = 'user'", [id])?;
+            tx.commit()
+        })?;
+        Ok(())
+    }
+
+    /// İndirmeleri kuyruğa (sonuna, verilen sırayla) taşır; `None` kuyruktan çıkarır.
+    pub fn assign_queue(&self, ids: &[DownloadId], q: Option<QueueId>) -> Result<(), StoreError> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            for &id in ids {
+                tx.execute(
+                    "UPDATE downloads SET queue_id = ?2,
+                       queue_pos = CASE WHEN ?2 IS NULL THEN NULL
+                         ELSE (SELECT COALESCE(MAX(queue_pos), 0) + 1 FROM downloads WHERE queue_id = ?2) END,
+                       updated_at = ?3
+                     WHERE id = ?1",
+                    params![id, q, now_ms()],
+                )?;
+            }
+            tx.commit()
+        })?;
+        Ok(())
+    }
+
+    /// Kuyruğun sırasını verir: `ids` bu sırayla başa, kalanlar eski sıralarıyla arkaya.
+    pub fn reorder_queue(&self, q: QueueId, ids: &[DownloadId]) -> Result<(), StoreError> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let rest: Vec<DownloadId> = {
+                let mut st = tx.prepare(
+                    "SELECT id FROM downloads WHERE queue_id = ?1 ORDER BY queue_pos, id",
+                )?;
+                st.query_map([q], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<DownloadId>>>()?
+                    .into_iter()
+                    .filter(|id| !ids.contains(id))
+                    .collect()
+            };
+            for (pos, id) in ids.iter().chain(rest.iter()).enumerate() {
+                tx.execute(
+                    "UPDATE downloads SET queue_pos = ?3 WHERE id = ?1 AND queue_id = ?2",
+                    params![id, q, pos as i64 + 1],
+                )?;
+            }
+            tx.commit()
+        })?;
+        Ok(())
+    }
+
+    pub fn set_category(&self, id: DownloadId, category: Option<&str>) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET category = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, category, now_ms()],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn set_note(&self, id: DownloadId, note: Option<&str>) -> Result<(), StoreError> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET note = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, note, now_ms()],
+            )
+        })?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id));
+        }
+        Ok(())
+    }
+
+    /// Geri alınabilir silme: kayıt listeden gizlenir; `finish_delete` ile kalıcılaşır.
+    pub fn mark_deleting(&self, id: DownloadId, with_file: bool) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET deleting_at = ?2, delete_file = ?3 WHERE id = ?1",
+                params![id, now_ms(), with_file as i64],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Silmeyi geri alır. Kayıt hâlâ bekliyorsa `true`.
+    pub fn undo_deleting(&self, id: DownloadId) -> Result<bool, StoreError> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET deleting_at = NULL, delete_file = 0 WHERE id = ?1 AND deleting_at IS NOT NULL",
+                [id],
+            )
+        })? > 0)
+    }
+
+    /// `before` zamanından önce silinmeye işaretlenenler: (kayıt, dosyası da silinsin mi).
+    pub fn deleting_before(&self, before: i64) -> Result<Vec<(Record, bool)>, StoreError> {
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS}, delete_file FROM downloads WHERE deleting_at IS NOT NULL AND deleting_at <= ?1"
+            ))?;
+            st.query_map([before], |r| Ok((record(r)?, r.get::<_, i64>(21)? != 0)))?
+                .collect()
+        })
+    }
+
+    pub fn is_deleting(&self, id: DownloadId) -> Result<bool, StoreError> {
+        Ok(self
+            .with(|c| {
+                c.query_row(
+                    "SELECT deleting_at IS NOT NULL FROM downloads WHERE id = ?1",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .optional()
+            })?
+            .unwrap_or(false))
     }
 
     pub fn set_status(
@@ -745,6 +1037,79 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
         }
+    }
+
+    #[test]
+    fn schema_three_upgrades_queued_items_into_the_main_queue() {
+        let path = std::env::temp_dir().join(format!("akis-store-v3-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut c = Connection::open(&path).unwrap();
+            for (i, sql) in MIGRATIONS.iter().take(3).enumerate() {
+                let tx = c.transaction().unwrap();
+                tx.execute_batch(sql).unwrap();
+                tx.pragma_update(None, "user_version", i as i64 + 1)
+                    .unwrap();
+                tx.commit().unwrap();
+            }
+            c.execute_batch(
+                "INSERT INTO downloads (url, dir, status, connections, created_at, updated_at) VALUES
+                 ('https://a/1', '/tmp', 'queued', 8, 1, 1), ('https://a/2', '/tmp', 'done', 8, 2, 2);",
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let l = s.list().unwrap();
+        let q = l.iter().find(|r| r.url.ends_with('1')).unwrap();
+        assert_eq!(q.queue_id, Some(MAIN_QUEUE));
+        assert_eq!(
+            l.iter().find(|r| r.url.ends_with('2')).unwrap().queue_id,
+            None
+        );
+        let kinds: Vec<QueueKind> = s.queues().unwrap().iter().map(|q| q.kind).collect();
+        assert_eq!(kinds, [QueueKind::Main, QueueKind::Sync]);
+        drop(s);
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+        }
+    }
+
+    #[test]
+    fn queue_order_assignment_and_deletion() {
+        let s = Store::in_memory().unwrap();
+        let mut d = new("https://h/a");
+        d.queue_id = Some(MAIN_QUEUE);
+        let a = s.insert(&d, Status::Queued).unwrap();
+        d.url = "https://h/b".into();
+        let b = s.insert(&d, Status::Queued).unwrap();
+        let c = s.insert(&new("https://h/c"), Status::Paused).unwrap();
+        assert_eq!(
+            (a.queue_pos, b.queue_pos, c.queue_pos),
+            (Some(1), Some(2), None)
+        );
+        let u = s.create_queue("Gece", 2).unwrap();
+        s.assign_queue(&[c.id, a.id], Some(u.id)).unwrap();
+        let order = |q| -> Vec<DownloadId> {
+            s.queue_waiting(q)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.id)
+                .collect()
+        };
+        assert_eq!(order(u.id), [c.id, a.id]);
+        s.reorder_queue(u.id, &[a.id]).unwrap();
+        assert_eq!(order(u.id), [a.id, c.id]);
+        s.delete_queue(u.id).unwrap();
+        assert_eq!(order(MAIN_QUEUE), [b.id, a.id, c.id], "ana kuyruğun sonuna");
+        s.delete_queue(MAIN_QUEUE).unwrap();
+        assert!(s.queue(MAIN_QUEUE).is_ok(), "yerleşik silinmez");
+
+        s.mark_deleting(b.id, true).unwrap();
+        assert!(s.list().unwrap().iter().all(|r| r.id != b.id));
+        assert!(s.find_by_url("https://h/b").unwrap().is_empty());
+        assert!(s.deleting_before(i64::MAX).unwrap()[0].1);
+        assert!(s.undo_deleting(b.id).unwrap());
+        assert!(!s.undo_deleting(b.id).unwrap());
     }
 
     #[test]

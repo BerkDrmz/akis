@@ -9,15 +9,20 @@ use std::sync::atomic::Ordering;
 
 use akis_core::rules::parse_header_line;
 use akis_core::{
-    AddRequest, Dns, DnsServer, DownloadId, DownloadSettings, Event, Manager, Network,
-    NetworkConfig, Proxy, Record, RuleProxy, SiteRule, Status, Store,
+    AddRequest, Dns, DnsServer, DownloadId, DownloadSettings, DuplicatePolicy, Event, MAIN_QUEUE,
+    Manager, ManagerError, Network, NetworkConfig, Proxy, QueueId, Record, RuleProxy, SiteRule,
+    Status, Store,
 };
 
 const USAGE: &str = "kullanım:
-  akis get URL [-o KLASÖR] [-c BAĞLANTI] [--sha256 ÖZET] [--name AD] [--queue] [BAĞLANTI AYARI]
+  akis get URL [-o KLASÖR] [-c BAĞLANTI] [--sha256 ÖZET] [--name AD] [--queue [ID]]
+           [--dup ask|number|replace|reuse] [BAĞLANTI AYARI]
   akis list [--json]
   akis resume ID [--json]
-  akis start-queue              sıradaki indirmeleri başlat
+  akis start-queue [ID]         kuyruğu başlat (varsayılan: ana kuyruk); bitene kadar izler
+  akis stop-queue [ID]          kuyruğu durdur; sürenler sıraya döner
+  akis queues [add AD [-c N] | set ID AD -c N | rm ID]   kuyruklar (-c: aynı anda indirme)
+  akis categories               kategoriler (uzantılar, siteler, klasör)
   akis refresh ID URL           süresi dolan bağlantının yerine yeni adres (aynı dosya denetlenir)
   akis restart ID               dosya sunucuda değiştiyse: eldekini sil, baştan indir
   akis set ID [BAĞLANTI AYARI] [--clear]   durmuş indirmenin kendi ayarları
@@ -28,6 +33,7 @@ const USAGE: &str = "kullanım:
   akis hosts [forget SUNUCU]    öğrenilen sunucu profilleri (bağlantı sınırı, geri çekilme)
   akis cert URL [--trust]       sitenin sertifikası; --trust yalnızca bu parmak izine güvenir
   akis prefs [set] [--connections N] [--allow-more on|off] [--ignore-mtime on|off]
+             [--duplicates ask|number|replace|reuse] [--category-folders on|off]
   akis net show                 kayıtlı ağ ayarı
   akis net set [AĞ]             ağ ayarını kaydet (uygulama da kullanır)
   akis net test [URL] [AĞ]      ayarla tek istek; çıkış IP'si ve süre
@@ -79,6 +85,7 @@ struct Args {
     direct: bool,
     via: Option<String>,
     queue: bool,
+    dup: Option<DuplicatePolicy>,
     clear: bool,
     trust: bool,
     yes: bool,
@@ -123,10 +130,11 @@ fn parse(raw: &[String]) -> Args {
             "--via" => a.via = Some(val()),
             "--direct" => a.direct = true,
             "--queue" => a.queue = true,
+            "--dup" => a.dup = Some(dup_policy(&val())),
             "--clear" => a.clear = true,
             "--trust" => a.trust = true,
             "--yes" => a.yes = true,
-            "--allow-more" | "--ignore-mtime" => {
+            "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders" => {
                 let v = val();
                 a.switches
                     .push((arg.trim_start_matches('-').to_string(), v));
@@ -230,6 +238,26 @@ fn settings_from(a: &Args) -> DownloadSettings {
         },
         mirrors: a.mirrors.clone(),
     }
+}
+
+fn dup_policy(v: &str) -> DuplicatePolicy {
+    match v {
+        "ask" | "sor" => DuplicatePolicy::Ask,
+        "number" | "numarala" => DuplicatePolicy::Number,
+        "replace" | "üzerine-yaz" => DuplicatePolicy::Replace,
+        "reuse" | "var-olan" => DuplicatePolicy::Reuse,
+        _ => die(&format!(
+            "yinelenen bağlantı kararı: ask, number, replace veya reuse ({v})"
+        )),
+    }
+}
+
+/// Komuttan sonraki sayı (kuyruk kimliği); yoksa ana kuyruk.
+fn queue_arg(a: &Args, at: usize) -> QueueId {
+    a.positional.get(at).map_or(MAIN_QUEUE, |v| {
+        v.parse()
+            .unwrap_or_else(|_| die(&format!("kuyruk kimliği sayı olmalı: {v}")))
+    })
 }
 
 fn on_off(v: &str) -> bool {
@@ -390,6 +418,7 @@ async fn main() {
             let m = open(&a);
             apply_overrides(&m, &a);
             let rx = m.subscribe();
+            let queue_id = a.queue.then(|| queue_arg(&a, 2));
             match m.add(AddRequest {
                 url,
                 dir: a.out.clone(),
@@ -398,50 +427,72 @@ async fn main() {
                 expected_sha256: a.sha256.clone(),
                 settings: settings_from(&a),
                 queue: a.queue,
+                queue_id,
+                on_duplicate: a.dup,
+                ..Default::default()
             }) {
                 Ok(r) if a.queue => {
                     eprintln!(
-                        "sıraya eklendi: {} (başlatmak için: akis start-queue)",
-                        r.id
+                        "sıraya eklendi: {} (başlatmak için: akis start-queue {})",
+                        r.id,
+                        r.queue_id.unwrap_or(MAIN_QUEUE)
                     );
                     0
                 }
+                Ok(r) if r.status == Status::Done => report(&r, a.json),
                 Ok(r) => follow(&m, rx, r.id, a.json).await,
+                Err(ManagerError::Duplicate(r)) => {
+                    eprintln!(
+                        "bu bağlantı listede zaten var (ID {}, {}). Seçin: --dup number (yeni kopya), \
+                         --dup replace (eskisini çöpe at, yeniden indir), --dup reuse (var olanı kullan)",
+                        r.id,
+                        status_text(r.status)
+                    );
+                    2
+                }
                 Err(e) => fail(e),
             }
         }
         Some("start-queue") => {
+            let q = queue_arg(&a, 1);
             let m = open(&a);
             apply_overrides(&m, &a);
             let mut rx = m.subscribe();
-            match m.start_queue() {
+            match m.start_queue(q) {
                 Ok(0) => {
-                    eprintln!("sırada indirme yok");
+                    eprintln!("kuyrukta bekleyen indirme yok");
                     0
                 }
                 Ok(n) => {
-                    eprintln!("{n} indirme başladı");
-                    // Hepsi bitene kadar bekler; Ctrl-C hepsini duraklatır.
+                    eprintln!("{n} indirme sırada; kuyruk başladı");
+                    // Kuyruk bitene kadar izler; Ctrl-C kuyruğu durdurur.
                     let m2 = m.clone();
                     tokio::spawn(async move {
                         if tokio::signal::ctrl_c().await.is_ok() {
-                            m2.pause_all();
+                            let _ = m2.stop_queue(q);
                         }
                     });
                     let mut code = 0;
                     loop {
                         match rx.recv().await {
                             Ok(Event::Updated { record })
-                                if !matches!(record.status, Status::Running | Status::Queued) =>
+                                if record.queue_id == Some(q)
+                                    && !matches!(
+                                        record.status,
+                                        Status::Running | Status::Queued
+                                    ) =>
                             {
                                 code = code.max(report(&record, a.json));
-                                if m.list()
-                                    .unwrap_or_default()
-                                    .iter()
-                                    .all(|r| !m.is_active(r.id))
-                                {
-                                    break code;
-                                }
+                            }
+                            Ok(Event::QueueDone { id, .. }) if id == q => break code,
+                            Ok(Event::Queues { queues })
+                                if queues.iter().any(|x| x.id == q && !x.running)
+                                    && m.list()
+                                        .unwrap_or_default()
+                                        .iter()
+                                        .all(|r| r.queue_id != Some(q) || !m.is_active(r.id)) =>
+                            {
+                                break code.max(3);
                             }
                             Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                             Err(_) => break 1,
@@ -450,6 +501,53 @@ async fn main() {
                 }
                 Err(e) => fail(e),
             }
+        }
+        Some("stop-queue") => {
+            let q = queue_arg(&a, 1);
+            let m = open(&a);
+            match m.stop_queue(q) {
+                Ok(n) => {
+                    eprintln!("kuyruk durdu; {n} indirme sıraya döndü");
+                    0
+                }
+                Err(e) => fail(e),
+            }
+        }
+        Some("queues") => {
+            let m = open(&a);
+            let n = a.connections.unwrap_or(3);
+            let r = match a.positional.get(1).map(String::as_str) {
+                None | Some("show") => Ok(()),
+                Some("add") => {
+                    let name = a
+                        .positional
+                        .get(2)
+                        .unwrap_or_else(|| die("kuyruk adı verin"));
+                    m.create_queue(name, n).map(|_| ())
+                }
+                Some("set") => {
+                    let id = queue_arg(&a, 2);
+                    let name = a
+                        .positional
+                        .get(3)
+                        .unwrap_or_else(|| die("kuyruk adı verin"));
+                    m.update_queue(id, name, n).map(|_| ())
+                }
+                Some("rm") => m.delete_queue(queue_arg(&a, 2)),
+                Some(o) => die(&format!("bilinmeyen queues komutu: {o}")),
+            };
+            match r.and_then(|()| m.queues()) {
+                Ok(l) => {
+                    print_json(&l);
+                    0
+                }
+                Err(e) => fail(e),
+            }
+        }
+        Some("categories") => {
+            let m = open(&a);
+            print_json(&m.categories());
+            0
         }
         Some("refresh") => {
             let id = id_arg(&a);
@@ -707,6 +805,8 @@ async fn main() {
                     match k.as_str() {
                         "allow-more" => p.allow_more_connections = on_off(v),
                         "ignore-mtime" => p.ignore_mtime = on_off(v),
+                        "duplicates" => p.duplicates = dup_policy(v),
+                        "category-folders" => p.category_folders = on_off(v),
                         _ => {}
                     }
                 }

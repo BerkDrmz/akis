@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use akis_core::net::{CertCheck, TestReport};
 use akis_core::{
-    AddRequest, DownloadId, DownloadSettings, HostProfile, Manager, Network, NetworkConfig,
-    Preferences, Record, SiteRule, Store,
+    AddRequest, Category, DownloadId, DownloadSettings, DuplicatePolicy, HostProfile, MAIN_QUEUE,
+    Manager, ManagerError, Network, NetworkConfig, Preferences, Queue, QueueId, Record, SiteRule,
+    Store,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager as _, State};
@@ -45,6 +46,17 @@ struct AddArgs {
     settings: DownloadSettings,
     #[serde(default)]
     queue: bool,
+    queue_id: Option<QueueId>,
+    category: Option<String>,
+    note: Option<String>,
+    on_duplicate: Option<DuplicatePolicy>,
+}
+
+/// Ekleme hatası: yinelenen bağlantıda arayüz var olan kaydı görüp karar versin (A13).
+#[derive(Debug, Serialize)]
+struct AddError {
+    message: String,
+    duplicate: Option<Box<Record>>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -65,7 +77,7 @@ fn list_downloads(m: State<'_, Mgr>) -> Result<Vec<Record>, String> {
 
 // Görev başlatan komutlar async: tokio çalışma zamanında koşmaları gerekir.
 #[tauri::command]
-async fn add_download(m: State<'_, Mgr>, req: AddArgs) -> Result<Record, String> {
+async fn add_download(m: State<'_, Mgr>, req: AddArgs) -> Result<Record, AddError> {
     m.add(AddRequest {
         url: req.url,
         dir: req.dir,
@@ -74,8 +86,18 @@ async fn add_download(m: State<'_, Mgr>, req: AddArgs) -> Result<Record, String>
         expected_sha256: req.sha256,
         settings: req.settings,
         queue: req.queue,
+        queue_id: req.queue_id,
+        category: req.category,
+        note: req.note,
+        on_duplicate: req.on_duplicate,
     })
-    .map_err(err)
+    .map_err(|e| AddError {
+        message: e.to_string(),
+        duplicate: match e {
+            ManagerError::Duplicate(r) => Some(r),
+            _ => None,
+        },
+    })
 }
 
 #[tauri::command]
@@ -89,8 +111,126 @@ async fn restart_download(m: State<'_, Mgr>, id: DownloadId) -> Result<Record, S
 }
 
 #[tauri::command]
-async fn start_queue(m: State<'_, Mgr>) -> Result<usize, String> {
-    m.start_queue().map_err(err)
+fn list_queues(m: State<'_, Mgr>) -> Result<Vec<Queue>, String> {
+    m.queues().map_err(err)
+}
+
+#[tauri::command]
+fn create_queue(m: State<'_, Mgr>, name: String, max_active: usize) -> Result<Queue, String> {
+    m.create_queue(&name, max_active).map_err(err)
+}
+
+#[tauri::command]
+async fn update_queue(
+    m: State<'_, Mgr>,
+    id: QueueId,
+    name: String,
+    max_active: usize,
+) -> Result<Queue, String> {
+    m.update_queue(id, &name, max_active).map_err(err)
+}
+
+#[tauri::command]
+fn delete_queue(m: State<'_, Mgr>, id: QueueId) -> Result<(), String> {
+    m.delete_queue(id).map_err(err)
+}
+
+#[tauri::command]
+async fn start_queue(m: State<'_, Mgr>, id: Option<QueueId>) -> Result<usize, String> {
+    m.start_queue(id.unwrap_or(MAIN_QUEUE)).map_err(err)
+}
+
+#[tauri::command]
+fn stop_queue(m: State<'_, Mgr>, id: QueueId) -> Result<usize, String> {
+    m.stop_queue(id).map_err(err)
+}
+
+#[tauri::command]
+async fn move_to_queue(
+    m: State<'_, Mgr>,
+    ids: Vec<DownloadId>,
+    queue: Option<QueueId>,
+) -> Result<(), String> {
+    m.move_to_queue(&ids, queue).map_err(err)
+}
+
+#[tauri::command]
+fn reorder_queue(m: State<'_, Mgr>, queue: QueueId, ids: Vec<DownloadId>) -> Result<(), String> {
+    m.reorder_queue(queue, &ids).map_err(err)
+}
+
+#[tauri::command]
+fn get_categories(m: State<'_, Mgr>) -> Vec<Category> {
+    m.categories()
+}
+
+#[tauri::command]
+fn set_categories(m: State<'_, Mgr>, list: Vec<Category>) -> Result<Vec<Category>, String> {
+    m.set_categories(list).map_err(err)
+}
+
+#[tauri::command]
+fn restore_categories(m: State<'_, Mgr>) -> Result<Vec<Category>, String> {
+    m.restore_categories().map_err(err)
+}
+
+#[tauri::command]
+fn set_category(
+    m: State<'_, Mgr>,
+    ids: Vec<DownloadId>,
+    category: Option<String>,
+) -> Result<(), String> {
+    m.set_category(&ids, category.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+fn set_note(m: State<'_, Mgr>, id: DownloadId, note: Option<String>) -> Result<Record, String> {
+    m.set_note(id, note.as_deref()).map_err(err)
+}
+
+/// Geri alınabilir silme (süre dolunca bitmiş dosya istenirse çöpe gider).
+#[tauri::command]
+async fn delete_downloads(
+    m: State<'_, Mgr>,
+    ids: Vec<DownloadId>,
+    with_file: bool,
+) -> Result<usize, String> {
+    m.delete(&ids, with_file).map_err(err)
+}
+
+#[tauri::command]
+fn undo_delete(m: State<'_, Mgr>, ids: Vec<DownloadId>) -> Result<Vec<Record>, String> {
+    m.undo_delete(&ids).map_err(err)
+}
+
+#[tauri::command]
+async fn delete_missing(m: State<'_, Mgr>) -> Result<Vec<DownloadId>, String> {
+    m.delete_missing().map_err(err)
+}
+
+#[tauri::command]
+fn undo_window_ms(m: State<'_, Mgr>) -> u64 {
+    m.undo_window().as_millis() as u64
+}
+
+#[tauri::command]
+fn pause_all(m: State<'_, Mgr>) -> usize {
+    m.pause_all()
+}
+
+/// Bitmiş dosyayı varsayılan uygulamasıyla açar.
+#[tauri::command]
+fn open_file(path: PathBuf) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("Dosya bulunamadı; taşınmış veya silinmiş olabilir.".into());
+    }
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&path).status();
+    #[cfg(windows)]
+    let r = std::process::Command::new("explorer").arg(&path).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(&path).status();
+    r.map(|_| ()).map_err(err)
 }
 
 /// Süresi dolan bağlantının yerine yeni adres; aynı dosya olduğu denetlenir.
@@ -238,11 +378,28 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
             let m2 = m.clone();
             let app2 = app.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = m2.add(req) {
-                    let _ = app2.emit(
-                        EVENT,
-                        serde_json::json!({ "kind": "notice", "text": e.to_string() }),
-                    );
+                let p = Prefill {
+                    url: req.url.clone(),
+                    dir: req.dir.clone(),
+                    name: req.name.clone(),
+                    queue: req.queue,
+                };
+                match m2.add(req) {
+                    Ok(_) => {}
+                    // Sessiz eklemede bile aynı dosya sorulmadan ikinci kez inmez.
+                    Err(ManagerError::Duplicate(_)) => {
+                        *app2.state::<Pending>().0.lock().unwrap() = Some(p.clone());
+                        let _ = app2.emit(
+                            EVENT,
+                            serde_json::json!({ "kind": "prefill", "request": p }),
+                        );
+                    }
+                    Err(e) => {
+                        let _ = app2.emit(
+                            EVENT,
+                            serde_json::json!({ "kind": "notice", "text": e.to_string() }),
+                        );
+                    }
                 }
             });
         } else {
@@ -263,7 +420,7 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
     if cmd.start_queue {
         let m2 = m.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = m2.start_queue();
+            let _ = m2.start_queue(MAIN_QUEUE);
         });
     }
     if let Some(w) = window {
@@ -343,6 +500,24 @@ fn main() {
             resume_download,
             restart_download,
             start_queue,
+            stop_queue,
+            list_queues,
+            create_queue,
+            update_queue,
+            delete_queue,
+            move_to_queue,
+            reorder_queue,
+            get_categories,
+            set_categories,
+            restore_categories,
+            set_category,
+            set_note,
+            delete_downloads,
+            undo_delete,
+            delete_missing,
+            undo_window_ms,
+            pause_all,
+            open_file,
             refresh_link,
             update_download_settings,
             pause_download,

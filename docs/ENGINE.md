@@ -60,3 +60,8 @@ Benchmark senaryoları `MDM-GELISTIRME-PROMPTU.md` §11'deki 7 senaryodur; `crat
 - **Devam:** `Resume::{Fresh, Same, Changed}`. `Changed` yarım dosyaya dokunmadan durur. `ignore_mtime` ETag yoksa farklı Last-Modified'ı kabul eder ve tarihe dayalı If-Range göndermez. Yeni bağlantı `check_new_link` ile doğrulanır: HTML değil, aynı boyut, ETag/Last-Modified tutarlı, aralık destekli.
 - **RunReport:** protokol, ilk yanıt süresi, aralık desteği, öğrenilen sınır, Retry-After, yeniden açma sayısı, ayna sonuçları. Yönetici bunu `hosts` tablosuna ve olay günlüğüne yazar.
 - Testler: `crates/akis-core/tests/sites.rs` (16 senaryo, yerel `akis-lab` hata enjeksiyonuyla: TLS, hız, kopma, takılma, 429 + Retry-After, iptal edilen adres).
+
+## Başlatma ve durdurma gecikmesi (0.8.0-dev, M2)
+
+- reqwest her istemci için sistem anahtarlığından kök sertifikaları yeniden okuyordu (~80 ms, 8 bağlantıda ~0,6 sn ve iş parçacığını kilitliyordu). Artık `tls::standard()` önbelleğe alınmış bir `ClientConfig` verir ve her istemci `use_preconfigured_tls` ile kurulur; `net::prewarm()` bunu `Manager::new` içinde ısıtır. İstemci kurma ~0,1 ms'ye indi.
+- İptal: `or_cancel` iptali 50 ms'de bir yoklar; yeniden deneme, istek gönderme ve tek akış okuması buna sarılı. Akış döngüsü 100 ms'de bir uyanır. Sonuç: duraklatma ~15 ms, kaydedilen ilerleme doğru.
