@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod shell;
 mod switches;
 
 use std::path::PathBuf;
@@ -12,16 +13,16 @@ use std::time::Duration;
 use akis_core::net::{CertCheck, TestReport};
 use akis_core::{
     AddRequest, Category, DownloadId, DownloadSettings, DuplicatePolicy, HostProfile, MAIN_QUEUE,
-    Manager, ManagerError, Network, NetworkConfig, Preferences, Queue, QueueId, Record, SiteRule,
-    Store,
+    Manager, ManagerError, Network, NetworkConfig, Preferences, Queue, QueueId, Record, Schedule,
+    SiteRule, Store,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager as _, State};
 use tokio::sync::broadcast::error::RecvError;
 
-const EVENT: &str = "akis://event";
+pub(crate) const EVENT: &str = "akis://event";
 
-type Mgr = Arc<Manager>;
+pub(crate) type Mgr = Arc<Manager>;
 
 /// Onay bekleyen dış komut (IDM `/d` sessiz değilken): arayüz ekleme alanını doldurur.
 #[derive(Debug, Clone, Serialize)]
@@ -113,6 +114,17 @@ async fn restart_download(m: State<'_, Mgr>, id: DownloadId) -> Result<Record, S
 #[tauri::command]
 fn list_queues(m: State<'_, Mgr>) -> Result<Vec<Queue>, String> {
     m.queues().map_err(err)
+}
+
+#[tauri::command]
+fn set_queue_schedule(m: State<'_, Mgr>, id: QueueId, schedule: Schedule) -> Result<Queue, String> {
+    m.set_queue_schedule(id, schedule).map_err(err)
+}
+
+/// Bu sistemde hazırda bekletme sunulur mu (macOS'ta yok).
+#[tauri::command]
+fn can_hibernate() -> bool {
+    akis_core::power::CAN_HIBERNATE
 }
 
 #[tauri::command]
@@ -461,7 +473,9 @@ fn main() {
                 }
             },
         ))
+        .plugin(tauri_plugin_notification::init())
         .manage(Pending::default())
+        .manage(shell::Shell::default())
         .setup(move |app| {
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
@@ -473,10 +487,12 @@ fn main() {
             let manager = Manager::new(Arc::new(Store::open(&db)?), downloads)?;
             let mut rx = manager.subscribe();
             let handle = app.handle().clone();
+            let m2 = manager.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
                     match rx.recv().await {
                         Ok(e) => {
+                            shell::on_event(&handle, &m2, &e);
                             let _ = handle.emit(EVENT, e);
                         }
                         // Arayüz geride kaldıysa ilerleme olayları atlanır; durum olayları kayıttan yeniden okunur.
@@ -487,6 +503,10 @@ fn main() {
                     }
                 }
             });
+            shell::install(app.handle(), &manager)?;
+            // Zamanlayıcı: "açılışta başlat" kuyrukları ve saatli başlatma/durdurma (E03).
+            let m3 = manager.clone();
+            tauri::async_runtime::spawn(async move { m3.run_scheduler() });
             app.manage(manager);
             if !cmd.is_empty() {
                 run_command(app.handle(), cmd.clone(), true);
@@ -502,6 +522,11 @@ fn main() {
             start_queue,
             stop_queue,
             list_queues,
+            set_queue_schedule,
+            can_hibernate,
+            shell::after_queue_pending,
+            shell::cancel_after_queue,
+            shell::run_after_queue_now,
             create_queue,
             update_queue,
             delete_queue,
@@ -537,6 +562,26 @@ fn main() {
             trust_certificate,
             take_pending
         ])
-        .run(tauri::generate_context!())
-        .expect("Akış başlatılamadı");
+        .build(tauri::generate_context!())
+        .expect("Akış başlatılamadı")
+        .run(|app, event| match event {
+            // Pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01); çıkış menüden.
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == "main"
+                && app
+                    .try_state::<Mgr>()
+                    .is_some_and(|m| m.preferences().close_to_tray) =>
+            {
+                api.prevent_close();
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => shell::show_main(app),
+            _ => {}
+        });
 }

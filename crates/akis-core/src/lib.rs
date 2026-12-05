@@ -6,7 +6,9 @@ pub mod manager;
 pub mod name;
 pub mod net;
 pub mod planner;
+pub mod power;
 pub mod rules;
+pub mod schedule;
 pub mod state;
 pub mod storage;
 
@@ -16,6 +18,7 @@ pub use manager::{AddRequest, DuplicatePolicy, Event, Manager, ManagerError, Pre
 pub use net::{Dns, DnsServer, Network, NetworkConfig, Proxy};
 pub use planner::{PlanConfig, Planner};
 pub use rules::{DownloadSettings, RuleProxy, SiteRule};
+pub use schedule::{AfterQueue, Repeat, Schedule, Trigger};
 pub use state::{
     DownloadId, HostProfile, MAIN_QUEUE, Queue, QueueId, QueueKind, Record, SYNC_QUEUE, Status,
     Store, StoreError, default_db_path,

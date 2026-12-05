@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use akis_core::power;
 use akis_core::rules::parse_header_line;
 use akis_core::{
-    AddRequest, Dns, DnsServer, DownloadId, DownloadSettings, DuplicatePolicy, Event, MAIN_QUEUE,
-    Manager, ManagerError, Network, NetworkConfig, Proxy, QueueId, Record, RuleProxy, SiteRule,
-    Status, Store,
+    AddRequest, AfterQueue, Dns, DnsServer, DownloadId, DownloadSettings, DuplicatePolicy, Event,
+    MAIN_QUEUE, Manager, ManagerError, Network, NetworkConfig, Proxy, QueueId, Record, RuleProxy,
+    Schedule, SiteRule, Status, Store,
 };
 
 const USAGE: &str = "kullanım:
@@ -22,6 +23,11 @@ const USAGE: &str = "kullanım:
   akis start-queue [ID]         kuyruğu başlat (varsayılan: ana kuyruk); bitene kadar izler
   akis stop-queue [ID]          kuyruğu durdur; sürenler sıraya döner
   akis queues [add AD [-c N] | set ID AD -c N | rm ID]   kuyruklar (-c: aynı anda indirme)
+  akis queues schedule ID [JSON]   kuyruğun zamanlaması; JSON verilirse kaydeder, ör.
+           '{\"start\":{\"at\":180,\"repeat\":{\"kind\":\"daily\"}},\"retries\":2,\"keep_awake\":true}'
+           (at: gece yarısından dakika; repeat: once+date, daily, days+[1..7];
+           when_done: nothing, open+path, quit, sleep, hibernate, shutdown)
+  akis daemon                   zamanlayıcıyı çalıştırır (açılışta başlat, saatli başlat/durdur)
   akis categories               kategoriler (uzantılar, siteler, klasör)
   akis refresh ID URL           süresi dolan bağlantının yerine yeni adres (aynı dosya denetlenir)
   akis restart ID               dosya sunucuda değiştiyse: eldekini sil, baştan indir
@@ -46,6 +52,31 @@ bağlantı ayarı (get, set, rules add):
   -H \"Ad: değer\"  (tekrarlanabilir)   --user-agent UA   -r/--referer URL   --cookie METİN
   --mirror URL (tekrarlanabilir; yalnızca get/set)   --direct (proxy'siz)   --via PROXY
 ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)";
+
+/// Kuyruk bitince işi (E05). Bilgisayarı uyutan veya kapatan işler 60 sn geri sayımla; Ctrl-C vazgeçer.
+async fn after_queue(action: &AfterQueue) {
+    let what = match action {
+        AfterQueue::Nothing | AfterQueue::Quit => return,
+        AfterQueue::Open { path } => {
+            if let Err(e) = power::open_path(path) {
+                eprintln!("{} açılamadı: {e}", path.display());
+            }
+            return;
+        }
+        AfterQueue::Sleep => "bilgisayar uyutulacak",
+        AfterQueue::Hibernate => "bilgisayar hazırda bekletilecek",
+        AfterQueue::Shutdown => "bilgisayar kapatılacak",
+    };
+    eprintln!("kuyruk bitti: 60 sn sonra {what}; vazgeçmek için Ctrl-C");
+    tokio::select! {
+        _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
+            if let Err(e) = power::run_system_action(action) {
+                eprintln!("yapılamadı: {e}");
+            }
+        }
+        _ = tokio::signal::ctrl_c() => eprintln!("vazgeçildi"),
+    }
+}
 
 /// Çıkış kodları: 0 tamam, 1 indirme hatası, 2 kullanım hatası, 3 duraklatıldı.
 fn die(msg: &str) -> ! {
@@ -484,7 +515,17 @@ async fn main() {
                             {
                                 code = code.max(report(&record, a.json));
                             }
-                            Ok(Event::QueueDone { id, .. }) if id == q => break code,
+                            Ok(Event::QueueDone {
+                                id,
+                                launched,
+                                when_done,
+                                ..
+                            }) if id == q => {
+                                if launched > 0 {
+                                    after_queue(&when_done).await;
+                                }
+                                break code;
+                            }
                             Ok(Event::Queues { queues })
                                 if queues.iter().any(|x| x.id == q && !x.running)
                                     && m.list()
@@ -534,6 +575,24 @@ async fn main() {
                     m.update_queue(id, name, n).map(|_| ())
                 }
                 Some("rm") => m.delete_queue(queue_arg(&a, 2)),
+                Some("schedule") => {
+                    let id = queue_arg(&a, 2);
+                    match a.positional.get(3) {
+                        None => match m.queue(id) {
+                            Ok(q) => {
+                                print_json(&q);
+                                std::process::exit(0)
+                            }
+                            Err(e) => Err(e),
+                        },
+                        Some(json) => {
+                            let s: Schedule = serde_json::from_str(json).unwrap_or_else(|e| {
+                                die(&format!("zamanlama JSON'u okunamadı: {e}"))
+                            });
+                            m.set_queue_schedule(id, s).map(|_| ())
+                        }
+                    }
+                }
                 Some(o) => die(&format!("bilinmeyen queues komutu: {o}")),
             };
             match r.and_then(|()| m.queues()) {
@@ -542,6 +601,40 @@ async fn main() {
                     0
                 }
                 Err(e) => fail(e),
+            }
+        }
+        Some("daemon") => {
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            if !m.is_owner() {
+                eprintln!(
+                    "veritabanını başka bir Akış süreci (uygulama) kullanıyor; zamanlayıcı orada çalışır"
+                );
+                std::process::exit(2);
+            }
+            let mut rx = m.subscribe();
+            m.run_scheduler();
+            eprintln!("zamanlayıcı çalışıyor; çıkmak için Ctrl-C");
+            loop {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => break 0,
+                    ev = rx.recv() => match ev {
+                        Ok(Event::Updated { record })
+                            if !matches!(record.status, Status::Running | Status::Queued) =>
+                        {
+                            report(&record, a.json);
+                        }
+                        Ok(Event::QueueDone { name, launched, when_done, .. }) if launched > 0 => {
+                            eprintln!("{name} bitti");
+                            if when_done == AfterQueue::Quit {
+                                break 0;
+                            }
+                            after_queue(&when_done).await;
+                        }
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(_) => break 1,
+                    },
+                }
             }
         }
         Some("categories") => {

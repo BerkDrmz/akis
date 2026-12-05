@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "motion/react";
-import { ArrowDownToLine, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ListChecks, Network, Pause, Play, Plus, Search, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { ArrowDownToLine, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ListChecks, Network, Pause, Play, Plus, Search, Settings2, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { CertificateDialog, DownloadSettingsDialog } from "@/components/DownloadDialogs";
 import { DownloadTable } from "@/components/DownloadTable";
 import { Inspector } from "@/components/Inspector";
-import { DuplicateDialog, QueueDialog, UndoToast } from "@/components/ListDialogs";
+import { AfterQueueDialog, DuplicateDialog, GeneralDialog, UndoToast } from "@/components/ListDialogs";
+import { QueueDialog } from "@/components/QueueDialog";
 import { NetworkSettings } from "@/components/NetworkSettings";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
-import { engine, errorText, isAddError, MAIN_QUEUE, type AddRequest, type Category, type DuplicatePolicy, type EngineEvent, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, MAIN_QUEUE, type AddRequest, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 
@@ -36,6 +37,8 @@ export default function App() {
   const [toast, setToast] = useState<Toast | null>(null);
 
   const [showNetwork, setShowNetwork] = useState(false);
+  const [showGeneral, setShowGeneral] = useState(false);
+  const [after, setAfter] = useState<AfterPending | null>(null);
   const [showConnections, setShowConnections] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const [editQueue, setEditQueue] = useState<Queue | null | undefined>(undefined);
@@ -66,6 +69,7 @@ export default function App() {
     reloadCategories();
     engine.undoWindowMs().then((ms) => (undoMs.current = ms));
     engine.takePending().then((p) => p && applyPrefill(p));
+    engine.afterQueuePending().then(setAfter);
     const off = engine.onEvent((e: EngineEvent) => {
       switch (e.kind) {
         case "prefill":
@@ -84,6 +88,9 @@ export default function App() {
           return;
         case "queuedone":
           setInfo(`"${e.name}" kuyruğu bitti.`);
+          return;
+        case "afterqueue":
+          setAfter(e.pending);
           return;
         case "removed":
           setItems((l) => l.filter((x) => x.id !== e.id));
@@ -302,6 +309,9 @@ export default function App() {
         <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label="Bağlantılar ve site kuralları" title="Bağlantılar ve site kuralları">
           <SlidersHorizontal />
         </Button>
+        <Button variant="ghost" size="icon" onClick={() => setShowGeneral(true)} aria-label="Genel ayarlar" title="Genel: menü çubuğu, bildirimler">
+          <Settings2 />
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label="Ağ ayarları" title="Ağ ayarları">
           <Network />
         </Button>
@@ -462,6 +472,8 @@ export default function App() {
 
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} />}</AnimatePresence>
+      <AnimatePresence>{showGeneral && <GeneralDialog onClose={() => setShowGeneral(false)} />}</AnimatePresence>
+      <AnimatePresence>{after && <AfterQueueDialog pending={after} />}</AnimatePresence>
       <AnimatePresence>{showConnections && <ConnectionsDialog onClose={() => setShowConnections(false)} />}</AnimatePresence>
       <AnimatePresence>
         {showCategories && (

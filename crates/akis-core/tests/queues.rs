@@ -1,5 +1,5 @@
-//! Kuyruklar, yinelenen bağlantı, güvenli silme ve kategoriler (MDM E01, E02, E06, A13, B13,
-//! F01, F02; yeni özellik 4). Hepsi yerel test sunucusuna karşı.
+//! Kuyruklar, zamanlama, yinelenen bağlantı, güvenli silme ve kategoriler (MDM E01–E06, A13,
+//! B13, F01, F02; yeni özellik 4). Hepsi yerel test sunucusuna karşı.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -8,8 +8,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use akis_core::{
-    AddRequest, DuplicatePolicy, Event, MAIN_QUEUE, Manager, ManagerError, Preferences, Record,
-    Status, Store,
+    AddRequest, AfterQueue, DuplicatePolicy, Event, MAIN_QUEUE, Manager, ManagerError, Preferences,
+    Record, Repeat, Schedule, Status, Store, Trigger,
 };
 use akis_lab::{Faults, content, start};
 use tokio::sync::broadcast::Receiver;
@@ -412,4 +412,181 @@ async fn categories_choose_the_folder() {
             .iter()
             .any(|c| c.id == "video")
     );
+}
+
+fn zoned(s: &str) -> jiff::ZonedDateTime {
+    s.parse::<jiff::civil::DateTime>()
+        .unwrap()
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .unwrap()
+}
+
+/// Kuyruk bitti olayını bekler.
+async fn queue_done(rx: &mut Receiver<Event>, q: i64) -> (usize, AfterQueue) {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Ok(Event::QueueDone {
+                id,
+                launched,
+                when_done,
+                ..
+            }) = rx.recv().await
+                && id == q
+            {
+                return (launched, when_done);
+            }
+        }
+    })
+    .await
+    .expect("kuyruk bitmedi")
+}
+
+#[tokio::test]
+async fn scheduled_start_and_stop() {
+    let dir = tmp("sched");
+    let lab = start(
+        content(4 * MB),
+        Faults {
+            rate: 512 * 1024,
+            ..Default::default()
+        },
+    )
+    .await;
+    let m = manager(&dir);
+    let q = m.create_queue("Gece", 2).unwrap();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("gece.bin"),
+            queue: true,
+            queue_id: Some(q.id),
+            ..Default::default()
+        })
+        .unwrap();
+    let daily = |at| Trigger {
+        at,
+        repeat: Repeat::Daily,
+    };
+    let saved = m
+        .set_queue_schedule(
+            q.id,
+            Schedule {
+                start: Some(daily(3 * 60)),
+                stop: Some(daily(7 * 60)),
+                keep_awake: true,
+                when_done: AfterQueue::Quit,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(saved.next_start.is_some() && saved.next_stop.is_some());
+    assert_eq!(
+        m.queue(q.id).unwrap().schedule,
+        saved.schedule,
+        "kaydedildi"
+    );
+
+    let mut rx = m.subscribe();
+    // 03:00 bu aralıkta değil: hiçbir şey olmaz.
+    m.scheduler_tick(&zoned("2026-12-07T01:00"), &zoned("2026-12-07T02:00"));
+    assert!(!m.queue(q.id).unwrap().running);
+    // 03:00 geçti: kuyruk başlar, indirme sürer, sistem uyanık tutulur.
+    m.scheduler_tick(&zoned("2026-12-07T02:59"), &zoned("2026-12-07T03:00"));
+    assert!(m.queue(q.id).unwrap().running);
+    until(&mut rx, rec.id, &[Status::Running]).await;
+    assert!(m.keeping_awake());
+    // 07:00 geçti: durur, indirme sıraya döner, uyanık tutma biter.
+    m.scheduler_tick(&zoned("2026-12-07T06:59"), &zoned("2026-12-07T07:00"));
+    until(&mut rx, rec.id, &[Status::Queued]).await;
+    assert!(!m.queue(q.id).unwrap().running);
+    assert!(!m.keeping_awake());
+    // Uyurken hem 03:00 hem 07:00 kaçırıldıysa sonra olan (durdur) geçerli.
+    m.scheduler_tick(&zoned("2026-12-08T01:00"), &zoned("2026-12-08T09:00"));
+    assert!(!m.queue(q.id).unwrap().running);
+    // Ertesi gün yeniden başlar ve biter; bitince işi olayda gelir.
+    m.scheduler_tick(&zoned("2026-12-09T02:00"), &zoned("2026-12-09T03:30"));
+    let (launched, when_done) = queue_done(&mut rx, q.id).await;
+    assert_eq!(launched, 1);
+    assert_eq!(when_done, AfterQueue::Quit);
+    assert_eq!(m.list().unwrap()[0].status, Status::Done);
+    assert!(!m.keeping_awake());
+}
+
+#[tokio::test]
+async fn empty_queue_reports_nothing_launched() {
+    let dir = tmp("empty");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    m.start_queue(MAIN_QUEUE).unwrap();
+    let (launched, _) = queue_done(&mut rx, MAIN_QUEUE).await;
+    assert_eq!(launched, 0, "boş kuyrukta bitince işi yapılmamalı");
+}
+
+#[tokio::test]
+async fn failed_file_is_retried_at_the_end_of_the_queue() {
+    let dir = tmp("retry");
+    let lab = start(content(MB), Faults::default()).await;
+    lab.revoke("kotu.bin");
+    let m = manager(&dir);
+    m.set_queue_schedule(
+        MAIN_QUEUE,
+        Schedule {
+            retries: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    m.update_queue(MAIN_QUEUE, "Ana kuyruk", 1).unwrap();
+    let bad = queued(&m, lab.url("kotu.bin"));
+    let good = queued(&m, lab.url("iyi.bin"));
+    let mut rx = m.subscribe();
+    m.start_queue(MAIN_QUEUE).unwrap();
+    let mut started = Vec::new();
+    let mut retries = 0;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match rx.recv().await {
+                Ok(Event::Updated { record }) if record.status == Status::Running => {
+                    started.push(record.id)
+                }
+                Ok(Event::Updated { record })
+                    if record.id == bad.id
+                        && record.status == Status::Queued
+                        && record
+                            .error
+                            .as_deref()
+                            .is_some_and(|e| e.contains("yeniden denenecek")) =>
+                {
+                    retries += 1
+                }
+                Ok(Event::QueueDone { .. }) => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(retries, 2);
+    // Kötü dosya ilk denemeden sonra sona alındı; iyi dosya araya girdi.
+    assert_eq!(started.first(), Some(&bad.id));
+    assert_eq!(started.get(1), Some(&good.id));
+    let list = m.list().unwrap();
+    let get = |id| list.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(get(good.id).status, Status::Done);
+    assert_eq!(get(bad.id).status, Status::Failed);
+}
+
+#[test]
+fn bad_schedule_is_refused() {
+    let dir = tmp("badsched");
+    let m = manager(&dir);
+    let err = m
+        .set_queue_schedule(
+            MAIN_QUEUE,
+            Schedule {
+                retries: 99,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, ManagerError::Schedule(_)), "{err}");
 }

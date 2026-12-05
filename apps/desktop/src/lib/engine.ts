@@ -40,6 +40,41 @@ export interface Queue {
   kind: "main" | "sync" | "user";
   max_active: number;
   running: boolean;
+  schedule: Schedule;
+  /** Sonraki zamanlanmış başlatma / durdurma (Unix ms). */
+  next_start: number | null;
+  next_stop: number | null;
+}
+
+/** `akis_core::schedule` ile aynı biçim (E03–E05). */
+export type Repeat = { kind: "once"; date: string } | { kind: "daily" } | { kind: "days"; days: number[] };
+export interface Trigger {
+  /** Gece yarısından beri dakika. */
+  at: number;
+  repeat: Repeat;
+}
+export type AfterQueue =
+  | { kind: "nothing" }
+  | { kind: "open"; path: string }
+  | { kind: "quit" }
+  | { kind: "sleep" }
+  | { kind: "hibernate" }
+  | { kind: "shutdown" };
+export interface Schedule {
+  on_launch: boolean;
+  start: Trigger | null;
+  stop: Trigger | null;
+  retries: number;
+  keep_awake: boolean;
+  when_done: AfterQueue;
+}
+export const emptySchedule = (): Schedule => ({ on_launch: false, start: null, stop: null, retries: 0, keep_awake: false, when_done: { kind: "nothing" } });
+
+/** Kuyruk bitince geri sayımla bekleyen iş. */
+export interface AfterPending {
+  queue: string;
+  action: AfterQueue;
+  deadline_ms: number;
 }
 
 /** `akis_core::categories::Category` ile aynı biçim. */
@@ -91,6 +126,10 @@ export interface Preferences {
   ignore_mtime: boolean;
   duplicates: DuplicatePolicy;
   category_folders: boolean;
+  close_to_tray: boolean;
+  notify_done: boolean;
+  notify_failed: boolean;
+  notify_queue: boolean;
 }
 
 export interface HostProfile {
@@ -140,7 +179,8 @@ export type EngineEvent =
   | { kind: "progress"; id: number; downloaded: number; total: number | null; bps: number; connections: number; name: string | null }
   | { kind: "removed"; id: number }
   | { kind: "queues"; queues: Queue[] }
-  | { kind: "queuedone"; id: number; name: string }
+  | { kind: "queuedone"; id: number; name: string; launched: number; when_done: AfterQueue }
+  | { kind: "afterqueue"; pending: AfterPending | null }
   | { kind: "prefill"; request: Prefill }
   | { kind: "notice"; text: string }
   | { kind: "resync" };
@@ -194,6 +234,11 @@ export const engine = {
   queues: () => invoke<Queue[]>("list_queues"),
   createQueue: (name: string, maxActive: number) => invoke<Queue>("create_queue", { name, maxActive }),
   updateQueue: (id: number, name: string, maxActive: number) => invoke<Queue>("update_queue", { id, name, maxActive }),
+  setQueueSchedule: (id: number, schedule: Schedule) => invoke<Queue>("set_queue_schedule", { id, schedule }),
+  canHibernate: () => invoke<boolean>("can_hibernate"),
+  afterQueuePending: () => invoke<AfterPending | null>("after_queue_pending"),
+  cancelAfterQueue: () => invoke<void>("cancel_after_queue"),
+  runAfterQueueNow: () => invoke<void>("run_after_queue_now"),
   deleteQueue: (id: number) => invoke<void>("delete_queue", { id }),
   moveToQueue: (ids: number[], queue: number | null) => invoke<void>("move_to_queue", { ids, queue }),
   reorderQueue: (queue: number, ids: number[]) => invoke<void>("reorder_queue", { queue, ids }),

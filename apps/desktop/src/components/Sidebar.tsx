@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, CircleDashed, Folder, Layers, ListOrdered, Pencil, Play, Plus, RefreshCw, Square, Tags } from "lucide-react";
+import { CheckCircle2, CircleDashed, Clock, Folder, Layers, ListOrdered, Pencil, Play, Plus, RefreshCw, Square, Tags } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Category, Queue } from "@/lib/engine";
 import { inView, sameView, type Item, type View } from "@/lib/view";
 import { cn } from "@/lib/utils";
+import { whenText } from "@/components/QueueDialog";
 
 type Props = {
   items: Item[];
@@ -74,6 +75,15 @@ export function Sidebar({ items, queues, categories, view, onView, onStartQueue,
             q.kind === "sync" ? <RefreshCw /> : <ListOrdered />,
             q.name,
             <span className="flex items-center">
+              {(q.schedule.on_launch || q.next_start !== null) && (
+                <span
+                  className="mr-0.5 text-muted-foreground"
+                  title={q.next_start !== null ? `Zamanlandı: ${whenText(q.next_start)}` : "Akış açılınca başlar"}
+                  aria-label={q.next_start !== null ? `Zamanlandı: ${whenText(q.next_start)}` : "Akış açılınca başlar"}
+                >
+                  <Clock className="size-3.5" aria-hidden />
+                </span>
+              )}
               <Button
                 variant="ghost"
                 size="icon"

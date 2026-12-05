@@ -1,0 +1,373 @@
+//! Masaüstü kabuğu: menü çubuğu / tepsi simgesi (P01), bildirimler ve "kuyruk bitince" geri
+//! sayımı (E05).
+//!
+//! - Simge menüsü: pencereyi göster, her kuyruğu başlat/durdur, tümünü durdur, çık. macOS'ta
+//!   simgenin yanında toplam hız yazar.
+//! - Bildirim: indirme bitti / başarısız / kuyruk bitti; pencere öndeyken gösterilmez.
+//! - Kuyruk bitince bilgisayarı uyutan, kapatan veya Akış'tan çıkan işler 60 sn geri sayımla
+//!   yapılır; pencere öne gelir, kullanıcı vazgeçebilir ya da hemen yaptırabilir.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use akis_core::{AfterQueue, DownloadId, Event, Manager, Queue, Status, power};
+use serde::Serialize;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager as _, Wry};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::{EVENT, Mgr};
+
+const TRAY_ID: &str = "akis";
+/// Geri sayım süresi (sn).
+pub const COUNTDOWN_SECS: u64 = 60;
+
+/// Bekleyen "kuyruk bitince" işi; arayüz geri sayımı gösterir.
+#[derive(Debug, Clone, Serialize)]
+pub struct AfterPending {
+    pub queue: String,
+    pub action: AfterQueue,
+    /// İşin yapılacağı an (Unix ms).
+    pub deadline_ms: i64,
+    #[serde(skip)]
+    token: u64,
+}
+
+#[derive(Default)]
+pub struct Shell {
+    /// Süren indirmelerin hızı (bayt/sn).
+    bps: Mutex<HashMap<DownloadId, f64>>,
+    /// Bu oturumda "sürüyor" görülen indirmeler: bitince/başarısız olunca bildirilir.
+    running: Mutex<HashSet<DownloadId>>,
+    after: Mutex<Option<AfterPending>>,
+    token: AtomicU64,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// "2,4 MB/sn" (ondalık ayırıcı virgül).
+fn speed(bps: f64) -> String {
+    let units = ["B", "KB", "MB", "GB"];
+    let (mut v, mut i) = (bps, 0);
+    while v >= 1000.0 && i + 1 < units.len() {
+        v /= 1000.0;
+        i += 1;
+    }
+    let n = if v >= 100.0 || i == 0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}").replace('.', ",")
+    };
+    format!("{n} {}/sn", units[i])
+}
+
+pub fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn window_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window("main").is_some_and(|w| {
+        w.is_visible().unwrap_or(false)
+            && !w.is_minimized().unwrap_or(false)
+            && w.is_focused().unwrap_or(false)
+    })
+}
+
+fn menu(app: &AppHandle, queues: &[Queue]) -> tauri::Result<Menu<Wry>> {
+    let m = Menu::new(app)?;
+    m.append(&MenuItem::with_id(
+        app,
+        "show",
+        "Akış'ı göster",
+        true,
+        None::<&str>,
+    )?)?;
+    m.append(&PredefinedMenuItem::separator(app)?)?;
+    for q in queues {
+        let text = if q.running {
+            format!("Durdur: {}", q.name)
+        } else {
+            format!("Başlat: {}", q.name)
+        };
+        m.append(&MenuItem::with_id(
+            app,
+            format!("q:{}", q.id),
+            text,
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    m.append(&MenuItem::with_id(
+        app,
+        "pause_all",
+        "Tümünü durdur",
+        true,
+        None::<&str>,
+    )?)?;
+    m.append(&PredefinedMenuItem::separator(app)?)?;
+    m.append(&MenuItem::with_id(
+        app,
+        "quit",
+        "Akış'tan çık",
+        true,
+        None::<&str>,
+    )?)?;
+    Ok(m)
+}
+
+/// Simgeyi kurar ve hız göstergesini başlatır.
+pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
+    let icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+    let queues = m.queues().unwrap_or_default();
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .icon_as_template(true)
+        .tooltip("Akış")
+        .menu(&menu(app, &queues)?)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, e| {
+            let id = e.id().as_ref().to_string();
+            let m = app.state::<Mgr>().inner().clone();
+            match id.as_str() {
+                "show" => show_main(app),
+                "pause_all" => {
+                    for q in m.queues().unwrap_or_default() {
+                        if q.running {
+                            let _ = m.stop_queue(q.id);
+                        }
+                    }
+                    m.pause_all();
+                }
+                "quit" => app.exit(0),
+                q => {
+                    if let Some(qid) = q.strip_prefix("q:").and_then(|s| s.parse().ok()) {
+                        tauri::async_runtime::spawn(async move {
+                            match m.queue(qid) {
+                                Ok(q) if q.running => {
+                                    let _ = m.stop_queue(qid);
+                                }
+                                Ok(_) => {
+                                    let _ = m.start_queue(qid);
+                                }
+                                Err(_) => {}
+                            }
+                        });
+                    }
+                }
+            }
+        })
+        .build(app)?;
+
+    // Toplam hız saniyede bir yazılır (yalnızca değişince).
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut last = String::new();
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let shell = app2.state::<Shell>();
+            let (n, total) = {
+                let b = shell.bps.lock().unwrap();
+                (b.len(), b.values().sum::<f64>())
+            };
+            let title = if n > 0 {
+                format!("↓ {}", speed(total))
+            } else {
+                String::new()
+            };
+            if title == last {
+                continue;
+            }
+            if let Some(t) = app2.tray_by_id(TRAY_ID) {
+                let _ = t.set_title((!title.is_empty()).then_some(title.as_str()));
+                let tip = if n > 0 {
+                    format!("Akış — {n} indirme sürüyor, {}", speed(total))
+                } else {
+                    "Akış".to_string()
+                };
+                let _ = t.set_tooltip(Some(tip));
+            }
+            last = title;
+        }
+    });
+    Ok(())
+}
+
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    if window_in_front(app) {
+        return;
+    }
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+fn display_name(r: &akis_core::Record) -> String {
+    r.name.clone().unwrap_or_else(|| {
+        let path = r.url.split(['?', '#']).next().unwrap_or(&r.url);
+        match path.rsplit('/').next() {
+            Some(last) if !last.is_empty() => last.to_string(),
+            _ => r.url.clone(),
+        }
+    })
+}
+
+/// Çekirdekten gelen her olay buradan da geçer.
+pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
+    let shell = app.state::<Shell>();
+    match e {
+        Event::Progress { id, bps, .. } => {
+            shell.bps.lock().unwrap().insert(*id, *bps);
+            shell.running.lock().unwrap().insert(*id);
+        }
+        Event::Updated { record } => {
+            if record.status == Status::Running {
+                shell.running.lock().unwrap().insert(record.id);
+                return;
+            }
+            shell.bps.lock().unwrap().remove(&record.id);
+            if !shell.running.lock().unwrap().remove(&record.id) {
+                return;
+            }
+            let prefs = m.preferences();
+            match record.status {
+                Status::Done if prefs.notify_done => {
+                    notify(app, "İndirme bitti", &display_name(record));
+                }
+                Status::Failed if prefs.notify_failed => {
+                    let why = record.error.as_deref().unwrap_or("bilinmeyen hata");
+                    notify(
+                        app,
+                        "İndirme başarısız",
+                        &format!("{}: {why}", display_name(record)),
+                    );
+                }
+                _ => {}
+            }
+        }
+        Event::Removed { id } => {
+            shell.bps.lock().unwrap().remove(id);
+            shell.running.lock().unwrap().remove(id);
+        }
+        Event::Queues { queues } => {
+            if let (Some(t), Ok(menu)) = (app.tray_by_id(TRAY_ID), menu(app, queues)) {
+                let _ = t.set_menu(Some(menu));
+            }
+        }
+        Event::QueueDone {
+            name,
+            launched,
+            when_done,
+            ..
+        } => {
+            if *launched == 0 {
+                return;
+            }
+            if m.preferences().notify_queue {
+                notify(app, "Kuyruk bitti", name);
+            }
+            match when_done {
+                AfterQueue::Nothing => {}
+                AfterQueue::Open { path } => {
+                    if let Err(e) = power::open_path(path) {
+                        notice(app, &format!("{} açılamadı: {e}", path.display()));
+                    }
+                }
+                action => begin_countdown(app, name, action.clone()),
+            }
+        }
+    }
+}
+
+fn notice(app: &AppHandle, text: &str) {
+    let _ = app.emit(EVENT, serde_json::json!({ "kind": "notice", "text": text }));
+}
+
+fn emit_after(app: &AppHandle) {
+    let p = app.state::<Shell>().after.lock().unwrap().clone();
+    let _ = app.emit(
+        EVENT,
+        serde_json::json!({ "kind": "afterqueue", "pending": p }),
+    );
+}
+
+fn begin_countdown(app: &AppHandle, queue: &str, action: AfterQueue) {
+    let shell = app.state::<Shell>();
+    let token = shell.token.fetch_add(1, Ordering::SeqCst) + 1;
+    *shell.after.lock().unwrap() = Some(AfterPending {
+        queue: queue.to_string(),
+        action,
+        deadline_ms: now_ms() + COUNTDOWN_SECS as i64 * 1000,
+        token,
+    });
+    show_main(app);
+    emit_after(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(COUNTDOWN_SECS)).await;
+        let due = {
+            let shell = app.state::<Shell>();
+            let mut after = shell.after.lock().unwrap();
+            if after.as_ref().is_some_and(|p| p.token == token) {
+                after.take()
+            } else {
+                None
+            }
+        };
+        if let Some(p) = due {
+            perform(&app, &p.action);
+        }
+    });
+}
+
+fn perform(app: &AppHandle, action: &AfterQueue) {
+    emit_after(app);
+    if *action == AfterQueue::Quit {
+        app.exit(0);
+        return;
+    }
+    if let Err(e) = power::run_system_action(action) {
+        notice(app, &format!("Kuyruk bitince işi yapılamadı: {e}"));
+    }
+}
+
+#[tauri::command]
+pub fn after_queue_pending(shell: tauri::State<'_, Shell>) -> Option<AfterPending> {
+    shell.after.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn cancel_after_queue(app: AppHandle) {
+    app.state::<Shell>().after.lock().unwrap().take();
+    emit_after(&app);
+}
+
+#[tauri::command]
+pub fn run_after_queue_now(app: AppHandle) {
+    let p = app.state::<Shell>().after.lock().unwrap().take();
+    if let Some(p) = p {
+        perform(&app, &p.action);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::speed;
+
+    #[test]
+    fn speed_is_short_and_turkish() {
+        assert_eq!(speed(0.0), "0 B/sn");
+        assert_eq!(speed(2_400_000.0), "2,4 MB/sn");
+        assert_eq!(speed(123_000_000.0), "123 MB/sn");
+    }
+}

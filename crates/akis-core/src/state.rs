@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::rules::DownloadSettings;
+use crate::schedule::Schedule;
 
 pub type DownloadId = i64;
 
@@ -129,6 +130,13 @@ pub struct Queue {
     pub max_active: usize,
     /// Kullanıcı başlattı ve bitmedi.
     pub running: bool,
+    #[serde(default)]
+    pub schedule: Schedule,
+    /// Sonraki zamanlanmış başlatma ve durdurma (Unix ms; yönetici hesaplar, depolanmaz).
+    #[serde(default)]
+    pub next_start: Option<i64>,
+    #[serde(default)]
+    pub next_stop: Option<i64>,
 }
 
 /// Sunucu profili (§4.2): öğrenilen bağlantı sınırı, ilk yanıt süresi, protokol, aralık desteği,
@@ -235,6 +243,8 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE downloads ADD COLUMN delete_file INTEGER NOT NULL DEFAULT 0;
     UPDATE downloads SET queue_id = 1, queue_pos = id WHERE status = 'queued';
     CREATE INDEX downloads_queue ON downloads(queue_id, queue_pos);",
+    // 5: kuyruk zamanlaması (JSON)
+    "ALTER TABLE queues ADD COLUMN schedule TEXT;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -293,6 +303,12 @@ fn queue(row: &Row<'_>) -> rusqlite::Result<Queue> {
         },
         max_active: row.get::<_, i64>(3)?.max(1) as usize,
         running: row.get::<_, i64>(4)? != 0,
+        schedule: row
+            .get::<_, Option<String>>(5)?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
+        next_start: None,
+        next_stop: None,
     })
 }
 
@@ -440,7 +456,7 @@ impl Store {
     pub fn queues(&self) -> Result<Vec<Queue>, StoreError> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT id, name, kind, max_active, running FROM queues ORDER BY CASE kind WHEN 'main' THEN 0 WHEN 'sync' THEN 1 ELSE 2 END, id",
+                "SELECT id, name, kind, max_active, running, schedule FROM queues ORDER BY CASE kind WHEN 'main' THEN 0 WHEN 'sync' THEN 1 ELSE 2 END, id",
             )?;
             st.query_map([], queue)?.collect()
         })
@@ -449,7 +465,7 @@ impl Store {
     pub fn queue(&self, id: QueueId) -> Result<Queue, StoreError> {
         self.with(|c| {
             c.query_row(
-                "SELECT id, name, kind, max_active, running FROM queues WHERE id = ?1",
+                "SELECT id, name, kind, max_active, running, schedule FROM queues WHERE id = ?1",
                 [id],
                 queue,
             )
@@ -479,6 +495,20 @@ impl Store {
             c.execute(
                 "UPDATE queues SET name = ?2, max_active = ?3 WHERE id = ?1",
                 params![id, name, max_active as i64],
+            )
+        })?;
+        if n == 0 {
+            return Err(StoreError::NoQueue(id));
+        }
+        Ok(())
+    }
+
+    pub fn set_queue_schedule(&self, id: QueueId, s: &Schedule) -> Result<(), StoreError> {
+        let json = (!s.is_empty()).then(|| serde_json::to_string(s).unwrap_or_default());
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE queues SET schedule = ?2 WHERE id = ?1",
+                params![id, json],
             )
         })?;
         if n == 0 {

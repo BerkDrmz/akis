@@ -1,66 +1,10 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { motion } from "motion/react";
-import { Copy, FileCheck2, Replace, Undo2 } from "lucide-react";
+import { Copy, FileCheck2, Power, Replace, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, field } from "@/components/ui/dialog";
-import { engine, errorText, type DuplicatePolicy, type Queue, type Record } from "@/lib/engine";
+import { Dialog } from "@/components/ui/dialog";
+import { engine, type AfterPending, type DuplicatePolicy, type Preferences, type Record } from "@/lib/engine";
 import { displayName } from "@/lib/view";
-
-/** Yeni kuyruk veya var olanın adı ve aynı anda indirme sayısı (E01, E06). */
-export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: () => void }) {
-  const [name, setName] = useState(queue?.name ?? "");
-  const [max, setMax] = useState(String(queue?.max_active ?? 3));
-  const [error, setError] = useState<string | null>(null);
-  const ids = { name: useId(), max: useId() };
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const n = Math.min(32, Math.max(1, Number(max) || 1));
-    try {
-      if (queue) await engine.updateQueue(queue.id, name, n);
-      else await engine.createQueue(name, n);
-      onClose();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  async function remove() {
-    if (!queue) return;
-    try {
-      await engine.deleteQueue(queue.id);
-      onClose();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  return (
-    <Dialog title={queue ? "Kuyruğu düzenle" : "Yeni kuyruk"} onClose={onClose} className="max-w-sm">
-      <form onSubmit={save} className="grid gap-3">
-        <div>
-          <label htmlFor={ids.name} className="mb-1 block text-xs font-medium">Ad</label>
-          <input id={ids.name} className={field} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Gece indirmeleri" />
-        </div>
-        <div>
-          <label htmlFor={ids.max} className="mb-1 block text-xs font-medium">Aynı anda en çok</label>
-          <input id={ids.max} className={`${field} w-24`} type="number" min={1} max={32} value={max} onChange={(e) => setMax(e.target.value)} />
-          <p className="mt-1 text-xs text-muted-foreground">Kuyruk başlatılınca indirmeler sırayla, en çok bu kadarı aynı anda iner.</p>
-        </div>
-        {queue?.kind === "sync" && <p className="text-xs text-muted-foreground">Senkronizasyon kuyruğunda bitmiş indirmeler de listede kalır.</p>}
-        <div aria-live="polite" className="min-h-5 text-sm">{error && <span role="alert" className="text-destructive">{error}</span>}</div>
-        <div className="flex gap-2">
-          {queue?.kind === "user" && (
-            <Button type="button" variant="ghost" className="text-destructive" onClick={remove} title="İçindeki indirmeler ana kuyruğa geçer">Sil</Button>
-          )}
-          <Button type="button" variant="ghost" className="ml-auto" onClick={onClose}>Vazgeç</Button>
-          <Button type="submit" disabled={!name.trim()}>Kaydet</Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
@@ -126,5 +70,73 @@ export function UndoToast({ text, onUndo, onClose }: { text: string; onUndo: () 
       <Button size="sm" variant="secondary" onClick={onUndo}><Undo2 aria-hidden /> Geri al</Button>
       <Button size="sm" variant="ghost" onClick={onClose} aria-label="Kapat">✕</Button>
     </motion.div>
+  );
+}
+
+const AFTER_TEXT: { [kind: string]: string } = {
+  quit: "Akış kapatılacak",
+  sleep: "Bilgisayar uyutulacak",
+  hibernate: "Bilgisayar hazırda bekletilecek",
+  shutdown: "Bilgisayar kapatılacak",
+};
+
+/** Kuyruk bitince geri sayım (E05): vazgeç ya da hemen yap. */
+export function AfterQueueDialog({ pending }: { pending: AfterPending }) {
+  const [left, setLeft] = useState(() => Math.max(0, Math.ceil((pending.deadline_ms - Date.now()) / 1000)));
+  useEffect(() => {
+    const t = setInterval(() => setLeft(Math.max(0, Math.ceil((pending.deadline_ms - Date.now()) / 1000))), 250);
+    return () => clearInterval(t);
+  }, [pending.deadline_ms]);
+  const what = AFTER_TEXT[pending.action.kind] ?? "İş yapılacak";
+  return (
+    <Dialog title={`"${pending.queue}" kuyruğu bitti`} onClose={() => engine.cancelAfterQueue()} className="max-w-sm">
+      <div className="flex items-center gap-3">
+        <Power className="size-8 shrink-0 text-muted-foreground" aria-hidden />
+        <p className="text-sm" role="timer" aria-live="polite">
+          {what}: <span className="font-semibold tabular-nums">{left} sn</span> sonra.
+        </p>
+      </div>
+      <div className="mt-5 flex gap-2">
+        <Button variant="ghost" className="ml-auto" autoFocus onClick={() => engine.cancelAfterQueue()}>Vazgeç</Button>
+        <Button variant="secondary" onClick={() => engine.runAfterQueueNow()}>Şimdi yap</Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Genel ayarlar: menü çubuğunda sürme ve bildirimler (P01). */
+export function GeneralDialog({ onClose }: { onClose: () => void }) {
+  const [prefs, setPrefs] = useState<Preferences | null>(null);
+  const ids = { tray: useId(), done: useId(), failed: useId(), queue: useId() };
+  useEffect(() => {
+    engine.getPreferences().then(setPrefs);
+  }, []);
+  const toggle = async (k: "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue", v: boolean) => {
+    if (!prefs) return;
+    const p = { ...prefs, [k]: v };
+    await engine.setPreferences(p);
+    setPrefs(p);
+  };
+  const row = (id: string, k: "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue", label: string, hint?: string) =>
+    prefs && (
+      <label htmlFor={id} className="flex items-start gap-2 text-sm">
+        <input id={id} type="checkbox" className="mt-1" checked={prefs[k]} onChange={(e) => toggle(k, e.target.checked)} />
+        <span>
+          {label}
+          {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+        </span>
+      </label>
+    );
+  return (
+    <Dialog title="Genel" onClose={onClose} className="max-w-md">
+      <div className="grid gap-3">
+        {row(ids.tray, "close_to_tray", "Pencere kapatılınca menü çubuğunda sürsün", "İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.")}
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Bildirimler</h3>
+        <p className="-mt-1 text-xs text-muted-foreground">Akış penceresi öndeyken bildirim gösterilmez.</p>
+        {row(ids.done, "notify_done", "İndirme bitince")}
+        {row(ids.failed, "notify_failed", "İndirme başarısız olunca")}
+        {row(ids.queue, "notify_queue", "Kuyruk bitince")}
+      </div>
+    </Dialog>
   );
 }

@@ -23,6 +23,7 @@ webpki-roots = "1"
 httpdate = "1"
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "https-ring", "tls-ring", "webpki-roots"] }
 trash = "5"
+jiff = "1.1.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -31,3 +32,4 @@ libc = "0.2"
 proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 akis-lab = { path = "../akis-lab" }
+jiff = "1.1.0"

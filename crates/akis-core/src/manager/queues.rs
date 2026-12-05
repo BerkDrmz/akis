@@ -4,24 +4,140 @@
 //! veya sınır artırıldığında sıradaki kayıtlar başlatılır. Yapılacak iş kalmayınca kuyruk
 //! kendiliğinden durur ve `QueueDone` yayımlanır. Durdurulan kuyruğun sürmekte olan indirmeleri
 //! duraklatılır ve "sırada"ya döner; kuyruk yeniden başlatılınca kaldıkları yerden sürer.
+//!
+//! Zamanlama (E03–E05) `schedule.rs`'te; burada uygulanır: zamanlayıcı görevi, kuyrukta başarısız
+//! olan dosyanın yeniden denenmesi ve kuyruk sürerken uyanık tutma.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use jiff::ZonedDateTime as Zoned;
 
 use super::{Event, Manager, ManagerError};
+use crate::power::KeepAwake;
+use crate::schedule::{self, Schedule};
 use crate::state::{DownloadId, Queue, QueueId, QueueKind, Status};
+
+/// Zamanlayıcı en çok bu aralıkla saate bakar.
+const TICK: Duration = Duration::from_secs(15);
 
 /// Kuyruk başına en çok aynı anda indirme.
 pub const MAX_ACTIVE: usize = 32;
 
 impl Manager {
+    /// Kuyruklar; sonraki zamanlanmış başlatma ve durdurma hesaplanmış olarak.
     pub fn queues(&self) -> Result<Vec<Queue>, ManagerError> {
-        Ok(self.store.queues()?)
+        let now = Zoned::now();
+        Ok(self
+            .store
+            .queues()?
+            .into_iter()
+            .map(|q| with_next(q, &now))
+            .collect())
+    }
+
+    pub fn queue(&self, id: QueueId) -> Result<Queue, ManagerError> {
+        Ok(with_next(self.store.queue(id)?, &Zoned::now()))
     }
 
     fn emit_queues(&self) {
-        if let Ok(queues) = self.store.queues() {
+        if let Ok(queues) = self.queues() {
             self.emit(Event::Queues { queues });
         }
+    }
+
+    /// Zamanlamayı denetleyip kaydeder (E03–E05).
+    pub fn set_queue_schedule(&self, id: QueueId, s: Schedule) -> Result<Queue, ManagerError> {
+        let s = s.normalize()?;
+        self.store.set_queue_schedule(id, &s)?;
+        self.sync_keep_awake();
+        self.emit_queues();
+        self.queue(id)
+    }
+
+    /// Zamanlayıcıyı başlatır (yalnızca veritabanının sahibi süreçte, bir kez): "açılışta
+    /// başlat" kuyrukları hemen başlar, sonra saat düzenli denetlenir. Tokio içinden çağrılmalı.
+    pub fn run_scheduler(self: &Arc<Self>) {
+        if !self.is_owner() || self.scheduler.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for q in self.store.queues().unwrap_or_default() {
+            if q.schedule.on_launch && !q.running {
+                let _ = self.start_queue(q.id);
+            }
+        }
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut last = Zoned::now();
+            loop {
+                tokio::time::sleep(TICK).await;
+                let Some(me) = me.upgrade() else { return };
+                let now = Zoned::now();
+                me.scheduler_tick(&last, &now);
+                last = now;
+            }
+        });
+    }
+
+    /// `(after, until]` aralığına düşen zamanlanmış başlatma ve durdurmaları uygular.
+    /// Zamanlayıcı görevi bunu çağırır; testler saati beklemeden doğrudan çağırır.
+    pub fn scheduler_tick(self: &Arc<Self>, after: &Zoned, until: &Zoned) {
+        let mut changed = false;
+        for q in self.store.queues().unwrap_or_default() {
+            match q.schedule.due(after, until) {
+                Some(true) if !q.running => {
+                    let _ = self.start_queue(q.id);
+                }
+                Some(false) if q.running => {
+                    let _ = self.stop_queue(q.id);
+                }
+                _ => continue,
+            }
+            changed = true;
+        }
+        // Gün değişince "sonraki" saatler de değişir.
+        if !changed && after.date() != until.date() {
+            self.emit_queues();
+        }
+    }
+
+    /// Kuyrukta başarısız olan indirme yeniden denenecekse (kuyruk, deneme no, en çok).
+    pub(super) fn retry_slot(&self, id: DownloadId) -> Option<(QueueId, u32, u32)> {
+        let q = self.store.get(id).ok()?.queue_id?;
+        let queue = self.store.queue(q).ok()?;
+        let max = queue.schedule.retries;
+        if !queue.running || max == 0 {
+            return None;
+        }
+        let mut tried = self.retried.lock().unwrap();
+        let n = tried.entry(id).or_insert(0);
+        if *n >= max {
+            return None;
+        }
+        *n += 1;
+        Some((q, *n, max))
+    }
+
+    /// Uyanık tutmak isteyen bir kuyruk sürüyorsa sistem uykusunu engeller, yoksa bırakır.
+    fn sync_keep_awake(&self) {
+        let need = self
+            .store
+            .queues()
+            .unwrap_or_default()
+            .iter()
+            .any(|q| q.running && q.schedule.keep_awake);
+        let mut awake = self.awake.lock().unwrap();
+        if need && awake.is_none() {
+            *awake = KeepAwake::new("Akis: indirme kuyrugu suruyor").ok();
+        } else if !need {
+            awake.take();
+        }
+    }
+
+    /// Bu süreç şu an sistem uykusunu engelliyor mu.
+    pub fn keeping_awake(&self) -> bool {
+        self.awake.lock().unwrap().is_some()
     }
 
     fn clean_name(name: &str) -> Result<String, ManagerError> {
@@ -99,6 +215,14 @@ impl Manager {
             }
         }
         self.store.set_queue_running(id, true)?;
+        self.launched.lock().unwrap().insert(id, 0);
+        {
+            let mut tried = self.retried.lock().unwrap();
+            for r in self.store.queue_waiting(id)? {
+                tried.remove(&r.id);
+            }
+        }
+        self.sync_keep_awake();
         self.emit_queues();
         self.pump(id);
         Ok(waiting)
@@ -116,6 +240,8 @@ impl Manager {
                 stopped += 1;
             }
         }
+        self.launched.lock().unwrap().remove(&id);
+        self.sync_keep_awake();
         self.emit_queues();
         Ok(stopped)
     }
@@ -173,8 +299,15 @@ impl Manager {
         };
         if running == 0 && waiting.is_empty() {
             let _ = self.store.set_queue_running(id, false);
+            let launched = self.launched.lock().unwrap().remove(&id).unwrap_or(0);
+            self.sync_keep_awake();
             self.emit_queues();
-            self.emit(Event::QueueDone { id, name: q.name });
+            self.emit(Event::QueueDone {
+                id,
+                name: q.name,
+                launched,
+                when_done: q.schedule.when_done,
+            });
             return;
         }
         for w in waiting {
@@ -183,7 +316,19 @@ impl Manager {
             }
             if self.resume(w).is_ok() {
                 running += 1;
+                *self.launched.lock().unwrap().entry(id).or_insert(0) += 1;
             }
         }
     }
+}
+
+fn with_next(mut q: Queue, now: &Zoned) -> Queue {
+    let next = |t: &Option<schedule::Trigger>| {
+        t.as_ref()
+            .and_then(|t| t.next_after(now))
+            .map(|z| schedule::millis(&z))
+    };
+    q.next_start = next(&q.schedule.start);
+    q.next_stop = next(&q.schedule.stop);
+    q
 }

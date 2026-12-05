@@ -20,6 +20,7 @@ use crate::categories::{self, Category, CategoryError};
 use crate::download::{self, DownloadError, DownloadOptions, Progress, RunReport};
 use crate::net::{NetError, Network, NetworkConfig};
 use crate::rules::{self, DownloadSettings, RuleError, SiteRule};
+use crate::schedule::{AfterQueue, ScheduleError};
 use crate::state::{
     DownloadId, HostProfile, MAIN_QUEUE, NewDownload, Queue, QueueId, Record, Status, Store,
     StoreError, now_ms,
@@ -89,6 +90,12 @@ pub struct Preferences {
     pub duplicates: DuplicatePolicy,
     /// Kategorinin klasörü varsa oraya kaydet; kapalıysa her şey genel klasöre (F02).
     pub category_folders: bool,
+    /// Masaüstü: pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01).
+    pub close_to_tray: bool,
+    /// Masaüstü bildirimleri (pencere öndeyken gösterilmez).
+    pub notify_done: bool,
+    pub notify_failed: bool,
+    pub notify_queue: bool,
 }
 
 impl Default for Preferences {
@@ -99,6 +106,10 @@ impl Default for Preferences {
             ignore_mtime: false,
             duplicates: DuplicatePolicy::Ask,
             category_folders: true,
+            close_to_tray: true,
+            notify_done: true,
+            notify_failed: true,
+            notify_queue: true,
         }
     }
 }
@@ -142,6 +153,9 @@ pub enum Event {
     QueueDone {
         id: QueueId,
         name: String,
+        /// Bu çalıştırmada başlatılan indirme sayısı; 0 ise kuyrukta iş yoktu (bitince işi yapılmaz).
+        launched: usize,
+        when_done: AfterQueue,
     },
 }
 
@@ -165,6 +179,8 @@ pub enum ManagerError {
     Download(#[from] DownloadError),
     #[error(transparent)]
     Category(#[from] CategoryError),
+    #[error(transparent)]
+    Schedule(#[from] ScheduleError),
     /// Bu adres zaten listede; karar verilmeli (A13).
     #[error("bu bağlantı listede zaten var")]
     Duplicate(Box<Record>),
@@ -191,6 +207,13 @@ pub struct Manager {
     /// Silme geri alma süresi ve dosyayı çöpe atan işlev (testlerde değiştirilir).
     undo_window: Mutex<Duration>,
     trash_fn: RwLock<trash::TrashFn>,
+    /// Kuyrukta başarısız olup yeniden sıraya alınan indirmelerin deneme sayısı (E03).
+    retried: Mutex<HashMap<DownloadId, u32>>,
+    /// Kuyruk başına bu çalıştırmada başlatılan indirme sayısı.
+    launched: Mutex<HashMap<QueueId, usize>>,
+    /// Uyanık tutmak isteyen bir kuyruk sürerken dolu (E04).
+    awake: Mutex<Option<crate::power::KeepAwake>>,
+    scheduler: AtomicBool,
 }
 
 impl Manager {
@@ -255,6 +278,10 @@ impl Manager {
             requeue: Mutex::default(),
             undo_window: Mutex::new(trash::UNDO_WINDOW),
             trash_fn: RwLock::new(trash::system_trash()),
+            retried: Mutex::default(),
+            launched: Mutex::default(),
+            awake: Mutex::default(),
+            scheduler: AtomicBool::new(false),
         });
         if owns {
             me.purge_deleted(i64::MAX);
@@ -780,16 +807,35 @@ impl Manager {
                         ),
                     )
                 }
-                Err(e) => me
-                    .store
-                    .set_status(id, Status::Failed, Some(&e.to_string())),
+                Err(e) => match me.retry_slot(id) {
+                    // Kuyruk yeniden deneyecek: sonuna alınır, sırası gelince yeniden başlar.
+                    Some((q, n, max)) => me
+                        .store
+                        .set_status(
+                            id,
+                            Status::Queued,
+                            Some(&format!("{e} — yeniden denenecek ({n}/{max})")),
+                        )
+                        .and_then(|_| me.store.assign_queue(&[id], Some(q))),
+                    None => me
+                        .store
+                        .set_status(id, Status::Failed, Some(&e.to_string())),
+                },
             };
+            if result.is_ok() {
+                me.retried.lock().unwrap().remove(&id);
+            }
             me.active.lock().unwrap().remove(&id);
             // Geri alma süresindeki kayıt listede görünmez.
             if !me.store.is_deleting(id).unwrap_or(false) {
                 me.emit_record(id);
             }
-            if let Some(q) = rec.queue_id {
+            // Boşalan yer eski kuyruğa; indirme bu arada başka kuyruğa taşındıysa oraya da.
+            let now_in = me.store.get(id).ok().and_then(|r| r.queue_id);
+            for q in [rec.queue_id, now_in.filter(|q| Some(*q) != rec.queue_id)]
+                .into_iter()
+                .flatten()
+            {
                 me.pump(q);
             }
         });
