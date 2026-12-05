@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font: 13px/1.5 system-ui, sans-serif; }
+body { box-sizing: border-box; margin: 0; padding: 16px; width: 290px; background: Canvas; color: CanvasText; }
+h1 { font-size: 16px; line-height: 1.25; margin: 0 0 10px; }
+p { margin: 0 0 12px; }
+#status { border-left: 3px solid #d28732; padding-left: 8px; }
+.privacy { border-top: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); margin-bottom: 0; padding-top: 10px; }

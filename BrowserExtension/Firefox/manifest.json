@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Akış’a Gönder",
+  "description": "Sağ tıklayarak seçtiğiniz HTTPS bağlantısını Akış’ta inceleyin.",
+  "version": "0.3.1",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "akis-links@akis.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["contextMenus", "nativeMessaging"],
+  "background": { "scripts": ["background.js"] },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Akış’a Gönder"
+  },
+  "incognito": "not_allowed"
+}

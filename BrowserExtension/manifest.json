@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Akış’a Gönder",
+  "description": "Sağ tıklayarak seçtiğiniz HTTPS bağlantısını Akış’ta inceleyin.",
+  "version": "0.3.1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu/UZAZE61VmPnWMgExw0GVEnf19kDNjAk9z1LSfE3nWoWktCsFd/YfOYuO6ERyw8wPyKiU9SVDW9bvcwlaHi4iqbYncJFRxLbuzKn5vXSNarlXa8/5FmOCnDRuqgfBbcd9NtbO94s2DLzYIf5TolXHOgk+AOk+mOn5uUjJgnWSps4VK0w/1SyYOMx3ZTZB+vZyenDgQxwl95T8nU06C/+newGM5J+uUCu6XjHTr++AO1kVS+HmpRNOwyH4hTl6j3siLK7xITJw9AmLa2mk7kDMf0qQBFDS2GZvSZ6IL1pI04BiOANJzwNQ84o0mqVbSsgc5oFMP+xAc2ycw7RJ8T7QIDAQAB",
+  "permissions": [
+    "contextMenus",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Akış’a Gönder"
+  },
+  "incognito": "not_allowed"
+}
