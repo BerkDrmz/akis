@@ -38,6 +38,12 @@ pub struct Faults {
     pub retry_after: Option<String>,
     /// İlk bu kadar istek 429 alır (nezaket testleri).
     pub refuse_first: usize,
+    /// Bu `Authorization` değeri gelmezse 401 (giriş testleri).
+    pub require_auth: Option<String>,
+    /// `/go/<ad>` isteği bu köke (ör. `http://127.0.0.1:1234`) `302` ile `/<ad>` olarak yönlendirilir.
+    pub redirect_to: Option<String>,
+    /// Content-Disposition ile verilen ad.
+    pub disposition: Option<String>,
 }
 
 /// Sunucuya gelen bir istek.
@@ -223,6 +229,28 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             w.write_all(format!("HTTP/1.1 429 Too Many Requests\r\nRetry-After: {ra}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await?;
             continue;
         }
+        if let (Some(base), Some(rest)) = (&f.redirect_to, path.strip_prefix("/go/")) {
+            w.write_all(
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {base}/{rest}\r\nContent-Length: 0\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await?;
+            continue;
+        }
+        if let Some(want) = &f.require_auth {
+            let got = sh
+                .requests
+                .lock()
+                .unwrap()
+                .last()
+                .and_then(|q| q.header("authorization").map(str::to_string));
+            if got.as_deref() != Some(want.as_str()) {
+                w.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"lab\"\r\nContent-Length: 0\r\n\r\n").await?;
+                continue;
+            }
+        }
         if sh.revoked.lock().unwrap().contains(&path) {
             w.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                 .await?;
@@ -261,6 +289,11 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         }
         if let Some(lm) = &f.last_modified {
             validators.push_str(&format!("Last-Modified: {lm}\r\n"));
+        }
+        if let Some(name) = &f.disposition {
+            validators.push_str(&format!(
+                "Content-Disposition: attachment; filename=\"{name}\"\r\n"
+            ));
         }
         let head = format!(
             "{head}Content-Length: {}\r\nAccept-Ranges: bytes\r\n{validators}Content-Type: application/octet-stream\r\n\r\n",

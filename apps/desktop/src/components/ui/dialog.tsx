@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /** Ortak pencere: karartılmış arka plan, Escape ve dışarı tıklama kapatır. `AnimatePresence` içinde kullanın. */
-export function Dialog({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+export function Dialog({ title, onClose, children, className, bare }: { title: string; onClose: () => void; children: ReactNode; className?: string; /** Başlık yalnızca ekran okuyucuya; içerik kendi başlığını çizer. */ bare?: boolean }) {
   const titleId = useId();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -15,7 +15,7 @@ export function Dialog({ title, onClose, children, className }: { title: string;
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-6"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/35 p-6 backdrop-blur-[2px]"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -25,15 +25,22 @@ export function Dialog({ title, onClose, children, className }: { title: string;
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={cn("w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-2xl", className)}
-        initial={{ y: -12, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.18 }}
+        className={cn("relative w-full max-w-lg rounded-2xl border border-border bg-background p-5 shadow-[0_24px_64px_-16px_rgb(0_0_0/0.35)]", className)}
+        initial={{ y: -10, scale: 0.985, opacity: 0 }}
+        animate={{ y: 0, scale: 1, opacity: 1 }}
+        transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.7 }}
       >
-        <div className="mb-4 flex items-center">
-          <h2 id={titleId} className="text-base font-semibold">{title}</h2>
-          <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label="Kapat"><X /></Button>
-        </div>
+        {bare ? (
+          <>
+            <h2 id={titleId} className="sr-only">{title}</h2>
+            <Button variant="ghost" size="icon" className="absolute top-3 right-3 z-10 text-muted-foreground" onClick={onClose} aria-label="Kapat"><X /></Button>
+          </>
+        ) : (
+          <div className="mb-4 flex items-center">
+            <h2 id={titleId} className="text-base font-semibold">{title}</h2>
+            <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label="Kapat"><X /></Button>
+          </div>
+        )}
         {children}
       </motion.section>
     </motion.div>

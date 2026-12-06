@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence } from "motion/react";
-import { ArrowDownToLine, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ListChecks, Network, Pause, Play, Plus, Search, Settings2, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowDownToLine, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, FileUp, ListChecks, ListPlus, Network, Pause, Play, Plus, Search, Settings2, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AddDialog, type AddTab } from "@/components/add/AddDialog";
+import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { CertificateDialog, DownloadSettingsDialog } from "@/components/DownloadDialogs";
@@ -11,12 +13,16 @@ import { QueueDialog } from "@/components/QueueDialog";
 import { NetworkSettings } from "@/components/NetworkSettings";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
-import { engine, errorText, isAddError, MAIN_QUEUE, type AddRequest, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, MAIN_QUEUE, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 
 type Pending = { existing: Record; req: AddRequest };
 type Toast = { ids: number[]; text: string; until: number };
+type AddOpen = { text?: string; list?: ImportedList; tab?: AddTab; when?: string };
+type InfoOpen = { url: string; name?: string | null; dir?: string | null; when: string };
+
+const LIST_FILE = /\.(ef2|txt|lst)$/i;
 
 export default function App() {
   const [items, setItems] = useState<Item[]>([]);
@@ -44,12 +50,24 @@ export default function App() {
   const [editQueue, setEditQueue] = useState<Queue | null | undefined>(undefined);
   const [settingsFor, setSettingsFor] = useState<Record | null>(null);
   const [certFor, setCertFor] = useState<Record | null>(null);
+  const [prefs, setPrefs] = useState<Preferences | null>(null);
+  const [adding, setAdding] = useState<AddOpen | null>(null);
+  const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
+  const [clipboard, setClipboard] = useState<string[] | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const prefsRef = useRef<Preferences | null>(null);
+  prefsRef.current = prefs;
 
   const addRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const undoMs = useRef(10_000);
 
   const applyPrefill = (p: Prefill) => {
+    // Dosya bilgisi penceresi açıksa dış programdan gelen bağlantı orada onaylanır (A05).
+    if (prefsRef.current?.file_info) {
+      setFileInfo({ url: p.url, name: p.name, dir: p.dir, when: p.queue ? String(MAIN_QUEUE) : "now" });
+      return;
+    }
     setPrefill(p);
     setUrl(p.url);
     setTarget(p.queue ? String(MAIN_QUEUE) : "now");
@@ -67,6 +85,10 @@ export default function App() {
     reload();
     engine.queues().then(setQueues);
     reloadCategories();
+    engine.getPreferences().then((p) => {
+      prefsRef.current = p;
+      setPrefs(p);
+    });
     engine.undoWindowMs().then((ms) => (undoMs.current = ms));
     engine.takePending().then((p) => p && applyPrefill(p));
     engine.afterQueuePending().then(setAfter);
@@ -78,6 +100,9 @@ export default function App() {
           return;
         case "notice":
           setError(e.text);
+          return;
+        case "clipboard":
+          setClipboard(e.links);
           return;
         case "resync":
           reload();
@@ -130,9 +155,12 @@ export default function App() {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
-      } else if (e.key === "l" || e.key === "n") {
+      } else if (e.key === "l") {
         e.preventDefault();
         addRef.current?.focus();
+      } else if (e.key === "n") {
+        e.preventDefault();
+        setAdding({});
       }
     };
     window.addEventListener("keydown", onKey);
@@ -175,8 +203,23 @@ export default function App() {
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
-    const links = url.split(/\s+/).map((s) => s.trim()).filter(Boolean);
-    if (links.length === 0) return;
+    const raw = url.trim();
+    if (!raw) return;
+    const found = await engine.extractLinks(raw);
+    const links = found.links.length ? found.links : raw.split(/\s+/).filter(Boolean);
+    // Birden çok bağlantı ya da eklenemeyen bağlantı: ekleme penceresinde gözden geçirilir.
+    if (links.length > 1 || found.unsupported.length) {
+      setUrl("");
+      setAdding({ text: raw, when: target });
+      return;
+    }
+    if (prefs?.file_info && found.links.length === 1) {
+      setUrl("");
+      const p = prefill?.url === links[0] ? prefill : null;
+      setPrefill(null);
+      setFileInfo({ url: links[0], name: p?.name, dir: p?.dir, when: target });
+      return;
+    }
     setUrl("");
     setError(null);
     const p = prefill?.url === links[0] ? prefill : null;
@@ -185,7 +228,7 @@ export default function App() {
     const queue_id = queue ? Number(target) : null;
     for (const l of links) {
       const base: AddRequest = p && l === p.url ? { url: l, dir: p.dir, name: p.name } : { url: l };
-      await addOne({ ...base, queue, queue_id });
+      if (await addOne({ ...base, queue, queue_id })) engine.rememberRecent(l, null);
     }
     addRef.current?.focus();
   }
@@ -200,6 +243,60 @@ export default function App() {
     await addOne(first.req, policy);
     // Diğerleri: "hep böyle" seçildiyse aynı kararla, değilse yeniden sorulur.
     for (const d of rest) await addOne(d.req, remember ? policy : undefined);
+  }
+
+  function bulkDone(s: AddSummary) {
+    setAdding(null);
+    const parts = [`${s.added.length} indirme eklendi`];
+    if (s.skipped.length) parts.push(`${s.skipped.length} tanesi listede zaten vardı`);
+    if (s.failed.length) parts.push(`${s.failed.length} tanesi eklenemedi`);
+    setInfo(parts.join(" · "));
+    if (s.failed.length) setError(s.failed.slice(0, 3).map((f) => `${f.link}: ${f.reason}`).join("\n"));
+  }
+
+  /** Pencereye bırakılan bağlantılar ve liste dosyaları (A10). */
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
+      getCurrentWebview()
+        .onDragDropEvent((ev) => {
+          const p = ev.payload;
+          if (p.type === "enter" || p.type === "over") setDropping(true);
+          else if (p.type === "leave") setDropping(false);
+          else if (p.type === "drop") {
+            setDropping(false);
+            const file = p.paths.find((x) => LIST_FILE.test(x));
+            if (file)
+              engine
+                .readListFile(file)
+                .then((list) => setAdding({ list, tab: "file" }))
+                .catch((e) => setError(errorText(e)));
+          }
+        })
+        .then((f) => (off = f)),
+    );
+    return () => off?.();
+  }, []);
+
+  function dropText(e: React.DragEvent) {
+    // Listedeki satırların kendi sürüklemesi (kuyruğa taşıma) burada işlenmez.
+    if (e.dataTransfer.types.includes("application/x-akis-ids")) return;
+    const text = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
+    setDropping(false);
+    if (!text.trim()) return;
+    e.preventDefault();
+    setAdding({ text: text.split(/\r?\n/).filter((l) => !l.startsWith("#")).join("\n") });
+  }
+
+  async function exportSelected() {
+    const ids = selectedItems.map((x) => x.id);
+    if (!ids.length) return;
+    try {
+      const path = await engine.exportList(ids, true, false);
+      if (path) setInfo(`${ids.length} indirme dışa aktarıldı: ${path.split(/[\\/]/).pop()}`);
+    } catch (e) {
+      setError(errorText(e));
+    }
   }
 
   const visible = useMemo(() => sortItems(items.filter((it) => inView(it, view, queues) && matchesSearch(it, search.trim())), sort, view), [items, view, queues, search, sort]);
@@ -279,7 +376,19 @@ export default function App() {
   const emptyReason = items.length === 0 ? "none" : search.trim() ? "search" : "view";
 
   return (
-    <div className="flex h-full flex-col">
+    <div
+      className="relative flex h-full flex-col"
+      onDragOver={(e) => {
+        // Satır sürükleme (kuyruğa taşıma) dışındaki metin/bağlantı bırakmaları.
+        const t = e.dataTransfer.types;
+        if (!t.includes("application/x-akis-ids") && (t.includes("text/uri-list") || t.includes("text/plain"))) {
+          e.preventDefault();
+          setDropping(true);
+        }
+      }}
+      onDragLeave={(e) => e.currentTarget === e.target && setDropping(false)}
+      onDrop={dropText}
+    >
       <header className="flex items-center gap-3 border-b border-border px-4 py-2.5" data-tauri-drag-region>
         <ArrowDownToLine className="size-5 shrink-0 text-primary" aria-hidden />
         <h1 className="text-base font-semibold">Akış</h1>
@@ -306,6 +415,9 @@ export default function App() {
             <Plus aria-hidden /> {target === "now" ? "Ekle" : "Sıraya ekle"}
           </Button>
         </form>
+        <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label="Toplu ekle, şablon, liste dosyası" title="Toplu ekle, şablon, liste dosyası (⌘N)">
+          <ListPlus />
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label="Bağlantılar ve site kuralları" title="Bağlantılar ve site kuralları">
           <SlidersHorizontal />
         </Button>
@@ -325,6 +437,34 @@ export default function App() {
           <Button size="sm" variant="ghost" onClick={() => (setPrefill(null), setUrl(""))}>Vazgeç</Button>
         </p>
       )}
+      <AnimatePresence>
+        {clipboard && (
+          <motion.p
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className="mx-4 mt-2 flex items-center gap-2 rounded-lg bg-primary/8 px-3 py-2 text-xs ring-1 ring-primary/15 ring-inset"
+          >
+            <ClipboardPaste className="size-4 shrink-0 text-primary" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">
+              Panoda {clipboard.length > 1 ? `${clipboard.length} dosya bağlantısı` : <span className="font-medium">{decodeURIComponent(clipboard[0].split(/[?#]/)[0].split("/").pop() || clipboard[0])}</span>} var.
+            </span>
+            <Button
+              size="sm"
+              className="h-7"
+              onClick={() => {
+                const links = clipboard;
+                setClipboard(null);
+                if (links.length === 1 && prefs?.file_info) setFileInfo({ url: links[0], when: "now" });
+                else setAdding({ text: links.join("\n") });
+              }}
+            >
+              Ekle
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => setClipboard(null)}>Yok say</Button>
+          </motion.p>
+        )}
+      </AnimatePresence>
       {error && (
         <p role="alert" className="mx-4 mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <span className="flex-1">{error}</span>
@@ -373,6 +513,9 @@ export default function App() {
             </Button>
             <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={() => remove(selectedItems.map((x) => x.id), false)} title="Listeden kaldır (Delete); dosyayla çöpe atmak için ⇧Delete" aria-label="Kaldır">
               <Trash2 aria-hidden /> <span className="hidden @3xl:inline">Kaldır</span>
+            </Button>
+            <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={exportSelected} title="Seçilenleri .ef2 listesi olarak kaydet (çerezler yazılmaz)" aria-label="Dışa aktar">
+              <FileUp aria-hidden /> <span className="hidden @4xl:inline">Dışa aktar</span>
             </Button>
             <Button
               variant="ghost"
@@ -472,7 +615,71 @@ export default function App() {
 
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} />}</AnimatePresence>
-      <AnimatePresence>{showGeneral && <GeneralDialog onClose={() => setShowGeneral(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {showGeneral && (
+          <GeneralDialog
+            onClose={() => {
+              setShowGeneral(false);
+              engine.getPreferences().then(setPrefs);
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {adding && (
+          <AddDialog
+            queues={queues}
+            initialText={adding.text}
+            initialList={adding.list}
+            initialTab={adding.tab}
+            initialWhen={adding.when}
+            fileInfo={!!prefs?.file_info}
+            onSingle={(u, when) => {
+              setAdding(null);
+              setFileInfo({ url: u, when });
+            }}
+            onDone={bulkDone}
+            onClose={() => setAdding(null)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {fileInfo && (
+          <FileInfoDialog
+            key={fileInfo.url}
+            url={fileInfo.url}
+            name={fileInfo.name}
+            dir={fileInfo.dir}
+            queues={queues}
+            categories={categories}
+            queueId={fileInfo.when === "now" ? null : Number(fileInfo.when)}
+            onClose={() => setFileInfo(null)}
+            onCategoriesChanged={reloadCategories}
+            onAdded={(r, dup) => {
+              setFileInfo(null);
+              if (dup) setDuplicates((d) => [...d, dup]);
+              else if (r && r.status === "queued") setInfo("Kuyruğa eklendi.");
+              engine.getPreferences().then(setPrefs);
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {dropping && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-none absolute inset-2 z-40 grid place-items-center rounded-2xl border-2 border-dashed border-primary/60 bg-background/80 backdrop-blur-sm"
+          >
+            <div className="grid place-items-center gap-2 text-center">
+              <span className="grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary"><ArrowDownToLine className="size-7" aria-hidden /></span>
+              <p className="text-sm font-medium">Bağlantıları ya da liste dosyasını bırak</p>
+              <p className="text-xs text-muted-foreground">.ef2 · .txt · adresler</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <AnimatePresence>{after && <AfterQueueDialog pending={after} />}</AnimatePresence>
       <AnimatePresence>{showConnections && <ConnectionsDialog onClose={() => setShowConnections(false)} />}</AnimatePresence>
       <AnimatePresence>

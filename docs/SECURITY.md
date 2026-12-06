@@ -37,6 +37,11 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 
 macOS Keychain, Windows Credential Manager, Linux Secret Service (`keyring` crate). Ayar dışa aktarımına sır yazılmaz.
 
+- Site parolaları (0.8.0-dev): hizmet "Akış", hesap kökendir (`https://site[:port]`). Veritabanında yalnızca köken ve kullanıcı adı durur; arayüze parola hiç dönmez.
+- Parola yalnızca HTTPS isteğine ve kaydedildiği köke `Authorization: Basic` olarak eklenir; şifresiz siteye kaydedilmez, başka ana bilgisayara yönlendirmede gönderilmez (`tests/adding.rs`), aynalara gitmez.
+- Liste dışa aktarımında çerezler varsayılan olarak yazılmaz; `.ef2` içe aktarımında parola ve POST verisi alınmaz.
+- Pano: yalnızca kullanıcı ekleme penceresini açınca ya da "Panoyu izle" açıkken (varsayılan kapalı) yerelde okunur.
+
 ## Dış araçlar
 
 yt-dlp, ffmpeg, gallery-dl, 7-Zip yalnızca imza veya imzalı özet listesiyle doğrulanarak kurulur ve güncellenir; sabit yoldan, ayrı çalışma klasöründe, sınırlı ortam değişkenleriyle çalışır.

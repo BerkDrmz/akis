@@ -306,6 +306,58 @@ impl Probe {
     }
 }
 
+/// İndirmeden önce bağlantının bilgisi (dosya bilgisi penceresi, A04).
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkInfo {
+    /// Yönlendirmelerden sonraki adres.
+    pub url: String,
+    /// Sunucunun verdiği ya da adresten çıkan ad.
+    pub name: String,
+    pub size: Option<u64>,
+    pub content_type: Option<String>,
+    /// Sunucu aralık isteğini kabul ediyor: durdurulup sürdürülebilir, çok bağlantı açılabilir.
+    pub resumable: bool,
+    pub protocol: String,
+    pub ttfb_ms: u64,
+    /// Dosya yerine web sayfası dönüyor (çoğunlukla oturum veya bağlantı süresi bitmiş).
+    pub html: bool,
+}
+
+/// Bilgi isteğinin süresi.
+pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Tek bir küçük istekle (`Range: bytes=0-0`) dosyanın adını, boyutunu ve türünü öğrenir.
+/// Gövde okunmaz; yeniden deneme yapılmaz.
+pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> {
+    let url = check_scheme(&opts.url, opts.allow_insecure_http)?;
+    let http = opts
+        .network
+        .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
+        .map_err(|e| DownloadError::Network(e.to_string()))?;
+    let t0 = Instant::now();
+    let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers))
+        .await
+        .map_err(|_| DownloadError::Network("sunucu 20 saniyede yanıt vermedi".into()))??;
+    let ttfb_ms = t0.elapsed().as_millis() as u64;
+    let name = opts
+        .name
+        .as_deref()
+        .and_then(name::sanitize)
+        .or(p.name.clone())
+        .or_else(|| name::from_url(&p.url))
+        .unwrap_or_else(|| "indirme".into());
+    Ok(LinkInfo {
+        url: p.url.to_string(),
+        name,
+        size: p.size,
+        content_type: p.content_type.clone(),
+        resumable: p.ranges,
+        protocol: p.protocol.clone(),
+        ttfb_ms,
+        html: p.is_html(),
+    })
+}
+
 /// `<ad>.akis.part.json` yolu.
 pub fn state_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}{}", storage::PART_SUFFIX))
@@ -691,7 +743,11 @@ async fn probe(
         (resp.content_length(), false)
     };
     let (etag, last_modified) = (text(header::ETAG), text(header::LAST_MODIFIED));
-    let name = text(header::CONTENT_DISPOSITION).and_then(|v| name::from_content_disposition(&v));
+    // Bazı sunucular adı ham UTF-8 gönderir (`to_str` yalnızca ASCII kabul eder).
+    let name = h
+        .get(header::CONTENT_DISPOSITION)
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+        .and_then(|v| name::from_content_disposition(&v));
     let content_type = text(header::CONTENT_TYPE);
     let protocol = match resp.version() {
         reqwest::Version::HTTP_09 => "HTTP/0.9",

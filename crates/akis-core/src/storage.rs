@@ -119,6 +119,80 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
+/// Klasörün (yoksa var olan en yakın üst klasörün) bulunduğu diskteki boş alan.
+/// İlk değer ölçülen klasör.
+pub fn free_space(dir: &Path) -> io::Result<(PathBuf, u64)> {
+    let mut p = dir;
+    while !p.exists() {
+        p = p
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "klasör yok"))?;
+    }
+    available(p).map(|n| (p.to_path_buf(), n))
+}
+
+#[cfg(unix)]
+fn available(p: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: geçerli C yolu ve yazılabilir yapı.
+    if unsafe { libc::statvfs(c.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: statvfs başarılı döndü, yapı dolu.
+    let st = unsafe { st.assume_init() };
+    #[allow(clippy::unnecessary_cast)]
+    Ok(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+#[cfg(windows)]
+fn available(p: &Path) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            dir: *const u16,
+            avail: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut avail = 0u64;
+    // SAFETY: NUL ile biten geniş dizge; diğer çıkışlar isteğe bağlı.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut avail,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(avail)
+}
+
+/// Yol ve ad uzunluğu sınırları (Windows klasik MAX_PATH, macOS/Linux ad 255 bayt).
+pub const MAX_NAME_BYTES: usize = 255;
+pub const MAX_PATH_CHARS: usize = if cfg!(windows) { 259 } else { 1023 };
+
+/// Hedef yol çok uzunsa açıklaması.
+pub fn path_problem(dir: &Path, name: &str) -> Option<String> {
+    if name.len() > MAX_NAME_BYTES {
+        return Some(format!(
+            "Dosya adı çok uzun ({} bayt, en fazla {MAX_NAME_BYTES})",
+            name.len()
+        ));
+    }
+    let full = dir.join(name);
+    let n = full.as_os_str().to_string_lossy().chars().count();
+    (n > MAX_PATH_CHARS)
+        .then(|| format!("Tam yol çok uzun ({n} karakter, en fazla {MAX_PATH_CHARS})"))
+}
+
 /// `dir/name` doluysa `name (1).ext`, `name (2).ext` … arasından boş olanı seçer.
 pub fn free_name(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);

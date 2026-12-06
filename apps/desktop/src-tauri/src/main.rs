@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adding;
 mod notify;
 mod shell;
 mod switches;
@@ -61,15 +62,21 @@ struct AddError {
     duplicate: Option<Box<Record>>,
 }
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// Varsayılan indirme klasörü; `AKIS_DOWNLOADS` verilmişse o (testler, `AKIS_DB` gibi).
+fn downloads_dir(app: &AppHandle) -> PathBuf {
+    std::env::var_os("AKIS_DOWNLOADS")
+        .map(PathBuf::from)
+        .or_else(|| app.path().download_dir().ok())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 #[tauri::command]
 fn default_download_dir(app: AppHandle) -> PathBuf {
-    app.path()
-        .download_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
+    downloads_dir(&app)
 }
 
 #[tauri::command]
@@ -480,16 +487,14 @@ fn main() {
             },
         ))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Pending::default())
         .manage(shell::Shell::default())
         .setup(move |app| {
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
-            let downloads = app
-                .path()
-                .download_dir()
-                .unwrap_or_else(|_| std::env::temp_dir());
+            let downloads = downloads_dir(app.handle());
             let manager = Manager::new(Arc::new(Store::open(&db)?), downloads)?;
             let mut rx = manager.subscribe();
             let handle = app.handle().clone();
@@ -519,6 +524,7 @@ fn main() {
             let m3 = manager.clone();
             tauri::async_runtime::spawn(async move { m3.run_scheduler() });
             app.manage(manager);
+            adding::watch_clipboard(app.handle().clone());
             if !cmd.is_empty() {
                 run_command(app.handle(), cmd.clone(), true);
             }
@@ -573,7 +579,24 @@ fn main() {
             forget_host,
             check_certificate,
             trust_certificate,
-            take_pending
+            take_pending,
+            adding::inspect_link,
+            adding::check_target,
+            adding::recent_items,
+            adding::remember_recent,
+            adding::clear_recent,
+            adding::list_logins,
+            adding::save_login,
+            adding::forget_login,
+            adding::extract_links,
+            adding::expand_template,
+            adding::add_many,
+            adding::browser_user_agent,
+            adding::pick_folder,
+            adding::import_list,
+            adding::read_list_file,
+            adding::export_list,
+            adding::clipboard_links
         ])
         .build(tauri::generate_context!())
         .expect("Akış başlatılamadı")

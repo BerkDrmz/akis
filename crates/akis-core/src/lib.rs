@@ -1,7 +1,10 @@
 //! Akış indirme çekirdeği. Mimari: `docs/ARCHITECTURE.md`, motor: `docs/ENGINE.md`.
 
+pub mod browser;
 pub mod categories;
 pub mod download;
+pub mod ef2;
+pub mod links;
 pub mod manager;
 pub mod name;
 pub mod net;
@@ -9,12 +12,16 @@ pub mod planner;
 pub mod power;
 pub mod rules;
 pub mod schedule;
+pub mod secrets;
 pub mod state;
 pub mod storage;
 
 pub use categories::Category;
 pub use download::{DownloadError, DownloadOptions, Outcome, Progress, run};
-pub use manager::{AddRequest, DuplicatePolicy, Event, Manager, ManagerError, Preferences};
+pub use manager::{
+    AddRequest, AddSummary, BulkOptions, DuplicatePolicy, Event, ImportedList, Inspection, Manager,
+    ManagerError, Preferences, UaMode, read_list,
+};
 pub use net::{Dns, DnsServer, Network, NetworkConfig, Proxy};
 pub use planner::{PlanConfig, Planner};
 pub use rules::{DownloadSettings, RuleProxy, SiteRule};

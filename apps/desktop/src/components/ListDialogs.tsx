@@ -3,7 +3,9 @@ import { motion } from "motion/react";
 import { Copy, FileCheck2, Power, Replace, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type AfterPending, type DuplicatePolicy, type Preferences, type Record } from "@/lib/engine";
+import { engine, type AfterPending, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
+
+type BoolPref = "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
@@ -108,18 +110,22 @@ export function AfterQueueDialog({ pending }: { pending: AfterPending }) {
 export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [permission, setPermission] = useState<string | null>(null);
-  const ids = { tray: useId(), done: useId(), failed: useId(), queue: useId() };
+  const [logins, setLogins] = useState<Login[]>([]);
+  const [browserUa, setBrowserUa] = useState("");
+  const [cleared, setCleared] = useState(false);
+  const ids = { tray: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
+    engine.logins().then(setLogins);
+    engine.browserUserAgent().then(setBrowserUa);
   }, []);
-  const toggle = async (k: "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue", v: boolean) => {
-    if (!prefs) return;
-    const p = { ...prefs, [k]: v };
-    await engine.setPreferences(p);
+  const save = async (p: Preferences) => {
     setPrefs(p);
+    await engine.setPreferences(p);
   };
-  const row = (id: string, k: "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue", label: string, hint?: string) =>
+  const toggle = async (k: BoolPref, v: boolean) => prefs && save({ ...prefs, [k]: v });
+  const row = (id: string, k: BoolPref, label: string, hint?: string) =>
     prefs && (
       <label htmlFor={id} className="flex items-start gap-2 text-sm">
         <input id={id} type="checkbox" className="mt-1" checked={prefs[k]} onChange={(e) => toggle(k, e.target.checked)} />
@@ -151,6 +157,65 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
         {row(ids.done, "notify_done", "İndirme bitince")}
         {row(ids.failed, "notify_failed", "İndirme başarısız olunca")}
         {row(ids.queue, "notify_queue", "Kuyruk bitince")}
+
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Ekleme</h3>
+        {row(ids.info, "file_info", "Eklerken dosya bilgisi penceresini göster", "Ad, boyut, kategori ve klasör seçilir. Kapalıysa indirme doğrudan başlar ya da kuyruğa girer.")}
+        {row(ids.clip, "watch_clipboard", "Panoyu izle", "Panoya bir dosya bağlantısı kopyalayınca eklemeyi önerir. Açık olduğu sürece pano saniyede bir okunur; hiçbir yere gönderilmez.")}
+        {prefs && (
+          <div className="grid gap-1.5">
+            <label htmlFor={ids.ua} className="text-sm">Sitelere kendini nasıl tanıtsın</label>
+            <select
+              id={ids.ua}
+              className="h-8 rounded-md border border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              value={prefs.user_agent.mode}
+              onChange={(e) => {
+                const mode = e.target.value as UaMode["mode"];
+                save({ ...prefs, user_agent: mode === "custom" ? { mode, value: "" } : ({ mode } as UaMode) });
+              }}
+            >
+              <option value="browser">Varsayılan tarayıcı gibi</option>
+              <option value="akis">Akış olarak</option>
+              <option value="custom">Kendi yazdığım</option>
+            </select>
+            {prefs.user_agent.mode === "custom" ? (
+              <>
+                <label htmlFor={ids.uaValue} className="sr-only">User-Agent</label>
+                <input
+                  id={ids.uaValue}
+                  spellCheck={false}
+                  className="h-8 rounded-md border border-border bg-transparent px-2 font-mono text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  placeholder="Mozilla/5.0 …"
+                  value={prefs.user_agent.value}
+                  onChange={(e) => setPrefs({ ...prefs, user_agent: { mode: "custom", value: e.target.value } })}
+                  onBlur={() => save(prefs)}
+                />
+              </>
+            ) : (
+              <p className="truncate font-mono text-[11px] text-muted-foreground" title={prefs.user_agent.mode === "browser" ? browserUa : undefined}>
+                {prefs.user_agent.mode === "browser" ? browserUa : "Akis/<sürüm>"}
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">Site kuralındaki ya da indirmenin kendi User-Agent'ı her zaman önce gelir.</p>
+          </div>
+        )}
+        {logins.length > 0 && (
+          <div className="grid gap-1">
+            <p className="text-sm">Kayıtlı site girişleri</p>
+            <ul className="grid gap-1">
+              {logins.map((l) => (
+                <li key={l.origin} className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs">
+                  <span className="min-w-0 flex-1 truncate">{l.user} · {l.origin.replace(/^https:\/\//, "")}</span>
+                  <Button size="sm" variant="ghost" className="h-6 px-2 text-destructive" onClick={() => engine.forgetLogin(l.origin).then(() => setLogins((x) => x.filter((y) => y.origin !== l.origin)))}>Unut</Button>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">Parolalar Anahtar Zinciri'nde durur.</p>
+          </div>
+        )}
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="flex-1">Son eklenen adresler ve klasörler listesi</span>
+          <Button size="sm" variant="secondary" disabled={cleared} onClick={() => engine.clearRecent().then(() => setCleared(true))}>{cleared ? "Temizlendi" : "Temizle"}</Button>
+        </div>
       </div>
     </Dialog>
   );

@@ -1,0 +1,378 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowRight, Braces, Check, ClipboardPaste, FileDown, History, KeyRound, Link2, Loader2, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, field } from "@/components/ui/dialog";
+import { engine, errorText, type AddSummary, type ImportedList, type ListEntry, type Queue, type Unsupported, type Wildcard } from "@/lib/engine";
+import { cn } from "@/lib/utils";
+import { FolderField, nameFromUrl, Note, Segmented } from "./parts";
+
+export type AddTab = "links" | "template" | "file";
+
+export interface AddDialogProps {
+  queues: Queue[];
+  /** Önceden doldurulacak metin (ör. bırakılan bağlantılar); yoksa pano denenir. */
+  initialText?: string;
+  initialList?: ImportedList;
+  initialTab?: AddTab;
+  /** Varsayılan "ne zaman": "now" ya da kuyruk kimliği. */
+  initialWhen?: string;
+  /** Tek bağlantı ve dosya bilgisi penceresi açık: o pencereye geçilir. */
+  fileInfo: boolean;
+  onSingle: (url: string, when: string) => void;
+  onDone: (s: AddSummary) => void;
+  onClose: () => void;
+}
+
+const MAX_ROWS = 300;
+
+function LinkRows({ urls, unsupported, checked, onToggle }: { urls: string[]; unsupported: Unsupported[]; checked: Set<string>; onToggle: (u: string | null) => void }) {
+  if (urls.length + unsupported.length === 0) return null;
+  const all = urls.every((u) => checked.has(u));
+  return (
+    <div className="overflow-hidden rounded-xl border border-border">
+      <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+        <input type="checkbox" aria-label="Tümünü seç" checked={all} onChange={() => onToggle(null)} />
+        <span className="tabular-nums">{checked.size} / {urls.length} seçili</span>
+        {unsupported.length > 0 && <span className="ml-auto">{unsupported.length} bağlantı eklenemez</span>}
+      </div>
+      <ul className="max-h-56 overflow-y-auto py-1">
+        {urls.slice(0, MAX_ROWS).map((u) => {
+          const { name, host } = nameFromUrl(u);
+          return (
+            <li key={u}>
+              <label className="flex cursor-default items-center gap-2.5 px-3 py-1 hover:bg-accent/50" title={u}>
+                <input type="checkbox" checked={checked.has(u)} onChange={() => onToggle(u)} />
+                <span className="min-w-0 truncate text-[13px]">{name}</span>
+                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{host}</span>
+              </label>
+            </li>
+          );
+        })}
+        {urls.length > MAX_ROWS && <li className="px-3 py-1 text-xs text-muted-foreground">+{urls.length - MAX_ROWS} bağlantı daha</li>}
+        {unsupported.slice(0, 50).map((u) => (
+          <li key={u.link} className="flex items-center gap-2.5 px-3 py-1 opacity-60" title={u.link}>
+            <input type="checkbox" disabled aria-label="Eklenemez" />
+            <span className="min-w-0 truncate font-mono text-[12px]">{u.link}</span>
+            <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{u.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Ekleme penceresi (A01, A02, A09, A11, A12): metinden bağlantılar, şablon, liste dosyası. */
+export function AddDialog({ queues, initialText, initialList, initialTab, initialWhen, fileInfo, onSingle, onDone, onClose }: AddDialogProps) {
+  const [tab, setTab] = useState<AddTab>(initialTab ?? (initialList ? "file" : "links"));
+  const [text, setText] = useState(initialText ?? "");
+  const [fromClipboard, setFromClipboard] = useState(false);
+  const [found, setFound] = useState<{ links: string[]; unsupported: Unsupported[] }>({ links: [], unsupported: [] });
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [template, setTemplate] = useState("");
+  const [wild, setWild] = useState<Wildcard>({ from: "1", to: "10", width: 0 });
+  const [expanded, setExpanded] = useState<{ urls: string[]; error: string | null }>({ urls: [], error: null });
+  const [list, setList] = useState<ImportedList | null>(initialList ?? null);
+  const [listChecked, setListChecked] = useState<Set<string>>(new Set(initialList?.entries.map((e) => e.url)));
+  const [recentUrls, setRecentUrls] = useState<string[]>([]);
+  const [recentDirs, setRecentDirs] = useState<string[]>([]);
+  const [dir, setDir] = useState("");
+  const [when, setWhen] = useState(initialWhen ?? "now");
+  const [keepDup, setKeepDup] = useState(false);
+  const [auth, setAuth] = useState<{ open: boolean; user: string; pass: string; saved: string | null }>({ open: false, user: "", pass: "", saved: null });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ids = { text: useId(), tpl: useId(), from: useId(), to: useId(), width: useId(), dir: useId(), when: useId(), dup: useId(), user: useId(), pass: useId() };
+  const area = useRef<HTMLTextAreaElement>(null);
+  const seen = useRef<string[]>([]);
+
+  useEffect(() => {
+    engine.recent().then((r) => {
+      setRecentUrls(r.urls);
+      setRecentDirs(r.dirs);
+      if (r.dirs[0]) setDir((d) => d || r.dirs[0]);
+    });
+    engine.defaultDir().then((d) => setDir((cur) => cur || d));
+    if (!initialText && !initialList) {
+      // Pencere kullanıcı isteğiyle açıldı: panodaki bağlantılar önerilir (A01).
+      engine.clipboardLinks().then((x) => {
+        if (x.links.length) {
+          setText(x.links.join("\n"));
+          setFromClipboard(true);
+          requestAnimationFrame(() => area.current?.select());
+        }
+      });
+    }
+  }, [initialText, initialList]);
+
+  // Metin değişince bağlantılar ayıklanır; yeni bulunanlar seçili gelir.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      engine.extractLinks(text).then((x) => {
+        const prev = seen.current;
+        seen.current = x.links;
+        setChecked((c) => new Set(x.links.filter((u) => c.has(u) || !prev.includes(u))));
+        setFound(x);
+      });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [text]);
+
+  const hasStar = template.includes("*");
+  useEffect(() => {
+    if (!template.trim()) return setExpanded({ urls: [], error: null });
+    const t = setTimeout(() => {
+      engine
+        .expandTemplate(template.trim(), hasStar ? wild : null)
+        .then((urls) => setExpanded({ urls, error: null }))
+        .catch((e) => setExpanded({ urls: [], error: errorText(e) }));
+    }, 150);
+    return () => clearTimeout(t);
+  }, [template, wild, hasStar]);
+
+  const entries: ListEntry[] = useMemo(() => {
+    if (tab === "links") return found.links.filter((u) => checked.has(u)).map((url) => ({ url }));
+    if (tab === "template") return expanded.urls.map((url) => ({ url }));
+    return (list?.entries ?? []).filter((e) => listChecked.has(e.url));
+  }, [tab, found, checked, expanded, list, listChecked]);
+
+  const single = tab === "links" && entries.length === 1 && fileInfo;
+
+  function toggle(set: Set<string>, all: string[], u: string | null) {
+    if (u === null) return all.every((x) => set.has(x)) ? new Set<string>() : new Set(all);
+    const n = new Set(set);
+    if (n.has(u)) n.delete(u);
+    else n.add(u);
+    return n;
+  }
+
+  async function importFile() {
+    setError(null);
+    try {
+      const l = await engine.importList();
+      if (l) {
+        setList(l);
+        setListChecked(new Set(l.entries.map((e) => e.url)));
+      }
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function saveAuth() {
+    const first = entries[0]?.url;
+    if (!first) return;
+    try {
+      const l = await engine.saveLogin(first, auth.user, auth.pass);
+      setAuth({ open: false, user: "", pass: "", saved: `${l.user} · ${new URL(l.origin).host}` });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!entries.length) return;
+    if (single) return onSingle(entries[0].url, when);
+    setBusy(true);
+    setError(null);
+    try {
+      const s = await engine.addMany(entries, { dir: dir || null, queue_id: when === "now" ? null : Number(when), start: when === "now", keep_duplicates: keepDup });
+      if (tab === "links" && entries.length <= 3) for (const x of entries) await engine.rememberRecent(x.url, null);
+      onDone(s);
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  }
+
+  const userQueues = queues.filter((q) => q.kind !== "sync");
+  const count = entries.length;
+  const preview = expanded.urls.length > 4 ? [...expanded.urls.slice(0, 3), "…", expanded.urls[expanded.urls.length - 1]] : expanded.urls;
+
+  return (
+    <Dialog title="Bağlantı ekle" onClose={onClose} bare className="max-w-[40rem] p-0">
+      <form onSubmit={submit}>
+        <div className="flex items-center gap-3 px-6 pt-5 pb-4">
+          <h2 className="text-[17px] font-semibold tracking-tight" aria-hidden>Ekle</h2>
+          <Segmented
+            label="Ekleme biçimi"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "links", label: <><Link2 aria-hidden /> Bağlantılar</> },
+              { value: "template", label: <><Braces aria-hidden /> Şablon</> },
+              { value: "file", label: <><FileDown aria-hidden /> Liste dosyası</> },
+            ]}
+          />
+        </div>
+
+        <div className="grid gap-3 px-6 pb-5">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={tab} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.14 }} className="grid gap-3">
+              {tab === "links" && (
+                <>
+                  <div className="relative">
+                    <label htmlFor={ids.text} className="sr-only">Bağlantılar</label>
+                    <textarea
+                      id={ids.text}
+                      ref={area}
+                      autoFocus
+                      value={text}
+                      onChange={(e) => (setText(e.target.value), setFromClipboard(false))}
+                      spellCheck={false}
+                      rows={5}
+                      placeholder={"Bağlantıları yapıştır ya da buraya bırak.\nDüz liste, forum iletisi, HTML — içindeki adresler bulunur."}
+                      className="block w-full resize-none rounded-xl border border-border bg-muted/30 px-4 py-3 font-mono text-[12.5px] leading-relaxed outline-none placeholder:font-sans placeholder:text-[13px] focus-visible:border-primary/50 focus-visible:bg-background focus-visible:ring-4 focus-visible:ring-ring/25"
+                    />
+                    {fromClipboard && (
+                      <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 text-[11px] text-muted-foreground ring-1 ring-border">
+                        <ClipboardPaste className="size-3" aria-hidden /> Panodan
+                      </span>
+                    )}
+                  </div>
+                  {!text.trim() && recentUrls.length > 0 && (
+                    <div className="grid gap-1">
+                      <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase"><History className="size-3" aria-hidden /> Son eklenenler</p>
+                      <ul className="grid">
+                        {recentUrls.slice(0, 5).map((u) => (
+                          <li key={u}>
+                            <button type="button" onClick={() => setText(u)} title={u} className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[13px] hover:bg-accent/60">
+                              <span className="truncate">{nameFromUrl(u).name}</span>
+                              <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{nameFromUrl(u).host}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {(found.links.length > 1 || found.unsupported.length > 0) && <LinkRows urls={found.links} unsupported={found.unsupported} checked={checked} onToggle={(u) => setChecked((c) => toggle(c, found.links, u))} />}
+                </>
+              )}
+
+              {tab === "template" && (
+                <>
+                  <div>
+                    <label htmlFor={ids.tpl} className="mb-1.5 block text-[13px] text-muted-foreground">Adres şablonu</label>
+                    <input id={ids.tpl} autoFocus spellCheck={false} className={cn(field, "h-10 rounded-xl font-mono text-[12.5px]")} value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="https://site.com/galeri/foto[001-120].jpg" />
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      <code className="font-mono">[1-10]</code> sayı, <code className="font-mono">[001-120]</code> sıfır dolgulu, <code className="font-mono">[a-z]</code> harf aralığı; <code className="font-mono">*</code> için aralığı aşağıda ver.
+                    </p>
+                  </div>
+                  <AnimatePresence initial={false}>
+                    {hasStar && (
+                      <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="flex items-end gap-2 overflow-hidden">
+                        {([["from", "Başlangıç"], ["to", "Bitiş"]] as const).map(([k, l]) => (
+                          <div key={k} className="w-28">
+                            <label htmlFor={ids[k]} className="mb-1 block text-xs text-muted-foreground">{l}</label>
+                            <input id={ids[k]} className={cn(field, "rounded-lg font-mono")} value={wild[k]} onChange={(e) => setWild({ ...wild, [k]: e.target.value })} />
+                          </div>
+                        ))}
+                        <div className="w-28">
+                          <label htmlFor={ids.width} className="mb-1 block text-xs text-muted-foreground">Basamak</label>
+                          <input id={ids.width} type="number" min={0} max={12} className={cn(field, "rounded-lg")} value={wild.width} onChange={(e) => setWild({ ...wild, width: Math.max(0, Math.min(12, Number(e.target.value) || 0)) })} />
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                  {expanded.error && template.trim() && <Note tone="error">{expanded.error}</Note>}
+                  {expanded.urls.length > 0 && (
+                    <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
+                      <p className="mb-1.5 text-[13px]">
+                        <motion.span key={expanded.urls.length} initial={{ opacity: 0.4 }} animate={{ opacity: 1 }} className="text-[22px] font-semibold tracking-tight tabular-nums">{expanded.urls.length.toLocaleString("tr-TR")}</motion.span>
+                        <span className="ml-1.5 text-muted-foreground">adres</span>
+                      </p>
+                      <ul className="grid gap-0.5 font-mono text-[11.5px] text-muted-foreground">
+                        {preview.map((u, i) => (
+                          <li key={`${u}${i}`} className="truncate">{u}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {tab === "file" && (
+                <>
+                  {!list ? (
+                    <button
+                      type="button"
+                      onClick={importFile}
+                      className="group grid place-items-center gap-2 rounded-xl border border-dashed border-border px-6 py-10 text-center transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    >
+                      <span className="grid size-11 place-items-center rounded-2xl bg-muted text-muted-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary"><Upload className="size-5" aria-hidden /></span>
+                      <span className="text-sm font-medium">Liste dosyası seç</span>
+                      <span className="text-xs text-muted-foreground">IDM <code>.ef2</code> ya da her satırda bir adres olan <code>.txt</code> · pencereye de bırakabilirsin</span>
+                    </button>
+                  ) : (
+                    <>
+                      <LinkRows urls={list.entries.map((e) => e.url)} unsupported={list.unsupported} checked={listChecked} onToggle={(u) => setListChecked((c) => toggle(c, list.entries.map((e) => e.url), u))} />
+                      <button type="button" onClick={importFile} className="w-fit text-xs text-muted-foreground hover:text-foreground">Başka dosya seç</button>
+                    </>
+                  )}
+                </>
+              )}
+            </motion.div>
+          </AnimatePresence>
+
+          {/* Site girişi (A11): şablon ve toplu eklemelerde parola isteyen siteler için. */}
+          {!single && count > 0 && (
+            <div>
+              {auth.saved ? (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Check className="size-3.5 text-success" aria-hidden /> Giriş kaydedildi: {auth.saved}</p>
+              ) : !auth.open ? (
+                <button type="button" onClick={() => setAuth({ ...auth, open: true })} className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+                  <KeyRound className="size-3.5" aria-hidden /> Site giriş istiyor mu?
+                </button>
+              ) : (
+                <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                  <div>
+                    <label htmlFor={ids.user} className="mb-1 block text-xs text-muted-foreground">Kullanıcı</label>
+                    <input id={ids.user} className={cn(field, "rounded-lg")} autoComplete="username" value={auth.user} onChange={(e) => setAuth({ ...auth, user: e.target.value })} />
+                  </div>
+                  <div>
+                    <label htmlFor={ids.pass} className="mb-1 block text-xs text-muted-foreground">Parola</label>
+                    <input id={ids.pass} type="password" className={cn(field, "rounded-lg")} autoComplete="current-password" value={auth.pass} onChange={(e) => setAuth({ ...auth, pass: e.target.value })} />
+                  </div>
+                  <Button type="button" variant="secondary" disabled={!auth.user.trim() || !auth.pass} onClick={saveAuth}>Kaydet</Button>
+                  <p className="col-span-3 text-[11px] text-muted-foreground">Anahtar Zinciri'nde saklanır; yalnızca {nameFromUrl(entries[0].url).host} sitesine HTTPS ile gönderilir.</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {error && <Note tone="error">{error}</Note>}
+        </div>
+
+        <footer className="grid gap-3 rounded-b-2xl border-t border-border bg-muted/40 px-6 py-4">
+          {!single && (
+            <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+              <label htmlFor={ids.dir} className="sr-only">Klasör</label>
+              <FolderField id={ids.dir} value={dir} recent={recentDirs} onChange={setDir} />
+              <label htmlFor={ids.when} className="sr-only">Ne zaman</label>
+              <select id={ids.when} value={when} onChange={(e) => setWhen(e.target.value)} className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <option value="now">Hemen başlat</option>
+                {userQueues.map((q) => (
+                  <option key={q.id} value={q.id}>Sonra: {q.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="flex items-center gap-3">
+            {!single && count > 1 && (
+              <label htmlFor={ids.dup} className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input id={ids.dup} type="checkbox" checked={keepDup} onChange={(e) => setKeepDup(e.target.checked)} />
+                Listede olanları da ekle
+              </label>
+            )}
+            <Button type="button" variant="ghost" className="ml-auto" onClick={onClose}>Vazgeç</Button>
+            <Button type="submit" disabled={!count || busy} className="min-w-32">
+              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />}
+              {single ? "Devam" : count > 1 ? `${count.toLocaleString("tr-TR")} indirme ekle` : "Ekle"}
+            </Button>
+          </div>
+        </footer>
+      </form>
+    </Dialog>
+  );
+}

@@ -92,3 +92,15 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `power.rs`: uyanık tutma (`KeepAwake`) ve kuyruk sonrası sistem işleri. Bilgisayarı etkileyen işler çağıranda 60 sn geri sayımla yapılır (masaüstü penceresi, CLI'da Ctrl-C).
 - Masaüstü `shell.rs`: menü çubuğu simgesi, bildirim tetikleri, geri sayım. `notify.rs`: macOS'ta `UNUserNotificationCenter` (eylem kategorileri `akis.done`, `akis.failed`; istek kimliği `akis:<tür>:<indirme>:<sıra>`), diğer sistemlerde `tauri-plugin-notification`.
 - macOS bildirimleri yalnızca geliştirici sertifikasıyla imzalı pakette çalışır. Ad-hoc imzalı derlemede izin isteği `UNErrorCodeNotificationsNotAllowed` döner; Genel penceresi bunu "imzalı değil" diye gösterir.
+
+## Ekleme penceresi (0.8.0-dev, M2)
+
+- `links.rs`: metinden bağlantı ayıklama, `thunder://` / `flashget://` / `qqdl://` çözümü, toplu şablon (`[1-10]`, `[001-120]`, `[a-z]`, `*`; en çok 10.000).
+- `ef2.rs`: IDM `.ef2` ve metin listesi okuma/yazma; UTF-16 BOM; parola ve POST verisi alınmaz.
+- `download::inspect`: tek `Range: bytes=0-0` isteğiyle ad, boyut, tür, sürdürülebilirlik (20 sn sınır, yeniden deneme yok).
+- `manager/adding.rs`: `inspect` (401 → `LoginRequired`), `check_target` (boş alan `statvfs` / `GetDiskFreeSpaceExW`, aynı ad, yol uzunluğu), son 20 adres/klasör (`recent` ayarı), site girişleri, `add_many`, `export_list`, pano süzgeci.
+- `secrets.rs`: parolalar `keyring` ile işletim sisteminin deposunda (hizmet adı "Akış", hesap = köken `https://site[:port]`); veritabanında yalnızca köken + kullanıcı adı (`logins`). Bellekteki veritabanı (testler) bellekteki depoyu kullanır. `Authorization: Basic` yalnızca HTTPS ve aynı kökene eklenir; reqwest başka ana bilgisayara yönlendirmede düşürür, aynalara gitmez.
+- `browser.rs`: varsayılan tarayıcının UA'sı (süreçte bir kez bulunur). Tercih `user_agent` (browser / akis / custom); site kuralı ve indirmenin kendi UA'sı önce gelir.
+- Masaüstü: `components/add/` (ekleme penceresi, dosya bilgisi penceresi, ortak parçalar), `src-tauri/src/adding.rs` (köprü, sistem klasör/dosya seçicisi `tauri-plugin-dialog`, pano `arboard`). Pano yalnızca kullanıcı ekleme penceresini açınca ya da "Panoyu izle" açıkken okunur.
+- `AKIS_DOWNLOADS`: masaüstünde varsayılan indirme klasörünü değiştirir (testler için, `AKIS_DB` gibi).
+

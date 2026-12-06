@@ -130,6 +130,90 @@ export interface Preferences {
   notify_done: boolean;
   notify_failed: boolean;
   notify_queue: boolean;
+  user_agent: UaMode;
+  /** Eklerken dosya bilgisi penceresi (A05). */
+  file_info: boolean;
+  /** Panodaki dosya bağlantılarını öner (A08, varsayılan kapalı). */
+  watch_clipboard: boolean;
+}
+
+export type UaMode = { mode: "browser" } | { mode: "akis" } | { mode: "custom"; value: string };
+
+/** `akis_core::download::LinkInfo` */
+export interface LinkInfo {
+  url: string;
+  name: string;
+  size: number | null;
+  content_type: string | null;
+  resumable: boolean;
+  protocol: string;
+  ttfb_ms: number;
+  html: boolean;
+}
+export interface TargetCheck {
+  dir_exists: boolean;
+  exists: boolean;
+  free: number | null;
+  enough: boolean;
+  problem: string | null;
+}
+export interface Inspection {
+  info: LinkInfo;
+  category: string | null;
+  dir: string;
+  target: TargetCheck;
+  login: string | null;
+  duplicate: Record | null;
+}
+export interface InspectError {
+  message: string;
+  login_required: boolean;
+  user: string | null;
+}
+export const isInspectError = (e: unknown): e is InspectError => typeof e === "object" && e !== null && "login_required" in e;
+export interface Recent {
+  urls: string[];
+  dirs: string[];
+}
+export interface Login {
+  origin: string;
+  user: string;
+}
+export interface Unsupported {
+  link: string;
+  reason: string;
+}
+export interface Extracted {
+  links: string[];
+  unsupported: Unsupported[];
+}
+export interface ListEntry {
+  url: string;
+  referer?: string | null;
+  user_agent?: string | null;
+  cookie?: string | null;
+  name?: string | null;
+}
+export interface ImportedList {
+  entries: ListEntry[];
+  unsupported: Unsupported[];
+}
+export interface BulkOptions {
+  dir?: string | null;
+  queue_id?: number | null;
+  start?: boolean;
+  keep_duplicates?: boolean;
+  category?: string | null;
+}
+export interface AddSummary {
+  added: number[];
+  skipped: string[];
+  failed: Unsupported[];
+}
+export interface Wildcard {
+  from: string;
+  to: string;
+  width: number;
 }
 
 export interface HostProfile {
@@ -183,6 +267,7 @@ export type EngineEvent =
   | { kind: "afterqueue"; pending: AfterPending | null }
   | { kind: "prefill"; request: Prefill }
   | { kind: "notice"; text: string }
+  | { kind: "clipboard"; links: string[] }
   | { kind: "resync" };
 
 export type DnsServer = { kind: "cloudflare" } | { kind: "google" } | { kind: "quad9" } | { kind: "custom"; ip: string; name: string; path?: string | null };
@@ -266,5 +351,22 @@ export const engine = {
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),
   trustCertificate: (host: string, sha256: string) => invoke<void>("trust_certificate", { host, sha256 }),
   takePending: () => invoke<Prefill | null>("take_pending"),
+  inspect: (url: string, name?: string | null, settings?: DownloadSettings | null) => invoke<Inspection>("inspect_link", { url, name: name ?? null, settings: settings ?? null }),
+  checkTarget: (dir: string, name: string, size: number | null) => invoke<TargetCheck>("check_target", { dir, name, size }),
+  recent: () => invoke<Recent>("recent_items"),
+  rememberRecent: (url: string | null, dir: string | null) => invoke<Recent>("remember_recent", { url, dir }),
+  clearRecent: () => invoke<void>("clear_recent"),
+  logins: () => invoke<Login[]>("list_logins"),
+  saveLogin: (url: string, user: string, password: string) => invoke<Login>("save_login", { url, user, password }),
+  forgetLogin: (origin: string) => invoke<void>("forget_login", { origin }),
+  extractLinks: (text: string) => invoke<Extracted>("extract_links", { text }),
+  expandTemplate: (template: string, wildcard: Wildcard | null) => invoke<string[]>("expand_template", { template, wildcard }),
+  addMany: (entries: ListEntry[], options: BulkOptions) => invoke<AddSummary>("add_many", { entries, options }),
+  browserUserAgent: () => invoke<string>("browser_user_agent"),
+  pickFolder: (start: string | null) => invoke<string | null>("pick_folder", { start }),
+  importList: () => invoke<ImportedList | null>("import_list"),
+  readListFile: (path: string) => invoke<ImportedList>("read_list_file", { path }),
+  exportList: (ids: number[], ef2: boolean, cookies: boolean) => invoke<string | null>("export_list", { ids, ef2, cookies }),
+  clipboardLinks: () => invoke<Extracted>("clipboard_links"),
   onEvent: (cb: (e: EngineEvent) => void): Promise<UnlistenFn> => listen<EngineEvent>("akis://event", (m) => cb(m.payload)),
 };

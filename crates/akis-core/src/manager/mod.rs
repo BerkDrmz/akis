@@ -4,8 +4,14 @@
 //! `add`, `resume`, `start_queue`, `delete` ve `refresh_link` bir tokio çalışma zamanı içinden
 //! çağrılmalıdır (görev başlatırlar).
 
+mod adding;
 mod queues;
 mod trash;
+
+pub use adding::{
+    AddSummary, BulkOptions, ImportedList, Inspection, Login, Recent, TargetCheck, entry_settings,
+    read_list,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -96,6 +102,26 @@ pub struct Preferences {
     pub notify_done: bool,
     pub notify_failed: bool,
     pub notify_queue: bool,
+    /// Elle eklenen indirmelerin User-Agent'ı (A15). Site kuralı veya indirmenin kendi UA'sı önce gelir.
+    pub user_agent: UaMode,
+    /// Eklerken dosya bilgisi penceresi gösterilsin (A05); kapalıysa doğrudan başlar/kuyruğa girer.
+    pub file_info: bool,
+    /// Panodaki uygun bağlantıları ekleme penceresiyle öner (A08). Gizlilik: varsayılan kapalı.
+    pub watch_clipboard: bool,
+}
+
+/// İsteklerde hangi User-Agent gönderilir.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum UaMode {
+    /// Varsayılan tarayıcının güncel UA'sı (bulunamazsa güncel Chrome).
+    #[default]
+    Browser,
+    /// `Akis/<sürüm>`
+    Akis,
+    Custom {
+        value: String,
+    },
 }
 
 impl Default for Preferences {
@@ -110,6 +136,9 @@ impl Default for Preferences {
             notify_done: true,
             notify_failed: true,
             notify_queue: true,
+            user_agent: UaMode::Browser,
+            file_info: true,
+            watch_clipboard: false,
         }
     }
 }
@@ -184,6 +213,9 @@ pub enum ManagerError {
     /// Bu adres zaten listede; karar verilmeli (A13).
     #[error("bu bağlantı listede zaten var")]
     Duplicate(Box<Record>),
+    /// Sunucu giriş istiyor (HTTP 401); kayıtlı kullanıcı adı varsa o da gelir.
+    #[error("bu site kullanıcı adı ve parola istiyor")]
+    LoginRequired(Option<String>),
 }
 
 pub struct Manager {
@@ -214,6 +246,8 @@ pub struct Manager {
     /// Uyanık tutmak isteyen bir kuyruk sürerken dolu (E04).
     awake: Mutex<Option<crate::power::KeepAwake>>,
     scheduler: AtomicBool,
+    /// Site parolaları (A01); testlerde bellekteki depo.
+    secrets: RwLock<Arc<dyn crate::secrets::SecretStore>>,
 }
 
 impl Manager {
@@ -254,6 +288,7 @@ impl Manager {
             .and_then(|l| categories::normalize(l).ok())
             .unwrap_or_else(categories::defaults);
         let owns = owner.is_some() || store.path().is_none();
+        let store_is_file = store.path().is_some();
         if owns {
             // Önceki oturumdan kalan kuyruk başlatmaları kendiliğinden sürmez; geri alma süresi
             // geçmiş silmeler tamamlanır.
@@ -282,6 +317,12 @@ impl Manager {
             launched: Mutex::default(),
             awake: Mutex::default(),
             scheduler: AtomicBool::new(false),
+            // Bellekteki veritabanı (testler) gerçek anahtar deposuna dokunmaz.
+            secrets: RwLock::new(if store_is_file {
+                Arc::new(crate::secrets::SystemKeyring)
+            } else {
+                Arc::new(crate::secrets::MemoryStore::default())
+            }),
         });
         if owns {
             me.purge_deleted(i64::MAX);
@@ -675,25 +716,50 @@ impl Manager {
 
     /// Kayıttan motor seçenekleri: indirmenin kendi ayarı → site kuralı → genel ayar.
     fn options(&self, rec: &Record) -> DownloadOptions {
-        let prefs = self.preferences();
-        let mut opts = DownloadOptions::new(rec.url.clone(), rec.dir.clone());
+        let mut opts = self.options_for(&rec.url, rec.dir.clone(), &rec.settings);
         opts.name = rec.name.clone();
         opts.expected_sha256 = rec.expected_sha256.clone();
+        opts
+    }
+
+    /// Adres, klasör ve indirme ayarından istek seçenekleri: site kuralı, UA, giriş, proxy.
+    fn options_for(&self, raw: &str, dir: PathBuf, settings: &DownloadSettings) -> DownloadOptions {
+        let prefs = self.preferences();
+        let mut opts = DownloadOptions::new(raw.to_string(), dir);
         opts.allow_insecure_http = self.allow_insecure_http.load(Ordering::Relaxed);
         opts.allow_more_connections = prefs.allow_more_connections;
         opts.ignore_mtime = prefs.ignore_mtime;
-        opts.mirrors = rec.settings.mirrors.clone();
+        opts.mirrors = settings.mirrors.clone();
         let base = self.network();
-        let Ok(url) = url::Url::parse(&rec.url) else {
+        let Ok(url) = url::Url::parse(raw) else {
             opts.network = base;
             return opts;
         };
-        let eff = rules::resolve(&self.rules.read().unwrap(), &url, &rec.settings);
+        let eff = rules::resolve(&self.rules.read().unwrap(), &url, settings);
         opts.headers = eff.headers;
-        if let Some(ua) = eff.user_agent {
+        let has =
+            |h: &[(String, String)], k: &str| h.iter().any(|(n, _)| n.eq_ignore_ascii_case(k));
+        let ua = eff.user_agent.or_else(|| {
+            if has(&opts.headers, "user-agent") {
+                return None;
+            }
+            match &prefs.user_agent {
+                UaMode::Browser => Some(crate::browser::default_user_agent()),
+                UaMode::Custom { value } if !value.trim().is_empty() => {
+                    Some(value.trim().to_string())
+                }
+                _ => None,
+            }
+        });
+        if let Some(ua) = ua {
             opts.headers
                 .retain(|(k, _)| !k.eq_ignore_ascii_case("user-agent"));
             opts.headers.push(("User-Agent".into(), ua));
+        }
+        if !has(&opts.headers, "authorization")
+            && let Some(auth) = self.authorization(&url)
+        {
+            opts.headers.push(("Authorization".into(), auth));
         }
         opts.network = match eff.proxy {
             Some(p) => base.with_proxy(p.to_proxy()),

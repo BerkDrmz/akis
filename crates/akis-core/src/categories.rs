@@ -113,7 +113,7 @@ pub fn defaults() -> Vec<Category> {
 }
 
 /// Addan küçük harfli uzantı adayları, uzundan kısaya: `a.tar.gz` → `tar.gz`, `gz`.
-fn extensions_of(name: &str) -> Vec<String> {
+pub(crate) fn extensions_of(name: &str) -> Vec<String> {
     let lower = name.to_lowercase();
     let parts: Vec<&str> = lower.split('.').collect();
     if parts.len() < 2 {
