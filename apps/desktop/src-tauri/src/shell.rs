@@ -18,7 +18,6 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager as _, Wry};
-use tauri_plugin_notification::NotificationExt;
 
 use crate::{EVENT, Mgr};
 
@@ -205,11 +204,11 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
     Ok(())
 }
 
-fn notify(app: &AppHandle, title: &str, body: &str) {
+fn notify(app: &AppHandle, title: &str, body: &str, kind: crate::notify::Kind) {
     if window_in_front(app) {
         return;
     }
-    let _ = app.notification().builder().title(title).body(body).show();
+    crate::notify::show(app, title, body, kind);
 }
 
 fn display_name(r: &akis_core::Record) -> String {
@@ -242,7 +241,12 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             let prefs = m.preferences();
             match record.status {
                 Status::Done if prefs.notify_done => {
-                    notify(app, "İndirme bitti", &display_name(record));
+                    notify(
+                        app,
+                        "İndirme bitti",
+                        &display_name(record),
+                        crate::notify::Kind::Done { id: record.id },
+                    );
                 }
                 Status::Failed if prefs.notify_failed => {
                     let why = record.error.as_deref().unwrap_or("bilinmeyen hata");
@@ -250,6 +254,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                         app,
                         "İndirme başarısız",
                         &format!("{}: {why}", display_name(record)),
+                        crate::notify::Kind::Failed { id: record.id },
                     );
                 }
                 _ => {}
@@ -274,7 +279,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                 return;
             }
             if m.preferences().notify_queue {
-                notify(app, "Kuyruk bitti", name);
+                notify(app, "Kuyruk bitti", name, crate::notify::Kind::Queue);
             }
             match when_done {
                 AfterQueue::Nothing => {}

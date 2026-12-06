@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notify;
 mod shell;
 mod switches;
 
@@ -348,10 +349,15 @@ fn reveal_in_folder(path: PathBuf) -> Result<(), String> {
     if !path.is_file() {
         return Err("Dosya bulunamadı; taşınmış veya silinmiş olabilir.".into());
     }
+    reveal(&path).map_err(err)
+}
+
+/// Dosyayı klasöründe seçili gösterir.
+pub(crate) fn reveal(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open")
         .arg("-R")
-        .arg(&path)
+        .arg(path)
         .status();
     #[cfg(windows)]
     let r = std::process::Command::new("explorer")
@@ -359,9 +365,9 @@ fn reveal_in_folder(path: PathBuf) -> Result<(), String> {
         .status();
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open")
-        .arg(path.parent().unwrap_or(&path))
+        .arg(path.parent().unwrap_or(path))
         .status();
-    r.map(|_| ()).map_err(err)
+    r.map(|_| ())
 }
 
 /// Dış komutu yürütür: ilk açılışta da, çalışan örneğe gelen komutta da.
@@ -504,6 +510,11 @@ fn main() {
                 }
             });
             shell::install(app.handle(), &manager)?;
+            let p = manager.preferences();
+            notify::init(
+                app.handle(),
+                p.notify_done || p.notify_failed || p.notify_queue,
+            );
             // Zamanlayıcı: "açılışta başlat" kuyrukları ve saatli başlatma/durdurma (E03).
             let m3 = manager.clone();
             tauri::async_runtime::spawn(async move { m3.run_scheduler() });
@@ -525,6 +536,8 @@ fn main() {
             set_queue_schedule,
             can_hibernate,
             shell::after_queue_pending,
+            notify::notification_permission,
+            notify::open_notification_settings,
             shell::cancel_after_queue,
             shell::run_after_queue_now,
             create_queue,

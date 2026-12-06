@@ -85,3 +85,10 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Kategoriler (`categories.rs`): önce site kalıbı, sonra çok parçalı uzantı (`tar.gz`), yoksa Genel. Ayar açıksa kategorinin klasörü kullanılır; bitince adı değişen Genel indirmeler yeniden sınıflanır.
 - Güvenli silme (`manager/trash.rs`): silinen kayıt `deleting_at` ile gizlenir; geri alma süresi (varsayılan 10 sn) içinde geri getirilebilir. Süre dolunca bitmiş dosya sistem çöpüne taşınır, yarım parça kalıcı silinir, kayıt düşer. Bekleyen silmeler sahip açılışında tamamlanır.
 - Yinelenen bağlantı: `DuplicatePolicy` (sor / numaralı / yerine / var olanı kullan). "Sor" iken motor `ManagerError::Duplicate` döner; masaüstü seçim penceresi açar.
+
+## Zamanlayıcı, güç ve masaüstü kabuğu (0.8.0-dev, şema 5, M2)
+
+- `schedule.rs`: kuyruk başına `Schedule` (açılışta başlat, başlat/durdur tetikleri, yeniden deneme, uyanık tut, bitince işi). `queues.schedule` sütununda JSON. Zamanlayıcı yalnızca veritabanının sahibi süreçte çalışır, 15 sn'de bir `(önceki, şimdi]` aralığına düşen tetikleri uygular (`Manager::scheduler_tick`).
+- `power.rs`: uyanık tutma (`KeepAwake`) ve kuyruk sonrası sistem işleri. Bilgisayarı etkileyen işler çağıranda 60 sn geri sayımla yapılır (masaüstü penceresi, CLI'da Ctrl-C).
+- Masaüstü `shell.rs`: menü çubuğu simgesi, bildirim tetikleri, geri sayım. `notify.rs`: macOS'ta `UNUserNotificationCenter` (eylem kategorileri `akis.done`, `akis.failed`; istek kimliği `akis:<tür>:<indirme>:<sıra>`), diğer sistemlerde `tauri-plugin-notification`.
+- macOS bildirimleri yalnızca geliştirici sertifikasıyla imzalı pakette çalışır. Ad-hoc imzalı derlemede izin isteği `UNErrorCodeNotificationsNotAllowed` döner; Genel penceresi bunu "imzalı değil" diye gösterir.

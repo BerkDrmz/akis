@@ -107,9 +107,11 @@ export function AfterQueueDialog({ pending }: { pending: AfterPending }) {
 /** Genel ayarlar: menü çubuğunda sürme ve bildirimler (P01). */
 export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
+  const [permission, setPermission] = useState<string | null>(null);
   const ids = { tray: useId(), done: useId(), failed: useId(), queue: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
+    engine.notificationPermission().then(setPermission);
   }, []);
   const toggle = async (k: "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue", v: boolean) => {
     if (!prefs) return;
@@ -133,6 +135,19 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
         {row(ids.tray, "close_to_tray", "Pencere kapatılınca menü çubuğunda sürsün", "İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.")}
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Bildirimler</h3>
         <p className="-mt-1 text-xs text-muted-foreground">Akış penceresi öndeyken bildirim gösterilmez.</p>
+        {permission === "unsigned" && (
+          <p role="status" className="rounded-md border border-border px-3 py-2 text-xs">
+            Bu Akış derlemesi bir geliştirici sertifikasıyla imzalı olmadığı için macOS bildirim göstermesine izin vermiyor. Sertifikayla imzalı sürümde bildirimler kendiliğinden çalışır.
+          </p>
+        )}
+        {(permission === "denied" || permission === "unknown") && (
+          <div role="status" className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs">
+            <span className="flex-1">
+              {permission === "denied" ? "macOS, Akış'ın bildirim göstermesine izin vermiyor." : "Bildirim izni henüz verilmedi."}
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => engine.openNotificationSettings()}>Sistem Ayarları</Button>
+          </div>
+        )}
         {row(ids.done, "notify_done", "İndirme bitince")}
         {row(ids.failed, "notify_failed", "İndirme başarısız olunca")}
         {row(ids.queue, "notify_queue", "Kuyruk bitince")}
