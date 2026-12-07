@@ -52,6 +52,11 @@ function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number
     el.focus();
   }, [x, y, alt]);
 
+  // Uzun menü kaydırılır; klavyeyle seçilen satır görünür kalsın.
+  useEffect(() => {
+    if (active >= 0) box.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
   useEffect(() => {
     if (!root) return;
     const off = (e: MouseEvent) => {
@@ -147,8 +152,8 @@ function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.98 }}
         transition={{ duration: 0.12, ease: [0.2, 0.9, 0.3, 1] }}
-        style={{ left: pos.left, top: pos.top, transformOrigin: pos.origin }}
-        className="fixed z-[60] min-w-56 rounded-xl border border-border/80 bg-background/85 p-1 text-[13px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
+        style={{ left: pos.left, top: pos.top, transformOrigin: pos.origin, maxHeight: `calc(100vh - ${PAD * 2}px)` }}
+        className="fixed z-[60] min-w-56 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/85 p-1 text-[13px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
       >
         {entries.map((e, i) =>
           e === "sep" ? (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, ArrowDownToLine, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -8,7 +8,7 @@ import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
 import { CertificateDialog, DownloadSettingsDialog } from "@/components/DownloadDialogs";
 import { PropertiesDialog, type PropTab } from "@/components/PropertiesDialog";
-import { DownloadTable } from "@/components/DownloadTable";
+import { DownloadTable, fitWidth } from "@/components/DownloadTable";
 import { Inspector } from "@/components/Inspector";
 import { AfterQueueDialog, DuplicateDialog, GeneralDialog, UndoToast } from "@/components/ListDialogs";
 import { QueueDialog } from "@/components/QueueDialog";
@@ -19,6 +19,10 @@ import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest
 import { canPause, canResume, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
+import { DEF, resolveLayout, toPrefs, type Col, type ColumnId } from "@/lib/columns";
+import { activeCount, describe, isActive, matchesFilters, type Filter, type Filters } from "@/lib/filters";
+import { ColumnsDialog } from "@/components/ColumnsDialog";
+import { FilterPopover } from "@/components/FilterPopover";
 
 type Pending = { existing: Record; req: AddRequest };
 type Toast = { ids: number[]; text: string; until: number };
@@ -50,6 +54,10 @@ export default function App() {
   const [view, setView] = useState<View>({ kind: "all" });
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>(null);
+  const [filters, setFilters] = useState<Filters>({});
+  const [filterOpen, setFilterOpen] = useState<{ id: ColumnId; x: number; y: number } | null>(null);
+  const [headerMenu, setHeaderMenu] = useState<{ id: ColumnId; x: number; y: number } | null>(null);
+  const [showColumns, setShowColumns] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [focus, setFocus] = useState<number | null>(null);
 
@@ -333,12 +341,63 @@ export default function App() {
     }
   }
 
-  const visible = useMemo(() => sortItems(items.filter((it) => inView(it, view, queues) && matchesSearch(it, search.trim())), sort, view), [items, view, queues, search, sort]);
+  const ctx = useMemo(() => ({ queues, categories }), [queues, categories]);
+  const columns = useMemo(() => resolveLayout(prefs?.columns), [prefs?.columns]);
+  /** Görünümdeki indirmeler (süzgeçten önce): süzgeç seçenekleri bunlardan sayılır. */
+  const inScope = useMemo(() => items.filter((it) => inView(it, view, queues) && matchesSearch(it, search.trim())), [items, view, queues, search]);
+  const visible = useMemo(() => sortItems(inScope.filter((it) => matchesFilters(it, filters, ctx)), sort, view, ctx), [inScope, filters, sort, view, ctx]);
+  const filterCount = activeCount(filters);
   const selectedItems = useMemo(() => visible.filter((x) => selected.has(x.id)), [visible, selected]);
   const totals = useMemo(() => {
     const active = items.filter((i) => i.status === "running");
     return { active: active.length, bps: active.reduce((s, i) => s + i.bps, 0), missing: items.filter((i) => i.missing).length, done: items.filter((i) => i.status === "done").length };
   }, [items]);
+
+  /** Sütun düzeni (B02); `persist` ile tercihe yazılır. Gizlenen sütunun süzgeci kalkar. */
+  function setColumns(cols: Col[], persist = true) {
+    const next = toPrefs(cols);
+    setPrefs((p) => (p ? { ...p, columns: next } : p));
+    const hidden = cols.filter((c) => !c.visible).map((c) => c.id);
+    if (hidden.some((id) => filters[id])) setFilters((f) => Object.fromEntries(Object.entries(f).filter(([k]) => !hidden.includes(k as ColumnId))));
+    if (persist && prefsRef.current) act(engine.setPreferences({ ...prefsRef.current, columns: next }));
+  }
+
+  const fitAll = () => {
+    const grid = document.querySelector<HTMLElement>("[role=grid]");
+    setColumns(columns.map((c) => (c.visible ? { ...c, w: fitWidth(grid, c.id, c.min) } : c)));
+  };
+
+  function setFilter(id: ColumnId, f: Filter | undefined) {
+    setFilters((cur) => {
+      const next = { ...cur };
+      if (f) next[id] = f;
+      else delete next[id];
+      return next;
+    });
+  }
+
+  function headerEntries(id: ColumnId): MenuEntry[] {
+    const grid = document.querySelector<HTMLElement>("[role=grid]");
+    const col = columns.find((c) => c.id === id)!;
+    return [
+      ...columns.map((c): MenuEntry => ({ label: c.long ?? c.label, toggle: true, checked: c.visible, disabled: c.fixed, onSelect: () => setColumns(columns.map((x) => (x.id === c.id ? { ...x, visible: !x.visible } : x))) })),
+      "sep",
+      { label: `"${col.label}" sütununu sığdır`, onSelect: () => setColumns(columns.map((c) => (c.id === id ? { ...c, w: fitWidth(grid, id, c.min) } : c))) },
+      { label: "Tüm sütunları sığdır", onSelect: fitAll },
+      { label: "Sütunlar…", icon: Columns3, onSelect: () => setShowColumns(true) },
+      ...(DEF[id].filter || filterCount
+        ? (["sep"] as MenuEntry[]).concat(
+            DEF[id].filter
+              ? [{ label: `"${col.label}" süz…`, icon: FilterIcon, onSelect: () => {
+                  const cell = document.querySelector(`[role=columnheader][data-col="${id}"]`)?.getBoundingClientRect();
+                  if (cell) setFilterOpen({ id, x: cell.left, y: cell.bottom + 4 });
+                } }]
+              : [],
+            filterCount ? [{ label: "Tüm süzgeçleri temizle", icon: FilterX, onSelect: () => setFilters({}) }] : [],
+          )
+        : []),
+    ];
+  }
 
   function changeView(v: View) {
     setView(v);
@@ -503,7 +562,7 @@ export default function App() {
 
   const pausable = selectedItems.filter(canPause);
   const resumable = selectedItems.filter(canResume);
-  const emptyReason = items.length === 0 ? "none" : search.trim() ? "search" : "view";
+  const emptyReason = items.length === 0 ? "none" : filterCount && inScope.length ? "filter" : search.trim() ? "search" : "view";
 
   return (
     <div
@@ -679,10 +738,55 @@ export default function App() {
             )}
           </div>
 
+          <AnimatePresence initial={false}>
+            {filterCount > 0 && (
+              <motion.div
+                key="filters"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.18, ease: [0.2, 0.9, 0.3, 1] }}
+                className="shrink-0 overflow-hidden border-b border-border"
+              >
+                <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5" role="group" aria-label="Etkin süzgeçler">
+                  <FilterIcon className="size-3.5 text-primary" aria-hidden />
+                  {(Object.entries(filters) as [ColumnId, Filter | undefined][]).filter((e): e is [ColumnId, Filter] => isActive(e[1])).map(([id, f]) => (
+                    <span key={id} className="flex h-6 items-center gap-0.5 rounded-full bg-primary/10 pr-0.5 pl-2.5 text-xs text-primary ring-1 ring-primary/20 ring-inset">
+                      <button
+                        type="button"
+                        className="max-w-56 truncate outline-none focus-visible:underline"
+                        title="Süzgeci düzenle"
+                        onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          setFilterOpen({ id, x: r.left, y: r.bottom + 4 });
+                        }}
+                      >
+                        {describe(id, f, ctx)}
+                      </button>
+                      <button type="button" className="grid size-5 place-items-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${DEF[id].label} süzgecini kaldır`} onClick={() => setFilter(id, undefined)}>
+                        <X className="size-3" aria-hidden />
+                      </button>
+                    </span>
+                  ))}
+                  <button type="button" className="ml-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setFilters({})}>
+                    Tümünü temizle
+                  </button>
+                  <span className="ml-auto text-xs tabular-nums text-muted-foreground">{visible.length} / {inScope.length}</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {visible.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-muted-foreground">
               <ArrowDownToLine className="size-10 opacity-40" aria-hidden />
               {emptyReason === "none" && <p className="text-sm">Henüz indirme yok. Yukarıya bir bağlantı yapıştırın.</p>}
+              {emptyReason === "filter" && (
+                <>
+                  <p className="text-sm">Süzgeçlere uyan indirme yok.</p>
+                  <Button size="sm" variant="secondary" onClick={() => setFilters({})}>Süzgeçleri temizle</Button>
+                </>
+              )}
               {emptyReason === "search" && (
                 <>
                   <p className="text-sm">"{search.trim()}" aramasına uyan indirme yok.</p>
@@ -699,7 +803,13 @@ export default function App() {
           ) : (
             <DownloadTable
               items={visible}
-              queues={queues}
+              ctx={ctx}
+              columns={columns}
+              onColumns={setColumns}
+              onHeaderMenu={(id, x, y) => setHeaderMenu({ id, x, y })}
+              onColumnsDialog={() => setShowColumns(true)}
+              filters={filters}
+              onFilter={(id, x, y) => setFilterOpen({ id, x, y })}
               sort={sort}
               onSort={(k) => setSort((s) => nextSort(s, k))}
               selected={selected}
@@ -829,6 +939,25 @@ export default function App() {
       </AnimatePresence>
       <AnimatePresence>{editQueue !== undefined && <QueueDialog queue={editQueue} onClose={() => setEditQueue(undefined)} />}</AnimatePresence>
       <AnimatePresence>{duplicates.length > 0 && <DuplicateDialog existing={duplicates[0].existing} onChoose={chooseDuplicate} onClose={() => setDuplicates((d) => d.slice(1))} />}</AnimatePresence>
+      <AnimatePresence>
+        {headerMenu && <ContextMenu key={`h:${headerMenu.x}:${headerMenu.y}`} x={headerMenu.x} y={headerMenu.y} label="Sütunlar" entries={headerEntries(headerMenu.id)} onClose={() => setHeaderMenu(null)} />}
+      </AnimatePresence>
+      <AnimatePresence>
+        {filterOpen && (
+          <FilterPopover
+            key={filterOpen.id}
+            id={filterOpen.id}
+            x={filterOpen.x}
+            y={filterOpen.y}
+            value={filters[filterOpen.id]}
+            items={inScope}
+            ctx={ctx}
+            onChange={(f) => setFilter(filterOpen.id, f)}
+            onClose={() => setFilterOpen(null)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>{showColumns && <ColumnsDialog columns={columns} onChange={(c) => setColumns(c)} onFitAll={fitAll} onClose={() => setShowColumns(false)} />}</AnimatePresence>
       <AnimatePresence>
         {menu && (() => {
           const targets = items.filter((x) => menu.ids.includes(x.id));

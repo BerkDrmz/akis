@@ -35,6 +35,10 @@ export interface Record {
   pending_name: string | null;
   /** Yeniden indirmede değiştirilecek eski dosya. */
   replaces: string | null;
+  /** Son denemenin başladığı an (ms). */
+  started_at: number | null;
+  /** İndirmede geçen süre (ms; süren deneme hariç). */
+  active_ms: number;
 }
 
 /** Bitmiş dosyanın diskteki durumu ve küçük resmi (B05). */
@@ -195,6 +199,14 @@ export interface Preferences {
   watch_clipboard: boolean;
   /** Listede çift tıklayınca. */
   double_click: DoubleClick;
+  /** Liste sütunları: sıra, görünürlük, genişlik (B02). Boşsa varsayılan. */
+  columns: ColumnPref[];
+}
+
+export interface ColumnPref {
+  id: string;
+  visible: boolean;
+  width: number | null;
 }
 
 export type UaMode = { mode: "browser" } | { mode: "akis" } | { mode: "custom"; value: string };

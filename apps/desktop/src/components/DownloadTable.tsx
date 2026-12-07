@@ -1,31 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, Clock, FileQuestion, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
-import type { Queue } from "@/lib/engine";
-import { displayName, etaText, formatDate, statusText, type Item, type Sort, type SortKey } from "@/lib/view";
+import { ArrowDown, ArrowUp, CheckCircle2, Columns3, Clock, File, FileQuestion, Filter as FilterIcon, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
+import { ICONS } from "@/components/add/parts";
+import { cellText, DEF, gridTemplate, shortDir, totalWidth, type Col, type ColumnId, type Ctx } from "@/lib/columns";
+import { isActive, type Filters } from "@/lib/filters";
+import { displayName, statusText, type Item, type Sort } from "@/lib/view";
 import { dragOut } from "@/lib/drag";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 const ROW = 34;
 /** Görünür alanın üstünde ve altında hazır tutulan satır sayısı. */
 const OVERSCAN = 8;
-
-/** `minWidth`: liste bundan darsa sütun gizlenir (ayrıntı paneli açıkken taşmasın). */
-type Column = { key: SortKey; label: string; width: string; align?: "right"; minWidth?: number };
-const COLUMNS: Column[] = [
-  { key: "name", label: "Ad", width: "minmax(9rem,1fr)" },
-  { key: "size", label: "Boyut", width: "5.5rem", align: "right" },
-  { key: "status", label: "Durum", width: "minmax(8rem,13rem)" },
-  { key: "eta", label: "Kalan", width: "5rem", align: "right", minWidth: 560 },
-  { key: "speed", label: "Hız", width: "5.5rem", align: "right" },
-  { key: "queue", label: "Kuyruk", width: "7rem", minWidth: 760 },
-  { key: "added", label: "Eklendi", width: "5rem", align: "right", minWidth: 660 },
-];
+/** Satırın yatay iç boşluğu: solda 12, sağda "Sütunlar" düğmesine 36. */
+const PAD = 48;
 
 type Props = {
   items: Item[];
-  queues: Queue[];
+  ctx: Ctx;
+  /** Sütun düzeni (B02): sıra, görünürlük, genişlik. */
+  columns: Col[];
+  /** Taşıma, boyutlandırma, sığdırma; `persist` bırakınca (sürüklerken yalnızca görünüm). */
+  onColumns: (cols: Col[], persist: boolean) => void;
+  /** Sütun başlığında sağ tık. */
+  onHeaderMenu: (id: ColumnId, x: number, y: number) => void;
+  /** "Sütunlar" penceresi. */
+  onColumnsDialog: () => void;
+  filters: Filters;
+  /** Huni (B03); konum başlık hücresinin altı. */
+  onFilter: (id: ColumnId, x: number, y: number) => void;
   sort: Sort;
-  onSort: (k: SortKey) => void;
+  onSort: (k: ColumnId) => void;
   selected: Set<number>;
   onSelect: (ids: Set<number>, focus: number | null) => void;
   focus: number | null;
@@ -57,12 +60,55 @@ function StatusIcon({ it }: { it: Item }) {
   return <ArrowDownToLine className={cn(c, "text-primary")} aria-hidden />;
 }
 
+function TypeIcon({ it }: { it: Item }) {
+  const Icon = ICONS[it.category ?? ""] ?? File;
+  return <Icon className="size-4 shrink-0 text-muted-foreground/80" strokeWidth={1.7} aria-hidden />;
+}
+
+/** Sütunu içeriğine sığdıracak genişlik: başlık ve görünen satırlardaki en uzun içerik. */
+export function fitWidth(root: HTMLElement | null, id: ColumnId, min: number): number {
+  if (!root) return min;
+  const range = document.createRange();
+  const right = DEF[id].align === "right";
+  const px = (v: string) => parseFloat(v) || 0;
+  let w = 0;
+  for (const el of root.querySelectorAll<HTMLElement>(`[data-col="${id}"]`)) {
+    const inner = el.querySelector<HTMLElement>("[data-fit]") ?? el;
+    range.selectNodeContents(inner);
+    // Metnin tam genişliği (kırpılmış olsa da) + hücrenin metin dışındaki parçaları; hücredeki boşluk sayılmaz.
+    const text = range.getBoundingClientRect().width;
+    const box = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    let need: number;
+    if (el.getAttribute("role") === "columnheader") {
+      const btn = inner.parentElement!;
+      const bs = getComputedStyle(btn);
+      const arrow = btn.querySelector("svg");
+      const extra = box.width - btn.getBoundingClientRect().width; // süzgeç düğmesi ve boşlukları
+      need = text + px(bs.paddingLeft) + px(bs.paddingRight) + (arrow ? arrow.getBoundingClientRect().width + px(bs.columnGap) : 0) + extra;
+    } else if (inner === el) {
+      need = text + px(cs.paddingLeft) + px(cs.paddingRight);
+    } else {
+      const ib = inner.getBoundingClientRect();
+      // Sola yaslıda metnin solundakiler (simge, dolgu), sağa yaslıda sağındakiler gerçek; öbür yan yalnızca dolgu.
+      need = right ? text + (box.right - ib.right) + px(cs.paddingLeft) : text + (ib.left - box.left) + px(cs.paddingRight);
+    }
+    w = Math.max(w, need);
+  }
+  return Math.round(Math.min(800, Math.max(min, w + 6)));
+}
+
 /** Sanallaştırılmış indirme listesi (B01, B02, B12): 10.000 satırda da yalnızca görünenler çizilir. */
-export function DownloadTable({ items, queues, sort, onSort, selected, onSelect, focus, onActivate, onDoubleClick, onProperties, onRename, onMenu, onDelete, onTogglePause, onReorder }: Props) {
+export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, onColumnsDialog, filters, onFilter, sort, onSort, selected, onSelect, focus, onActivate, onDoubleClick, onProperties, onRename, onMenu, onDelete, onTogglePause, onReorder }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  /** Sürüklerken geçici düzen (taşıma / boyutlandırma); bırakınca kaydedilir. */
+  const [live, setLive] = useState<Col[] | null>(null);
+  const [moving, setMoving] = useState<{ id: ColumnId; before: number } | null>(null);
+  const clickGuard = useRef(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
-  const [width, setWidth] = useState(1000);
   const anchor = useRef<number | null>(null);
   const typed = useRef({ text: "", at: 0 });
   const [dropBefore, setDropBefore] = useState<number | null | undefined>(undefined);
@@ -70,10 +116,7 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const measure = () => {
-      setHeight(el.clientHeight);
-      setWidth(el.clientWidth);
-    };
+    const measure = () => setHeight(el.clientHeight);
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     measure();
@@ -207,45 +250,183 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
     e.preventDefault();
   }
 
-  const columns = COLUMNS.filter((c) => !c.minWidth || width >= c.minWidth);
-  const shown = new Set(columns.map((c) => c.key));
-  const GRID = columns.map((c) => c.width).join(" ");
+  const cols = (live ?? columns).filter((c) => c.visible);
+  const all = live ?? columns;
+  const GRID = gridTemplate(cols);
+  const minWidth = totalWidth(cols) + PAD;
   const first = Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN);
   const last = Math.min(items.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN);
-  const queueName = (id: number | null) => (id === null ? "" : (queues.find((q) => q.id === id)?.name ?? ""));
+
+  /** Başlığı sürükleyerek sütun taşıma (B02); 4 pikselden az oynarsa tıklamadır (sıralama). */
+  function startMove(e: React.PointerEvent, id: ColumnId) {
+    if (e.button !== 0) return;
+    const x0 = e.clientX;
+    let started = false;
+    const cells = [...(header.current?.querySelectorAll<HTMLElement>("[data-col]") ?? [])];
+    const target = (x: number) => {
+      // Görünür sütunlar arasındaki sınır; tam listede o sütunun yeri.
+      const i = cells.findIndex((c) => x < c.getBoundingClientRect().left + c.offsetWidth / 2);
+      return i < 0 ? cols.length : i;
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!started && Math.abs(ev.clientX - x0) < 4) return;
+      started = true;
+      setMoving({ id, before: target(ev.clientX) });
+    };
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setMoving(null);
+      if (!started || ev.type === "pointercancel") return;
+      // Bırakıştan sonraki tıklama sıralamayı değiştirmesin; tıklama başka öğeye düşerse koruma da kalmasın.
+      clickGuard.current = true;
+      setTimeout(() => (clickGuard.current = false));
+      const before = target(ev.clientX);
+      const visibleIds = cols.map((c) => c.id).filter((x) => x !== id);
+      const anchorId = cols[before]?.id === id ? cols[before + 1]?.id : cols[before]?.id;
+      const rest = all.filter((c) => c.id !== id);
+      const moved = all.find((c) => c.id === id)!;
+      const at = anchorId && visibleIds.includes(anchorId) ? rest.findIndex((c) => c.id === anchorId) : rest.length;
+      onColumns([...rest.slice(0, at), moved, ...rest.slice(at)], true);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  /** Sağ kenardan boyutlandırma; çift tıklama içeriğe sığdırır. */
+  function startResize(e: React.PointerEvent, c: Col) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const x0 = e.clientX;
+    const w0 = c.w;
+    let next: Col[] = columns;
+    const onMove = (ev: PointerEvent) => {
+      const w = Math.max(c.min, Math.min(1200, w0 + ev.clientX - x0));
+      next = columns.map((x) => (x.id === c.id ? { ...x, w } : x));
+      setLive(next);
+    };
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setLive(null);
+      if (next !== columns && ev.type !== "pointercancel") onColumns(next, true);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
+  const fit = (c: Col) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, w: fitWidth(grid.current, c.id, c.min) } : x)), true);
 
   return (
     <div
+      ref={grid}
       role="grid"
       aria-label="İndirmeler"
       aria-rowcount={items.length + 1}
+      aria-colcount={cols.length}
       aria-multiselectable="true"
       tabIndex={0}
       onKeyDown={key}
       className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
-      <div role="row" aria-rowindex={1} className="grid shrink-0 border-b border-border px-3 text-xs text-muted-foreground" style={{ gridTemplateColumns: GRID }}>
-        {columns.map((c) => {
-          const active = sort?.key === c.key;
-          return (
-            <div key={c.key} role="columnheader" aria-sort={active ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={() => onSort(c.key)}
-                className={cn("flex h-8 w-full items-center gap-1 px-1.5 font-medium hover:text-foreground", c.align === "right" && "justify-end", active && "text-foreground")}
+      <div className="relative shrink-0 border-b border-border">
+      <button
+        type="button"
+        onClick={onColumnsDialog}
+        aria-label="Sütunlar"
+        title="Sütunlar: göster, gizle, sırala"
+        className="absolute top-1 right-1 z-20 grid size-6 place-items-center rounded-md bg-background/80 text-muted-foreground outline-none backdrop-blur hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Columns3 className="size-3.5" aria-hidden />
+      </button>
+      <div ref={header} className="overflow-hidden">
+        <div
+          role="row"
+          aria-rowindex={1}
+          className="relative grid pr-9 pl-3 text-xs text-muted-foreground"
+          style={{ gridTemplateColumns: GRID, minWidth }}
+          // WebKit başlıkta yerel sürükleme başlatırsa pointerup gelmez; taşıma/boyutlandırma yarım kalır.
+          onDragStart={(e) => e.preventDefault()}
+        >
+          {cols.map((c, ci) => {
+            const active = sort?.key === c.id;
+            const filtered = isActive(filters[c.id]);
+            return (
+              <div
+                key={c.id}
+                data-col={c.id}
+                role="columnheader"
+                aria-colindex={ci + 1}
+                aria-sort={active ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}
+                className={cn("group/h relative flex min-w-0 items-center", moving?.id === c.id && "opacity-50")}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onHeaderMenu(c.id, e.clientX, e.clientY);
+                }}
               >
-                {c.label}
-                {active && (sort!.dir === 1 ? <ArrowUp className="size-3" aria-hidden /> : <ArrowDown className="size-3" aria-hidden />)}
-              </button>
-            </div>
-          );
-        })}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onPointerDown={(e) => startMove(e, c.id)}
+                  onClick={() => {
+                    if (clickGuard.current) {
+                      clickGuard.current = false;
+                      return;
+                    }
+                    onSort(c.id);
+                  }}
+                  title={c.long ?? c.label}
+                  className={cn("flex h-8 min-w-0 flex-1 cursor-default items-center gap-1 px-1.5 font-medium select-none hover:text-foreground", c.align === "right" && "justify-end", active && "text-foreground")}
+                >
+                  <span data-fit className="truncate">{c.label}</span>
+                  {active && (sort!.dir === 1 ? <ArrowUp className="size-3 shrink-0" aria-hidden /> : <ArrowDown className="size-3 shrink-0" aria-hidden />)}
+                </button>
+                {c.filter && (
+                  <button
+                    type="button"
+                    aria-label={`${c.long ?? c.label} sütununu süz${filtered ? " (etkin)" : ""}`}
+                    aria-pressed={filtered}
+                    title="Süz"
+                    onClick={(e) => {
+                      const r = e.currentTarget.closest("[data-col]")!.getBoundingClientRect();
+                      onFilter(c.id, r.left, r.bottom + 4);
+                    }}
+                    className={cn(
+                      "mr-1 grid size-5 shrink-0 place-items-center rounded-md transition-opacity outline-none hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
+                      filtered ? "text-primary opacity-100" : "opacity-0 group-hover/h:opacity-70",
+                    )}
+                  >
+                    <FilterIcon className={cn("size-3", filtered && "fill-current")} aria-hidden />
+                  </button>
+                )}
+                <span
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={`${c.long ?? c.label} genişliği`}
+                  title="Sürükleyin; çift tıklayınca içeriğe sığar"
+                  onPointerDown={(e) => startResize(e, c)}
+                  onDoubleClick={() => fit(c)}
+                  className="absolute -right-1.5 top-1.5 bottom-1.5 z-10 w-3 cursor-col-resize after:absolute after:inset-y-0 after:left-1/2 after:w-px after:bg-border after:opacity-0 after:transition-opacity group-hover/h:after:opacity-100 hover:after:w-0.5 hover:after:bg-primary"
+                />
+              </div>
+            );
+          })}
+          {moving && <MoveMarker header={header.current} before={moving.before} />}
+        </div>
+      </div>
       </div>
       <div
         ref={scroller}
-        className="relative min-h-0 flex-1 overflow-y-auto"
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="relative min-h-0 flex-1 overflow-auto"
+        onScroll={(e) => {
+          setScrollTop(e.currentTarget.scrollTop);
+          if (header.current) header.current.scrollLeft = e.currentTarget.scrollLeft;
+        }}
         onDragOver={onReorder ? (e) => e.dataTransfer.types.includes("application/x-akis-ids") && e.preventDefault() : undefined}
         onDragLeave={() => setDropBefore(undefined)}
         onDrop={
@@ -258,7 +439,7 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
             : undefined
         }
       >
-        <div style={{ height: items.length * ROW }} className="relative">
+        <div style={{ height: items.length * ROW, minWidth }} className="relative">
           {items.slice(first, last).map((it, k) => {
             const i = first + k;
             const sel = selected.has(it.id);
@@ -305,7 +486,7 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
                   onMenu(it, e.clientX, e.clientY);
                 }}
                 className={cn(
-                  "absolute inset-x-0 grid items-center px-3 text-sm tabular-nums",
+                  "absolute inset-x-0 grid items-center pr-9 pl-3 text-sm tabular-nums",
                   sel ? "bg-primary/12" : i % 2 ? "bg-muted/40" : "",
                   focus === it.id && "outline-1 -outline-offset-1 outline-primary/60",
                   it.missing && "opacity-55",
@@ -314,30 +495,9 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
                 title={it.error ?? it.url}
               >
                 {onReorder && dropBefore === it.id && <span className="pointer-events-none absolute inset-x-2 top-0 h-0.5 rounded bg-primary" aria-hidden />}
-                <div role="gridcell" className="flex min-w-0 items-center gap-2 px-1.5">
-                  <StatusIcon it={it} />
-                  <span className="truncate">{displayName(it)}</span>
-                  {it.pending_name && <span className="shrink-0 truncate text-xs text-muted-foreground" title="İndirme bitince bu ad verilecek">→ {it.pending_name}</span>}
-                </div>
-                <div role="gridcell" className="truncate px-1.5 text-right text-muted-foreground">
-                  {it.size ? formatBytes(it.size) : it.downloaded ? formatBytes(it.downloaded) : ""}
-                </div>
-                <div role="gridcell" className="min-w-0 px-1.5">
-                  {it.status === "done" || pct === null || it.status === "failed" ? (
-                    <span className={cn("block truncate text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(it)}</span>
-                  ) : (
-                    <div className="grid gap-0.5">
-                      <span className="truncate text-[11px] leading-none text-muted-foreground">{statusText(it)}</span>
-                      <div className="h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-                        <div className={cn("h-full rounded-full transition-[width] duration-300", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  )}
-                </div>
-                {shown.has("eta") && <div role="gridcell" className="truncate px-1.5 text-right text-xs text-muted-foreground">{etaText(it)}</div>}
-                <div role="gridcell" className="truncate px-1.5 text-right text-xs text-muted-foreground">{it.status === "running" && it.bps > 0 ? `${formatBytes(it.bps)}/s` : ""}</div>
-                {shown.has("queue") && <div role="gridcell" className="truncate px-1.5 text-xs text-muted-foreground">{queueName(it.queue_id)}</div>}
-                {shown.has("added") && <div role="gridcell" className="truncate px-1.5 text-right text-xs text-muted-foreground">{formatDate(it.created_at)}</div>}
+                {cols.map((c) => (
+                  <Cell key={c.id} c={c} it={it} ctx={ctx} pct={pct} statusShown={cols.some((x) => x.id === "status")} />
+                ))}
               </div>
             );
           })}
@@ -346,4 +506,52 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
       </div>
     </div>
   );
+}
+
+/** Taşınan sütunun gideceği yer. */
+function MoveMarker({ header, before }: { header: HTMLElement | null; before: number }) {
+  const cells = [...(header?.querySelectorAll<HTMLElement>("[data-col]") ?? [])];
+  if (!cells.length) return null;
+  const left = before < cells.length ? cells[before].offsetLeft : cells[cells.length - 1].offsetLeft + cells[cells.length - 1].offsetWidth;
+  return <span className="pointer-events-none absolute top-1 bottom-1 w-0.5 rounded bg-primary" style={{ left: left - 1 }} aria-hidden />;
+}
+
+function Cell({ c, it, ctx, pct, statusShown }: { c: Col; it: Item; ctx: Ctx; pct: number | null; statusShown: boolean }) {
+  const base = cn("min-w-0 px-1.5", c.align === "right" && "text-right");
+  switch (c.id) {
+    case "name":
+      return (
+        <div role="gridcell" data-col="name" className={cn(base, "flex items-center gap-2")}>
+          <span data-fit className="flex min-w-0 items-center gap-2">
+            {statusShown ? <TypeIcon it={it} /> : <StatusIcon it={it} />}
+            <span className="truncate">{displayName(it)}</span>
+            {it.pending_name && <span className="shrink-0 truncate text-xs text-muted-foreground" title="İndirme bitince bu ad verilecek">→ {it.pending_name}</span>}
+          </span>
+        </div>
+      );
+    case "status":
+      return (
+        <div role="gridcell" data-col="status" className={cn(base, "flex items-center gap-1.5")}>
+          <StatusIcon it={it} />
+          {it.status === "done" || pct === null || it.status === "failed" ? (
+            <span data-fit className={cn("block truncate text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(it)}</span>
+          ) : (
+            <div className="grid min-w-0 flex-1 gap-0.5">
+              <span data-fit className="truncate text-[11px] leading-none text-muted-foreground">{statusText(it)}</span>
+              <div className="h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+                <div className={cn("h-full rounded-full transition-[width] duration-300", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    default: {
+      const text = cellText(c.id, it, ctx);
+      return (
+        <div role="gridcell" data-col={c.id} className={cn(base, "truncate", c.id === "size" ? "" : "text-xs", "text-muted-foreground")} title={c.id === "folder" ? it.dir : c.id === "note" && text ? text : undefined}>
+          <span data-fit>{c.id === "folder" ? shortDir(it.dir) : text}</span>
+        </div>
+      );
+    }
+  }
 }

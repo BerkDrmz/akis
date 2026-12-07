@@ -118,3 +118,11 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `manager/preview.rs`: `set_sequential` ayarı yazar; indirme sürüyorsa `relaunch` kümesine alıp durdurur, görev "duraklatıldı" yayımlandıktan sonra aynı ayarla yeniden başlatılır (devam bilgisi korunur). `preview` bitmişse dosyanın kendisini, değilse `.part.json`'daki 0'dan başlayan ilk tamam aralığı (`download::saved_prefix`) kadarını `preview_dir`'e kopyalar.
 - Masaüstü `src-tauri/src/preview.rs`: `file_view` (diskte mi, değişiklik zamanı, küçük resim `data:` adresi; macOS'ta `qlmanage -t`, uygulama önbelleğinde yol+boyut+zaman anahtarıyla, üretilemeyen için `.none` işareti), `preview_download`, `set_sequential`, `drag_out` (`drag` crate; ana iş parçacığında, fare basılıyken), `title_bar_height`.
 - Kendi penceresine bırakılan dış sürükleme `onDragDropEvent` ile gelir; `lib/drag.ts` sürüklenen kimlikleri tutar ki ekleme sanılmasın. macOS'ta wry'nin bildirdiği konum başlık çubuğunu da sayar; Tauri'nin iç/dış boyutu bunu göstermediği için yükseklik NSWindow'dan (`frame` − `contentLayoutRect`) okunur.
+
+## Sütunlar ve süzgeçler (0.8.0-dev, M2)
+
+- Şema 7: `downloads.started_at` (son denemenin başladığı an, ms) ve `active_ms` (yalnızca "running" durumunda geçen toplam süre). İkisini `downloads_attempt` / `downloads_attempt_new` tetikleyicileri durum değişiminde yazar; motor kodu bunlarla uğraşmaz. Yeniden indirme `active_ms`'i sıfırlar.
+- Tercihlerde `columns: [{id, visible, width}]`; sıra listenin sırasıdır. Çekirdek yalnızca ayıklar (boş/uzun kimlik, yinelenen, en çok 64, genişlik 40–2000); bilinmeyen kimlikleri arayüz yok sayar, yeni sütunlar gizli olarak eklenir.
+- Masaüstü: `lib/columns.ts` (sütun tanımları, hücre metni, sıralama anahtarı, düzen çözümü), `lib/filters.ts` (süzgeç türleri, eşleşme, çip metni), `components/FilterPopover.tsx`, `components/ColumnsDialog.tsx`. Tablo başlığı ve gövdesi aynı grid şablonunu kullanır; yatay kaydırmada başlık gövdeyle birlikte kayar.
+- Başlıkta taşıma ve boyutlandırma işaretçi olaylarıyla yapılır; başlık satırında yerel `dragstart` engellenir (WebKit aksi hâlde sürüklemeyi devralır ve `pointerup` gelmez). İçeriğe sığdırma metnin tam genişliğini `Range` ile ölçer, hücredeki boşluğu saymaz.
+

@@ -1,0 +1,192 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { Check, Search } from "lucide-react";
+import { DEF, type ColumnId, type Ctx } from "@/lib/columns";
+import { DATE_CHOICES, setOptions, type Filter } from "@/lib/filters";
+import type { Item } from "@/lib/view";
+import { cn } from "@/lib/utils";
+
+const MB = 1_000_000;
+const SIZE_PRESETS: { label: string; min: number | null; max: number | null }[] = [
+  { label: "< 1 MB", min: null, max: MB },
+  { label: "1–100 MB", min: MB, max: 100 * MB },
+  { label: "100 MB–1 GB", min: 100 * MB, max: 1000 * MB },
+  { label: "> 1 GB", min: 1000 * MB, max: null },
+];
+
+const inputCls = "h-8 w-full rounded-lg border border-border bg-background/60 px-2.5 text-[13px] outline-none placeholder:text-muted-foreground/70 focus-visible:ring-2 focus-visible:ring-ring";
+
+/**
+ * Sütun süzgeci (B03): başlığın altında açılır, değişiklik hemen uygulanır. Escape ya da
+ * dışarı tıklama kapatır; "Temizle" bu sütunun süzgecini kaldırır.
+ */
+export function FilterPopover({ id, x, y, value, items, ctx, onChange, onClose }: { id: ColumnId; x: number; y: number; value: Filter | undefined; items: Item[]; ctx: Ctx; onChange: (f: Filter | undefined) => void; onClose: () => void }) {
+  const def = DEF[id];
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
+  const titleId = useId();
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    setPos({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) });
+    (el.querySelector<HTMLElement>("input, button[role=checkbox], button[role=radio]") ?? el).focus();
+  }, [x, y]);
+
+  useEffect(() => {
+    const off = (e: MouseEvent) => !(e.target as HTMLElement).closest("[data-akis-filter]") && onClose();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("mousedown", off, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("mousedown", off, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+
+  return (
+    <motion.div
+      ref={box}
+      data-akis-filter
+      role="dialog"
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      initial={{ opacity: 0, y: -4, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -2, scale: 0.99 }}
+      transition={{ duration: 0.14, ease: [0.2, 0.9, 0.3, 1] }}
+      style={{ left: pos.left, top: pos.top }}
+      className="fixed z-[60] w-64 rounded-xl border border-border/80 bg-background/90 p-2.5 text-[13px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
+    >
+      <div className="mb-2 flex items-center justify-between px-0.5">
+        <h3 id={titleId} className="text-xs font-semibold">{def.long ?? def.label} süzgeci</h3>
+        <button type="button" disabled={!value} onClick={() => onChange(undefined)} className="rounded-md px-1.5 py-0.5 text-xs text-primary hover:bg-primary/10 disabled:text-muted-foreground disabled:opacity-50">
+          Temizle
+        </button>
+      </div>
+      {def.filter === "text" && <TextFilter value={value?.kind === "text" ? value.value : ""} label={def.label} onChange={(v) => onChange(v ? { kind: "text", value: v } : undefined)} />}
+      {def.filter === "set" && <SetFilter id={id} value={value?.kind === "set" ? value.values : null} items={items} ctx={ctx} onChange={(v) => onChange(v === null ? undefined : { kind: "set", values: v })} />}
+      {def.filter === "range" && <RangeFilter value={value?.kind === "range" ? value : null} onChange={(min, max) => onChange(min === null && max === null ? undefined : { kind: "range", min, max })} />}
+      {def.filter === "date" && <DateFilter allowNever={id !== "added"} value={value?.kind === "date" ? value.within : null} onChange={(w) => onChange(w ? { kind: "date", within: w } : undefined)} />}
+    </motion.div>
+  );
+}
+
+function TextFilter({ value, label, onChange }: { value: string; label: string; onChange: (v: string) => void }) {
+  return (
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+      <input className={cn(inputCls, "pl-8")} value={value} placeholder="İçinde geçen…" aria-label={`${label} içinde ara`} spellCheck={false} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+function CheckRow({ on, label, count, onToggle, role = "checkbox" }: { on: boolean; label: string; count?: number; onToggle: () => void; role?: "checkbox" | "radio" }) {
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-checked={on}
+      onClick={onToggle}
+      className="flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-accent focus-visible:bg-accent"
+    >
+      <span className={cn("grid size-4 shrink-0 place-items-center border transition-colors", role === "radio" ? "rounded-full" : "rounded-[5px]", on ? "border-primary bg-primary text-primary-foreground" : "border-border")} aria-hidden>
+        {on && (role === "radio" ? <span className="size-1.5 rounded-full bg-current" /> : <Check className="size-3" strokeWidth={3} />)}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {count !== undefined && <span className="text-xs tabular-nums text-muted-foreground">{count}</span>}
+    </button>
+  );
+}
+
+/** Seçili değerler; `null` süzgeç yok (hepsi). */
+function SetFilter({ id, value, items, ctx, onChange }: { id: ColumnId; value: string[] | null; items: Item[]; ctx: Ctx; onChange: (v: string[] | null) => void }) {
+  const options = useMemo(() => setOptions(id, items, ctx), [id, items, ctx]);
+  const [q, setQ] = useState("");
+  const shown = q ? options.filter((o) => o.label.toLocaleLowerCase("tr-TR").includes(q.toLocaleLowerCase("tr-TR"))) : options;
+  const all = options.map((o) => o.value);
+  const on = (v: string) => value === null || value.includes(v);
+  function toggle(v: string) {
+    const cur = value ?? all;
+    const next = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
+    onChange(next.length === all.length && all.every((x) => next.includes(x)) ? null : next);
+  }
+  return (
+    <div className="grid gap-1.5">
+      {options.length > 8 && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <input className={cn(inputCls, "pl-8")} value={q} placeholder="Seçeneklerde ara…" aria-label="Seçeneklerde ara" onChange={(e) => setQ(e.target.value)} />
+        </div>
+      )}
+      <div className="max-h-64 overflow-y-auto" role="group" aria-label="Seçenekler">
+        <CheckRow on={value === null} label="Tümü" onToggle={() => onChange(value === null ? [] : null)} />
+        <div className="mx-2 my-1 h-px bg-border/80" />
+        {shown.map((o) => (
+          <CheckRow key={o.value} on={on(o.value)} label={o.label} count={o.count} onToggle={() => toggle(o.value)} />
+        ))}
+        {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">Uyan seçenek yok.</p>}
+      </div>
+    </div>
+  );
+}
+
+function RangeFilter({ value, onChange }: { value: { min: number | null; max: number | null } | null; onChange: (min: number | null, max: number | null) => void }) {
+  const toMb = (n: number | null) => (n === null ? "" : String(+(n / MB).toFixed(2)));
+  const [min, setMin] = useState(toMb(value?.min ?? null));
+  const [max, setMax] = useState(toMb(value?.max ?? null));
+  const parse = (s: string) => {
+    const n = Number(s.replace(",", "."));
+    return s.trim() && Number.isFinite(n) && n >= 0 ? Math.round(n * MB) : null;
+  };
+  const apply = (a: string, b: string) => onChange(parse(a), parse(b));
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap gap-1">
+        {SIZE_PRESETS.map((p) => {
+          const active = value?.min === p.min && value?.max === p.max;
+          return (
+            <button
+              key={p.label}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                setMin(toMb(p.min));
+                setMax(toMb(p.max));
+                onChange(p.min, p.max);
+              }}
+              className={cn("rounded-full border px-2.5 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring", active ? "border-primary bg-primary/12 text-primary" : "border-border hover:bg-accent")}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-1.5 text-xs text-muted-foreground">
+        <input className={inputCls} inputMode="decimal" value={min} placeholder="en az" aria-label="En az (MB)" onChange={(e) => (setMin(e.target.value), apply(e.target.value, max))} />
+        <span>–</span>
+        <input className={inputCls} inputMode="decimal" value={max} placeholder="en çok" aria-label="En çok (MB)" onChange={(e) => (setMax(e.target.value), apply(min, e.target.value))} />
+        <span>MB</span>
+      </div>
+    </div>
+  );
+}
+
+function DateFilter({ value, allowNever, onChange }: { value: string | null; allowNever: boolean; onChange: (v: (typeof DATE_CHOICES)[number]["value"] | null) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Zaman">
+      <CheckRow role="radio" on={value === null} label="Tümü" onToggle={() => onChange(null)} />
+      {DATE_CHOICES.filter((c) => allowNever || c.value !== "never").map((c) => (
+        <CheckRow key={c.value} role="radio" on={value === c.value} label={c.label} onToggle={() => onChange(c.value)} />
+      ))}
+    </div>
+  );
+}

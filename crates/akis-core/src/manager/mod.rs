@@ -114,6 +114,19 @@ pub struct Preferences {
     pub watch_clipboard: bool,
     /// Listede çift tıklayınca (B06); Enter bitmiş dosyayı açar, Alt+Enter özellikler.
     pub double_click: DoubleClick,
+    /// Liste sütunları (B02): sıra, görünürlük, genişlik. Boşsa arayüzün varsayılanı; arayüzün
+    /// tanımadığı sütun yok sayılır.
+    pub columns: Vec<ColumnPref>,
+}
+
+/// Bir liste sütununun kullanıcı ayarı.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnPref {
+    pub id: String,
+    pub visible: bool,
+    /// Piksel; yoksa varsayılan genişlik.
+    #[serde(default)]
+    pub width: Option<u32>,
 }
 
 /// Çift tıklama davranışı.
@@ -157,6 +170,7 @@ impl Default for Preferences {
             file_info: true,
             watch_clipboard: false,
             double_click: DoubleClick::Open,
+            columns: Vec::new(),
         }
     }
 }
@@ -416,6 +430,14 @@ impl Manager {
 
     pub fn set_preferences(&self, mut p: Preferences) -> Result<(), ManagerError> {
         p.connections = p.connections.clamp(1, p.max());
+        // Sütun listesi arayüzden gelir; yinelenen ve aşırı değerler ayıklanır.
+        let mut seen = HashSet::new();
+        p.columns
+            .retain(|c| !c.id.is_empty() && c.id.len() <= 32 && seen.insert(c.id.clone()));
+        p.columns.truncate(64);
+        for c in &mut p.columns {
+            c.width = c.width.map(|w| w.clamp(40, 2000));
+        }
         self.store.set_setting(PREFS_KEY, &p)?;
         *self.prefs.write().unwrap() = p;
         Ok(())

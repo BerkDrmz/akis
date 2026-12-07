@@ -116,6 +116,12 @@ pub struct Record {
     /// Yeniden indirmede değiştirilecek eski dosya; yenisi bitene kadar yerinde kalır.
     #[serde(default)]
     pub replaces: Option<PathBuf>,
+    /// Son denemenin başladığı an (ms); hiç başlamadıysa yok.
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    /// İndirmede geçen toplam süre (ms; süren denemenin şu ana kadarki kısmı hariç).
+    #[serde(default)]
+    pub active_ms: i64,
 }
 
 pub type QueueId = i64;
@@ -259,6 +265,29 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE downloads ADD COLUMN checks TEXT;
     ALTER TABLE downloads ADD COLUMN pending_name TEXT;
     ALTER TABLE downloads ADD COLUMN replaces TEXT;",
+    // 7: son deneme ve indirmede geçen süre (B01). Her durum değişikliğinde tetikleyiciyle:
+    // "running"e geçişte başlangıç yazılır, çıkışta geçen süre eklenir.
+    "ALTER TABLE downloads ADD COLUMN started_at INTEGER;
+    ALTER TABLE downloads ADD COLUMN active_ms INTEGER NOT NULL DEFAULT 0;
+    CREATE TRIGGER downloads_attempt AFTER UPDATE OF status ON downloads
+    WHEN NEW.status IS NOT OLD.status
+    BEGIN
+        UPDATE downloads SET
+            active_ms = active_ms + CASE
+                WHEN OLD.status = 'running' AND OLD.started_at IS NOT NULL
+                THEN MAX(0, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) - OLD.started_at)
+                ELSE 0 END,
+            started_at = CASE
+                WHEN NEW.status = 'running' THEN CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+                ELSE started_at END
+        WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER downloads_attempt_new AFTER INSERT ON downloads
+    WHEN NEW.status = 'running'
+    BEGIN
+        UPDATE downloads SET started_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE id = NEW.id;
+    END;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -270,7 +299,7 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link, queue_id, queue_pos, category, note, checks, pending_name, replaces";
+const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link, queue_id, queue_pos, category, note, checks, pending_name, replaces, started_at, active_ms";
 
 fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
     Ok(Record {
@@ -305,6 +334,8 @@ fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
             .unwrap_or_default(),
         pending_name: row.get(22)?,
         replaces: row.get::<_, Option<String>>(23)?.map(PathBuf::from),
+        started_at: row.get(24)?,
+        active_ms: row.get::<_, Option<i64>>(25)?.unwrap_or(0),
     })
 }
 
@@ -659,7 +690,7 @@ impl Store {
             let mut st = c.prepare(&format!(
                 "SELECT {COLUMNS}, delete_file FROM downloads WHERE deleting_at IS NOT NULL AND deleting_at <= ?1"
             ))?;
-            st.query_map([before], |r| Ok((record(r)?, r.get::<_, i64>(24)? != 0)))?
+            st.query_map([before], |r| Ok((record(r)?, r.get::<_, i64>("delete_file")? != 0)))?
                 .collect()
         })
     }
@@ -923,7 +954,7 @@ impl Store {
         self.with(|c| {
             c.execute(
                 "UPDATE downloads SET status = 'paused', downloaded = 0, sha256 = NULL, path = NULL, checks = NULL,
-                 finished_at = NULL, error = NULL, needs_link = 0, replaces = ?2, updated_at = ?3 WHERE id = ?1",
+                 finished_at = NULL, active_ms = 0, error = NULL, needs_link = 0, replaces = ?2, updated_at = ?3 WHERE id = ?1",
                 params![id, old.map(path_text), now_ms()],
             )
         })?;
@@ -1117,6 +1148,33 @@ mod tests {
             s.history(r.id).unwrap().is_empty(),
             "olaylar kayıtla silinmeli"
         );
+    }
+
+    #[test]
+    fn attempts_and_active_time_follow_status_changes() {
+        let s = Store::in_memory().unwrap();
+        let q = s.insert(&new("https://h/q"), Status::Queued).unwrap();
+        assert_eq!((q.started_at, q.active_ms), (None, 0));
+        let r = s.insert(&new("https://h/r"), Status::Running).unwrap();
+        let first = r.started_at.expect("çalışarak eklenen başlamış sayılır");
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        s.set_status(r.id, Status::Paused, None).unwrap();
+        let p = s.get(r.id).unwrap();
+        assert!(p.active_ms >= 35, "{}", p.active_ms);
+        assert_eq!(p.started_at, Some(first));
+        // Durum değişmeyen güncelleme süreyi bozmaz.
+        s.set_status(r.id, Status::Paused, Some("x")).unwrap();
+        assert_eq!(s.get(r.id).unwrap().active_ms, p.active_ms);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        s.set_status(r.id, Status::Running, None).unwrap();
+        let again = s.get(r.id).unwrap();
+        assert!(again.started_at.unwrap() > first);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        s.finish(r.id, Path::new("/tmp/r"), 1, "x", &[]).unwrap();
+        let done = s.get(r.id).unwrap();
+        // Duraklatılmış aralık sayılmaz.
+        assert!(done.active_ms >= p.active_ms + 35, "{}", done.active_ms);
+        assert!(done.active_ms < p.active_ms + 1000);
     }
 
     #[test]

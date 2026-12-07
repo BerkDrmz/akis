@@ -271,3 +271,42 @@ async fn list_import_export_and_bulk_add() {
     assert_eq!(plain.entries.len(), 1);
     assert_eq!(plain.unsupported.len(), 1);
 }
+
+/// B02: sütun düzeni tercihlerde saklanır; yinelenen/aşırı değerler ayıklanır, yeniden açılışta geri gelir.
+#[test]
+fn column_layout_is_sanitized_and_persisted() {
+    use akis_core::manager::ColumnPref;
+    let col = |id: &str, visible: bool, width: Option<u32>| ColumnPref {
+        id: id.into(),
+        visible,
+        width,
+    };
+    let dir = tmp("columns");
+    let store = Arc::new(Store::in_memory().unwrap());
+    let m = Manager::new(store.clone(), dir.clone()).unwrap();
+    m.set_preferences(Preferences {
+        columns: vec![
+            col("name", true, Some(5)),
+            col("queue", true, None),
+            col("size", true, Some(99_999)),
+            col("queue", false, None),
+            col("", true, None),
+            col(&"x".repeat(40), true, None),
+        ],
+        ..m.preferences()
+    })
+    .unwrap();
+    drop(m);
+
+    let again = Manager::new(store, dir).unwrap();
+    let cols = again.preferences().columns;
+    let got: Vec<_> = cols.iter().map(|c| (c.id.as_str(), c.visible, c.width)).collect();
+    assert_eq!(
+        got,
+        [
+            ("name", true, Some(40)),
+            ("queue", true, None),
+            ("size", true, Some(2000))
+        ]
+    );
+}

@@ -1,5 +1,6 @@
 import type { Queue, Record } from "@/lib/engine";
 import { formatBytes, formatEta } from "@/lib/utils";
+import { sortValue, type ColumnId, type Ctx } from "@/lib/columns";
 
 /** Depodaki kayıt + yalnızca canlıyken anlamlı alanlar. */
 export interface Item extends Record {
@@ -69,19 +70,16 @@ export function matchesSearch(it: Item, q: string) {
   return [displayName(it), it.note ?? "", hostOf(it.url), it.url, referer].some((h) => h.toLocaleLowerCase("tr-TR").includes(needle));
 }
 
-export type SortKey = "name" | "size" | "status" | "eta" | "speed" | "queue" | "added";
 /** Üç durumlu sıralama (B02): artan → azalan → yok. */
-export type Sort = { key: SortKey; dir: 1 | -1 } | null;
+export type Sort = { key: ColumnId; dir: 1 | -1 } | null;
 
-export const nextSort = (s: Sort, key: SortKey): Sort => (s?.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null);
-
-const STATUS_ORDER: { [k in Record["status"]]: number } = { running: 0, queued: 1, paused: 2, failed: 3, done: 4 };
+export const nextSort = (s: Sort, key: ColumnId): Sort => (s?.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null);
 
 export const remaining = (it: Item) => (it.size && it.bps > 0 ? (it.size - it.downloaded) / it.bps : Infinity);
 
 const collator = new Intl.Collator("tr-TR", { numeric: true, sensitivity: "base" });
 
-export function sortItems(list: Item[], sort: Sort, view: View): Item[] {
+export function sortItems(list: Item[], sort: Sort, view: View, ctx: Ctx): Item[] {
   const out = [...list];
   if (!sort) {
     // Kuyruk görünümünde kuyruk sırası, diğerlerinde en yeni üstte.
@@ -89,31 +87,15 @@ export function sortItems(list: Item[], sort: Sort, view: View): Item[] {
     else out.sort((a, b) => b.created_at - a.created_at || b.id - a.id);
     return out;
   }
-  const key = (it: Item): number | string => {
-    switch (sort.key) {
-      case "name":
-        return displayName(it);
-      case "size":
-        return it.size ?? -1;
-      case "status":
-        return STATUS_ORDER[it.status];
-      case "eta":
-        return remaining(it);
-      case "speed":
-        return it.bps;
-      case "queue":
-        return it.queue_id === null ? Infinity : it.queue_id * 1e9 + (it.queue_pos ?? 0);
-      case "added":
-        return it.created_at;
-    }
-  };
-  out.sort((a, b) => {
-    const x = key(a);
-    const y = key(b);
-    const c = typeof x === "string" && typeof y === "string" ? collator.compare(x, y) : (x as number) < (y as number) ? -1 : (x as number) > (y as number) ? 1 : 0;
-    return c * sort.dir || b.id - a.id;
+  // Anahtar bir kez hesaplanır (10.000 satırda karşılaştırma başına değil).
+  const keyed = out.map((it) => ({ it, k: sortValue(sort.key, it, ctx) }));
+  keyed.sort((a, b) => {
+    const x = a.k;
+    const y = b.k;
+    const c = typeof x === "string" && typeof y === "string" ? collator.compare(x, y) : x < y ? -1 : x > y ? 1 : 0;
+    return c * sort.dir || b.it.id - a.it.id;
   });
-  return out;
+  return keyed.map((v) => v.it);
 }
 
 /** Satırdaki kısa durum metni. */
