@@ -5,6 +5,7 @@ pub mod categories;
 pub mod checksum;
 pub mod download;
 pub mod ef2;
+pub mod explain;
 pub mod links;
 pub mod manager;
 pub mod name;

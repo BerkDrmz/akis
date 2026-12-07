@@ -5,6 +5,7 @@
 //! çağrılmalıdır (görev başlatırlar).
 
 mod adding;
+mod diagnose;
 mod files;
 mod preview;
 mod queues;
@@ -14,6 +15,7 @@ pub use adding::{
     AddSummary, BulkOptions, ImportedList, Inspection, Login, Recent, TargetCheck, entry_settings,
     read_list,
 };
+pub use diagnose::{Step, StepState, inspector};
 pub use files::move_file;
 pub use preview::{MIN_PREVIEW, Preview};
 
@@ -936,15 +938,19 @@ impl Manager {
                     // Kuyruk yeniden deneyecek: sonuna alınır, sırası gelince yeniden başlar.
                     Some((q, n, max)) => me
                         .store
-                        .set_status(
+                        .set_failure(
                             id,
                             Status::Queued,
                             Some(&format!("{e} — yeniden denenecek ({n}/{max})")),
+                            Some(e.code()),
                         )
                         .and_then(|_| me.store.assign_queue(&[id], Some(q))),
-                    None => me
-                        .store
-                        .set_status(id, Status::Failed, Some(&e.to_string())),
+                    None => me.store.set_failure(
+                        id,
+                        Status::Failed,
+                        Some(&e.to_string()),
+                        Some(e.code()),
+                    ),
                 },
             };
             if result.is_ok() {

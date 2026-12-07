@@ -13,7 +13,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 7 | P0 | Güvenli IPC | yok | |
 | 8 | P0 | SQLite durum deposu (WAL) | var | `state.rs` birim, `tests/manager.rs` (çökme, yeniden açılış, sahiplik kilidi) |
 | 9 | P0 | Kaynak etiketleri | kısmi | macOS: karantina + `kMDItemWhereFroms` (indirme adresi; `storage.rs` testi plutil ile çözer). Linux: `user.xdg.origin.url`. Eksik: Referer/kaynak sayfa etiketi, Windows Zone.Identifier |
-| 10 | P0 | Hata açıklayıcı ve ağ teşhisi | yok | |
+| 10 | P0 | Hata açıklayıcı ve ağ teşhisi | var | Her hatanın kalıcı kodu (31 kod, `explain.rs`), Türkçe neden ve tek tık çözümler; "Neden indiremiyorum?" teşhisi 8 adım (ağ, proxy, DNS + DoH karşılaştırması, bağlantı, TLS, HTTPS incelemesi / antivirüs, saat, sunucu yanıtı). `tests/explain.rs`, `explain.rs` birim, CLI `akis why` / `akis diagnose` |
 | 11 | P1 | Kural motoru ve "tamamlanınca" işlem hattı | yok | |
 | 12 | P1 | Antivirüs taraması | yok | |
 | 13 | P1 | Bildirim kanalları | yok | |

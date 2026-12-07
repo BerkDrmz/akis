@@ -6,6 +6,7 @@ import { isActive, type Filters } from "@/lib/filters";
 import { displayName, statusText, type Item, type Sort } from "@/lib/view";
 import { dragOut } from "@/lib/drag";
 import { cn } from "@/lib/utils";
+import { useExplanations } from "@/lib/explain";
 
 const ROW = 34;
 /** Görünür alanın üstünde ve altında hazır tutulan satır sayısı. */
@@ -105,6 +106,8 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
   const grid = useRef<HTMLDivElement>(null);
   /** Sürüklerken geçici düzen (taşıma / boyutlandırma); bırakınca kaydedilir. */
   const [live, setLive] = useState<Col[] | null>(null);
+  // Hata başlıkları açıklama tablosundan; tablo gelince yeniden çizilir.
+  useExplanations();
   const [moving, setMoving] = useState<{ id: ColumnId; before: number } | null>(null);
   const clickGuard = useRef(false);
   const [scrollTop, setScrollTop] = useState(0);
@@ -531,7 +534,7 @@ function Cell({ c, it, ctx, pct, statusShown }: { c: Col; it: Item; ctx: Ctx; pc
       );
     case "status":
       return (
-        <div role="gridcell" data-col="status" className={cn(base, "flex items-center gap-1.5")}>
+        <div role="gridcell" data-col="status" className={cn(base, "flex items-center gap-1.5")} title={it.error ?? undefined}>
           <StatusIcon it={it} />
           {it.status === "done" || pct === null || it.status === "failed" ? (
             <span data-fit className={cn("block truncate text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(it)}</span>

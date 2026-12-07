@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -13,9 +13,12 @@ import { Inspector } from "@/components/Inspector";
 import { AfterQueueDialog, DuplicateDialog, GeneralDialog, UndoToast } from "@/components/ListDialogs";
 import { QueueDialog } from "@/components/QueueDialog";
 import { NetworkSettings } from "@/components/NetworkSettings";
+import { DiagnoseDialog } from "@/components/DiagnoseDialog";
+import { SignInDialog } from "@/components/SignInDialog";
+import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
-import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -77,6 +80,9 @@ export default function App() {
   const [editQueue, setEditQueue] = useState<Queue | null | undefined>(undefined);
   const [settingsFor, setSettingsFor] = useState<Record | null>(null);
   const [certFor, setCertFor] = useState<Record | null>(null);
+  const [signInFor, setSignInFor] = useState<Record | null>(null);
+  /** "Neden indiremiyorum?": sınanacak adres ve (varsa) ilgili indirme. */
+  const [diagnose, setDiagnose] = useState<{ url: string; id: number | null } | null>(null);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [adding, setAdding] = useState<AddOpen | null>(null);
   const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
@@ -114,6 +120,7 @@ export default function App() {
     reload();
     engine.queues().then(setQueues);
     reloadCategories();
+    loadExplanations().catch(() => {});
     engine.getPreferences().then((p) => {
       prefsRef.current = p;
       setPrefs(p);
@@ -464,6 +471,34 @@ export default function App() {
     if (moved) act(engine.rememberRecent(null, d));
   }
 
+  /** Hata açıklayıcının önerisi (§13 madde 10). */
+  function applyFix(it: Record, kind: FixKind) {
+    switch (kind) {
+      case "retry":
+        return act(engine.resume(it.id));
+      case "new_link":
+        return setPropsOpen({ id: it.id, focusLink: true });
+      case "sign_in":
+        return setSignInFor(it);
+      case "connection_settings":
+        return setSettingsFor(it);
+      case "certificate":
+        return setCertFor(it);
+      case "clock":
+        return act(engine.openClockSettings());
+      case "network_settings":
+        return setShowNetwork(true);
+      case "restart":
+        return act(engine.restart(it.id));
+      case "relocate":
+        return setPropsOpen({ id: it.id });
+      case "reveal_folder":
+        return act(engine.reveal(it.dir));
+      case "diagnose":
+        return setDiagnose({ url: it.url, id: it.id });
+    }
+  }
+
   function menuEntries(targets: Item[]): MenuEntry[] {
     const one = targets.length === 1 ? targets[0] : null;
     const file = one && one.status === "done" && one.path && !one.missing ? one : null;
@@ -486,6 +521,7 @@ export default function App() {
       pausable.length > 0 && { label: `Durdur${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
       one && one.status !== "running" && { label: one.status === "done" ? "Yeniden indir" : "Baştan indir", icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
       one && one.status !== "done" && one.status !== "running" && { label: "İndirme adresini yenile…", icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
+      one && one.status !== "done" && { label: "Bağlantıyı sına…", icon: Stethoscope, onSelect: () => setDiagnose({ url: one.url, id: one.id }) },
       "sep",
       one && { label: one.status === "running" ? "Bitince yeniden adlandır…" : "Yeniden adlandır…", icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
       targets.some((x) => x.status !== "running") && { label: `Taşı…${count}`, icon: FolderInput, onSelect: () => moveTo(targets) },
@@ -850,7 +886,7 @@ export default function App() {
             queues={queues}
             categories={categories}
             onSettings={setSettingsFor}
-            onCertificate={setCertFor}
+            onFix={applyFix}
             onProperties={(it) => setPropsOpen({ id: it.id })}
             onDelete={(withFile) => remove(selectedItems.map((x) => x.id), withFile)}
             onError={setError}
@@ -859,7 +895,7 @@ export default function App() {
       </div>
 
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
-      <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} />}</AnimatePresence>
+      <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
       <AnimatePresence>
         {showGeneral && (
           <GeneralDialog
@@ -969,6 +1005,30 @@ export default function App() {
           const it = items.find((x) => x.id === propsOpen.id);
           return it && <PropertiesDialog key={it.id} item={it} tab={propsOpen.tab} focusName={propsOpen.focusName} focusLink={propsOpen.focusLink} onClose={() => setPropsOpen(null)} />;
         })()}
+      </AnimatePresence>
+      <AnimatePresence>{signInFor && <SignInDialog record={signInFor} onClose={() => setSignInFor(null)} />}</AnimatePresence>
+      <AnimatePresence>
+        {diagnose && (
+          <DiagnoseDialog
+            key={diagnose.url}
+            url={diagnose.url}
+            onClose={() => setDiagnose(null)}
+            onFix={(kind) => {
+              const it = diagnose.id !== null ? items.find((x) => x.id === diagnose.id) : undefined;
+              if (kind === "network_settings") {
+                setDiagnose(null);
+                return setShowNetwork(true);
+              }
+              if (kind === "clock") return act(engine.openClockSettings());
+              if (it) {
+                setDiagnose(null);
+                return applyFix(it, kind);
+              }
+              if (kind === "retry") return;
+              setError("Bu öneri bir indirmeye bağlı; indirmeyi seçip panelden uygulayın.");
+            }}
+          />
+        )}
       </AnimatePresence>
       <AnimatePresence>{settingsFor && <DownloadSettingsDialog record={settingsFor} onClose={() => setSettingsFor(null)} />}</AnimatePresence>
       <AnimatePresence>

@@ -653,7 +653,7 @@ async fn self_signed_certificate_is_refused_until_its_fingerprint_is_trusted() {
 
     let o = DownloadOptions::new(url.clone(), &dir);
     let e = download::run(o, None, Arc::default()).await.unwrap_err();
-    assert!(matches!(e, DownloadError::Unreachable(_)), "{e}");
+    assert!(matches!(e, DownloadError::Unreachable(..)), "{e}");
     assert!(e.to_string().contains("sertifika"), "{e}");
 
     let c = akis_core::net::certificate(&Default::default(), &url)

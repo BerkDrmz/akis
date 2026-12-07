@@ -1,6 +1,7 @@
 import type { Queue, Record } from "@/lib/engine";
 import { formatBytes, formatEta } from "@/lib/utils";
 import { sortValue, type ColumnId, type Ctx } from "@/lib/columns";
+import { explanationOf } from "@/lib/explain";
 
 /** Depodaki kayıt + yalnızca canlıyken anlamlı alanlar. */
 export interface Item extends Record {
@@ -104,9 +105,9 @@ export function statusText(it: Item): string {
   const sizeText = `${formatBytes(it.downloaded)}${total ? ` / ${formatBytes(total)}` : ""}`;
   if (it.status === "done") return it.missing ? "Dosya diskte yok" : "Tamamlandı";
   if (it.needs_link) return "Yeni bağlantı bekliyor";
-  if (it.status === "queued") return it.error ? "Site dinleniyor" : it.downloaded ? `Sırada · ${sizeText}` : "Sırada";
+  if (it.status === "queued") return it.error_code ? "Yeniden denenecek" : it.error ? "Site dinleniyor" : it.downloaded ? `Sırada · ${sizeText}` : "Sırada";
   if (it.status === "paused") return `${it.error ? "Yarıda kaldı" : "Duraklatıldı"} · ${sizeText}`;
-  if (it.status === "failed") return it.error ?? "Hata";
+  if (it.status === "failed") return explanationOf(it.error_code)?.title ?? it.error ?? "Hata";
   return sizeText;
 }
 

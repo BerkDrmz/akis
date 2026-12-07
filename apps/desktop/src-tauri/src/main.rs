@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adding;
+mod explain;
 mod files;
 mod notify;
 mod preview;
@@ -547,6 +548,9 @@ fn main() {
             files::open_with,
             files::quick_look,
             preview::file_view,
+            explain::explanations,
+            explain::diagnose,
+            explain::open_clock_settings,
             preview::preview_download,
             preview::set_sequential,
             preview::drag_out,

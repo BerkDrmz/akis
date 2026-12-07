@@ -300,7 +300,10 @@ fn column_layout_is_sanitized_and_persisted() {
 
     let again = Manager::new(store, dir).unwrap();
     let cols = again.preferences().columns;
-    let got: Vec<_> = cols.iter().map(|c| (c.id.as_str(), c.visible, c.width)).collect();
+    let got: Vec<_> = cols
+        .iter()
+        .map(|c| (c.id.as_str(), c.visible, c.width))
+        .collect();
     assert_eq!(
         got,
         [

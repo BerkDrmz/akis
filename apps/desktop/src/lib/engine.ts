@@ -1,7 +1,41 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Status = "queued" | "running" | "paused" | "done" | "failed";
+
+/** `akis_core::explain::Code`. */
+export type ErrorCode =
+  | "bad_url" | "insecure" | "auth" | "forbidden" | "not_found" | "proxy_auth" | "rate_limited" | "server" | "http"
+  | "bad_range" | "changed" | "link_mismatch" | "link_expired" | "checksum" | "cert" | "cert_time" | "proxy" | "interface"
+  | "dns" | "dns_temp" | "timeout" | "conn_refused" | "conn_reset" | "offline" | "stalled" | "network"
+  | "disk_full" | "permission" | "bad_path" | "disk" | "unknown";
+
+/** `akis_core::explain::Fix`: arayüz her birini bir eyleme bağlar. */
+export type FixKind = "retry" | "new_link" | "sign_in" | "connection_settings" | "certificate" | "clock" | "network_settings" | "restart" | "relocate" | "reveal_folder" | "diagnose";
+
+export interface FixAction {
+  kind: FixKind;
+  label: string;
+}
+
+export interface Explanation {
+  code: ErrorCode;
+  title: string;
+  why: string;
+  fixes: FixAction[];
+  network: boolean;
+}
+
+export type StepState = "running" | "ok" | "warn" | "fail" | "skip";
+
+/** Ağ teşhisinin bir adımı (`manager::Step`). */
+export interface DiagnoseStep {
+  id: "route" | "proxy" | "dns" | "connect" | "tls" | "inspect" | "clock" | "http";
+  label: string;
+  state: StepState;
+  detail: string;
+  fix: FixAction | null;
+}
 
 /** `akis_core::state::Record` ile aynı biçim. */
 export interface Record {
@@ -17,6 +51,8 @@ export interface Record {
   sha256: string | null;
   path: string | null;
   error: string | null;
+  /** Hata açıklayıcının kodu (`explain::Code`); bilgi iletilerinde yok. */
+  error_code: ErrorCode | null;
   created_at: number;
   updated_at: number;
   finished_at: number | null;
@@ -425,6 +461,14 @@ export const engine = {
   setSequential: (id: number, on: boolean) => invoke<Record>("set_sequential", { id, on }),
   dragOut: (ids: number[]) => invoke<number>("drag_out", { ids }),
   titleBarHeight: () => invoke<number>("title_bar_height"),
+  explanations: () => invoke<Explanation[]>("explanations"),
+  /** Adımlar geldikçe `onStep`; hepsi bitince çözülür. */
+  diagnose: (url: string, onStep: (s: DiagnoseStep) => void) => {
+    const ch = new Channel<DiagnoseStep>();
+    ch.onmessage = onStep;
+    return invoke<void>("diagnose", { url, onStep: ch });
+  },
+  openClockSettings: () => invoke<void>("open_clock_settings"),
   refreshLink: (id: number, url: string) => invoke<Record>("refresh_link", { id, url }),
   updateSettings: (id: number, settings: DownloadSettings) => invoke<Record>("update_download_settings", { id, settings }),
   getRules: () => invoke<SiteRule[]>("get_site_rules"),

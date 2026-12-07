@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::checksum::Check;
+use crate::explain::Code;
 use crate::rules::DownloadSettings;
 use crate::schedule::Schedule;
 
@@ -82,6 +83,9 @@ pub struct Record {
     /// Yayımlanan dosyanın son yolu (yalnızca `Done`).
     pub path: Option<PathBuf>,
     pub error: Option<String>,
+    /// Hatanın kararlı kodu (`explain::explain` açıklamasını verir); bilgi iletilerinde yok.
+    #[serde(default)]
+    pub error_code: Option<Code>,
     /// Unix zamanı, milisaniye.
     pub created_at: i64,
     pub updated_at: i64,
@@ -288,6 +292,8 @@ const MIGRATIONS: &[&str] = &[
         UPDATE downloads SET started_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
         WHERE id = NEW.id;
     END;",
+    // 8: hata açıklayıcının kodu (§13 madde 10); metin `error`'da kalır.
+    "ALTER TABLE downloads ADD COLUMN error_code TEXT;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -299,7 +305,7 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link, queue_id, queue_pos, category, note, checks, pending_name, replaces, started_at, active_ms";
+const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link, queue_id, queue_pos, category, note, checks, pending_name, replaces, started_at, active_ms, error_code";
 
 fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
     Ok(Record {
@@ -336,6 +342,7 @@ fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
         replaces: row.get::<_, Option<String>>(23)?.map(PathBuf::from),
         started_at: row.get(24)?,
         active_ms: row.get::<_, Option<i64>>(25)?.unwrap_or(0),
+        error_code: row.get::<_, Option<String>>(26)?.map(|c| Code::parse(&c)),
     })
 }
 
@@ -708,16 +715,28 @@ impl Store {
             .unwrap_or(false))
     }
 
+    /// Durum ve (varsa) bilgi iletisi; hata kodu silinir.
     pub fn set_status(
         &self,
         id: DownloadId,
         status: Status,
         error: Option<&str>,
     ) -> Result<(), StoreError> {
+        self.set_failure(id, status, error, None)
+    }
+
+    /// Durum, hata metni ve açıklayıcı kodu birlikte.
+    pub fn set_failure(
+        &self,
+        id: DownloadId,
+        status: Status,
+        error: Option<&str>,
+        code: Option<Code>,
+    ) -> Result<(), StoreError> {
         let n = self.with(|c| {
             c.execute(
-                "UPDATE downloads SET status = ?2, error = ?3, updated_at = ?4 WHERE id = ?1",
-                params![id, status.as_str(), error, now_ms()],
+                "UPDATE downloads SET status = ?2, error = ?3, error_code = ?5, updated_at = ?4 WHERE id = ?1",
+                params![id, status.as_str(), error, now_ms(), code.map(Code::as_str)],
             )
         })?;
         if n == 0 {
@@ -730,7 +749,7 @@ impl Store {
     pub fn mark_needs_link(&self, id: DownloadId, why: &str) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                "UPDATE downloads SET status = 'paused', needs_link = 1, error = ?2, updated_at = ?3 WHERE id = ?1",
+                "UPDATE downloads SET status = 'paused', needs_link = 1, error = ?2, error_code = 'link_expired', updated_at = ?3 WHERE id = ?1",
                 params![id, why, now_ms()],
             )
         })?;
@@ -852,7 +871,7 @@ impl Store {
         self.with(|c| {
             c.execute(
                 "UPDATE downloads SET status = 'done', path = ?2, size = ?3, downloaded = ?3, sha256 = ?4,
-                 name = COALESCE(?5, name), error = NULL, updated_at = ?6, finished_at = ?6, checks = ?7 WHERE id = ?1",
+                 name = COALESCE(?5, name), error = NULL, error_code = NULL, updated_at = ?6, finished_at = ?6, checks = ?7 WHERE id = ?1",
                 params![id, path_text(path), size as i64, sha256, name, t, checks_json(checks)],
             )
         })?;
@@ -954,7 +973,7 @@ impl Store {
         self.with(|c| {
             c.execute(
                 "UPDATE downloads SET status = 'paused', downloaded = 0, sha256 = NULL, path = NULL, checks = NULL,
-                 finished_at = NULL, active_ms = 0, error = NULL, needs_link = 0, replaces = ?2, updated_at = ?3 WHERE id = ?1",
+                 finished_at = NULL, active_ms = 0, error = NULL, error_code = NULL, needs_link = 0, replaces = ?2, updated_at = ?3 WHERE id = ?1",
                 params![id, old.map(path_text), now_ms()],
             )
         })?;

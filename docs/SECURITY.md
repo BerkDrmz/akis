@@ -38,6 +38,12 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 - İndirilirken önizleme yarım dosyayı açmaz, kesintisiz başının kopyasını geçici klasöre (`akis-onizleme`) yazar; oynatıcı yarım parçayı kilitleyemez ya da bozamaz. Kopyalar uygulama açılışta silinir. Küçük resimler yalnızca uygulamanın önbellek klasöründe durur; Quick Look takılırsa 8 sn sonra durdurulur.
 - Dışarı sürükleme de kimlik alır ve yalnızca bitmiş, diskte duran dosyaları verir; sürükleme kopyalar, asıl dosya yerinde kalır.
 
+## Ağ teşhisi
+
+- "Neden indiremiyorum?" indirmenin kendi ayarlarıyla tek bir küçük istek (`Range: bytes=0-0`) gönderir; dosya indirilmez, diske bir şey yazılmaz.
+- Ağ yolu denetimi UDP soketini 1.1.1.1:53'e yalnızca bağlar (paket göndermez). Sistem DNS'i adı çözemezse, engel mi yok mu ayırmak için ad Cloudflare'in şifreli DNS'ine (DoH) sorulur; kullanıcı zaten DoH/DoT seçtiyse bu yapılmaz. Arayüz bunu pencerenin altında söyler.
+- Sertifika doğrulaması teşhiste de kapatılmaz; HTTPS incelemesini tanımak için sunulan sertifikanın baytları yalnızca okunur. Hata kodu ve açıklaması yerelde kalır, hiçbir yere gönderilmez.
+
 ## Sırlar
 
 macOS Keychain, Windows Credential Manager, Linux Secret Service (`keyring` crate). Ayar dışa aktarımına sır yazılmaz.

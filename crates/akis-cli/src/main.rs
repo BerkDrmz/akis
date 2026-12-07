@@ -31,6 +31,8 @@ const USAGE: &str = "kullanım:
   akis categories               kategoriler (uzantılar, siteler, klasör)
   akis refresh ID URL           süresi dolan bağlantının yerine yeni adres (aynı dosya denetlenir)
   akis restart ID               dosya sunucuda değiştiyse: eldekini sil, baştan indir
+  akis why ID                   indirme neden olmadı: açıklama ve öneriler
+  akis diagnose URL [AĞ]        neden indiremiyorum: bağlantıyı adım adım sınar
   akis set ID [BAĞLANTI AYARI] [--clear]   durmuş indirmenin kendi ayarları
   akis rm ID [--keep-partial]
   akis rules [show]             site kuralları (sırayla; ilk tutan kural kazanır)
@@ -670,6 +672,73 @@ async fn main() {
                 Ok(_) => follow(&m, rx, id, a.json).await,
                 Err(e) => fail(e),
             }
+        }
+        Some("why") => {
+            let id = id_arg(&a);
+            let m = open(&a);
+            match m.store().get(id) {
+                Ok(r) => match r.error_code {
+                    None => {
+                        println!(
+                            "{id}: hata yok{}",
+                            r.error.map(|e| format!(" ({e})")).unwrap_or_default()
+                        );
+                        0
+                    }
+                    Some(code) => {
+                        let x = akis_core::explain::explain(code);
+                        if a.json {
+                            println!(
+                                "{}",
+                                serde_json::json!({ "error": r.error, "explanation": x })
+                            );
+                        } else {
+                            println!("{}\n{}", x.title, x.why);
+                            if let Some(e) = &r.error {
+                                println!("ayrıntı: {e}");
+                            }
+                            let fixes: Vec<&str> = x.fixes.iter().map(|f| f.label).collect();
+                            println!("öneri: {}", fixes.join(" · "));
+                        }
+                        0
+                    }
+                },
+                Err(e) => fail(e),
+            }
+        }
+        Some("diagnose") => {
+            let url = a
+                .positional
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| die("bir bağlantı verin"));
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            let json = a.json;
+            let mut worst = 0;
+            m.diagnose(&url, &mut |s: akis_core::manager::Step| {
+                use akis_core::manager::StepState as S;
+                if s.state == S::Running {
+                    return;
+                }
+                if s.state == S::Fail {
+                    worst = 1;
+                }
+                if json {
+                    println!("{}", serde_json::to_string(&s).unwrap_or_default());
+                    return;
+                }
+                let mark = match s.state {
+                    S::Ok => "✓",
+                    S::Warn => "!",
+                    S::Fail => "✗",
+                    S::Skip | S::Running => "·",
+                };
+                let fix = s.fix.map(|f| format!(" → {}", f.label)).unwrap_or_default();
+                println!("{mark} {}: {}{fix}", s.label, s.detail);
+            })
+            .await;
+            worst
         }
         Some("set") => {
             let id = id_arg(&a);

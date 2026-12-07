@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::checksum;
+use crate::explain::Code;
 use crate::name;
 use crate::net::Network;
 use crate::planner::{Assignment, PlanConfig, Planner, SegId};
@@ -167,25 +168,56 @@ pub enum DownloadError {
     #[error("SHA-256 uyuşmuyor: beklenen {expected}, gelen {actual}")]
     Checksum { expected: String, actual: String },
     /// Proxy, DNS, sertifika veya bağdaştırıcı: yeniden denenmez.
-    #[error("{0}")]
-    Unreachable(String),
+    #[error("{1}")]
+    Unreachable(Code, String),
     #[error("duraklatıldı")]
     Paused,
-    #[error("ağ hatası: {0}")]
-    Network(String),
+    #[error("ağ hatası: {1}")]
+    Network(Code, String),
     #[error("disk hatası: {0}")]
     Io(#[from] std::io::Error),
 }
 
 impl From<reqwest::Error> for DownloadError {
     fn from(e: reqwest::Error) -> Self {
-        let (msg, kind) = classify(&e);
+        let (msg, kind, code) = classify(&e);
         match kind {
             // Ayar veya güven sorunu: yeniden denemek aynı sonucu verir, kullanıcı hemen görsün.
-            Kind::Permanent => DownloadError::Unreachable(msg),
-            Kind::Transient => DownloadError::Network(msg),
+            Kind::Permanent => DownloadError::Unreachable(code, msg),
+            Kind::Transient => DownloadError::Network(code, msg),
         }
     }
+}
+
+impl DownloadError {
+    /// Hata açıklayıcının kodu (§13 madde 10).
+    pub fn code(&self) -> Code {
+        match self {
+            DownloadError::BadUrl(_) => Code::BadUrl,
+            DownloadError::InsecureRefused => Code::Insecure,
+            DownloadError::Status(s) => Code::from_status(*s),
+            DownloadError::RateLimited { .. } => Code::RateLimited,
+            DownloadError::BadRange => Code::BadRange,
+            DownloadError::Changed => Code::Changed,
+            DownloadError::Refused(_) => Code::LinkMismatch,
+            DownloadError::Checksum { .. } => Code::Checksum,
+            DownloadError::Unreachable(c, _) | DownloadError::Network(c, _) => *c,
+            DownloadError::Paused => Code::Unknown,
+            DownloadError::Io(e) => Code::from_io(e),
+        }
+    }
+}
+
+/// İstemci kurulamadı: ayar hatası.
+fn net_error(e: crate::net::NetError) -> DownloadError {
+    use crate::net::NetError as N;
+    let code = match &e {
+        N::BadProxy(_) => Code::Proxy,
+        N::BadDns(_) => Code::Dns,
+        N::InterfaceUnsupported => Code::Interface,
+        N::Client(_) => Code::Network,
+    };
+    DownloadError::Unreachable(code, e.to_string())
 }
 
 enum Kind {
@@ -198,7 +230,12 @@ pub fn explain(e: &reqwest::Error) -> String {
     classify(e).0
 }
 
-fn classify(e: &reqwest::Error) -> (String, Kind) {
+/// reqwest hatasının açıklayıcı kodu.
+pub fn error_code(e: &reqwest::Error) -> Code {
+    classify(e).2
+}
+
+fn classify(e: &reqwest::Error) -> (String, Kind, Code) {
     let mut chain = Vec::new();
     let mut cur: Option<&dyn std::error::Error> = Some(e);
     while let Some(c) = cur {
@@ -208,18 +245,30 @@ fn classify(e: &reqwest::Error) -> (String, Kind) {
     let all = chain.join(": ").to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| all.contains(w));
     let detail = chain.last().cloned().unwrap_or_else(|| e.to_string());
-    let with = |hint: &str, kind| (format!("{hint} ({detail})"), kind);
+    let with = |hint: &str, kind, code| (format!("{hint} ({detail})"), kind, code);
     use Kind::{Permanent, Transient};
 
     if has(&["certificate", "unknownissuer"]) {
+        // Süresi dolmuş / henüz geçerli olmayan sertifika çoğu zaman yanlış saattir.
+        let time = has(&["expired", "notvalidyet", "not valid yet"]);
         with(
-            "Sunucunun sertifikası doğrulanamadı. Saat yanlışsa düzeltin; kurum ağındaysanız kurumun kök sertifikasının sisteme yüklü olduğundan emin olun.",
+            if time {
+                "Sunucunun sertifikasının tarihi tutmuyor. Bilgisayarın tarihi ve saati doğru mu bakın."
+            } else {
+                "Sunucunun sertifikası doğrulanamadı. Saat yanlışsa düzeltin; kurum ağındaysanız kurumun kök sertifikasının sisteme yüklü olduğundan emin olun."
+            },
             Permanent,
+            if time { Code::CertTime } else { Code::Cert },
         )
     } else if has(&["proxy", "socks"]) {
         with(
             "Proxy'ye bağlanılamadı veya proxy isteği reddetti. Ağ ayarlarındaki proxy adresini ve \"Test\" sonucunu kontrol edin.",
             Permanent,
+            if has(&["407", "authentication required"]) {
+                Code::ProxyAuth
+            } else {
+                Code::Proxy
+            },
         )
     } else if has(&[
         "device not configured",
@@ -230,6 +279,7 @@ fn classify(e: &reqwest::Error) -> (String, Kind) {
         with(
             "Seçili ağ bağdaştırıcısı yok veya kapalı. Bağdaştırıcıya bağlama açık olduğu için trafik başka yoldan gönderilmedi.",
             Permanent,
+            Code::Interface,
         )
     } else if has(&["temporary failure", "try again", "server misbehaving"])
         && has(&["dns", "resolve", "lookup", "name"])
@@ -237,6 +287,7 @@ fn classify(e: &reqwest::Error) -> (String, Kind) {
         with(
             "Ad şu an çözümlenemiyor (DNS geçici olarak yanıt vermiyor).",
             Transient,
+            Code::DnsTemp,
         )
     } else if has(&[
         "dns",
@@ -249,11 +300,12 @@ fn classify(e: &reqwest::Error) -> (String, Kind) {
         with(
             "Ad çözümlenemedi (DNS). Bağlantıyı ve Ağ ayarlarındaki DNS seçimini kontrol edin.",
             Permanent,
+            Code::Dns,
         )
     } else if e.is_timeout() || has(&["timed out"]) {
-        with("Sunucu zamanında yanıt vermedi.", Transient)
+        with("Sunucu zamanında yanıt vermedi.", Transient, Code::Timeout)
     } else if has(&["connection refused"]) {
-        with("Sunucu bağlantıyı reddetti.", Transient)
+        with("Sunucu bağlantıyı reddetti.", Transient, Code::ConnRefused)
     } else if has(&[
         "network is unreachable",
         "no route to host",
@@ -262,9 +314,18 @@ fn classify(e: &reqwest::Error) -> (String, Kind) {
         with(
             "Ağa ulaşılamıyor; bağlantı geri gelince yeniden denenecek.",
             Transient,
+            Code::Offline,
         )
+    } else if has(&[
+        "connection reset",
+        "broken pipe",
+        "unexpected eof",
+        "connection closed",
+        "connection aborted",
+    ]) {
+        with("Bağlantı yarıda kesildi.", Transient, Code::ConnReset)
     } else {
-        (detail, Transient)
+        (detail, Transient, Code::Network)
     }
 }
 
@@ -338,11 +399,13 @@ pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> 
     let http = opts
         .network
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
-        .map_err(|e| DownloadError::Network(e.to_string()))?;
+        .map_err(net_error)?;
     let t0 = Instant::now();
     let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers))
         .await
-        .map_err(|_| DownloadError::Network("sunucu 20 saniyede yanıt vermedi".into()))??;
+        .map_err(|_| {
+            DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+        })??;
     let ttfb_ms = t0.elapsed().as_millis() as u64;
     let name = opts
         .name
@@ -391,7 +454,7 @@ pub async fn run(
     let http = opts
         .network
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
-        .map_err(|e| DownloadError::Network(e.to_string()))?;
+        .map_err(net_error)?;
     let t0 = Instant::now();
     let mut probe = with_retry(&cancel, &opts.report, || probe(&http, &url, &opts.headers)).await?;
     {
@@ -637,7 +700,7 @@ pub async fn check_new_link(
     let http = opts
         .network
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
-        .map_err(|e| DownloadError::Network(e.to_string()))?;
+        .map_err(net_error)?;
     let p = probe(&http, &url, &opts.headers).await?;
     if p.is_html() {
         return Err(DownloadError::Refused(
@@ -743,8 +806,12 @@ fn is_html(resp: &reqwest::Response) -> bool {
 }
 
 fn total_from_range(resp: &reqwest::Response) -> Option<u64> {
-    resp.headers()
-        .get(header::CONTENT_RANGE)?
+    total_from_headers(resp.headers())
+}
+
+/// `Content-Range: bytes 0-0/1234` → 1234.
+pub(crate) fn total_from_headers(h: &header::HeaderMap) -> Option<u64> {
+    h.get(header::CONTENT_RANGE)?
         .to_str()
         .ok()?
         .rsplit('/')
@@ -883,7 +950,7 @@ async fn sleep_or_cancel(d: Duration, cancel: &AtomicBool) {
 fn is_transient(e: &DownloadError) -> bool {
     matches!(
         e,
-        DownloadError::Network(_) | DownloadError::RateLimited { .. }
+        DownloadError::Network(..) | DownloadError::RateLimited { .. }
     ) || matches!(e, DownloadError::Status(s) if [408, 425, 500, 502, 504].contains(s))
 }
 
@@ -1206,7 +1273,10 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
             _ => {}
         }
         if rounds >= 8 {
-            return Err(DownloadError::Network("indirme ilerlemiyor".into()));
+            return Err(DownloadError::Network(
+                Code::Stalled,
+                "indirme ilerlemiyor".into(),
+            ));
         }
         sleep_or_cancel(BACKOFF[rounds.min(BACKOFF.len() - 1)], &ctx.cancel).await;
         rounds += 1;
@@ -1407,7 +1477,7 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
                     return Err(Fail::Reopen);
                 }
                 return Err(Fail::Error(
-                    DownloadError::Network("bağlantı takıldı".into()),
+                    DownloadError::Network(Code::Stalled, "bağlantı takıldı".into()),
                     Some(Duration::ZERO),
                 ));
             }
@@ -1546,7 +1616,8 @@ async fn single_stream(
         let Some(item) = or_cancel(cancel, next).await else {
             return Err(DownloadError::Paused);
         };
-        let Some(chunk) = item.map_err(|_| DownloadError::Network("bağlantı takıldı".into()))?
+        let Some(chunk) =
+            item.map_err(|_| DownloadError::Network(Code::Stalled, "bağlantı takıldı".into()))?
         else {
             break;
         };
@@ -1568,9 +1639,10 @@ async fn single_stream(
     if let Some(size) = probe.size
         && offset != size
     {
-        return Err(DownloadError::Network(format!(
-            "{offset} / {size} bayt alındı"
-        )));
+        return Err(DownloadError::Network(
+            Code::ConnReset,
+            format!("{offset} / {size} bayt alındı"),
+        ));
     }
     Ok(offset)
 }

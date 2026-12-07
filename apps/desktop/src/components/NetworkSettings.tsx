@@ -39,7 +39,7 @@ function summarize(r: TestReport): string {
 
 const field = "h-9 w-full rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function NetworkSettings({ onClose }: { onClose: () => void }) {
+export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; /** "Neden indiremiyorum?" teşhisini açar. */ onDiagnose?: () => void }) {
   const [cfg, setCfg] = useState<NetworkConfig | null>(null);
   const [interfaces, setInterfaces] = useState<string[]>([]);
   const [manualUrl, setManualUrl] = useState("");
@@ -179,6 +179,7 @@ export function NetworkSettings({ onClose }: { onClose: () => void }) {
 
         <div className="flex gap-2">
           <Button variant="secondary" onClick={runTest} disabled={test.state === "running"}>Test</Button>
+          {onDiagnose && <Button variant="ghost" onClick={onDiagnose}>Bir adresi sına…</Button>}
           <Button className="ml-auto" variant="ghost" onClick={onClose}>Vazgeç</Button>
           <Button onClick={save}>Kaydet</Button>
         </div>

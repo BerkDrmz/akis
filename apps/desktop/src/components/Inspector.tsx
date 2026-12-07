@@ -1,9 +1,11 @@
-import { useEffect, useId, useState } from "react";
-import { ExternalLink, FolderOpen, Info, Pause, Play, RotateCcw, ShieldAlert, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ExternalLink, FolderOpen, Info, Pause, Play, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { ErrorCard } from "@/components/ErrorCard";
 import { PreviewCard } from "@/components/PreviewCard";
 import { Button } from "@/components/ui/button";
 import { field } from "@/components/ui/dialog";
-import { engine, errorText, type Category, type Queue } from "@/lib/engine";
+import { engine, errorText, type Category, type FixKind, type Queue } from "@/lib/engine";
+import { explanationOf, useExplanations } from "@/lib/explain";
 import { canPause, canResume, displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 
@@ -12,19 +14,17 @@ type Props = {
   queues: Queue[];
   categories: Category[];
   onSettings: (it: Item) => void;
-  onCertificate: (it: Item) => void;
+  /** Hata kartındaki öneri (§13 madde 10). */
+  onFix: (it: Item, kind: FixKind) => void;
   onProperties: (it: Item) => void;
   onDelete: (withFile: boolean) => void;
   onError: (text: string | null) => void;
 };
 
-const isCertError = (e: string | null) => !!e && /sertifika/i.test(e);
-const isChanged = (e: string | null) => !!e && e.includes("sunucuda değişti");
-
 const select = cn(field, "h-8 text-xs");
 
 /** Seçili indirmenin ayrıntıları ve eylemleri; çoklu seçimde toplu eylemler. Tam özellikler `PropertiesDialog`'da. */
-export function Inspector({ items, queues, categories, onSettings, onCertificate, onProperties, onDelete, onError }: Props) {
+export function Inspector({ items, queues, categories, onSettings, onFix, onProperties, onDelete, onError }: Props) {
   const ids = items.map((x) => x.id);
   const act = (p: Promise<unknown>) => {
     onError(null);
@@ -94,7 +94,7 @@ export function Inspector({ items, queues, categories, onSettings, onCertificate
     );
   }
 
-  return <Single it={one} common={common} act={act} onSettings={onSettings} onCertificate={onCertificate} onProperties={onProperties} onDelete={onDelete} />;
+  return <Single it={one} common={common} act={act} onSettings={onSettings} onFix={onFix} onProperties={onProperties} onDelete={onDelete} />;
 }
 
 function Single({
@@ -102,7 +102,7 @@ function Single({
   common,
   act,
   onSettings,
-  onCertificate,
+  onFix,
   onProperties,
   onDelete,
 }: {
@@ -110,7 +110,7 @@ function Single({
   common: React.ReactNode;
   act: (p: Promise<unknown>) => void;
   onSettings: (it: Item) => void;
-  onCertificate: (it: Item) => void;
+  onFix: (it: Item, kind: FixKind) => void;
   onProperties: (it: Item) => void;
   onDelete: (withFile: boolean) => void;
 }) {
@@ -120,6 +120,11 @@ function Single({
   const [note, setNote] = useState(it.note ?? "");
   const noteId = useId();
   const linkId = useId();
+  const linkInput = useRef<HTMLInputElement>(null);
+  useExplanations();
+  const x = explanationOf(it.error_code);
+  // Yeni bağlantı bekleyen indirmede alan zaten panelde; başka durumda Özellikler açılır.
+  const fix = (kind: FixKind) => (kind === "new_link" && it.needs_link ? linkInput.current?.focus() : onFix(it, kind));
   useEffect(() => setNote(it.note ?? ""), [it.id, it.note]);
   const pct = it.size ? Math.min(100, (it.downloaded / it.size) * 100) : null;
   const stopped = it.status === "paused" || it.status === "failed" || (it.status === "queued" && !it.error);
@@ -154,8 +159,8 @@ function Single({
       <PreviewCard it={it} act={act} />
       <div className="min-w-0">
         <h2 className="text-sm font-semibold break-words">{displayName(it)}</h2>
-        <p className={cn("mt-0.5 text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(it)}</p>
-        {it.error && it.status !== "failed" && <p className="mt-1 text-xs text-muted-foreground">{it.error}</p>}
+        <p className={cn("mt-0.5 text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{it.status === "failed" && x ? "İndirilemedi" : statusText(it)}</p>
+        {it.error && !x && it.status !== "failed" && <p className="mt-1 text-xs text-muted-foreground">{it.error}</p>}
         {pct !== null && it.status !== "done" && (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
             <div className={cn("h-full rounded-full transition-[width]", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
@@ -163,20 +168,16 @@ function Single({
         )}
       </div>
 
+      {x && it.status !== "done" && it.status !== "running" && <ErrorCard x={x} raw={it.error} soft={it.status !== "failed"} onFix={fix} />}
+
       <div className="flex flex-wrap gap-1.5">
         {canPause(it) && <Button size="sm" variant="secondary" onClick={() => act(engine.pause(it.id))}><Pause aria-hidden /> Durdur</Button>}
-        {canResume(it) && <Button size="sm" onClick={() => act(engine.resume(it.id))}><Play aria-hidden /> {it.status === "queued" ? "Başlat" : "Sürdür"}</Button>}
+        {canResume(it) && !(x && it.status === "failed" && x.fixes.some((f) => f.kind === "retry")) && <Button size="sm" onClick={() => act(engine.resume(it.id))}><Play aria-hidden /> {it.status === "queued" ? "Başlat" : "Sürdür"}</Button>}
         {it.status === "done" && it.path && !it.missing && (
           <>
             <Button size="sm" onClick={() => act(engine.openFile(it.path!))}><ExternalLink aria-hidden /> Aç</Button>
             <Button size="sm" variant="secondary" onClick={() => act(engine.reveal(it.path!))}><FolderOpen aria-hidden /> Klasörde göster</Button>
           </>
-        )}
-        {it.status === "failed" && isCertError(it.error) && (
-          <Button size="sm" variant="secondary" onClick={() => onCertificate(it)}><ShieldAlert aria-hidden /> Sertifikaya bak</Button>
-        )}
-        {it.status === "failed" && isChanged(it.error) && (
-          <Button size="sm" variant="secondary" onClick={() => act(engine.restart(it.id))} title="Eldeki kısım silinir"><RotateCcw aria-hidden /> Baştan indir</Button>
         )}
         {stopped && <Button size="sm" variant="ghost" onClick={() => onSettings(it)}><SlidersHorizontal aria-hidden /> Bağlantı ayarları</Button>}
         <Button size="sm" variant="ghost" onClick={() => onProperties(it)} title="Alt+Enter"><Info aria-hidden /> Özellikler</Button>
@@ -185,7 +186,7 @@ function Single({
       {it.needs_link && (
         <form onSubmit={submitLink} className="grid gap-1.5">
           <label htmlFor={linkId} className="text-xs font-medium">Yeni bağlantı</label>
-          <input id={linkId} className={cn(field, "h-8 text-xs")} value={link} spellCheck={false} placeholder="Sayfadan yeniden alıp yapıştırın" onChange={(e) => setLink(e.target.value)} />
+          <input ref={linkInput} id={linkId} className={cn(field, "h-8 text-xs")} value={link} spellCheck={false} placeholder="Sayfadan yeniden alıp yapıştırın" onChange={(e) => setLink(e.target.value)} />
           <Button size="sm" type="submit" disabled={!link.trim() || checking}>{checking ? "Denetleniyor…" : "Doğrula ve sürdür"}</Button>
           {linkError && <p role="alert" className="text-xs text-destructive">{linkError}</p>}
         </form>

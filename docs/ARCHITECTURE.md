@@ -126,3 +126,10 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Masaüstü: `lib/columns.ts` (sütun tanımları, hücre metni, sıralama anahtarı, düzen çözümü), `lib/filters.ts` (süzgeç türleri, eşleşme, çip metni), `components/FilterPopover.tsx`, `components/ColumnsDialog.tsx`. Tablo başlığı ve gövdesi aynı grid şablonunu kullanır; yatay kaydırmada başlık gövdeyle birlikte kayar.
 - Başlıkta taşıma ve boyutlandırma işaretçi olaylarıyla yapılır; başlık satırında yerel `dragstart` engellenir (WebKit aksi hâlde sürüklemeyi devralır ve `pointerup` gelmez). İçeriğe sığdırma metnin tam genişliğini `Range` ile ölçer, hücredeki boşluğu saymaz.
 
+## Hata açıklayıcı ve ağ teşhisi (0.8.0-dev, şema 8, M2)
+
+- `explain.rs` tek kaynaktır: kararlı `Code` (snake_case, veritabanında `downloads.error_code`), her kodun başlığı, nedeni ve sıralı çözümleri (`Fix`). Masaüstü, CLI (`akis why ID`) ve ileride MCP aynı metni kullanır; arayüz yalnızca `Fix` türünü bir eyleme bağlar.
+- Kod hatanın doğduğu yerde konur: `DownloadError::Unreachable(Code, …)` / `Network(Code, …)`, `classify` reqwest hatasını (sertifika, sertifika tarihi, proxy, proxy girişi, DNS, bağlantı reddi/sıfırlama, zaman aşımı) ayırır, HTTP durumları `Code::from_status`, disk hataları `Code::from_io` ile. `set_failure` hata metniyle kodu birlikte yazar; bitiş ve yeniden indirme kodu siler.
+- `manager/diagnose.rs`: `Manager::diagnose(url, on)` indirmenin kendi ayarlarıyla (site kuralı, UA, proxy, DNS, bağdaştırıcı, güvenilen sertifikalar) sırayla ağ yolu, proxy, DNS, TCP, TLS, HTTPS incelemesi, saat ve sunucu yanıtı adımlarını çalıştırır; her adım `Step` olarak akar. İlk kesin hatadan sonra kalan adımlar "denenmedi" olur. HTTPS incelemesi yalnızca uç sertifikanın DER baytlarında bilinen antivirüs / ağ geçidi adlarını arar (`net::Seen`).
+- Masaüstü `src-tauri/src/explain.rs`: `explanations`, `diagnose` (adımlar `ipc::Channel` ile canlı gelir), `open_clock_settings`. Arayüzde `ErrorCard` (Özellikler panelinde), `DiagnoseDialog`, `SignInDialog`; durum sütunu hata başlığını gösterir.
+

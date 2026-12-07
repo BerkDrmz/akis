@@ -13,6 +13,7 @@ use hickory_resolver::config::{
 };
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
@@ -206,6 +207,21 @@ impl Network {
         &self.cfg
     }
 
+    /// Adı bu ayardaki DNS ile çözer (şifreli DNS seçiliyse onunla, değilse sistemle).
+    pub async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        match &self.resolver {
+            Some(r) => r
+                .lookup_ip(host)
+                .await
+                .map(|ips| ips.into_iter().collect())
+                .map_err(|e| e.to_string()),
+            None => tokio::net::lookup_host((host, 0))
+                .await
+                .map(|a| a.map(|s| s.ip()).collect())
+                .map_err(|e| e.to_string()),
+        }
+    }
+
     /// Aynı DNS ve bağdaştırıcıyla, başka proxy seçimiyle (site kuralı veya indirmenin kendi
     /// ayarı). Genel "proxy'siz adresler" listesi burada uygulanmaz: seçim zaten siteye özeldir.
     pub fn with_proxy(&self, proxy: Proxy) -> Network {
@@ -223,12 +239,12 @@ impl Network {
 
     /// `trusted`: kullanıcının bu site için onayladığı sertifika parmak izleri; doğrulama
     /// başarısız olursa yalnızca bunlar kabul edilir. `seen`: sunucunun gösterdiği uç
-    /// sertifikanın parmak izi buraya yazılır (onay penceresi için).
+    /// sertifika (DER) buraya yazılır (onay penceresi ve teşhis için).
     pub fn client_with(
         &self,
         allow_insecure_http: bool,
         trusted: &[String],
-        seen: Option<Arc<Mutex<Option<String>>>>,
+        seen: Option<Seen>,
     ) -> Result<reqwest::Client, NetError> {
         let policy = reqwest::redirect::Policy::custom(move |a| {
             if a.previous().len() >= 10 {
@@ -280,6 +296,9 @@ impl Network {
     }
 }
 
+/// Sunucunun gösterdiği uç sertifika (DER), TLS el sıkışmasında yazılır.
+pub type Seen = Arc<Mutex<Option<Vec<u8>>>>;
+
 /// Sertifika köklerini arka planda önceden yükler (ilk indirme beklemesin).
 pub fn prewarm() {
     std::thread::spawn(|| {
@@ -294,7 +313,7 @@ pub const USER_AGENT: &str = concat!("Akis/", env!("CARGO_PKG_VERSION"));
 /// yalnızca kullanıcının onayladığı uç sertifika parmak izi kabul edilir. Doğrulama hiçbir
 /// zaman genel olarak kapatılmaz.
 mod tls {
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::sync::{Arc, OnceLock};
 
     use rustls::client::WebPkiServerVerifier;
     use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -328,7 +347,7 @@ mod tls {
     struct Pinning {
         inner: Arc<WebPkiServerVerifier>,
         trusted: Vec<String>,
-        seen: Option<Arc<Mutex<Option<String>>>>,
+        seen: Option<super::Seen>,
     }
 
     impl ServerCertVerifier for Pinning {
@@ -342,7 +361,7 @@ mod tls {
         ) -> Result<ServerCertVerified, rustls::Error> {
             let fp = hex::encode(Sha256::digest(end_entity.as_ref()));
             if let Some(seen) = &self.seen {
-                *seen.lock().unwrap() = Some(fp.clone());
+                *seen.lock().unwrap() = Some(end_entity.as_ref().to_vec());
             }
             match self
                 .inner
@@ -394,7 +413,7 @@ mod tls {
 
     pub(super) fn config(
         trusted: &[String],
-        seen: Option<Arc<Mutex<Option<String>>>>,
+        seen: Option<super::Seen>,
     ) -> Result<rustls::ClientConfig, NetError> {
         let inner = WebPkiServerVerifier::builder_with_provider(roots(), provider())
             .build()
@@ -441,7 +460,11 @@ pub async fn certificate(network: &Network, url: &str) -> Result<CertCheck, Stri
     let res = tokio::time::timeout(Duration::from_secs(20), client.head(parsed.clone()).send())
         .await
         .map_err(|_| "20 saniyede yanıt gelmedi".to_string())?;
-    let sha = seen.lock().unwrap().clone();
+    let sha = seen
+        .lock()
+        .unwrap()
+        .as_deref()
+        .map(|der| hex::encode(Sha256::digest(der)));
     let host = parsed.host_str().unwrap_or_default().to_string();
     match (sha, res) {
         (Some(sha256), Ok(_)) => Ok(CertCheck {

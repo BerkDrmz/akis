@@ -76,7 +76,7 @@ async fn socks5h_resolves_names_at_the_proxy() {
     .unwrap_err();
     assert!(err.to_string().contains("DNS"), "{err}");
     assert!(
-        matches!(err, DownloadError::Unreachable(_)),
+        matches!(err, DownloadError::Unreachable(..)),
         "olmayan ad yeniden denenmemeli: {err:?}"
     );
 }
@@ -147,7 +147,7 @@ async fn interface_binding_acts_as_kill_switch() {
         .await
         .unwrap_err();
     assert!(
-        matches!(err, DownloadError::Unreachable(_)),
+        matches!(err, DownloadError::Unreachable(..)),
         "yeniden denenmemeli: {err:?}"
     );
     assert_eq!(
