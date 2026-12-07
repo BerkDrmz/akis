@@ -32,6 +32,9 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 - Kaynak etiketi: macOS `com.apple.quarantine` + `kMDItemWhereFroms`, Windows `Zone.Identifier`, Linux `user.xdg.origin.url`.
 - Arşiv çıkarma Swift sürümündeki sınırları korur: 8 GiB, 20.000 öğe, şifreli öğe / bağlantı / hedef dışı yol reddi, çalıştırma izni kapalı.
 - Veri klasörü `0700`, içindeki dosyalar `0600` (yedekler ve günlükler dahil).
+- Taşıma ve yeniden adlandırma (0.8.0-dev) var olan dosyanın üzerine asla yazmaz; yeni ad da aynı temizlikten geçer. "Birlikte aç", "Önizle" ve özet hesaplama yol değil indirme kimliği alır: yalnızca Akış'ın indirdiği, diskte duran dosyaya dokunulur.
+- Yeniden indirmede eski dosya yenisi doğrulanıp yayımlanana kadar yerinde kalır, sonra sistem çöpüne gider; yeni indirme başarısız olursa eskisine dokunulmaz.
+- Sunucunun bildirdiği özet uyuşmazsa dosya yine yayımlanır ama satırda ve özelliklerde uyarı görünür; kullanıcının verdiği `--sha256` uyuşmazsa dosya hiç yayımlanmaz.
 
 ## Sırlar
 

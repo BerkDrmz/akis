@@ -2,6 +2,7 @@
 
 pub mod browser;
 pub mod categories;
+pub mod checksum;
 pub mod download;
 pub mod ef2;
 pub mod links;

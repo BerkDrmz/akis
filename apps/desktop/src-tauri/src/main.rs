@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adding;
+mod files;
 mod notify;
 mod shell;
 mod switches;
@@ -531,6 +532,13 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            files::relocate_download,
+            files::redownload,
+            files::compute_checksums,
+            files::verify_checksum,
+            files::download_history,
+            files::open_with,
+            files::quick_look,
             default_download_dir,
             list_downloads,
             add_download,

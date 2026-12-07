@@ -5,6 +5,7 @@
 //! çağrılmalıdır (görev başlatırlar).
 
 mod adding;
+mod files;
 mod queues;
 mod trash;
 
@@ -12,6 +13,7 @@ pub use adding::{
     AddSummary, BulkOptions, ImportedList, Inspection, Login, Recent, TargetCheck, entry_settings,
     read_list,
 };
+pub use files::move_file;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -108,6 +110,19 @@ pub struct Preferences {
     pub file_info: bool,
     /// Panodaki uygun bağlantıları ekleme penceresiyle öner (A08). Gizlilik: varsayılan kapalı.
     pub watch_clipboard: bool,
+    /// Listede çift tıklayınca (B06); Enter bitmiş dosyayı açar, Alt+Enter özellikler.
+    pub double_click: DoubleClick,
+}
+
+/// Çift tıklama davranışı.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DoubleClick {
+    /// Bitmişse dosyayı aç, değilse özellikler.
+    #[default]
+    Open,
+    Folder,
+    Properties,
 }
 
 /// İsteklerde hangi User-Agent gönderilir.
@@ -139,6 +154,7 @@ impl Default for Preferences {
             user_agent: UaMode::Browser,
             file_info: true,
             watch_clipboard: false,
+            double_click: DoubleClick::Open,
         }
     }
 }
@@ -855,8 +871,9 @@ impl Manager {
             let requeue = me.requeue.lock().unwrap().remove(&id);
             let _ = match &result {
                 Ok(o) => {
-                    let r = me.store.finish(id, &o.path, o.size, &o.sha256);
+                    let r = me.store.finish(id, &o.path, o.size, &o.sha256, &o.checks);
                     me.reclassify(id, &o.path);
+                    me.after_finish(id);
                     r
                 }
                 Err(DownloadError::Paused) if requeue => {

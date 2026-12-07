@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { Copy, FileCheck2, Power, Replace, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type AfterPending, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
+import { engine, type AfterPending, type DoubleClick, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
 
 type BoolPref = "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
@@ -113,7 +113,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [logins, setLogins] = useState<Login[]>([]);
   const [browserUa, setBrowserUa] = useState("");
   const [cleared, setCleared] = useState(false);
-  const ids = { tray: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId() };
+  const ids = { tray: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
@@ -157,6 +157,24 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
         {row(ids.done, "notify_done", "İndirme bitince")}
         {row(ids.failed, "notify_failed", "İndirme başarısız olunca")}
         {row(ids.queue, "notify_queue", "Kuyruk bitince")}
+
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Liste</h3>
+        {prefs && (
+          <div className="grid gap-1.5">
+            <label htmlFor={ids.dbl} className="text-sm">Listede çift tıklayınca</label>
+            <select
+              id={ids.dbl}
+              className="h-8 rounded-md border border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              value={prefs.double_click}
+              onChange={(e) => save({ ...prefs, double_click: e.target.value as DoubleClick })}
+            >
+              <option value="open">Bitmiş dosyayı aç</option>
+              <option value="folder">Klasöründe göster</option>
+              <option value="properties">Özellikleri aç</option>
+            </select>
+            <p className="text-xs text-muted-foreground">Enter dosyayı açar, {navigator.platform.includes("Mac") ? "⌥" : "Alt+"}Enter özellikleri, F2 yeniden adlandırır. Bitmemiş indirmede çift tıklama sürdürür ya da özellikleri açar.</p>
+          </div>
+        )}
 
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Ekleme</h3>
         {row(ids.info, "file_info", "Eklerken dosya bilgisi penceresini göster", "Ad, boyut, kategori ve klasör seçilir. Kapalıysa indirme doğrudan başlar ya da kuyruğa girer.")}

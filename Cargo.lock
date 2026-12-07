@@ -43,6 +43,7 @@ name = "akis-core"
 version = "0.8.0-dev"
 dependencies = [
  "akis-lab",
+ "crc32fast",
  "futures-util",
  "hex",
  "hickory-resolver",
@@ -50,6 +51,7 @@ dependencies = [
  "jiff 1.1.0",
  "keyring",
  "libc",
+ "md-5",
  "percent-encoding",
  "proptest",
  "reqwest 0.12.28",
@@ -58,6 +60,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
@@ -2752,6 +2755,16 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms 0.3.0",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest 0.10.7",
 ]
 
 [[package]]

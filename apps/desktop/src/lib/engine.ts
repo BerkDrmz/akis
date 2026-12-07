@@ -29,7 +29,44 @@ export interface Record {
   note: string | null;
   /** Tamamlanmış ama dosya diskte yok. */
   missing: boolean;
+  /** Doğrulanan özetler: sunucunun bildirdikleri ve kullanıcının yapıştırdıkları. */
+  checks: Check[];
+  /** Sürerken verilen ad; bitince uygulanır. */
+  pending_name: string | null;
+  /** Yeniden indirmede değiştirilecek eski dosya. */
+  replaces: string | null;
 }
+
+export type Algo = "md5" | "sha1" | "sha256" | "sha512" | "crc32";
+export const ALGOS: { id: Algo; label: string }[] = [
+  { id: "md5", label: "MD5" },
+  { id: "sha1", label: "SHA-1" },
+  { id: "sha256", label: "SHA-256" },
+  { id: "sha512", label: "SHA-512" },
+  { id: "crc32", label: "CRC32" },
+];
+export const algoLabel = (a: Algo) => ALGOS.find((x) => x.id === a)?.label ?? a;
+
+export interface Check {
+  algo: Algo;
+  expected: string;
+  source: "server" | "user";
+  ok: boolean;
+}
+
+export interface Sum {
+  algo: Algo;
+  label: string;
+  value: string;
+}
+
+export interface LogEntry {
+  at: number;
+  kind: string;
+  detail: string | null;
+}
+
+export type DoubleClick = "open" | "folder" | "properties";
 
 export const MAIN_QUEUE = 1;
 
@@ -135,6 +172,8 @@ export interface Preferences {
   file_info: boolean;
   /** Panodaki dosya bağlantılarını öner (A08, varsayılan kapalı). */
   watch_clipboard: boolean;
+  /** Listede çift tıklayınca. */
+  double_click: DoubleClick;
 }
 
 export type UaMode = { mode: "browser" } | { mode: "akis" } | { mode: "custom"; value: string };
@@ -340,6 +379,13 @@ export const engine = {
   undoWindowMs: () => invoke<number>("undo_window_ms"),
   pauseAll: () => invoke<number>("pause_all"),
   openFile: (path: string) => invoke<void>("open_file", { path }),
+  relocate: (id: number, dir: string | null, name: string | null) => invoke<Record>("relocate_download", { id, dir, name }),
+  redownload: (id: number) => invoke<Record>("redownload", { id }),
+  checksums: (id: number, algos: Algo[]) => invoke<Sum[]>("compute_checksums", { id, algos }),
+  verify: (id: number, value: string) => invoke<Check>("verify_checksum", { id, value }),
+  history: (id: number) => invoke<LogEntry[]>("download_history", { id }),
+  openWith: (id: number) => invoke<boolean>("open_with", { id }),
+  quickLook: (id: number) => invoke<void>("quick_look", { id }),
   refreshLink: (id: number, url: string) => invoke<Record>("refresh_link", { id, url }),
   updateSettings: (id: number, settings: DownloadSettings) => invoke<Record>("update_download_settings", { id, settings }),
   getRules: () => invoke<SiteRule[]>("get_site_rules"),

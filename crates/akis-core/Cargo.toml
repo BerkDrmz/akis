@@ -24,6 +24,9 @@ httpdate = "1"
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "https-ring", "tls-ring", "webpki-roots"] }
 trash = "5"
 jiff = "1.1.0"
+md-5 = "0.10"
+sha1 = "0.10"
+crc32fast = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

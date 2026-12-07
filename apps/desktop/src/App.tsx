@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDownToLine, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, FileUp, ListChecks, ListPlus, Network, Pause, Play, Plus, Search, Settings2, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, ArrowDownToLine, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
+import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
 import { CertificateDialog, DownloadSettingsDialog } from "@/components/DownloadDialogs";
+import { PropertiesDialog, type PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable } from "@/components/DownloadTable";
 import { Inspector } from "@/components/Inspector";
 import { AfterQueueDialog, DuplicateDialog, GeneralDialog, UndoToast } from "@/components/ListDialogs";
@@ -21,6 +23,10 @@ type Pending = { existing: Record; req: AddRequest };
 type Toast = { ids: number[]; text: string; until: number };
 type AddOpen = { text?: string; list?: ImportedList; tab?: AddTab; when?: string };
 type InfoOpen = { url: string; name?: string | null; dir?: string | null; when: string };
+type MenuOpen = { x: number; y: number; ids: number[] };
+type PropsOpen = { id: number; tab?: PropTab; focusName?: boolean; focusLink?: boolean };
+
+const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
 const LIST_FILE = /\.(ef2|txt|lst)$/i;
 
@@ -55,6 +61,8 @@ export default function App() {
   const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
   const [clipboard, setClipboard] = useState<string[] | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [menu, setMenu] = useState<MenuOpen | null>(null);
+  const [propsOpen, setPropsOpen] = useState<PropsOpen | null>(null);
   const prefsRef = useRef<Preferences | null>(null);
   prefsRef.current = prefs;
 
@@ -342,6 +350,99 @@ export default function App() {
     else if (canResume(it)) act(engine.resume(it.id));
   }
 
+  /** Çift tıklama: tercihe göre aç, klasörde göster ya da özellikler (B06). */
+  function doubleClick(it: Item) {
+    const usable = it.status === "done" && it.path && !it.missing;
+    const mode = prefs?.double_click ?? "open";
+    if (mode === "properties" || !usable) {
+      if (mode !== "properties" && canResume(it)) return act(engine.resume(it.id));
+      return setPropsOpen({ id: it.id });
+    }
+    act(mode === "folder" ? engine.reveal(it.path!) : engine.openFile(it.path!));
+  }
+
+  /** Seçilenleri klasör seçerek taşır (yarım kalanlar dahil; sürenler atlanır). */
+  async function moveTo(targets: Item[]) {
+    const d = await engine.pickFolder(targets[0]?.dir ?? null);
+    if (!d) return;
+    setError(null);
+    let moved = 0;
+    for (const it of targets) {
+      if (it.status === "running" || it.dir === d) continue;
+      try {
+        await engine.relocate(it.id, d, null);
+        moved++;
+      } catch (e) {
+        setError(`${it.name ?? it.url}: ${errorText(e)}`);
+      }
+    }
+    if (moved) act(engine.rememberRecent(null, d));
+  }
+
+  function menuEntries(targets: Item[]): MenuEntry[] {
+    const one = targets.length === 1 ? targets[0] : null;
+    const file = one && one.status === "done" && one.path && !one.missing ? one : null;
+    const pausable = targets.filter(canPause);
+    const resumable = targets.filter(canResume);
+    const ids = targets.map((x) => x.id);
+    const count = targets.length > 1 ? ` (${targets.length})` : "";
+    const queueOf = targets.every((x) => x.queue_id === targets[0].queue_id) ? targets[0].queue_id : undefined;
+    const del = isMac ? "⌫" : "Del";
+    const entries: (MenuEntry | false | null)[] = [
+      file && { label: "Aç", icon: ExternalLink, hint: "↵", onSelect: () => act(engine.openFile(file.path!)) },
+      file && { label: "Birlikte aç…", icon: AppWindow, onSelect: () => act(engine.openWith(file.id)) },
+      file && { label: "Önizle", icon: Eye, onSelect: () => act(engine.quickLook(file.id)) },
+      file && { label: "Klasörde göster", icon: FolderOpen, onSelect: () => act(engine.reveal(file.path!)) },
+      file && "sep",
+      resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? "Başlat" : "Sürdür"}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
+      pausable.length > 0 && { label: `Durdur${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
+      one && one.status !== "running" && { label: one.status === "done" ? "Yeniden indir" : "Baştan indir", icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
+      one && one.status !== "done" && one.status !== "running" && { label: "İndirme adresini yenile…", icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
+      "sep",
+      one && { label: one.status === "running" ? "Bitince yeniden adlandır…" : "Yeniden adlandır…", icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
+      targets.some((x) => x.status !== "running") && { label: `Taşı…${count}`, icon: FolderInput, onSelect: () => moveTo(targets) },
+      file && { label: "Sağlamayı doğrula…", icon: ShieldCheck, onSelect: () => setPropsOpen({ id: file.id, tab: "checksum" }) },
+      {
+        label: "Kuyruğa ekle",
+        icon: ListOrdered,
+        submenu: [
+          { label: "Kuyruk yok", checked: queueOf === null, onSelect: () => act(engine.moveToQueue(ids, null)) },
+          "sep",
+          ...queues.map((q): MenuEntry => ({ label: q.name, checked: queueOf === q.id, onSelect: () => act(engine.moveToQueue(ids, q.id)) })),
+        ],
+      },
+      { label: targets.length > 1 ? "Adresleri kopyala" : "Adresi kopyala", icon: Copy, onSelect: () => act(navigator.clipboard.writeText(targets.map((x) => x.url).join("\n"))) },
+      "sep",
+      one && { label: "Özellikler", icon: Info, hint: isMac ? "⌥↵" : "Alt+↵", onSelect: () => setPropsOpen({ id: one.id }) },
+      { label: `Listeden kaldır${count}`, icon: Trash2, hint: del, onSelect: () => remove(ids, false) },
+      targets.some((x) => x.status === "done" && !x.missing) && { label: `Dosyayla çöpe at${count}`, icon: Trash2, hint: isMac ? "⇧⌫" : "⇧Del", danger: true, onSelect: () => remove(ids, true) },
+    ];
+    // Boşları ve art arda / uçtaki ayırıcıları at.
+    const out: MenuEntry[] = [];
+    for (const e of entries) {
+      if (!e) continue;
+      if (e === "sep" && (out.length === 0 || out[out.length - 1] === "sep")) continue;
+      out.push(e);
+    }
+    while (out[out.length - 1] === "sep") out.pop();
+    return out;
+  }
+
+  // Tarayıcının kendi sağ tık menüsü (Yenile, Öğeyi incele) yalnızca metin alanlarında kalsın.
+  useEffect(() => {
+    const off = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest("input, textarea, [contenteditable=true]") && !window.getSelection()?.toString()) e.preventDefault();
+    };
+    window.addEventListener("contextmenu", off);
+    return () => window.removeEventListener("contextmenu", off);
+  }, []);
+
+  function closeMenu() {
+    setMenu(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[role="grid"]')?.focus());
+  }
+
   function togglePause() {
     const pausable = selectedItems.filter(canPause);
     if (pausable.length) pausable.forEach((x) => act(engine.pause(x.id)));
@@ -579,6 +680,10 @@ export default function App() {
                 setFocus(f);
               }}
               onActivate={activate}
+              onDoubleClick={doubleClick}
+              onProperties={(it) => setPropsOpen({ id: it.id })}
+              onRename={(it) => setPropsOpen({ id: it.id, focusName: true })}
+              onMenu={(it, x, y) => setMenu({ x, y, ids: selected.has(it.id) ? [...selected] : [it.id] })}
               onDelete={(withFile) => remove(selectedItems.map((x) => x.id), withFile)}
               onTogglePause={togglePause}
               onReorder={currentQueue && sort === null ? reorder : undefined}
@@ -607,6 +712,7 @@ export default function App() {
             categories={categories}
             onSettings={setSettingsFor}
             onCertificate={setCertFor}
+            onProperties={(it) => setPropsOpen({ id: it.id })}
             onDelete={(withFile) => remove(selectedItems.map((x) => x.id), withFile)}
             onError={setError}
           />
@@ -694,6 +800,18 @@ export default function App() {
       </AnimatePresence>
       <AnimatePresence>{editQueue !== undefined && <QueueDialog queue={editQueue} onClose={() => setEditQueue(undefined)} />}</AnimatePresence>
       <AnimatePresence>{duplicates.length > 0 && <DuplicateDialog existing={duplicates[0].existing} onChoose={chooseDuplicate} onClose={() => setDuplicates((d) => d.slice(1))} />}</AnimatePresence>
+      <AnimatePresence>
+        {menu && (() => {
+          const targets = items.filter((x) => menu.ids.includes(x.id));
+          return targets.length > 0 && <ContextMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} label="İndirme eylemleri" entries={menuEntries(targets)} onClose={closeMenu} />;
+        })()}
+      </AnimatePresence>
+      <AnimatePresence>
+        {propsOpen && (() => {
+          const it = items.find((x) => x.id === propsOpen.id);
+          return it && <PropertiesDialog key={it.id} item={it} tab={propsOpen.tab} focusName={propsOpen.focusName} focusLink={propsOpen.focusLink} onClose={() => setPropsOpen(null)} />;
+        })()}
+      </AnimatePresence>
       <AnimatePresence>{settingsFor && <DownloadSettingsDialog record={settingsFor} onClose={() => setSettingsFor(null)} />}</AnimatePresence>
       <AnimatePresence>
         {certFor && (

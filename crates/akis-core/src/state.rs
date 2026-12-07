@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
+use crate::checksum::Check;
 use crate::rules::DownloadSettings;
 use crate::schedule::Schedule;
 
@@ -106,6 +107,15 @@ pub struct Record {
     /// Tamamlanmış dosya diskte yok (taşınmış veya silinmiş). Depoda tutulmaz; listelerken bakılır.
     #[serde(default)]
     pub missing: bool,
+    /// Doğrulanan özetler: sunucunun bildirdikleri ve kullanıcının yapıştırdıkları (B11).
+    #[serde(default)]
+    pub checks: Vec<Check>,
+    /// Sürerken verilen yeni ad; bitince uygulanır (B14).
+    #[serde(default)]
+    pub pending_name: Option<String>,
+    /// Yeniden indirmede değiştirilecek eski dosya; yenisi bitene kadar yerinde kalır.
+    #[serde(default)]
+    pub replaces: Option<PathBuf>,
 }
 
 pub type QueueId = i64;
@@ -245,6 +255,10 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX downloads_queue ON downloads(queue_id, queue_pos);",
     // 5: kuyruk zamanlaması (JSON)
     "ALTER TABLE queues ADD COLUMN schedule TEXT;",
+    // 6: özet doğrulamaları (JSON), ertelenmiş ad, güvenli yeniden indirme
+    "ALTER TABLE downloads ADD COLUMN checks TEXT;
+    ALTER TABLE downloads ADD COLUMN pending_name TEXT;
+    ALTER TABLE downloads ADD COLUMN replaces TEXT;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -256,7 +270,7 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link, queue_id, queue_pos, category, note";
+const COLUMNS: &str = "id, url, dir, name, status, size, downloaded, connections, expected_sha256, sha256, path, error, created_at, updated_at, finished_at, settings, needs_link, queue_id, queue_pos, category, note, checks, pending_name, replaces";
 
 fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
     Ok(Record {
@@ -285,7 +299,17 @@ fn record(row: &Row<'_>) -> rusqlite::Result<Record> {
         category: row.get(19)?,
         note: row.get(20)?,
         missing: false,
+        checks: row
+            .get::<_, Option<String>>(21)?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
+        pending_name: row.get(22)?,
+        replaces: row.get::<_, Option<String>>(23)?.map(PathBuf::from),
     })
+}
+
+fn checks_json(list: &[Check]) -> Option<String> {
+    (!list.is_empty()).then(|| serde_json::to_string(list).unwrap_or_default())
 }
 
 fn settings_json(s: &DownloadSettings) -> Option<String> {
@@ -635,7 +659,7 @@ impl Store {
             let mut st = c.prepare(&format!(
                 "SELECT {COLUMNS}, delete_file FROM downloads WHERE deleting_at IS NOT NULL AND deleting_at <= ?1"
             ))?;
-            st.query_map([before], |r| Ok((record(r)?, r.get::<_, i64>(21)? != 0)))?
+            st.query_map([before], |r| Ok((record(r)?, r.get::<_, i64>(24)? != 0)))?
                 .collect()
         })
     }
@@ -790,17 +814,130 @@ impl Store {
         path: &Path,
         size: u64,
         sha256: &str,
+        checks: &[Check],
     ) -> Result<(), StoreError> {
         let t = now_ms();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         self.with(|c| {
             c.execute(
                 "UPDATE downloads SET status = 'done', path = ?2, size = ?3, downloaded = ?3, sha256 = ?4,
-                 name = COALESCE(?5, name), error = NULL, updated_at = ?6, finished_at = ?6 WHERE id = ?1",
-                params![id, path_text(path), size as i64, sha256, name, t],
+                 name = COALESCE(?5, name), error = NULL, updated_at = ?6, finished_at = ?6, checks = ?7 WHERE id = ?1",
+                params![id, path_text(path), size as i64, sha256, name, t, checks_json(checks)],
             )
         })?;
-        self.log(id, "done", Some(&path_text(path)))
+        self.log(id, "done", Some(&path_text(path)))?;
+        for ch in checks {
+            let text = format!(
+                "{} {}",
+                ch.algo.label(),
+                if ch.ok {
+                    "sunucunun bildirdiğiyle aynı"
+                } else {
+                    "sunucunun bildirdiğiyle uyuşmuyor"
+                }
+            );
+            self.log(
+                id,
+                if ch.ok {
+                    "checksum"
+                } else {
+                    "checksum_mismatch"
+                },
+                Some(&text),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Klasör, ad ve (bitmişse) dosya yolu: taşıma ve yeniden adlandırmadan sonra.
+    pub fn set_location(
+        &self,
+        id: DownloadId,
+        dir: &Path,
+        name: Option<&str>,
+        path: Option<&Path>,
+    ) -> Result<(), StoreError> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET dir = ?2, name = ?3, path = ?4, pending_name = NULL, updated_at = ?5 WHERE id = ?1",
+                params![id, path_text(dir), name, path.map(path_text), now_ms()],
+            )
+        })?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id));
+        }
+        let where_ = path
+            .map(path_text)
+            .unwrap_or_else(|| path_text(&dir.join(name.unwrap_or_default())));
+        self.log(id, "moved", Some(&where_))
+    }
+
+    /// Sürerken verilen ad (B14); `None` bekleyeni kaldırır.
+    pub fn set_pending_name(&self, id: DownloadId, name: Option<&str>) -> Result<(), StoreError> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET pending_name = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, name, now_ms()],
+            )
+        })?;
+        if n == 0 {
+            return Err(StoreError::NotFound(id));
+        }
+        self.log(id, "rename_pending", name)
+    }
+
+    /// Kullanıcının doğruladığı özet eklenir (aynı algoritmanın eskisi yerine).
+    pub fn add_check(&self, id: DownloadId, check: &Check) -> Result<(), StoreError> {
+        let mut list = self.get(id)?.checks;
+        list.retain(|c| !(c.algo == check.algo && c.source == check.source));
+        list.push(check.clone());
+        self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET checks = ?2 WHERE id = ?1",
+                params![id, checks_json(&list)],
+            )
+        })?;
+        let text = format!(
+            "{} {}",
+            check.algo.label(),
+            if check.ok {
+                "verilen değerle aynı"
+            } else {
+                "verilen değerle uyuşmuyor"
+            }
+        );
+        self.log(
+            id,
+            if check.ok {
+                "checksum"
+            } else {
+                "checksum_mismatch"
+            },
+            Some(&text),
+        )
+    }
+
+    /// Bitmiş indirmeyi yeniden indirmeye hazırlar: eski dosya `replaces` olarak yerinde kalır,
+    /// ilerleme sıfırlanır, kayıt duraklatılmış olur (sonra sürdürülür).
+    pub fn prepare_redownload(&self, id: DownloadId, old: Option<&Path>) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET status = 'paused', downloaded = 0, sha256 = NULL, path = NULL, checks = NULL,
+                 finished_at = NULL, error = NULL, needs_link = 0, replaces = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, old.map(path_text), now_ms()],
+            )
+        })?;
+        self.log(id, "redownload", old.map(path_text).as_deref())
+    }
+
+    pub fn clear_replaces(&self, id: DownloadId) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE downloads SET replaces = NULL WHERE id = ?1",
+                params![id],
+            )
+        })?;
+        Ok(())
     }
 
     pub fn remove(&self, id: DownloadId) -> Result<(), StoreError> {
@@ -961,7 +1098,7 @@ mod tests {
             (mid.downloaded, mid.size, mid.name.as_deref()),
             (700, Some(1000), Some("f.zip"))
         );
-        s.finish(r.id, Path::new("/tmp/a/f (1).zip"), 1000, "ab")
+        s.finish(r.id, Path::new("/tmp/a/f (1).zip"), 1000, "ab", &[])
             .unwrap();
         let done = s.get(r.id).unwrap();
         assert_eq!(done.status, Status::Done);
@@ -988,7 +1125,7 @@ mod tests {
         let a = s.insert(&new("https://h/a"), Status::Running).unwrap();
         let b = s.insert(&new("https://h/b"), Status::Paused).unwrap();
         let c = s.insert(&new("https://h/c"), Status::Running).unwrap();
-        s.finish(c.id, Path::new("/tmp/c"), 1, "x").unwrap();
+        s.finish(c.id, Path::new("/tmp/c"), 1, "x", &[]).unwrap();
         assert_eq!(s.recover().unwrap(), 1);
         assert_eq!(s.get(a.id).unwrap().status, Status::Paused);
         assert!(s.get(a.id).unwrap().error.is_some());

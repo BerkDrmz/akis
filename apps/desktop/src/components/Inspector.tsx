@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { ExternalLink, FolderOpen, Pause, Play, RotateCcw, ShieldAlert, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { ExternalLink, FolderOpen, Info, Pause, Play, RotateCcw, ShieldAlert, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { field } from "@/components/ui/dialog";
 import { engine, errorText, type Category, type Queue } from "@/lib/engine";
@@ -12,6 +12,7 @@ type Props = {
   categories: Category[];
   onSettings: (it: Item) => void;
   onCertificate: (it: Item) => void;
+  onProperties: (it: Item) => void;
   onDelete: (withFile: boolean) => void;
   onError: (text: string | null) => void;
 };
@@ -21,8 +22,8 @@ const isChanged = (e: string | null) => !!e && e.includes("sunucuda değişti");
 
 const select = cn(field, "h-8 text-xs");
 
-/** Seçili indirmenin ayrıntıları ve eylemleri (B09, B10'un ilk parçası); çoklu seçimde toplu eylemler. */
-export function Inspector({ items, queues, categories, onSettings, onCertificate, onDelete, onError }: Props) {
+/** Seçili indirmenin ayrıntıları ve eylemleri; çoklu seçimde toplu eylemler. Tam özellikler `PropertiesDialog`'da. */
+export function Inspector({ items, queues, categories, onSettings, onCertificate, onProperties, onDelete, onError }: Props) {
   const ids = items.map((x) => x.id);
   const act = (p: Promise<unknown>) => {
     onError(null);
@@ -92,7 +93,7 @@ export function Inspector({ items, queues, categories, onSettings, onCertificate
     );
   }
 
-  return <Single it={one} common={common} act={act} onSettings={onSettings} onCertificate={onCertificate} onDelete={onDelete} />;
+  return <Single it={one} common={common} act={act} onSettings={onSettings} onCertificate={onCertificate} onProperties={onProperties} onDelete={onDelete} />;
 }
 
 function Single({
@@ -101,6 +102,7 @@ function Single({
   act,
   onSettings,
   onCertificate,
+  onProperties,
   onDelete,
 }: {
   it: Item;
@@ -108,6 +110,7 @@ function Single({
   act: (p: Promise<unknown>) => void;
   onSettings: (it: Item) => void;
   onCertificate: (it: Item) => void;
+  onProperties: (it: Item) => void;
   onDelete: (withFile: boolean) => void;
 }) {
   const [link, setLink] = useState("");
@@ -174,6 +177,7 @@ function Single({
           <Button size="sm" variant="secondary" onClick={() => act(engine.restart(it.id))} title="Eldeki kısım silinir"><RotateCcw aria-hidden /> Baştan indir</Button>
         )}
         {stopped && <Button size="sm" variant="ghost" onClick={() => onSettings(it)}><SlidersHorizontal aria-hidden /> Bağlantı ayarları</Button>}
+        <Button size="sm" variant="ghost" onClick={() => onProperties(it)} title="Alt+Enter"><Info aria-hidden /> Özellikler</Button>
       </div>
 
       {it.needs_link && (

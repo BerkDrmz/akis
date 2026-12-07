@@ -44,6 +44,8 @@ pub struct Faults {
     pub redirect_to: Option<String>,
     /// Content-Disposition ile verilen ad.
     pub disposition: Option<String>,
+    /// Her yanıta eklenen başlıklar (ör. `Repr-Digest`).
+    pub extra_headers: Vec<(String, String)>,
 }
 
 /// Sunucuya gelen bir istek.
@@ -294,6 +296,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             validators.push_str(&format!(
                 "Content-Disposition: attachment; filename=\"{name}\"\r\n"
             ));
+        }
+        for (k, v) in &f.extra_headers {
+            validators.push_str(&format!("{k}: {v}\r\n"));
         }
         let head = format!(
             "{head}Content-Length: {}\r\nAccept-Ranges: bytes\r\n{validators}Content-Type: application/octet-stream\r\n\r\n",

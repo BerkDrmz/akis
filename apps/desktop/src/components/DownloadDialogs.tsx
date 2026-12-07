@@ -6,14 +6,16 @@ import { area, Dialog } from "@/components/ui/dialog";
 import { engine, headersFromText, headersToText, type CertCheck, type Record } from "@/lib/engine";
 
 /** Durmuş bir indirmenin kendi ayarları (C09): UA, başlıklar, proxy, bağlantı sayısı, aynalar. */
-export function DownloadSettingsDialog({ record, onClose }: { record: Record; onClose: () => void }) {
+export function DownloadSettingsForm({ record, onSaved, onCancel }: { record: Record; onSaved: () => void; onCancel?: () => void }) {
   const [draft, setDraft] = useState<ConnectionDraft>(() => draftFrom(record.settings, headersToText));
   const [mirrors, setMirrors] = useState(record.settings.mirrors.join("\n"));
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const mirrorsId = useId();
 
   async function save() {
     setError(null);
+    setSaved(false);
     try {
       await engine.updateSettings(record.id, {
         connections: draft.connections ? Number(draft.connections) : null,
@@ -22,15 +24,15 @@ export function DownloadSettingsDialog({ record, onClose }: { record: Record; on
         proxy: draftProxy(draft),
         mirrors: mirrors.split(/\s+/).map((m) => m.trim()).filter(Boolean),
       });
-      onClose();
+      setSaved(true);
+      onSaved();
     } catch (e) {
       setError(String(e));
     }
   }
 
   return (
-    <Dialog title="İndirmenin bağlantı ayarları" onClose={onClose}>
-      <p className="mb-3 truncate text-xs text-muted-foreground" title={record.url}>{record.name ?? record.url}</p>
+    <div>
       <ConnectionFields draft={draft} inheritLabel="Kural / genel" onChange={setDraft} />
       <div className="mt-3">
         <label htmlFor={mirrorsId} className="mb-1 block text-xs font-medium">Aynalar <span className="font-normal text-muted-foreground">(aynı dosyanın başka adresleri, satır başına bir)</span></label>
@@ -41,12 +43,22 @@ export function DownloadSettingsDialog({ record, onClose }: { record: Record; on
       </div>
       <div aria-live="polite" className="my-3 min-h-5 text-sm">
         {error && <span role="alert" className="text-destructive">{error}</span>}
+        {saved && !error && <span className="text-muted-foreground">Kaydedildi.</span>}
       </div>
       <div className="flex gap-2">
-        <Button className="ml-auto" variant="ghost" onClick={onClose}>Vazgeç</Button>
-        <Button onClick={save}>Kaydet</Button>
+        {onCancel && <Button className="ml-auto" variant="ghost" onClick={onCancel}>Vazgeç</Button>}
+        <Button className={onCancel ? "" : "ml-auto"} onClick={save}>Kaydet</Button>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">Sürdürüldüğünde önce aynı dosya olduğu denetlenir; değişmişse eldeki kısım korunur.</p>
+    </div>
+  );
+}
+
+export function DownloadSettingsDialog({ record, onClose }: { record: Record; onClose: () => void }) {
+  return (
+    <Dialog title="İndirmenin bağlantı ayarları" onClose={onClose}>
+      <p className="mb-3 truncate text-xs text-muted-foreground" title={record.url}>{record.name ?? record.url}</p>
+      <DownloadSettingsForm record={record} onSaved={onClose} onCancel={onClose} />
     </Dialog>
   );
 }

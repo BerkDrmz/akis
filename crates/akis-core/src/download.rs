@@ -11,6 +11,7 @@ use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
+use crate::checksum;
 use crate::name;
 use crate::net::Network;
 use crate::planner::{Assignment, PlanConfig, Planner, SegId};
@@ -141,6 +142,8 @@ pub struct Outcome {
     pub path: PathBuf,
     pub size: u64,
     pub sha256: String,
+    /// Sunucunun bildirdiği özetlerle karşılaştırma (uyuşmazlık uyarıdır, hata değil).
+    pub checks: Vec<checksum::Check>,
     /// Ağdan alınan toplam bayt (fazla indirme ölçümü için).
     pub received: u64,
 }
@@ -284,6 +287,8 @@ struct Probe {
     name: Option<String>,
     content_type: Option<String>,
     protocol: String,
+    /// Sunucunun bildirdiği dosya özetleri (B11).
+    digests: Vec<(checksum::Algo, String)>,
     /// Sunucu aralığı yok sayıp 200 ile tüm dosyayı göndermeye başladıysa o yanıt;
     /// ikinci istek açmak yerine buradan okunur.
     full_body: Option<reqwest::Response>,
@@ -552,7 +557,27 @@ pub async fn run(
     };
 
     part.sync()?;
-    let sha = storage::sha256_file(part.path())?;
+    // SHA-256 her zaman; sunucu başka özet bildirdiyse o da aynı okumada.
+    let mut algos = vec![checksum::Algo::Sha256];
+    algos.extend(probe.digests.iter().map(|(a, _)| *a));
+    let sums = checksum::hash_file(part.path(), &algos, None)?;
+    let sum_of = |a| {
+        sums.iter()
+            .find(|(x, _)| *x == a)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let sha = sum_of(checksum::Algo::Sha256);
+    let checks: Vec<checksum::Check> = probe
+        .digests
+        .iter()
+        .map(|(a, expected)| checksum::Check {
+            algo: *a,
+            ok: sum_of(*a) == *expected,
+            expected: expected.clone(),
+            source: checksum::Source::Server,
+        })
+        .collect();
     if let Some(expected) = &opts.expected_sha256
         && !expected.eq_ignore_ascii_case(&sha)
     {
@@ -574,6 +599,7 @@ pub async fn run(
         path,
         size,
         sha256: sha,
+        checks,
         received: received.load(Ordering::Relaxed),
     })
 }
@@ -749,6 +775,7 @@ async fn probe(
         .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
         .and_then(|v| name::from_content_disposition(&v));
     let content_type = text(header::CONTENT_TYPE);
+    let digests = checksum::server_digests(h, status == StatusCode::OK);
     let protocol = match resp.version() {
         reqwest::Version::HTTP_09 => "HTTP/0.9",
         reqwest::Version::HTTP_10 => "HTTP/1.0",
@@ -766,6 +793,7 @@ async fn probe(
         last_modified,
         name,
         content_type,
+        digests,
         full_body: (status == StatusCode::OK).then_some(resp),
     })
 }

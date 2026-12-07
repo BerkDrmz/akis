@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, Clock, FileQuestion, Link2, Pause, TriangleAlert, ArrowDownToLine } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, Clock, FileQuestion, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
 import type { Queue } from "@/lib/engine";
 import { displayName, etaText, formatDate, statusText, type Item, type Sort, type SortKey } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
@@ -28,8 +28,16 @@ type Props = {
   selected: Set<number>;
   onSelect: (ids: Set<number>, focus: number | null) => void;
   focus: number | null;
-  /** Enter / çift tıklama. */
+  /** Enter. */
   onActivate: (it: Item) => void;
+  /** Çift tıklama (davranışı ayardan). */
+  onDoubleClick: (it: Item) => void;
+  /** Alt+Enter. */
+  onProperties: (it: Item) => void;
+  /** F2. */
+  onRename: (it: Item) => void;
+  /** Sağ tık, menü tuşu veya Shift+F10; konum pencere koordinatında. */
+  onMenu: (it: Item, x: number, y: number) => void;
   /** Delete (yalnızca listeden) veya Shift+Delete (dosyayla çöpe). */
   onDelete: (withFile: boolean) => void;
   onTogglePause: () => void;
@@ -39,6 +47,7 @@ type Props = {
 
 function StatusIcon({ it }: { it: Item }) {
   const c = "size-4 shrink-0";
+  if (it.status === "done" && !it.missing && it.checks.some((c) => !c.ok)) return <ShieldAlert className={cn(c, "text-amber-500")} aria-label="Özet uyuşmuyor" />;
   if (it.status === "done") return it.missing ? <FileQuestion className={cn(c, "text-muted-foreground")} aria-hidden /> : <CheckCircle2 className={cn(c, "text-success")} aria-hidden />;
   if (it.status === "failed") return <TriangleAlert className={cn(c, "text-destructive")} aria-hidden />;
   if (it.needs_link) return <Link2 className={cn(c, "text-primary")} aria-hidden />;
@@ -48,7 +57,7 @@ function StatusIcon({ it }: { it: Item }) {
 }
 
 /** Sanallaştırılmış indirme listesi (B01, B02, B12): 10.000 satırda da yalnızca görünenler çizilir. */
-export function DownloadTable({ items, queues, sort, onSort, selected, onSelect, focus, onActivate, onDelete, onTogglePause, onReorder }: Props) {
+export function DownloadTable({ items, queues, sort, onSort, selected, onSelect, focus, onActivate, onDoubleClick, onProperties, onRename, onMenu, onDelete, onTogglePause, onReorder }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
@@ -149,7 +158,17 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
         onDelete(e.shiftKey);
         break;
       case "Enter":
-        if (i >= 0) onActivate(items[i]);
+        if (i >= 0) (e.altKey ? onProperties : onActivate)(items[i]);
+        break;
+      case "F2":
+        if (i >= 0) onRename(items[i]);
+        break;
+      case "F10":
+        if (!e.shiftKey) return;
+        menuAtFocus(i);
+        break;
+      case "ContextMenu":
+        menuAtFocus(i);
         break;
       case " ":
         onTogglePause();
@@ -161,6 +180,14 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
         return typeAhead(e);
     }
     e.preventDefault();
+  }
+
+  /** Klavyeyle menü: odaklı satırın adının yanında açılır. */
+  function menuAtFocus(i: number) {
+    const el = scroller.current;
+    if (i < 0 || !el) return;
+    const r = el.getBoundingClientRect();
+    onMenu(items[i], r.left + 48, r.top + i * ROW - el.scrollTop + ROW);
   }
 
   /** Yazarak hızlı atlama (B12): ada göre. */
@@ -259,7 +286,15 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
                     : undefined
                 }
                 onClick={(e) => click(e, it)}
-                onDoubleClick={() => onActivate(it)}
+                onDoubleClick={() => onDoubleClick(it)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (!sel) {
+                    anchor.current = it.id;
+                    onSelect(new Set([it.id]), it.id);
+                  }
+                  onMenu(it, e.clientX, e.clientY);
+                }}
                 className={cn(
                   "absolute inset-x-0 grid items-center px-3 text-sm tabular-nums",
                   sel ? "bg-primary/12" : i % 2 ? "bg-muted/40" : "",
@@ -273,6 +308,7 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
                 <div role="gridcell" className="flex min-w-0 items-center gap-2 px-1.5">
                   <StatusIcon it={it} />
                   <span className="truncate">{displayName(it)}</span>
+                  {it.pending_name && <span className="shrink-0 truncate text-xs text-muted-foreground" title="İndirme bitince bu ad verilecek">→ {it.pending_name}</span>}
                 </div>
                 <div role="gridcell" className="truncate px-1.5 text-right text-muted-foreground">
                   {it.size ? formatBytes(it.size) : it.downloaded ? formatBytes(it.downloaded) : ""}

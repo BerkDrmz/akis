@@ -40,6 +40,8 @@ pub struct AfterPending {
 pub struct Shell {
     /// Süren indirmelerin hızı (bayt/sn).
     bps: Mutex<HashMap<DownloadId, f64>>,
+    /// Süren indirmelerin inen / toplam baytı: Dock ve görev çubuğu ilerlemesi (B15).
+    progress: Mutex<HashMap<DownloadId, (u64, Option<u64>)>>,
     /// Bu oturumda "sürüyor" görülen indirmeler: bitince/başarısız olunca bildirilir.
     running: Mutex<HashSet<DownloadId>>,
     after: Mutex<Option<AfterPending>>,
@@ -170,13 +172,19 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
         })
         .build(app)?;
 
-    // Toplam hız saniyede bir yazılır (yalnızca değişince).
+    // Toplam hız ve Dock / görev çubuğu ilerlemesi saniyede bir yazılır (yalnızca değişince).
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut last = String::new();
+        let mut last_bar: Option<Option<u64>> = None;
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let shell = app2.state::<Shell>();
+            let bar = overall(&shell.progress.lock().unwrap());
+            if last_bar != Some(bar) {
+                set_bar(&app2, bar);
+                last_bar = Some(bar);
+            }
             let (n, total) = {
                 let b = shell.bps.lock().unwrap();
                 (b.len(), b.values().sum::<f64>())
@@ -204,6 +212,44 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Sürenlerin boyuta göre ağırlıklı toplam ilerlemesi: `None` süren yok, `Some(yüzde)`, boyutu
+/// bilinen hiçbiri yoksa `Some(u64::MAX)` (belirsiz çubuk).
+fn overall(p: &HashMap<DownloadId, (u64, Option<u64>)>) -> Option<u64> {
+    if p.is_empty() {
+        return None;
+    }
+    let (done, total) = p
+        .values()
+        .filter_map(|(d, t)| t.filter(|t| *t > 0).map(|t| (*d, t)))
+        .fold((0u64, 0u64), |(a, b), (d, t)| (a + d.min(t), b + t));
+    if total == 0 {
+        return Some(u64::MAX);
+    }
+    Some((done.saturating_mul(100) / total).min(100))
+}
+
+fn set_bar(app: &AppHandle, bar: Option<u64>) {
+    use tauri::window::{ProgressBarState, ProgressBarStatus};
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
+    let state = match bar {
+        None => ProgressBarState {
+            status: Some(ProgressBarStatus::None),
+            progress: None,
+        },
+        Some(u64::MAX) => ProgressBarState {
+            status: Some(ProgressBarStatus::Indeterminate),
+            progress: None,
+        },
+        Some(p) => ProgressBarState {
+            status: Some(ProgressBarStatus::Normal),
+            progress: Some(p),
+        },
+    };
+    let _ = w.set_progress_bar(state);
+}
+
 fn notify(app: &AppHandle, title: &str, body: &str, kind: crate::notify::Kind) {
     if window_in_front(app) {
         return;
@@ -225,8 +271,19 @@ fn display_name(r: &akis_core::Record) -> String {
 pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
     let shell = app.state::<Shell>();
     match e {
-        Event::Progress { id, bps, .. } => {
+        Event::Progress {
+            id,
+            bps,
+            downloaded,
+            total,
+            ..
+        } => {
             shell.bps.lock().unwrap().insert(*id, *bps);
+            shell
+                .progress
+                .lock()
+                .unwrap()
+                .insert(*id, (*downloaded, *total));
             shell.running.lock().unwrap().insert(*id);
         }
         Event::Updated { record } => {
@@ -235,6 +292,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                 return;
             }
             shell.bps.lock().unwrap().remove(&record.id);
+            shell.progress.lock().unwrap().remove(&record.id);
             if !shell.running.lock().unwrap().remove(&record.id) {
                 return;
             }
@@ -262,6 +320,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
         }
         Event::Removed { id } => {
             shell.bps.lock().unwrap().remove(id);
+            shell.progress.lock().unwrap().remove(id);
             shell.running.lock().unwrap().remove(id);
         }
         Event::Queues { queues } => {
@@ -367,7 +426,18 @@ pub fn run_after_queue_now(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::speed;
+    use super::*;
+
+    #[test]
+    fn overall_progress_weighs_by_size() {
+        let mut p = HashMap::new();
+        assert_eq!(overall(&p), None);
+        p.insert(1, (10, None));
+        assert_eq!(overall(&p), Some(u64::MAX));
+        p.insert(2, (50, Some(100)));
+        p.insert(3, (300, Some(300)));
+        assert_eq!(overall(&p), Some(87));
+    }
 
     #[test]
     fn speed_is_short_and_turkish() {
