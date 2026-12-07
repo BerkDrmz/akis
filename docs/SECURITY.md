@@ -35,6 +35,8 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 - Taşıma ve yeniden adlandırma (0.8.0-dev) var olan dosyanın üzerine asla yazmaz; yeni ad da aynı temizlikten geçer. "Birlikte aç", "Önizle" ve özet hesaplama yol değil indirme kimliği alır: yalnızca Akış'ın indirdiği, diskte duran dosyaya dokunulur.
 - Yeniden indirmede eski dosya yenisi doğrulanıp yayımlanana kadar yerinde kalır, sonra sistem çöpüne gider; yeni indirme başarısız olursa eskisine dokunulmaz.
 - Sunucunun bildirdiği özet uyuşmazsa dosya yine yayımlanır ama satırda ve özelliklerde uyarı görünür; kullanıcının verdiği `--sha256` uyuşmazsa dosya hiç yayımlanmaz.
+- İndirilirken önizleme yarım dosyayı açmaz, kesintisiz başının kopyasını geçici klasöre (`akis-onizleme`) yazar; oynatıcı yarım parçayı kilitleyemez ya da bozamaz. Kopyalar uygulama açılışta silinir. Küçük resimler yalnızca uygulamanın önbellek klasöründe durur; Quick Look takılırsa 8 sn sonra durdurulur.
+- Dışarı sürükleme de kimlik alır ve yalnızca bitmiş, diskte duran dosyaları verir; sürükleme kopyalar, asıl dosya yerinde kalır.
 
 ## Sırlar
 

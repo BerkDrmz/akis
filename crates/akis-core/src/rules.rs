@@ -68,6 +68,9 @@ pub struct DownloadSettings {
     /// Aynı dosyanın başka adresleri. Bunlara indirmenin başlıkları ve çerezleri gitmez.
     #[serde(default)]
     pub mirrors: Vec<String>,
+    /// Baştan sona sırayla indir (indirilirken önizleme, B07).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sequential: bool,
 }
 
 impl DownloadSettings {

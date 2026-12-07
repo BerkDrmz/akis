@@ -23,6 +23,7 @@ export function DownloadSettingsForm({ record, onSaved, onCancel }: { record: Re
         headers: headersFromText(draft.headers),
         proxy: draftProxy(draft),
         mirrors: mirrors.split(/\s+/).map((m) => m.trim()).filter(Boolean),
+        sequential: record.settings.sequential,
       });
       setSaved(true);
       onSaved();

@@ -15,9 +15,10 @@ import { QueueDialog } from "@/components/QueueDialog";
 import { NetworkSettings } from "@/components/NetworkSettings";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
-import { engine, errorText, isAddError, MAIN_QUEUE, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
+import { draggingOut, dragOutEnded } from "@/lib/drag";
 
 type Pending = { existing: Record; req: AddRequest };
 type Toast = { ids: number[]; text: string; until: number };
@@ -27,6 +28,18 @@ type MenuOpen = { x: number; y: number; ids: number[] };
 type PropsOpen = { id: number; tab?: PropTab; focusName?: boolean; focusLink?: boolean };
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+
+/** Bırakma olayının konumunu sayfa koordinatına çevirir. macOS mantıksal piksel verir ama başlık
+ *  çubuğunu da sayar (Tauri bunun yüksekliğini bildirmez, pencereden okunur); diğerleri sayfaya
+ *  göre fiziksel piksel verir. */
+async function dropPoint(pos: { x: number; y: number }): Promise<[number, number]> {
+  if (!isMac) {
+    const r = window.devicePixelRatio || 1;
+    return [pos.x / r, pos.y / r];
+  }
+  const bar = await engine.titleBarHeight().catch(() => 0);
+  return [pos.x, pos.y - bar];
+}
 
 const LIST_FILE = /\.(ef2|txt|lst)$/i;
 
@@ -111,6 +124,9 @@ export default function App() {
           return;
         case "clipboard":
           setClipboard(e.links);
+          return;
+        case "dragout":
+          dragOutEnded();
           return;
         case "resync":
           reload();
@@ -269,6 +285,16 @@ export default function App() {
       getCurrentWebview()
         .onDragDropEvent((ev) => {
           const p = ev.payload;
+          // Listeden dışarı sürüklenen kendi dosyalarımız: bir kuyruğun üstüne bırakılırsa oraya taşınır.
+          const own = draggingOut();
+          if (own) {
+            if (p.type === "drop")
+              dropPoint(p.position).then(([x, y]) => {
+                const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-queue]");
+                if (hit) engine.moveToQueue(own, Number(hit.dataset.queue)).catch((e) => setError(errorText(e)));
+              });
+            return;
+          }
           if (p.type === "enter" || p.type === "over") setDropping(true);
           else if (p.type === "leave") setDropping(false);
           else if (p.type === "drop") {
@@ -394,6 +420,9 @@ export default function App() {
       file && { label: "Önizle", icon: Eye, onSelect: () => act(engine.quickLook(file.id)) },
       file && { label: "Klasörde göster", icon: FolderOpen, onSelect: () => act(engine.reveal(file.path!)) },
       file && "sep",
+      one && one.status !== "done" && { label: "İndirilirken önizle", icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
+      one && one.status !== "done" && { label: "Sırayla indir", icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
+      one && one.status !== "done" && "sep",
       resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? "Başlat" : "Sürdür"}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
       pausable.length > 0 && { label: `Durdur${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
       one && one.status !== "running" && { label: one.status === "done" ? "Yeniden indir" : "Baştan indir", icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },

@@ -27,6 +27,7 @@ export function Sidebar({ items, queues, categories, view, onView, onStartQueue,
     const active = sameView(view, v);
     return (
       <li
+        data-queue={drop && v.kind === "queue" ? v.id : undefined}
         className={cn("group flex min-w-0 items-center rounded-md pr-1 text-sm", active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}
         onDragOver={drop ? (e) => e.dataTransfer.types.includes("application/x-akis-ids") && e.preventDefault() : undefined}
         onDrop={

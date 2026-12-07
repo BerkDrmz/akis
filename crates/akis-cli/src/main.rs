@@ -51,6 +51,7 @@ ağ (get/resume/test'te yalnızca o komut için):
 bağlantı ayarı (get, set, rules add):
   -H \"Ad: değer\"  (tekrarlanabilir)   --user-agent UA   -r/--referer URL   --cookie METİN
   --mirror URL (tekrarlanabilir; yalnızca get/set)   --direct (proxy'siz)   --via PROXY
+  --sequential (baştan sona sırayla; indirilirken önizleme için, yalnızca get/set)
 ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)";
 
 /// Kuyruk bitince işi (E05). Bilgisayarı uyutan veya kapatan işler 60 sn geri sayımla; Ctrl-C vazgeçer.
@@ -113,6 +114,7 @@ struct Args {
     headers: Vec<(String, String)>,
     user_agent: Option<String>,
     mirrors: Vec<String>,
+    sequential: bool,
     direct: bool,
     via: Option<String>,
     queue: bool,
@@ -160,6 +162,7 @@ fn parse(raw: &[String]) -> Args {
             "--mirror" => a.mirrors.push(val()),
             "--via" => a.via = Some(val()),
             "--direct" => a.direct = true,
+            "--sequential" => a.sequential = true,
             "--queue" => a.queue = true,
             "--dup" => a.dup = Some(dup_policy(&val())),
             "--clear" => a.clear = true,
@@ -268,6 +271,7 @@ fn settings_from(a: &Args) -> DownloadSettings {
             a.via.clone().map(|url| RuleProxy::Manual { url })
         },
         mirrors: a.mirrors.clone(),
+        sequential: a.sequential,
     }
 }
 
@@ -690,6 +694,7 @@ async fn main() {
                 s.proxy = new.proxy;
             }
             s.mirrors.extend(new.mirrors);
+            s.sequential |= new.sequential;
             match m.update_settings(id, s) {
                 Ok(r) => {
                     print_json(&r.settings);
@@ -746,6 +751,9 @@ async fn main() {
                     let s = settings_from(&a);
                     if !s.mirrors.is_empty() {
                         die("--mirror site kuralında kullanılmaz; indirmeye verin");
+                    }
+                    if s.sequential {
+                        die("--sequential site kuralında kullanılmaz; indirmeye verin");
                     }
                     rules.retain(|r| !r.site.eq_ignore_ascii_case(&site));
                     rules.insert(

@@ -16,6 +16,10 @@ pub struct PlanConfig {
     pub guard_secs: f64,
     /// Kalan süresi bundan kısa segment bölünmez; yeni bağlantı kurmak kazançtan pahalıdır.
     pub min_steal_eta: f64,
+    /// Sıralı indirme (B07): bağlantılar dosyayı baştan sona `chunk` büyüklüğünde ardışık
+    /// parçalarla alır; baştaki kesintisiz kısım hızla büyür, oynatıcıya verilebilir.
+    pub sequential: bool,
+    pub chunk: u64,
 }
 
 impl Default for PlanConfig {
@@ -26,6 +30,8 @@ impl Default for PlanConfig {
             guard: 256 << 10,
             guard_secs: 0.3,
             min_steal_eta: 1.5,
+            sequential: false,
+            chunk: 4 << 20,
         }
     }
 }
@@ -139,7 +145,11 @@ impl Planner {
             return Vec::new();
         }
         let wanted = (conns as u64).min(total.div_ceil(self.cfg.min_split).max(1));
-        let share = self.align_up(total.div_ceil(wanted)).max(self.cfg.align);
+        let share = if self.cfg.sequential {
+            self.align_up(self.cfg.chunk.max(self.cfg.min_split))
+        } else {
+            self.align_up(total.div_ceil(wanted)).max(self.cfg.align)
+        };
         let mut out = Vec::new();
         while out.len() < conns {
             let Some(&(a, b)) = self.free.first() else {
@@ -165,8 +175,19 @@ impl Planner {
     /// segmentin yanıtı yolda olabilir, bölünmez (takılırsa zaman aşımı onu serbest bırakır).
     pub fn next(&mut self, rate: impl Fn(SegId) -> f64) -> Option<Assignment> {
         if let Some(&(a, b)) = self.free.first() {
-            self.free.remove(0);
-            return Some(self.new_seg(a, b));
+            // Sıralı kipte en öndeki boşluktan bir parça; kalan sonra.
+            let end = if self.cfg.sequential {
+                let c = self.align_up(a + self.cfg.chunk.max(self.cfg.min_split));
+                if c + self.cfg.min_split / 2 < b { c } else { b }
+            } else {
+                b
+            };
+            if end >= b {
+                self.free.remove(0);
+            } else {
+                self.free[0].0 = end;
+            }
+            return Some(self.new_seg(a, end));
         }
         // İş çalma: kalan süresi en uzun segment.
         let min_split = self.cfg.min_split;
@@ -293,6 +314,31 @@ mod tests {
     const MB: u64 = 1 << 20;
 
     #[test]
+    fn sequential_hands_out_ordered_chunks() {
+        let cfg = PlanConfig {
+            sequential: true,
+            ..Default::default()
+        };
+        let mut p = Planner::new(100 * MB, cfg, &[(0, MB)]);
+        let a = p.initial(3);
+        assert_eq!(
+            a.iter().map(|x| (x.start, x.end)).collect::<Vec<_>>(),
+            [(MB, 5 * MB), (5 * MB, 9 * MB), (9 * MB, 13 * MB)]
+        );
+        // İlki bitince sıradaki parça, dosyanın sonu değil.
+        p.accept(a[0].seg, 4 * MB);
+        let n = p.next(|_| 0.0).unwrap();
+        assert_eq!((n.start, n.end), (13 * MB, 17 * MB));
+        assert_eq!(p.done_ranges()[0], (0, 5 * MB));
+        // Son parça küçük artığı da alır.
+        let mut p = Planner::new(9 * MB + MB / 4, cfg, &[]);
+        let a = p.initial(2);
+        assert_eq!(a[1].end, 8 * MB);
+        let n = p.next(|_| 0.0).unwrap();
+        assert_eq!((n.start, n.end), (8 * MB, 9 * MB + MB / 4));
+    }
+
+    #[test]
     fn initial_split_is_aligned_and_covers_file() {
         let mut p = Planner::new(100 * MB + 7, PlanConfig::default(), &[]);
         let a = p.initial(8);
@@ -358,6 +404,7 @@ mod tests {
             guard: 16 * 1024,
             guard_secs: 0.0,
             min_steal_eta: 0.0,
+            ..Default::default()
         };
         let mut p = Planner::new(size, cfg, &[]);
         let mut written = vec![0u8; size as usize];

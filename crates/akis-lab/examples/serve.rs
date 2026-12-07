@@ -58,9 +58,19 @@ async fn main() {
         Faults {
             disposition: Some("Yıllık rapor 2026.pdf".into()),
             extra_headers: vec![("Repr-Digest".into(), format!("sha-256=:{digest}:"))],
-            rate: 4_000_000,
+            // Arayüzde süren durumları görmek için yavaşlatılabilir.
+            rate: std::env::var("AKIS_LAB_RATE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4_000_000),
             ..Default::default()
         },
+    )
+    .await;
+    // Küçük resim denemesi için gerçek bir resim.
+    let image = start_tls(
+        include_bytes!("../../../apps/desktop/src-tauri/icons/128x128@2x.png").to_vec(),
+        Faults::default(),
     )
     .await;
     // "deneme:parola" base64 ile.
@@ -76,6 +86,11 @@ async fn main() {
         "DOSYA {} {}",
         file.url("indir?id=42"),
         fingerprint(&file.cert_der)
+    );
+    println!(
+        "RESIM {} {}",
+        image.url("simge.png"),
+        fingerprint(&image.cert_der)
     );
     println!(
         "GIRIS {} {}",

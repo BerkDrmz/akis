@@ -112,3 +112,9 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Masaüstü: `components/ContextMenu.tsx` (genel menü: ok tuşları, alt menü, pencereye sığdırma), `components/PropertiesDialog.tsx` (Genel / Bağlantı / Sağlama / Geçmiş), `src-tauri/src/files.rs` (köprü; uzun işler `spawn_blocking`). Dock / görev çubuğu ilerlemesi `shell.rs`'de saniyede bir `set_progress_bar`.
 - Tarayıcının kendi sağ tık menüsü yalnızca metin alanlarında ve seçili metinde açılır.
 
+## Önizleme ve sürükleme (0.8.0-dev, M2)
+
+- Sıralı kip (`PlanConfig.sequential`, indirme ayarında `sequential`): planlayıcı paylaştırma ve iş çalma yerine ilk boş aralığın başından 4 MiB'lık ardışık parçalar verir; böylece yarım dosyanın başı kesintisiz büyür. Bağlantı sayısı değişmez.
+- `manager/preview.rs`: `set_sequential` ayarı yazar; indirme sürüyorsa `relaunch` kümesine alıp durdurur, görev "duraklatıldı" yayımlandıktan sonra aynı ayarla yeniden başlatılır (devam bilgisi korunur). `preview` bitmişse dosyanın kendisini, değilse `.part.json`'daki 0'dan başlayan ilk tamam aralığı (`download::saved_prefix`) kadarını `preview_dir`'e kopyalar.
+- Masaüstü `src-tauri/src/preview.rs`: `file_view` (diskte mi, değişiklik zamanı, küçük resim `data:` adresi; macOS'ta `qlmanage -t`, uygulama önbelleğinde yol+boyut+zaman anahtarıyla, üretilemeyen için `.none` işareti), `preview_download`, `set_sequential`, `drag_out` (`drag` crate; ana iş parçacığında, fare basılıyken), `title_bar_height`.
+- Kendi penceresine bırakılan dış sürükleme `onDragDropEvent` ile gelir; `lib/drag.ts` sürüklenen kimlikleri tutar ki ekleme sanılmasın. macOS'ta wry'nin bildirdiği konum başlık çubuğunu da sayar; Tauri'nin iç/dış boyutu bunu göstermediği için yükseklik NSWindow'dan (`frame` − `contentLayoutRect`) okunur.

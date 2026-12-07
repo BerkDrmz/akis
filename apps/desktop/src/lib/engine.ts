@@ -37,6 +37,25 @@ export interface Record {
   replaces: string | null;
 }
 
+/** Bitmiş dosyanın diskteki durumu ve küçük resmi (B05). */
+export interface FileView {
+  exists: boolean;
+  modified: number | null;
+  /** `data:` adresi. */
+  thumbnail: string | null;
+}
+
+/** İndirilirken önizleme (B07): açılan dosya ya da yarım dosyanın başının kopyası. */
+export interface Preview {
+  path: string;
+  bytes: number;
+  total: number | null;
+  complete: boolean;
+}
+
+/** Önizleme için gereken en az kesintisiz baş (`MIN_PREVIEW`). */
+export const MIN_PREVIEW = 512 * 1024;
+
 export type Algo = "md5" | "sha1" | "sha256" | "sha512" | "crc32";
 export const ALGOS: { id: Algo; label: string }[] = [
   { id: "md5", label: "MD5" },
@@ -145,6 +164,8 @@ export interface DownloadSettings {
   headers: [string, string][];
   proxy: RuleProxy;
   mirrors: string[];
+  /** Baştan sona sırayla indir (indirilirken önizleme için). */
+  sequential?: boolean;
 }
 
 /** `akis_core::rules::SiteRule` ile aynı biçim. */
@@ -307,6 +328,7 @@ export type EngineEvent =
   | { kind: "prefill"; request: Prefill }
   | { kind: "notice"; text: string }
   | { kind: "clipboard"; links: string[] }
+  | { kind: "dragout"; dropped: boolean }
   | { kind: "resync" };
 
 export type DnsServer = { kind: "cloudflare" } | { kind: "google" } | { kind: "quad9" } | { kind: "custom"; ip: string; name: string; path?: string | null };
@@ -386,6 +408,11 @@ export const engine = {
   history: (id: number) => invoke<LogEntry[]>("download_history", { id }),
   openWith: (id: number) => invoke<boolean>("open_with", { id }),
   quickLook: (id: number) => invoke<void>("quick_look", { id }),
+  fileView: (id: number) => invoke<FileView>("file_view", { id }),
+  preview: (id: number) => invoke<Preview>("preview_download", { id }),
+  setSequential: (id: number, on: boolean) => invoke<Record>("set_sequential", { id, on }),
+  dragOut: (ids: number[]) => invoke<number>("drag_out", { ids }),
+  titleBarHeight: () => invoke<number>("title_bar_height"),
   refreshLink: (id: number, url: string) => invoke<Record>("refresh_link", { id, url }),
   updateSettings: (id: number, settings: DownloadSettings) => invoke<Record>("update_download_settings", { id, settings }),
   getRules: () => invoke<SiteRule[]>("get_site_rules"),

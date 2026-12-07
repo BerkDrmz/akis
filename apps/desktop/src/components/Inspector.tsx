@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { ExternalLink, FolderOpen, Info, Pause, Play, RotateCcw, ShieldAlert, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { PreviewCard } from "@/components/PreviewCard";
 import { Button } from "@/components/ui/button";
 import { field } from "@/components/ui/dialog";
 import { engine, errorText, type Category, type Queue } from "@/lib/engine";
@@ -150,6 +151,7 @@ function Single({
 
   return (
     <aside aria-label="İndirme ayrıntıları" className="flex w-72 shrink-0 flex-col bg-background gap-4 overflow-y-auto border-l border-border p-4">
+      <PreviewCard it={it} act={act} />
       <div className="min-w-0">
         <h2 className="text-sm font-semibold break-words">{displayName(it)}</h2>
         <p className={cn("mt-0.5 text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(it)}</p>

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, Clock, FileQuestion, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
 import type { Queue } from "@/lib/engine";
 import { displayName, etaText, formatDate, statusText, type Item, type Sort, type SortKey } from "@/lib/view";
+import { dragOut } from "@/lib/drag";
 import { cn, formatBytes } from "@/lib/utils";
 
 const ROW = 34;
@@ -271,8 +272,16 @@ export function DownloadTable({ items, queues, sort, onSort, selected, onSelect,
                 draggable
                 onDragStart={(e) => {
                   const ids = sel ? [...selected] : [it.id];
+                  // Bitmiş dosyalar sistemin sürüklemesiyle dışarı gider (B08): Finder, masaüstü,
+                  // e-posta dosyanın kendisini alır. Kuyruk sıralamasında ve yarım dosyalarda
+                  // pencere içi sürükleme sürer.
+                  const files = items.filter((x) => ids.includes(x.id) && x.status === "done" && !x.missing);
+                  if (!onReorder && files.length === ids.length) {
+                    e.preventDefault();
+                    dragOut(ids).catch(() => {});
+                    return;
+                  }
                   e.dataTransfer.setData("application/x-akis-ids", JSON.stringify(ids));
-                  // Dosya yöneticisine sürükleme (B08) yayımlanmış dosyalar için ileride; şimdilik adres.
                   e.dataTransfer.setData("text/uri-list", it.url);
                   e.dataTransfer.effectAllowed = "copyMove";
                 }}

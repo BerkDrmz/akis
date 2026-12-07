@@ -363,6 +363,18 @@ pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> 
     })
 }
 
+/// Yarım dosyanın başından kesintisiz inmiş bayt sayısı (devam bilgisinden). Bilgi yoksa `None`.
+pub fn saved_prefix(dir: &Path, name: &str) -> Option<u64> {
+    let bytes = std::fs::read(state_path(dir, name)).ok()?;
+    let s: ResumeState = serde_json::from_slice(&bytes).ok()?;
+    Some(
+        s.done
+            .first()
+            .filter(|(a, _)| *a == 0)
+            .map_or(0, |(_, b)| (*b).min(s.size)),
+    )
+}
+
 /// `<ad>.akis.part.json` yolu.
 pub fn state_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}{}", storage::PART_SUFFIX))

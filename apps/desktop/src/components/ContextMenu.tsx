@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type MenuEntry =
@@ -13,6 +13,8 @@ export type MenuEntry =
       danger?: boolean;
       disabled?: boolean;
       checked?: boolean;
+      /** Aç/kapa öğesi (radyo değil): seçiliyse onay işareti. */
+      toggle?: boolean;
       onSelect?: () => void;
       submenu?: MenuEntry[];
     };
@@ -196,7 +198,7 @@ function Row({ index, item, active, open, onHover, onChoose }: { index: number; 
   else if (item.hint) trail = <kbd className="font-sans text-[11px] tracking-wide text-muted-foreground">{item.hint}</kbd>;
   return (
     <div
-      role={item.checked !== undefined ? "menuitemradio" : "menuitem"}
+      role={item.toggle ? "menuitemcheckbox" : item.checked !== undefined ? "menuitemradio" : "menuitem"}
       aria-checked={item.checked}
       aria-disabled={item.disabled || undefined}
       aria-haspopup={item.submenu ? "menu" : undefined}
@@ -213,7 +215,7 @@ function Row({ index, item, active, open, onHover, onChoose }: { index: number; 
       )}
     >
       <span className="grid size-4 shrink-0 place-items-center">
-        {item.checked ? <span className="size-1.5 rounded-full bg-current" aria-hidden /> : Icon ? <Icon className={cn("size-[15px]", !item.danger && "text-muted-foreground")} strokeWidth={1.8} aria-hidden /> : null}
+        {item.toggle && item.checked ? <Check className="size-[15px]" strokeWidth={2.2} aria-hidden /> : item.checked && !item.toggle ? <span className="size-1.5 rounded-full bg-current" aria-hidden /> : Icon ? <Icon className={cn("size-[15px]", !item.danger && "text-muted-foreground")} strokeWidth={1.8} aria-hidden /> : null}
       </span>
       <span className="flex-1 truncate">{item.label}</span>
       {trail}

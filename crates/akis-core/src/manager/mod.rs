@@ -6,6 +6,7 @@
 
 mod adding;
 mod files;
+mod preview;
 mod queues;
 mod trash;
 
@@ -14,6 +15,7 @@ pub use adding::{
     read_list,
 };
 pub use files::move_file;
+pub use preview::{MIN_PREVIEW, Preview};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -252,6 +254,10 @@ pub struct Manager {
     pump_lock: Mutex<()>,
     /// Kuyruk durdurulunca duraklatılan indirmeler "sırada"ya döner.
     requeue: Mutex<HashSet<DownloadId>>,
+    /// Ayarı değişen süren indirme: durunca yeni ayarla hemen yeniden başlar.
+    relaunch: Mutex<HashSet<DownloadId>>,
+    /// İndirilirken önizleme kopyalarının klasörü.
+    preview_dir: RwLock<PathBuf>,
     /// Silme geri alma süresi ve dosyayı çöpe atan işlev (testlerde değiştirilir).
     undo_window: Mutex<Duration>,
     trash_fn: RwLock<trash::TrashFn>,
@@ -327,6 +333,8 @@ impl Manager {
             categories: RwLock::new(cats),
             pump_lock: Mutex::new(()),
             requeue: Mutex::default(),
+            relaunch: Mutex::default(),
+            preview_dir: RwLock::new(std::env::temp_dir().join("akis-onizleme")),
             undo_window: Mutex::new(trash::UNDO_WINDOW),
             trash_fn: RwLock::new(trash::system_trash()),
             retried: Mutex::default(),
@@ -490,9 +498,17 @@ impl Manager {
     }
 
     fn emit_record(&self, id: DownloadId) {
-        if let Ok(record) = self.store.get(id) {
+        if let Ok(mut record) = self.store.get(id) {
+            record.missing =
+                record.status == Status::Done && record.path.as_ref().is_some_and(|p| !p.exists());
             self.emit(Event::Updated { record });
         }
+    }
+
+    /// Dosyanın diskte olup olmadığı yeniden denetlenip kayıt yayımlanır (ör. dışarıda
+    /// taşındığı fark edilince liste de güncellensin).
+    pub fn recheck(&self, id: DownloadId) {
+        self.emit_record(id);
     }
 
     fn check_url(&self, raw: &str) -> Result<String, ManagerError> {
@@ -746,6 +762,7 @@ impl Manager {
         opts.allow_more_connections = prefs.allow_more_connections;
         opts.ignore_mtime = prefs.ignore_mtime;
         opts.mirrors = settings.mirrors.clone();
+        opts.plan.sequential = settings.sequential;
         let base = self.network();
         let Ok(url) = url::Url::parse(raw) else {
             opts.network = base;
@@ -822,6 +839,9 @@ impl Manager {
                 let _ = me.store.set_status(id, status, None);
                 me.active.lock().unwrap().remove(&id);
                 me.emit_record(id);
+                if me.relaunch.lock().unwrap().remove(&id) {
+                    let _ = me.resume(id);
+                }
                 return;
             }
             let fwd = {
@@ -912,6 +932,11 @@ impl Manager {
             // Geri alma süresindeki kayıt listede görünmez.
             if !me.store.is_deleting(id).unwrap_or(false) {
                 me.emit_record(id);
+            }
+            if me.relaunch.lock().unwrap().remove(&id)
+                && matches!(result, Err(DownloadError::Paused))
+            {
+                let _ = me.resume(id);
             }
             // Boşalan yer eski kuyruğa; indirme bu arada başka kuyruğa taşındıysa oraya da.
             let now_in = me.store.get(id).ok().and_then(|r| r.queue_id);

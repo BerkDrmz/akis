@@ -6,6 +6,7 @@
 mod adding;
 mod files;
 mod notify;
+mod preview;
 mod shell;
 mod switches;
 
@@ -242,15 +243,19 @@ fn pause_all(m: State<'_, Mgr>) -> usize {
 /// Bitmiş dosyayı varsayılan uygulamasıyla açar.
 #[tauri::command]
 fn open_file(path: PathBuf) -> Result<(), String> {
+    open_path(&path)
+}
+
+pub(crate) fn open_path(path: &std::path::Path) -> Result<(), String> {
     if !path.is_file() {
         return Err("Dosya bulunamadı; taşınmış veya silinmiş olabilir.".into());
     }
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(&path).status();
+    let r = std::process::Command::new("open").arg(path).status();
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(&path).status();
+    let r = std::process::Command::new("explorer").arg(path).status();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(&path).status();
+    let r = std::process::Command::new("xdg-open").arg(path).status();
     r.map(|_| ()).map_err(err)
 }
 
@@ -524,6 +529,8 @@ fn main() {
             // Zamanlayıcı: "açılışta başlat" kuyrukları ve saatli başlatma/durdurma (E03).
             let m3 = manager.clone();
             tauri::async_runtime::spawn(async move { m3.run_scheduler() });
+            // Önceki oturumun önizleme kopyaları.
+            manager.clear_previews();
             app.manage(manager);
             adding::watch_clipboard(app.handle().clone());
             if !cmd.is_empty() {
@@ -539,6 +546,11 @@ fn main() {
             files::download_history,
             files::open_with,
             files::quick_look,
+            preview::file_view,
+            preview::preview_download,
+            preview::set_sequential,
+            preview::drag_out,
+            preview::title_bar_height,
             default_download_dir,
             list_downloads,
             add_download,
