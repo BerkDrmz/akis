@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Oturum açılışında Akış'ı başlatan ajan (P01). Uygulama bunu SMAppService ile kaydeder; macOS
+  "Arka planda çalışmasına izin ver" listesinde Akış adıyla gösterir. /startup ile pencere açılmaz.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.akis.downloads.login</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/akis-desktop</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>akis-desktop</string>
+		<string>/startup</string>
+	</array>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>local.akis.downloads</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

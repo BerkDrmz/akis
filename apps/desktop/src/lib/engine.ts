@@ -3,6 +3,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Status = "queued" | "running" | "paused" | "done" | "failed";
 
+/** Oturum açılışında başlatma (P01); durum işletim sisteminden okunur. */
+export type LoginItem = { state: "on" | "off" | "needs_approval" } | { state: "unavailable"; reason: string };
+
 /** `akis_core::explain::Code`. */
 export type ErrorCode =
   | "bad_url" | "insecure" | "auth" | "forbidden" | "not_found" | "proxy_auth" | "rate_limited" | "server" | "http"
@@ -432,6 +435,9 @@ export const engine = {
   canHibernate: () => invoke<boolean>("can_hibernate"),
   notificationPermission: () => invoke<"granted" | "denied" | "unknown" | "unsigned" | "always">("notification_permission"),
   openNotificationSettings: () => invoke<void>("open_notification_settings"),
+  loginItem: () => invoke<LoginItem>("login_item"),
+  setLoginItem: (on: boolean) => invoke<LoginItem>("set_login_item", { on }),
+  openLoginItemsSettings: () => invoke<void>("open_login_items_settings"),
   afterQueuePending: () => invoke<AfterPending | null>("after_queue_pending"),
   cancelAfterQueue: () => invoke<void>("cancel_after_queue"),
   runAfterQueueNow: () => invoke<void>("run_after_queue_now"),

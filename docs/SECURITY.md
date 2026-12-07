@@ -12,6 +12,7 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 | Tarayıcıdan otomatik yakalama | Kapalı (sağ tık ile gönderme açık) | İzin verilen sitelerde, en küçük boyut ve tür kurallarıyla |
 | Pano izleme | Kapalı | Yalnızca tür listesine uyan bağlantılar |
 | Uzaktan kontrol, aria2 RPC, otomasyon API'si | Kapalı | Yalnızca yerel ağ / yerel; gizli anahtar zorunlu |
+| Oturum açılışında başlatma | Kapalı | macOS'ta paketteki ajan `SMAppService` ile kaydedilir (dışarıya dosya yazılmaz, Sistem Ayarları'nda görünür ve oradan kapatılabilir); Linux'ta yalnızca kullanıcının autostart dosyası, Windows'ta yalnızca geçerli kullanıcının `Run` kaydı |
 
 ## Süreçler arası iletişim
 

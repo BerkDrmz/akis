@@ -16,7 +16,8 @@
         "width": 1180,
         "height": 720,
         "minWidth": 820,
-        "minHeight": 440
+        "minHeight": 440,
+        "visible": false
       }
     ],
     "security": {
@@ -36,7 +37,10 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "files": {
+        "Library/LaunchAgents/local.akis.downloads.login.plist": "./login/local.akis.downloads.login.plist"
+      }
     }
   }
 }

@@ -133,3 +133,9 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `manager/diagnose.rs`: `Manager::diagnose(url, on)` indirmenin kendi ayarlarıyla (site kuralı, UA, proxy, DNS, bağdaştırıcı, güvenilen sertifikalar) sırayla ağ yolu, proxy, DNS, TCP, TLS, HTTPS incelemesi, saat ve sunucu yanıtı adımlarını çalıştırır; her adım `Step` olarak akar. İlk kesin hatadan sonra kalan adımlar "denenmedi" olur. HTTPS incelemesi yalnızca uç sertifikanın DER baytlarında bilinen antivirüs / ağ geçidi adlarını arar (`net::Seen`).
 - Masaüstü `src-tauri/src/explain.rs`: `explanations`, `diagnose` (adımlar `ipc::Channel` ile canlı gelir), `open_clock_settings`. Arayüzde `ErrorCard` (Özellikler panelinde), `DiagnoseDialog`, `SignInDialog`; durum sütunu hata başlığını gösterir.
 
+## Oturum açılışında başlatma (0.8.0-dev, M2)
+
+- Masaüstü `src-tauri/src/login.rs`: `login_item`, `set_login_item`, `open_login_items_settings`. Durum veritabanında tutulmaz; her okumada işletim sisteminden gelir (`on`, `off`, `needs_approval`, `unavailable`). Kullanıcı öğeyi sistem ayarlarından kapatırsa Genel penceresi odağa dönünce bunu gösterir.
+- macOS: `SMAppService.agentServiceWithPlistName`; plist `tauri.conf.json` → `bundle.macOS.files` ile pakete girer ve Akış'ı `/startup` ile başlatır. Paket dışında (geliştirme kipi) "kullanılamaz" döner. Kayıt anında `RunAtLoad` ikinci bir süreç başlatır; tek örnek eklentisi bunu çalışan Akış'a devreder, ikinci süreç veritabanını açmadan çıkar.
+- Ana pencere gizli yaratılır (`visible: false`); `setup` onu `/startup` ve `/exit` dışında gösterir. `/startup` ilk açılışta pencereyi göstermez; menü çubuğunda sürme kapalıysa simge durumuna küçültür.
+

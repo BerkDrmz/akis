@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { Copy, FileCheck2, Power, Replace, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type AfterPending, type DoubleClick, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
+import { engine, type AfterPending, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
 
 type BoolPref = "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
@@ -113,13 +113,30 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [logins, setLogins] = useState<Login[]>([]);
   const [browserUa, setBrowserUa] = useState("");
   const [cleared, setCleared] = useState(false);
-  const ids = { tray: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
+  const [login, setLogin] = useState<LoginItem | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const ids = { login: useId(), tray: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
     engine.logins().then(setLogins);
     engine.browserUserAgent().then(setBrowserUa);
+    // Kullanıcı öğeyi Sistem Ayarları'nda değiştirip dönerse yeniden oku.
+    const refresh = () => engine.loginItem().then(setLogin).catch(() => {});
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
+  const setLoginItem = async (on: boolean) => {
+    setLoginError(null);
+    try {
+      setLogin(await engine.setLoginItem(on));
+    } catch (e) {
+      setLoginError(String(e));
+      engine.loginItem().then(setLogin).catch(() => {});
+    }
+  };
+  const mac = navigator.platform.includes("Mac");
   const save = async (p: Preferences) => {
     setPrefs(p);
     await engine.setPreferences(p);
@@ -138,6 +155,38 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Genel" onClose={onClose} className="max-w-md">
       <div className="grid gap-3">
+        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Başlangıç</h3>
+        {login && prefs && (
+          <div className="grid gap-2">
+            <label htmlFor={ids.login} className="flex items-start gap-2 text-sm">
+              <input
+                id={ids.login}
+                type="checkbox"
+                className="mt-1"
+                disabled={login.state === "unavailable"}
+                checked={login.state === "on" || login.state === "needs_approval"}
+                onChange={(e) => setLoginItem(e.target.checked)}
+              />
+              <span>
+                Oturum açılınca başlat
+                <span className="block text-xs text-muted-foreground">
+                  {login.state === "unavailable"
+                    ? login.reason
+                    : prefs.close_to_tray
+                      ? `Pencere açılmaz; Akış ${mac ? "menü çubuğunda" : "bildirim alanında"} bekler, kuyruklar ve zamanlayıcı çalışır.`
+                      : `Pencere ${mac ? "Dock'ta" : "görev çubuğunda"} simge durumunda açılır; kuyruklar ve zamanlayıcı çalışır.`}
+                </span>
+              </span>
+            </label>
+            {login.state === "needs_approval" && (
+              <div role="status" className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs">
+                <span className="flex-1">macOS, Akış'ın oturum açılışında başlamasına henüz izin vermedi. Sistem Ayarları'nda Akış'ı açın.</span>
+                <Button size="sm" variant="secondary" onClick={() => engine.openLoginItemsSettings()}>Sistem Ayarları</Button>
+              </div>
+            )}
+            {loginError && <p role="alert" className="text-xs text-destructive">{loginError}</p>}
+          </div>
+        )}
         {row(ids.tray, "close_to_tray", "Pencere kapatılınca menü çubuğunda sürsün", "İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.")}
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Bildirimler</h3>
         <p className="-mt-1 text-xs text-muted-foreground">Akış penceresi öndeyken bildirim gösterilmez.</p>

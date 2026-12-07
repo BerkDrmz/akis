@@ -29,7 +29,7 @@ Swift sürümü App Sandbox içinde çalışıyordu. Tauri sürümünde:
 |---|---|
 | Yerel menü çubuğu (Uygulama, Dosya, Düzen, Görünüm, Pencere, Yardım), Türkçe | Tauri `Menu` API'si (`NSMenu` üretir) |
 | Bildirimler, eylemli | `tauri-plugin-notification`; eylemler için `objc2-user-notifications` köprüsü |
-| Oturum açılışında başlatma | `SMAppService` (`objc2-service-management`); LaunchAgent dosyası yazılmaz |
+| Oturum açılışında başlatma | `SMAppService` ajanı (`objc2-service-management`, 0.8.0-dev): tanım paketin içinde (`Contents/Library/LaunchAgents/local.akis.downloads.login.plist`, `/startup` ile); `~/Library/LaunchAgents`'a dosya yazılmaz. Durum her seferinde `SMAppService.status`'tan okunur; "izin bekliyor" durumunda Sistem Ayarları → Oturum Açma Öğeleri açılır |
 | İndirme sürerken uyku engeli | `IOPMAssertionCreateWithName` (`objc2-io-kit`); `caffeinate` kullanılmaz |
 | Menü çubuğu paneli | Tauri tray (`NSStatusItem`) + küçük pencere |
 | Dock ilerlemesi ve rozet | `NSDockTile` özel görünüm |

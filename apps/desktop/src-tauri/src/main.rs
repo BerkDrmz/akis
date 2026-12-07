@@ -6,6 +6,7 @@
 mod adding;
 mod explain;
 mod files;
+mod login;
 mod notify;
 mod preview;
 mod shell;
@@ -457,8 +458,10 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
     }
     if let Some(w) = window {
         if cmd.startup {
-            // Çalışan örnek olduğu gibi kalır; ilk açılışta simge durumunda başlar.
-            if first_launch {
+            // Çalışan örnek olduğu gibi kalır. İlk açılışta pencere gösterilmez: menü çubuğunda
+            // sürme açıksa gizli kalır (P01), değilse Dock'ta simge durumunda bekler.
+            if first_launch && !m.preferences().close_to_tray {
+                let _ = w.show();
                 let _ = w.minimize();
             }
         } else {
@@ -534,6 +537,11 @@ fn main() {
             manager.clear_previews();
             app.manage(manager);
             adding::watch_clipboard(app.handle().clone());
+            // Pencere gizli yaratılır (tauri.conf.json); oturum açılışında (`/startup`) ve
+            // `/exit`te hiç görünmesin diye burada açılır.
+            if !cmd.startup && !cmd.exit {
+                shell::show_main(app.handle());
+            }
             if !cmd.is_empty() {
                 run_command(app.handle(), cmd.clone(), true);
             }
@@ -551,6 +559,9 @@ fn main() {
             explain::explanations,
             explain::diagnose,
             explain::open_clock_settings,
+            login::login_item,
+            login::set_login_item,
+            login::open_login_items_settings,
             preview::preview_download,
             preview::set_sequential,
             preview::drag_out,
