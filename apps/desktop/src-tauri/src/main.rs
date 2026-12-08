@@ -6,6 +6,7 @@
 mod adding;
 mod explain;
 mod files;
+mod hotkey;
 mod login;
 mod notify;
 mod perf;
@@ -314,7 +315,9 @@ fn get_preferences(m: State<'_, Mgr>) -> Preferences {
 }
 
 #[tauri::command]
-fn set_preferences(m: State<'_, Mgr>, prefs: Preferences) -> Result<(), String> {
+fn set_preferences(m: State<'_, Mgr>, mut prefs: Preferences) -> Result<(), String> {
+    // Genel kısayol yalnızca `set_toggle_shortcut` ile değişir (önce sisteme kaydedilmeli).
+    prefs.toggle_shortcut = m.preferences().toggle_shortcut;
     m.set_preferences(prefs).map_err(err)
 }
 
@@ -471,9 +474,14 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
         if cmd.startup {
             // Çalışan örnek olduğu gibi kalır. İlk açılışta pencere gösterilmez: menü çubuğunda
             // sürme açıksa gizli kalır (P01), değilse Dock'ta simge durumunda bekler.
-            if first_launch && !m.preferences().close_to_tray {
-                let _ = w.show();
-                let _ = w.minimize();
+            if first_launch {
+                if m.preferences().close_to_tray {
+                    // Gizli kalır; "Dock simgesini gizle" açıksa Dock'ta da görünmez.
+                    shell::hide_main(app);
+                } else {
+                    let _ = w.show();
+                    let _ = w.minimize();
+                }
             }
         } else {
             let _ = w.unminimize();
@@ -509,6 +517,7 @@ fn main() {
             },
         ))
         .plugin(tauri_plugin_notification::init())
+        .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(Pending::default())
         .manage(shell::Shell::default())
@@ -538,6 +547,7 @@ fn main() {
             });
             shell::install(app.handle(), &manager)?;
             let p = manager.preferences();
+            hotkey::install(app.handle(), &p);
             notify::init(
                 app.handle(),
                 p.notify_done || p.notify_failed || p.notify_queue,
@@ -573,6 +583,8 @@ fn main() {
             explain::diagnose,
             explain::open_clock_settings,
             login::login_item,
+            hotkey::set_toggle_shortcut,
+            hotkey::toggle_shortcut_active,
             perf::perf_mode,
             perf::perf_mark,
             login::set_login_item,
@@ -662,9 +674,7 @@ fn main() {
                     .is_some_and(|m| m.preferences().close_to_tray) =>
             {
                 api.prevent_close();
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.hide();
-                }
+                shell::hide_main(app);
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => shell::show_main(app),

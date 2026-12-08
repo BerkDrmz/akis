@@ -139,6 +139,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - macOS: `SMAppService.agentServiceWithPlistName`; plist `tauri.conf.json` → `bundle.macOS.files` ile pakete girer ve Akış'ı `/startup` ile başlatır. Paket dışında (geliştirme kipi) "kullanılamaz" döner. Kayıt anında `RunAtLoad` ikinci bir süreç başlatır; tek örnek eklentisi bunu çalışan Akış'a devreder, ikinci süreç veritabanını açmadan çıkar.
 - Ana pencere gizli yaratılır (`visible: false`); `setup` onu `/startup` ve `/exit` dışında gösterir. `/startup` ilk açılışta pencereyi göstermez; menü çubuğunda sürme kapalıysa simge durumuna küçültür.
 
+## Dock ve genel kısayol (0.8.0-dev, M2)
+
+- Çekirdek `Preferences`: `hide_dock` (varsayılan kapalı), `toggle_shortcut` (`Option<String>`, ör. `Alt+Shift+KeyD`; boş ya da 64 karakterden uzunsa yok sayılır). `set_preferences` kısayolu değiştiremez; yalnızca `set_toggle_shortcut` komutu değiştirir.
+- Masaüstü `src-tauri/src/hotkey.rs`: `tauri-plugin-global-shortcut`. Yeni kısayol önce sistemde kaydedilir, ancak başarılıysa saklanır; başarısızsa eskisi geri kaydedilir ve Türkçe hata döner. Açılışta kaydedilemezse Genel penceresi `toggle_shortcut_active` ile uyarı gösterir.
+- `shell.rs`: `show_main` macOS'ta etkinleştirme ilkesini `Regular` yapar; `hide_main` pencereyi gizler, `hide_dock` açıksa `Accessory` yapar; `toggle_main` öndeyse gizler, değilse gösterir. Dock simgesi yalnızca pencere gizliyken kalkar, çünkü `Accessory` uygulamanın menü çubuğu olmaz ve Düzen kısayolları çalışmaz.
+- Arayüz: `lib/shortcut.ts` (`KeyboardEvent.code` → kısayol dizesi, platforma göre gösterim), `components/ShortcutField.tsx` (tuşa basarak kayıt, Esc vazgeçer).
+
 ## Performans ölçümü (0.8.0-dev, M2)
 
 - Bütçeler, yöntem ve son sonuçlar `docs/PERF.md`'de; ölçüm `scripts/perf.py`, sahte veritabanı `crates/akis-core/examples/seed.rs`.

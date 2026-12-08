@@ -119,6 +119,10 @@ pub struct Preferences {
     /// Liste sütunları (B02): sıra, görünürlük, genişlik. Boşsa arayüzün varsayılanı; arayüzün
     /// tanımadığı sütun yok sayılır.
     pub columns: Vec<ColumnPref>,
+    /// macOS: pencere kapalıyken Dock simgesini gizle (P01). Pencere açılınca simge döner.
+    pub hide_dock: bool,
+    /// Pencereyi göster/gizle genel kısayolu (P01), ör. `Alt+Shift+KeyD`. Yoksa kapalı.
+    pub toggle_shortcut: Option<String>,
 }
 
 /// Bir liste sütununun kullanıcı ayarı.
@@ -173,6 +177,8 @@ impl Default for Preferences {
             watch_clipboard: false,
             double_click: DoubleClick::Open,
             columns: Vec::new(),
+            hide_dock: false,
+            toggle_shortcut: None,
         }
     }
 }
@@ -440,6 +446,10 @@ impl Manager {
         for c in &mut p.columns {
             c.width = c.width.map(|w| w.clamp(40, 2000));
         }
+        p.toggle_shortcut = p
+            .toggle_shortcut
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty() && s.len() <= 64);
         self.store.set_setting(PREFS_KEY, &p)?;
         *self.prefs.write().unwrap() = p;
         Ok(())

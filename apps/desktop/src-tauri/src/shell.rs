@@ -72,10 +72,38 @@ fn speed(bps: f64) -> String {
 }
 
 pub fn show_main(app: &AppHandle) {
+    // Dock simgesi gizlendiyse pencereyle birlikte geri gelir; menü çubuğu ve ⌘Tab de döner.
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+    }
+}
+
+/// Pencereyi gizler (Akış menü çubuğunda / tepside sürer). "Dock simgesini gizle" açıksa
+/// macOS'ta uygulama Dock'tan ve ⌘Tab'den de çekilir (P01). Pencere açıkken simge hep görünür,
+/// çünkü simgesiz (accessory) uygulamanın menü çubuğu olmaz; Düzen menüsü kısayolları da gider.
+pub fn hide_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    #[cfg(target_os = "macos")]
+    if app
+        .try_state::<Mgr>()
+        .is_some_and(|m| m.preferences().hide_dock)
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+}
+
+/// Genel kısayol: pencere öndeyse gizle, değilse göster.
+pub fn toggle_main(app: &AppHandle) {
+    if window_in_front(app) {
+        hide_main(app);
+    } else {
+        show_main(app);
     }
 }
 

@@ -2,11 +2,13 @@ import { useEffect, useId, useState } from "react";
 import { motion } from "motion/react";
 import { Copy, FileCheck2, Power, Replace, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
 import { engine, type AfterPending, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
 
-type BoolPref = "close_to_tray" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
+type BoolPref = "close_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
+import { ShortcutField } from "@/components/ShortcutField";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
@@ -115,7 +117,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [cleared, setCleared] = useState(false);
   const [login, setLogin] = useState<LoginItem | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const ids = { login: useId(), tray: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
+  const ids = { login: useId(), tray: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
@@ -137,6 +139,11 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
     }
   };
   const mac = navigator.platform.includes("Mac");
+  const [hotkeyLost, setHotkeyLost] = useState(false);
+  useEffect(() => {
+    if (prefs?.toggle_shortcut) engine.toggleShortcutActive().then((on) => setHotkeyLost(!on));
+    else setHotkeyLost(false);
+  }, [prefs?.toggle_shortcut]);
   const save = async (p: Preferences) => {
     setPrefs(p);
     await engine.setPreferences(p);
@@ -155,7 +162,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Genel" onClose={onClose} className="max-w-md">
       <div className="grid gap-3">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Başlangıç</h3>
+        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Başlangıç ve pencere</h3>
         {login && prefs && (
           <div className="grid gap-2">
             <label htmlFor={ids.login} className="flex items-start gap-2 text-sm">
@@ -188,6 +195,31 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {row(ids.tray, "close_to_tray", "Pencere kapatılınca menü çubuğunda sürsün", "İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.")}
+        {mac && prefs && (
+          <label htmlFor={ids.dock} className={cn("flex items-start gap-2 text-sm", !prefs.close_to_tray && "opacity-50")}>
+            <input id={ids.dock} type="checkbox" className="mt-1" disabled={!prefs.close_to_tray} checked={prefs.hide_dock} onChange={(e) => toggle("hide_dock", e.target.checked)} />
+            <span>
+              Pencere kapalıyken Dock simgesini gizle
+              <span className="block text-xs text-muted-foreground">
+                Akış yalnızca menü çubuğunda görünür ve ⌘Tab listesinden çıkar. Pencere açılınca simge geri gelir.
+              </span>
+            </span>
+          </label>
+        )}
+        {prefs && (
+          <div className="grid gap-1.5">
+            <label htmlFor={ids.hotkey} className="text-sm">Pencereyi göster / gizle kısayolu</label>
+            <ShortcutField
+              id={ids.hotkey}
+              value={prefs.toggle_shortcut}
+              onChange={async (v) => setPrefs(await engine.setToggleShortcut(v))}
+            />
+            <p className="text-xs text-muted-foreground">Her uygulamadan çalışır: Akış öndeyse gizler, değilse öne getirir.</p>
+            {hotkeyLost && (
+              <p role="status" className="text-xs text-amber-600 dark:text-amber-400">Bu kısayol şu an etkin değil; başka bir uygulama almış olabilir. Başka bir bileşim seçin.</p>
+            )}
+          </div>
+        )}
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Bildirimler</h3>
         <p className="-mt-1 text-xs text-muted-foreground">Akış penceresi öndeyken bildirim gösterilmez.</p>
         {permission === "unsigned" && (

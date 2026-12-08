@@ -240,6 +240,10 @@ export interface Preferences {
   double_click: DoubleClick;
   /** Liste sütunları: sıra, görünürlük, genişlik (B02). Boşsa varsayılan. */
   columns: ColumnPref[];
+  /** macOS: pencere kapalıyken Dock simgesini gizle (P01). */
+  hide_dock: boolean;
+  /** Pencereyi göster/gizle genel kısayolu, ör. "Alt+Shift+KeyD"; yalnızca setToggleShortcut değiştirir. */
+  toggle_shortcut: string | null;
 }
 
 export interface ColumnPref {
@@ -475,6 +479,8 @@ export const engine = {
   notificationPermission: () => invoke<"granted" | "denied" | "unknown" | "unsigned" | "always">("notification_permission"),
   openNotificationSettings: () => invoke<void>("open_notification_settings"),
   loginItem: () => invoke<LoginItem>("login_item"),
+  setToggleShortcut: (shortcut: string | null) => invoke<Preferences>("set_toggle_shortcut", { shortcut }),
+  toggleShortcutActive: () => invoke<boolean>("toggle_shortcut_active"),
   setLoginItem: (on: boolean) => invoke<LoginItem>("set_login_item", { on }),
   openLoginItemsSettings: () => invoke<void>("open_login_items_settings"),
   afterQueuePending: () => invoke<AfterPending | null>("after_queue_pending"),
