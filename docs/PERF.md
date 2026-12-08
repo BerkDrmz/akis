@@ -25,6 +25,17 @@ Apple M4, 16 GB, macOS 27.2, 60 Hz ekran; yayın derlemesi, `python3 scripts/per
 
 10.000 kayıtta WebView belleği JavaScript çöpünün ne zaman toplandığına göre 130–165 MB arasında oynar; bu yüzden bellek ve CPU bütçesi gerçekçi ağır bir listeyle (1.000 kayıt) sınanır, 10.000 kayıt bilgi olarak raporlanır.
 
+### Tepside bellek (P01)
+
+Ana pencere 5 dakika gizli kalınca kapatılır, WebContent süreci biter; çekirdek, GPU ve ağ yardımcıları sürer. Debug derlemesi, boş liste, `/startup` ile gizli açılış, `AKIS_PARK_SECS=40`, `footprint -p`:
+
+| Durum | Çekirdek | WebContent | GPU | Networking | Toplam |
+|---|---|---|---|---|---|
+| Gizli, park öncesi | 30 MB | 42 MB | 13 MB | 6 MB | 91 MB |
+| Park sonrası | 29 MB | — | 13 MB | 6 MB | 48 MB |
+
+Dolu listede WebContent daha büyüktür (1.000 kayıtta WebView süreçleri toplam ~92 MB), kazanç da o kadar artar.
+
 ### Ölçerken bulunup düzeltilenler
 
 - **Çekirdekte geride kalan yığın:** 10.000 kayıt tek IPC yanıtıyla (~6,7 MB JSON) gidince ara bellek serbest kalsa da parçalı sayfalarda kalıyor, boştaki ayak izi 51 MB oluyordu (kullanılan yığın yalnızca ~16 MB). Liste artık 1.000'erlik sayfalarla gelir (`list_downloads` `after`/`limit`, `Store::list_page`, anahtar tabanlı sayfalama): 36 MB.

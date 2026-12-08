@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { CheckCircle2, Loader2, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { engine, type NetworkConfig, type TestReport } from "@/lib/engine";
+import { useUiBusy } from "@/lib/busy";
 import { cn } from "@/lib/utils";
 
 type ProxyMode = NetworkConfig["proxy"]["mode"];
@@ -41,6 +42,7 @@ const field = "h-9 w-full rounded-md border border-border bg-transparent px-3 te
 
 export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; /** "Neden indiremiyorum?" teşhisini açar. */ onDiagnose?: () => void }) {
   const [cfg, setCfg] = useState<NetworkConfig | null>(null);
+  useUiBusy();
   const [interfaces, setInterfaces] = useState<string[]>([]);
   const [manualUrl, setManualUrl] = useState("");
   const [test, setTest] = useState<{ state: "idle" | "running" | "ok" | "error"; text?: string }>({ state: "idle" });

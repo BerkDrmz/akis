@@ -75,7 +75,9 @@ pub fn show_main(app: &AppHandle) {
     // Dock simgesi gizlendiyse pencereyle birlikte geri gelir; menü çubuğu ve ⌘Tab de döner.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    if let Some(w) = app.get_webview_window("main") {
+    crate::park::cancel(app);
+    // Tepside park edildiyse (bellek geri verildi) pencere yeniden kurulur.
+    if let Some(w) = crate::park::ensure_main(app) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -89,6 +91,8 @@ pub fn hide_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
+    // Uzun süre gizli kalırsa pencere park edilir, belleği geri verilir.
+    crate::park::schedule(app);
     #[cfg(target_os = "macos")]
     if app
         .try_state::<Mgr>()
@@ -125,6 +129,7 @@ pub fn watch_minimize(app: &AppHandle) {
 mod mac_minimize {
     use std::ffi::c_void;
     use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{ffi, sel};
@@ -133,8 +138,9 @@ mod mac_minimize {
     type Miniaturize = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
 
     static APP: OnceLock<AppHandle> = OnceLock::new();
-    /// Ana pencerenin adresi: aynı sınıftan başka pencereler (panel) asıl yöntemle sürer.
-    static MAIN: OnceLock<usize> = OnceLock::new();
+    /// Ana pencerenin adresi: aynı sınıftan başka pencereler (panel) asıl yöntemle sürer. Park
+    /// edilen pencere yeniden kurulunca yeni adres yazılır.
+    static MAIN: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL: OnceLock<Imp> = OnceLock::new();
 
     unsafe extern "C-unwind" fn miniaturize(
@@ -142,7 +148,7 @@ mod mac_minimize {
         cmd: Sel,
         sender: *mut AnyObject,
     ) {
-        if MAIN.get() == Some(&(this as usize))
+        if MAIN.load(Ordering::SeqCst) == this as usize
             && let Some(app) = APP.get()
             && super::wants_tray(app)
         {
@@ -161,7 +167,9 @@ mod mac_minimize {
     /// # Safety
     /// `window` canlı bir `NSWindow` olmalı; ana iş parçacığında çağrılmalı.
     pub unsafe fn install(app: &AppHandle, window: *mut c_void) {
-        if MAIN.get().is_some() {
+        if ORIGINAL.get().is_some() {
+            // Yöntem zaten değiştirildi (aynı sınıf): yalnızca yeni ana pencere.
+            MAIN.store(window as usize, Ordering::SeqCst);
             return;
         }
         let sel = sel!(miniaturize:);
@@ -178,7 +186,7 @@ mod mac_minimize {
             let types = ffi::method_getTypeEncoding(method);
             let _ = ORIGINAL.set(orig);
             let _ = APP.set(app.clone());
-            let _ = MAIN.set(window as usize);
+            MAIN.store(window as usize, Ordering::SeqCst);
             let imp: Imp = std::mem::transmute(miniaturize as Miniaturize);
             ffi::class_replaceMethod(cls as *const AnyClass as *mut AnyClass, sel, imp, types);
         }
@@ -334,13 +342,17 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
     tauri::async_runtime::spawn(async move {
         let mut last = String::new();
         let mut last_bar: Option<Option<u64>> = None;
+        let mut last_window = crate::park::window_generation(&app2);
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let shell = app2.state::<Shell>();
             let bar = overall(&shell.progress.lock().unwrap());
-            if last_bar != Some(bar) {
+            // Park edilen pencere yeniden kurulduysa ilerleme ona yeniden yazılır.
+            let window = crate::park::window_generation(&app2);
+            if last_bar != Some(bar) || last_window != window {
                 set_bar(&app2, bar);
                 last_bar = Some(bar);
+                last_window = window;
             }
             let (n, total) = {
                 let b = shell.bps.lock().unwrap();

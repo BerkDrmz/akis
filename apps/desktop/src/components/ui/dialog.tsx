@@ -2,11 +2,13 @@ import { useEffect, useId, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useUiBusy } from "@/lib/busy";
 import { cn } from "@/lib/utils";
 
 /** Ortak pencere: karartılmış arka plan, Escape ve dışarı tıklama kapatır. `AnimatePresence` içinde kullanın. */
 export function Dialog({ title, onClose, children, className, bare }: { title: string; onClose: () => void; children: ReactNode; className?: string; /** Başlık yalnızca ekran okuyucuya; içerik kendi başlığını çizer. */ bare?: boolean }) {
   const titleId = useId();
+  useUiBusy();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);

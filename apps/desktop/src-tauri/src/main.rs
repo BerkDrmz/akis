@@ -10,6 +10,7 @@ mod hotkey;
 mod login;
 mod notify;
 mod panel;
+mod park;
 mod perf;
 mod preview;
 mod shell;
@@ -471,24 +472,21 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
             let _ = m2.start_queue(MAIN_QUEUE);
         });
     }
-    if let Some(w) = window {
-        if cmd.startup {
-            // Çalışan örnek olduğu gibi kalır. İlk açılışta pencere gösterilmez: menü çubuğunda
-            // sürme açıksa gizli kalır (P01), değilse Dock'ta simge durumunda bekler.
-            if first_launch {
-                if m.preferences().close_to_tray {
-                    // Gizli kalır; "Dock simgesini gizle" açıksa Dock'ta da görünmez.
-                    shell::hide_main(app);
-                } else {
-                    let _ = w.show();
-                    let _ = w.minimize();
-                }
+    if cmd.startup {
+        // Çalışan örnek olduğu gibi kalır. İlk açılışta pencere gösterilmez: menü çubuğunda
+        // sürme açıksa gizli kalır (P01), değilse Dock'ta simge durumunda bekler.
+        if first_launch && let Some(w) = window {
+            if m.preferences().close_to_tray {
+                // Gizli kalır; "Dock simgesini gizle" açıksa Dock'ta da görünmez.
+                shell::hide_main(app);
+            } else {
+                let _ = w.show();
+                let _ = w.minimize();
             }
-        } else {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
         }
+    } else {
+        // Park edilmiş pencere de yeniden kurulup öne gelir.
+        shell::show_main(app);
     }
 }
 
@@ -523,6 +521,7 @@ fn main() {
         .manage(Pending::default())
         .manage(shell::Shell::default())
         .manage(panel::PanelState::default())
+        .manage(park::Park::default())
         .setup(move |app| {
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
@@ -666,7 +665,8 @@ fn main() {
             panel::panel_hide,
             panel::panel_open_main,
             panel::panel_open_file,
-            panel::panel_reveal
+            panel::panel_reveal,
+            park::set_ui_busy
         ])
         .build(tauri::generate_context!())
         .expect("Akış başlatılamadı")
@@ -690,7 +690,13 @@ fn main() {
                 label,
                 event: tauri::WindowEvent::Destroyed,
                 ..
-            } if label == "main" => app.exit(0),
+            } if label == "main" && !park::is_parked(app) => app.exit(0),
+            // Park edilen ana pencere (ve kapanmış panel) son pencereydi: Akış tepside sürer.
+            tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } if park::is_parked(app) => {
+                api.prevent_exit();
+            }
             // Ana pencereye geçildi: panel açık kalmasın (panel odak almamış olabilir).
             tauri::RunEvent::WindowEvent {
                 label,

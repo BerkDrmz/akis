@@ -155,6 +155,14 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Menü çubuğunda sürme kapalıyken ana pencere kapanırsa uygulama çıkar; gizli panel uygulamayı açık tutmaz.
 - macOS 14'ten beri simge tıklaması uygulamayı her zaman öne geçiremez: panel ilk tıklamayı doğrudan kabul eder (`accept_first_mouse`), panel açıkken başka uygulamaya yapılan fare tıklaması (`NSEvent` genel gözlemcisi; tuş vuruşu dinlenmez, izin gerekmez) ve ana pencerenin öne gelmesi paneli gizler.
 
+## Tepside bellek (0.8.0-dev, M2)
+
+- Masaüstü `src-tauri/src/park.rs`: `hide_main` park sayacını başlatır, `show_main` iptal eder. Ana pencere 5 dakika (`AKIS_PARK_SECS` ile test için kısaltılır) gizli kalırsa konumu, boyutu ve büyütülmüş durumu saklanıp `destroy` edilir; WebContent süreci kapanır. İndirmeler, kuyruklar, zamanlayıcı ve olaylar çekirdekte sürer.
+- `show_main` (panel, menü, Dock / Reopen, genel kısayol, ikinci örnekten gelen komut, kuyruk sonu geri sayımı) pencere yoksa `WebviewWindowBuilder::from_config` ile yeniden kurar, saklanan geometriyi uygular. Arayüz açılışta durumu baştan okur; kaçırılan olay önemli değildir, bekleyen ön doldurma `Pending`'de durur.
+- Park edilen pencerenin `Destroyed` olayı uygulamayı kapatmaz; son pencere olduğunda gelen `ExitRequested { code: None }` engellenir.
+- Kaybolmaması gereken girdi varken park edilmez: arayüz `lib/busy.ts` (`useUiBusy`) ile açık diyalogları (`Dialog`, Ağ ayarları) ve bağlantı kutusundaki yazıyı sayar, değişince `set_ui_busy` gönderir; meşgulse sayaç yeniden kurulur.
+- macOS küçültme kancası yeni pencerenin adresini öğrenir (`mac_minimize::MAIN` artık `AtomicUsize`; yöntem bir kez değiştirilir). Dock ilerleme çubuğu pencere kuşağı değişince yeniden yazılır.
+
 ## Performans ölçümü (0.8.0-dev, M2)
 
 - Bütçeler, yöntem ve son sonuçlar `docs/PERF.md`'de; ölçüm `scripts/perf.py`, sahte veritabanı `crates/akis-core/examples/seed.rs`.

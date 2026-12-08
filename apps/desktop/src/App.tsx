@@ -16,6 +16,7 @@ import { NetworkSettings } from "@/components/NetworkSettings";
 import { DiagnoseDialog } from "@/components/DiagnoseDialog";
 import { SignInDialog } from "@/components/SignInDialog";
 import { afterFirstList } from "@/lib/perf";
+import { useUiBusy } from "@/lib/busy";
 import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,8 @@ export default function App() {
   const [focus, setFocus] = useState<number | null>(null);
 
   const [url, setUrl] = useState("");
+  // Yazılmış bağlantı varken gizli pencere park edilmez.
+  useUiBusy(url.trim() !== "");
   const [target, setTarget] = useState<string>("now");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
