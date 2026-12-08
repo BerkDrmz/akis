@@ -425,6 +425,7 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
       </div>
       <div
         ref={scroller}
+        data-perf-scroller
         className="relative min-h-0 flex-1 overflow-auto"
         onScroll={(e) => {
           setScrollTop(e.currentTarget.scrollTop);

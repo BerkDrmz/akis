@@ -15,6 +15,7 @@ import { QueueDialog } from "@/components/QueueDialog";
 import { NetworkSettings } from "@/components/NetworkSettings";
 import { DiagnoseDialog } from "@/components/DiagnoseDialog";
 import { SignInDialog } from "@/components/SignInDialog";
+import { afterFirstList } from "@/lib/perf";
 import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
@@ -109,13 +110,27 @@ export default function App() {
     addRef.current?.focus();
   };
 
+  const focusedOnce = useRef(false);
   const reloadCategories = useCallback(() => engine.categories().then(setCategories), []);
 
   useEffect(() => {
     const reload = () =>
       engine
         .list()
-        .then((list) => setItems((cur) => list.map((r) => toItem(r, cur.find((x) => x.id === r.id)))))
+        .then((list) => {
+          setItems((cur) => {
+            // Kimliğe göre eşle: 10.000 kayıtta her satır için listeyi taramak saniyelere varır.
+            const prev = new Map(cur.map((x) => [x.id, x]));
+            return list.map((r) => toItem(r, prev.get(r.id)));
+          });
+          afterFirstList(list.length);
+          if (!focusedOnce.current) {
+            // İlk açılışta: liste boşsa bağlantı alanı, doluysa liste. Odaktaki metin alanının
+            // yanıp sönen imleci pencere öndeyken WebKit'i her yarım saniyede çizdirir (docs/PERF.md).
+            focusedOnce.current = true;
+            requestAnimationFrame(() => (list.length ? document.querySelector<HTMLElement>('[role="grid"]') : addRef.current)?.focus());
+          }
+        })
         .catch((e) => setError(String(e)));
     reload();
     engine.queues().then(setQueues);
@@ -625,7 +640,6 @@ export default function App() {
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="Bağlantı yapıştırın (birden fazlası için boşlukla ayırın)  ⌘L"
-            autoFocus
             spellCheck={false}
             className="h-9 min-w-0 flex-1 rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />

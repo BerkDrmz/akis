@@ -492,6 +492,31 @@ impl Store {
         })
     }
 
+    /// `list` ile aynı sırada bir sayfa: `after` bir önceki sayfanın son kaydının
+    /// `(created_at, id)` çiftidir. Büyük listeyi parça parça göndermek için (`docs/PERF.md`).
+    pub fn list_page(
+        &self,
+        after: Option<(i64, DownloadId)>,
+        limit: usize,
+    ) -> Result<Vec<Record>, StoreError> {
+        let limit = limit.clamp(1, 10_000) as i64;
+        self.with(|c| match after {
+            Some((at, id)) => {
+                let mut st = c.prepare(&format!(
+                    "SELECT {COLUMNS} FROM downloads WHERE deleting_at IS NULL AND (created_at, id) < (?1, ?2)
+                     ORDER BY created_at DESC, id DESC LIMIT ?3"
+                ))?;
+                st.query_map(rusqlite::params![at, id, limit], record)?.collect()
+            }
+            None => {
+                let mut st = c.prepare(&format!(
+                    "SELECT {COLUMNS} FROM downloads WHERE deleting_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ?1"
+                ))?;
+                st.query_map([limit], record)?.collect()
+            }
+        })
+    }
+
     /// Aynı adresli, silinmeyi beklemeyen kayıtlar (yinelenen bağlantı denetimi, A13).
     pub fn find_by_url(&self, url: &str) -> Result<Vec<Record>, StoreError> {
         self.with(|c| {
@@ -1099,6 +1124,43 @@ mod tests {
             connections: 8,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn pages_follow_the_full_list_order() {
+        let path = std::env::temp_dir().join(format!("akis-pages-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let s = Store::open(&path).unwrap();
+        for i in 0..23 {
+            s.insert(&new(&format!("https://a/{i}")), Status::Done)
+                .unwrap();
+        }
+        // Aynı zaman damgalı kayıtlar: sıra kimlikle bozulmamalı.
+        s.with(|c| c.execute("UPDATE downloads SET created_at = 1000 + id / 4", []))
+            .unwrap();
+        let deleted = s.list().unwrap()[5].id;
+        s.with(|c| {
+            c.execute(
+                "UPDATE downloads SET deleting_at = 1 WHERE id = ?1",
+                [deleted],
+            )
+        })
+        .unwrap();
+        let full: Vec<_> = s.list().unwrap().into_iter().map(|r| r.id).collect();
+        let mut paged = Vec::new();
+        let mut after = None;
+        loop {
+            let page = s.list_page(after, 5).unwrap();
+            paged.extend(page.iter().map(|r| r.id));
+            let Some(last) = page.last() else { break };
+            if page.len() < 5 {
+                break;
+            }
+            after = Some((last.created_at, last.id));
+        }
+        assert_eq!(full.len(), 22);
+        assert_eq!(paged, full);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

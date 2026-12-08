@@ -470,9 +470,18 @@ impl Manager {
     /// Liste; tamamlanmış ama dosyası artık diskte olmayanlar `missing` işaretli.
     pub fn list(&self) -> Result<Vec<Record>, StoreError> {
         let mut l = self.store.list()?;
-        for r in &mut l {
-            r.missing = r.status == Status::Done && r.path.as_ref().is_some_and(|p| !p.exists());
-        }
+        mark_missing(&mut l);
+        Ok(l)
+    }
+
+    /// `list`in bir sayfası (`Store::list_page`).
+    pub fn list_page(
+        &self,
+        after: Option<(i64, DownloadId)>,
+        limit: usize,
+    ) -> Result<Vec<Record>, StoreError> {
+        let mut l = self.store.list_page(after, limit)?;
+        mark_missing(&mut l);
         Ok(l)
     }
 
@@ -1092,5 +1101,12 @@ fn delete_partial(rec: &Record) {
         let part = rec.dir.join(format!("{name}{PART_SUFFIX}"));
         let _ = std::fs::remove_file(part.with_extension("part.json"));
         let _ = std::fs::remove_file(part);
+    }
+}
+
+/// Bitmiş ama dosyası diskte olmayan kayıtlar.
+fn mark_missing(l: &mut [Record]) {
+    for r in l {
+        r.missing = r.status == Status::Done && r.path.as_ref().is_some_and(|p| !p.exists());
     }
 }

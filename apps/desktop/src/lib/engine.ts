@@ -413,8 +413,47 @@ export interface AddRequest {
   on_duplicate?: DuplicatePolicy | null;
 }
 
+const PAGE = 1000;
+
+// Büyük listede bellek (docs/PERF.md): kayıtların çoğunda ayarlar varsayılan, özet listesi boş ve
+// klasör aynıdır. Bunlar kayıt başına ayrı nesne/dize yerine tek, donmuş bir örneği paylaşır.
+// Bu nesneler hiçbir yerde yerinde değiştirilmez; değiştirilirse donmuş nesne hatayı hemen gösterir.
+const PLAIN_SETTINGS: DownloadSettings = Object.freeze({
+  connections: null,
+  user_agent: null,
+  headers: Object.freeze([]) as unknown as [string, string][],
+  proxy: null,
+  mirrors: Object.freeze([]) as unknown as string[],
+});
+const NO_CHECKS = Object.freeze([]) as unknown as Check[];
+const isPlain = (s: DownloadSettings) =>
+  s.connections === null && s.user_agent === null && s.proxy === null && !s.sequential && s.headers.length === 0 && s.mirrors.length === 0;
+
+function compact(r: Record, dirs: Map<string, string>) {
+  if (isPlain(r.settings)) r.settings = PLAIN_SETTINGS;
+  if (r.checks.length === 0) r.checks = NO_CHECKS;
+  const d = dirs.get(r.dir);
+  if (d === undefined) dirs.set(r.dir, r.dir);
+  else r.dir = d;
+}
+
 export const engine = {
-  list: () => invoke<Record[]>("list_downloads"),
+  /** Tüm liste, 1.000'erlik sayfalarla (docs/PERF.md). */
+  list: async () => {
+    const all: Record[] = [];
+    const dirs = new Map<string, string>();
+    let after: [number, number] | null = null;
+    for (;;) {
+      const page: Record[] = await invoke<Record[]>("list_downloads", { after, limit: PAGE });
+      for (const r of page) {
+        compact(r, dirs);
+        all.push(r);
+      }
+      if (page.length < PAGE) return all;
+      const last = page[page.length - 1];
+      after = [last.created_at, last.id];
+    }
+  },
   add: (req: AddRequest) => invoke<Record>("add_download", { req }),
   pause: (id: number) => invoke<boolean>("pause_download", { id }),
   resume: (id: number) => invoke<Record>("resume_download", { id }),

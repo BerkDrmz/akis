@@ -72,7 +72,7 @@ pub fn parse_action(action: &str, request: &str) -> Action {
 fn perform(app: &AppHandle, action: Action) {
     use tauri::Manager as _;
     let m = app.state::<crate::Mgr>().inner().clone();
-    let path = |id| -> Option<PathBuf> { m.list().ok()?.into_iter().find(|r| r.id == id)?.path };
+    let path = |id| -> Option<PathBuf> { m.store().get(id).ok()?.path };
     match action {
         Action::Show => crate::shell::show_main(app),
         Action::Open(id) => match path(id) {

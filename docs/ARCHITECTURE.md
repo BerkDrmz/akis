@@ -139,3 +139,9 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - macOS: `SMAppService.agentServiceWithPlistName`; plist `tauri.conf.json` → `bundle.macOS.files` ile pakete girer ve Akış'ı `/startup` ile başlatır. Paket dışında (geliştirme kipi) "kullanılamaz" döner. Kayıt anında `RunAtLoad` ikinci bir süreç başlatır; tek örnek eklentisi bunu çalışan Akış'a devreder, ikinci süreç veritabanını açmadan çıkar.
 - Ana pencere gizli yaratılır (`visible: false`); `setup` onu `/startup` ve `/exit` dışında gösterir. `/startup` ilk açılışta pencereyi göstermez; menü çubuğunda sürme kapalıysa simge durumuna küçültür.
 
+## Performans ölçümü (0.8.0-dev, M2)
+
+- Bütçeler, yöntem ve son sonuçlar `docs/PERF.md`'de; ölçüm `scripts/perf.py`, sahte veritabanı `crates/akis-core/examples/seed.rs`.
+- `AKIS_PERF` tanımlıyken masaüstü işaretleri stderr'e yazar (`src-tauri/src/perf.rs`, `src/lib/perf.ts`); tanımsızken ölçüm kodu çalışmaz.
+- Liste arayüze 1.000'erlik sayfalarla gelir: `list_downloads { after: [created_at, id], limit }` → `Manager::list_page` → `Store::list_page` (`ORDER BY created_at DESC, id DESC`, satır değeri karşılaştırmasıyla). `limit` verilmezse eski tek parça yanıt.
+

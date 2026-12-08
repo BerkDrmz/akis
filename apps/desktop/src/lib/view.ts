@@ -9,11 +9,13 @@ export interface Item extends Record {
   live: number;
 }
 
-export const toItem = (r: Record, prev?: Item): Item => ({
-  ...r,
-  bps: r.status === "running" ? (prev?.bps ?? 0) : 0,
-  live: r.status === "running" ? (prev?.live ?? 0) : 0,
-});
+/** Kayıt IPC'den her seferinde yeni gelir; kopyalamak yerine yerinde genişletilir (10.000 kayıtta
+ *  ikinci bir nesne kümesi demek, docs/PERF.md). */
+export const toItem = (r: Record, prev?: Item): Item =>
+  Object.assign(r as Item, {
+    bps: r.status === "running" ? (prev?.bps ?? 0) : 0,
+    live: r.status === "running" ? (prev?.live ?? 0) : 0,
+  });
 
 /** Kenar çubuğunda seçili düğüm (B04). */
 export type View =

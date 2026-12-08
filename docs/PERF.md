@@ -1,0 +1,72 @@
+# Akış performans bütçeleri
+
+Kaynak: `MDM-GELISTIRME-PROMPTU.md` §8 "Performans bütçeleri". Bütçeler yayın derlemesi (`npx tauri build --bundles app`) için geçerlidir; hata ayıklama derlemesi ölçülmez.
+
+| Ölçü | Bütçe | MDM |
+|---|---|---|
+| Soğuk başlangıçta ilk anlamlı çizim | ≤ 500 ms | 767 ms (macOS) |
+| Boşta bellek, çekirdek süreç | ≤ 40 MB | |
+| Boşta bellek, WebView süreçleri dahil | ≤ 150 MB | ~345 MB |
+| 10.000 öğelik listede kaydırma | 60 fps | |
+| Boşta CPU | < %0,5 | |
+
+## Son ölçüm (0.8.0-dev, 2026-12-08)
+
+Apple M4, 16 GB, macOS 27.2, 60 Hz ekran; yayın derlemesi, `python3 scripts/perf.py` varsayılanları.
+
+| Ölçü | Sonuç | Bütçe |
+|---|---|---|
+| İlk anlamlı çizim, 10.000 kayıt (5 çalıştırmanın ortancası) | 447 ms (derlemeden sonraki ilk: 536 ms) | ≤ 500 ms |
+| Boşta bellek, çekirdek (1.000 kayıt) | 36 MB | ≤ 40 MB |
+| Boşta bellek, WebView dahil (1.000 kayıt) | 128 MB | ≤ 150 MB |
+| Boşta CPU, pencere önde (1.000 kayıt) | %0,05 | < %0,5 |
+| Kaydırma, 10.000 kayıt | 60 fps, p95 17 ms, p99 18 ms, en uzun 28 ms; 360 karede 1 kaçan kare, 33 ms'yi aşan yok | 60 fps |
+| Bilgi: boşta, 10.000 kayıt | çekirdek 36 MB, toplam 150 MB, CPU %0,02 | |
+
+10.000 kayıtta WebView belleği JavaScript çöpünün ne zaman toplandığına göre 130–165 MB arasında oynar; bu yüzden bellek ve CPU bütçesi gerçekçi ağır bir listeyle (1.000 kayıt) sınanır, 10.000 kayıt bilgi olarak raporlanır.
+
+### Ölçerken bulunup düzeltilenler
+
+- **Çekirdekte geride kalan yığın:** 10.000 kayıt tek IPC yanıtıyla (~6,7 MB JSON) gidince ara bellek serbest kalsa da parçalı sayfalarda kalıyor, boştaki ayak izi 51 MB oluyordu (kullanılan yığın yalnızca ~16 MB). Liste artık 1.000'erlik sayfalarla gelir (`list_downloads` `after`/`limit`, `Store::list_page`, anahtar tabanlı sayfalama): 36 MB.
+- **Odaktaki metin alanı:** açılışta bağlantı alanı odaklanıyordu; pencere öndeyken yanıp sönen imleç WebKit'i her yarım saniyede çizdiriyordu (%1,5–3 CPU, GPU süreci 68 MB). Açılışta liste doluysa odak listeye, boşsa bağlantı alanına gider (⌘L değişmedi).
+- **Yeniden yüklemede O(n²):** liste yenilenince her kayıt eski listede `find` ile aranıyordu (10.000 kayıtta 50 milyon karşılaştırma); artık kimlik eşlemesiyle.
+- **Arayüzde paylaşılan nesneler:** varsayılan bağlantı ayarları, boş özet listesi ve aynı klasör yolu kayıt başına ayrı nesne yerine tek donmuş örnek; `toItem` kaydı kopyalamaz.
+- Bildirim eylemi tek kaydı bulmak için tüm listeyi okumuyor (`Store::get`).
+
+## Ölçüm
+
+```bash
+python3 scripts/perf.py
+```
+
+```bash
+python3 scripts/perf.py --phases scroll --json sonuc.json
+```
+
+Seçenekler: `--app` (varsayılan `target/release/bundle/macos/Akış.app`), `--items` (başlangıç ve kaydırma, 10.000), `--idle-items` (boşta bütçe, 1.000), `--runs` (5), `--settle` (30 sn), `--idle` (60 sn), `--phases` (`start,idle,scroll`), `--json`.
+
+Betik geçici bir klasörde `cargo run -p akis-core --release --example seed` ile sahte kayıtlı veritabanları kurar (bitmiş ya da başarısız kayıtlar, ağa çıkmaz), uygulamayı `AKIS_DB`, `AKIS_DOWNLOADS` ve `AKIS_PERF` ile başlatır, sonunda klasörü siler. Kullanıcının veritabanına ve ayarlarına dokunmaz. Akış zaten çalışıyorsa durur, çünkü tek örnek eklentisi yeni süreci çalışana devreder. Bütçelerden biri aşılırsa çıkış kodu 1'dir.
+
+`AKIS_PERF` tanımlı değilken ölçüm kodu hiçbir şey yapmaz ve hiçbir şey yazmaz (`src-tauri/src/perf.rs`, `src/lib/perf.ts`). Tanımlıyken işaretler standart hataya `AKIS_PERF {"name":…,"at_ms":…}` biçiminde yazılır.
+
+### İlk anlamlı çizim
+
+- Başlangıç anı: betiğin süreci başlatmasından hemen önceki saat (`exec`, dyld ve Rust `main` dahil).
+- Bitiş: ilk kayıt listesi geldikten sonra iki animasyon karesi geçmiş, yani satırlar boyanmış. Zamanı arayüz `performance.timeOrigin + performance.now()` ile verir; IPC gecikmesi ölçüme karışmaz.
+- `--runs` kez ölçülür (varsayılan 5); bütçe ortancaya uygulanır, ilk çalıştırma ayrıca raporlanır. Dosya önbelleği boşaltılmaz (`purge` yönetici ister); derlemeden sonraki ilk çalıştırma soğuğa en yakın olanıdır.
+
+### Pencere önde olmalı
+
+macOS arka plandaki ya da örtülü WebView'de animasyon karesi üretmez; macOS 14'ten beri kullanıcı başka bir uygulamadayken yeni açılan uygulama kendiliğinden öne de geçemez. Betik her süreci başlatınca penceresini System Events ile öne getirir (Terminal'in Otomasyon izni gerekir). Kaydırma sırasında kullanıcı başka pencereye geçerse arayüz "pencere arka planda kaldı" diye biter ve betik en çok üç kez yeniden dener. Ölçüm sürerken bilgisayarı kullanmamak en temiz sonucu verir.
+
+### Boşta bellek
+
+`--idle-items` (1.000) kayıtla, ilk çizimden ve pencere öne alındıktan sonra `--settle` (30 sn) beklenir; açılıştaki tek seferlik işler (ör. 10–15. saniyedeki toparlanma) ölçüme girmez. Aynı ölçüm `--items` kayıtla bilgi olarak da yapılır. Bellek, Etkinlik Monitörü'nün "Bellek" sütunuyla aynı değer olan fiziksel ayak izidir (`footprint -p PID`); RSS kullanılmaz. WebView yardımcıları (`com.apple.WebKit.WebContent`, `Networking`, `GPU`) launchd'nin çocuğu olduğu için, uygulama başlatılmadan önce var olmayıp sonra beliren WebKit süreçleri Akış'ınki sayılır. Ölçüm sırasında başka bir uygulama WebView açarsa sonuç şişebilir.
+
+### Boşta CPU
+
+Aynı süreçlerin `ps -o cputime` farkı `--idle` (60 sn) süresine bölünür; tek çekirdeğin yüzdesidir. Pencere öndedir, çünkü en pahalı boşta durum odur (odaktaki öğeler çizim isteyebilir).
+
+### Kaydırma
+
+`AKIS_PERF=scroll` ile arayüz, ilk çizimden 30 kare sonra listeyi 6 sn boyunca her karede 96 px kaydırır (uca gelince yön değiştirir) ve `requestAnimationFrame` aralıklarını toplar. Rapor: kare hızı, ortanca (ekranın kare aralığı), p95, p99, en uzun kare, ekran aralığının 1,5 katını aşan ve 33 ms'yi aşan kare sayısı. Bütçe: ortalama ≥ 58 fps ve 33 ms'yi aşan kare ≤ %1. 120 Hz ekranda kare hızı 120'ye yaklaşır; bütçe 60 fps'yi aşağıdan sınar.

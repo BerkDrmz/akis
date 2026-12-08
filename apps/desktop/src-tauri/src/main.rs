@@ -8,6 +8,7 @@ mod explain;
 mod files;
 mod login;
 mod notify;
+mod perf;
 mod preview;
 mod shell;
 mod switches;
@@ -84,8 +85,18 @@ fn default_download_dir(app: AppHandle) -> PathBuf {
 }
 
 #[tauri::command]
-fn list_downloads(m: State<'_, Mgr>) -> Result<Vec<Record>, String> {
-    m.list().map_err(err)
+fn list_downloads(
+    m: State<'_, Mgr>,
+    after: Option<(i64, i64)>,
+    limit: Option<usize>,
+) -> Result<Vec<Record>, String> {
+    // Arayüz sayfa sayfa ister: 10.000 kaydı tek yanıtta göndermek çekirdekte geride ~17 MB
+    // parçalı yığın bırakıyordu (docs/PERF.md).
+    match limit {
+        Some(n) => m.list_page(after, n),
+        None => m.list(),
+    }
+    .map_err(err)
 }
 
 // Görev başlatan komutlar async: tokio çalışma zamanında koşmaları gerekir.
@@ -473,6 +484,7 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
 }
 
 fn main() {
+    perf::mark("main");
     let cmd = match switches::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
@@ -542,6 +554,7 @@ fn main() {
             if !cmd.startup && !cmd.exit {
                 shell::show_main(app.handle());
             }
+            perf::mark("setup");
             if !cmd.is_empty() {
                 run_command(app.handle(), cmd.clone(), true);
             }
@@ -560,6 +573,8 @@ fn main() {
             explain::diagnose,
             explain::open_clock_settings,
             login::login_item,
+            perf::perf_mode,
+            perf::perf_mark,
             login::set_login_item,
             login::open_login_items_settings,
             preview::preview_download,
