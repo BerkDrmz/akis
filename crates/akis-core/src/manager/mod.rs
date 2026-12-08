@@ -119,7 +119,10 @@ pub struct Preferences {
     /// Liste sütunları (B02): sıra, görünürlük, genişlik. Boşsa arayüzün varsayılanı; arayüzün
     /// tanımadığı sütun yok sayılır.
     pub columns: Vec<ColumnPref>,
-    /// macOS: pencere kapalıyken Dock simgesini gizle (P01). Pencere açılınca simge döner.
+    /// Masaüstü: simge durumuna küçültülen pencere Dock / görev çubuğu yerine menü çubuğuna /
+    /// tepsiye gizlenir (P01). Varsayılan kapalı.
+    pub minimize_to_tray: bool,
+    /// macOS: pencere gizliyken Dock simgesini gizle (P01). Pencere açılınca simge döner.
     pub hide_dock: bool,
     /// Pencereyi göster/gizle genel kısayolu (P01), ör. `Alt+Shift+KeyD`. Yoksa kapalı.
     pub toggle_shortcut: Option<String>,
@@ -177,6 +180,7 @@ impl Default for Preferences {
             watch_clipboard: false,
             double_click: DoubleClick::Open,
             columns: Vec::new(),
+            minimize_to_tray: false,
             hide_dock: false,
             toggle_shortcut: None,
         }

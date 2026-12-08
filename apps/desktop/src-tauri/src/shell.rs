@@ -98,6 +98,123 @@ pub fn hide_main(app: &AppHandle) {
     }
 }
 
+/// "Simge durumuna küçültünce menü çubuğuna gizle" (P01): küçültülen ana pencere Dock / görev
+/// çubuğuna gitmez, menü çubuğunda / tepside sürer; `show_main` pencereyi geri getirir.
+fn wants_tray(app: &AppHandle) -> bool {
+    app.try_state::<Mgr>()
+        .is_some_and(|m| m.preferences().minimize_to_tray)
+}
+
+/// macOS: küçültme canlandırma başlamadan yakalanır. Sarı düğme, ⌘M ve başlık çubuğuna çift
+/// tıklama sonunda pencerenin `miniaturize:` yöntemine varır; bu yöntem ana pencere için
+/// değiştirilir. Tercih kapalıysa (ya da başka pencereyse) asıl yöntem çalışır. Küçültüldükten
+/// sonra gizlemek işe yaramaz: `orderOut` Dock'taki küçük pencereyi kaldırmaz.
+#[cfg(target_os = "macos")]
+pub fn watch_minimize(app: &AppHandle) {
+    let Some(ptr) = app
+        .get_webview_window("main")
+        .and_then(|w| w.ns_window().ok())
+    else {
+        return;
+    };
+    // SAFETY: ana iş parçacığında (kurulum) çağrılır; işaretçi ana pencerenin canlı `NSWindow`'u.
+    unsafe { mac_minimize::install(app, ptr) };
+}
+
+#[cfg(target_os = "macos")]
+mod mac_minimize {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{ffi, sel};
+    use tauri::AppHandle;
+
+    type Miniaturize = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
+
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    /// Ana pencerenin adresi: aynı sınıftan başka pencereler (panel) asıl yöntemle sürer.
+    static MAIN: OnceLock<usize> = OnceLock::new();
+    static ORIGINAL: OnceLock<Imp> = OnceLock::new();
+
+    unsafe extern "C-unwind" fn miniaturize(
+        this: *mut AnyObject,
+        cmd: Sel,
+        sender: *mut AnyObject,
+    ) {
+        if MAIN.get() == Some(&(this as usize))
+            && let Some(app) = APP.get()
+            && super::wants_tray(app)
+        {
+            super::hide_main(app);
+            return;
+        }
+        if let Some(orig) = ORIGINAL.get() {
+            // SAFETY: asıl `miniaturize:` uygulaması aynı imzayla.
+            unsafe {
+                let f: Miniaturize = std::mem::transmute(*orig);
+                f(this, cmd, sender);
+            }
+        }
+    }
+
+    /// # Safety
+    /// `window` canlı bir `NSWindow` olmalı; ana iş parçacığında çağrılmalı.
+    pub unsafe fn install(app: &AppHandle, window: *mut c_void) {
+        if MAIN.get().is_some() {
+            return;
+        }
+        let sel = sel!(miniaturize:);
+        // SAFETY: işaretçi canlı bir Objective-C nesnesi; sınıfı uygulama boyunca yaşar.
+        unsafe {
+            let cls: &AnyClass = (*(window as *const AnyObject)).class();
+            let method = ffi::class_getInstanceMethod(cls, sel);
+            if method.is_null() {
+                return;
+            }
+            let Some(orig) = ffi::method_getImplementation(method) else {
+                return;
+            };
+            let types = ffi::method_getTypeEncoding(method);
+            let _ = ORIGINAL.set(orig);
+            let _ = APP.set(app.clone());
+            let _ = MAIN.set(window as usize);
+            let imp: Imp = std::mem::transmute(miniaturize as Miniaturize);
+            ffi::class_replaceMethod(cls as *const AnyClass as *mut AnyClass, sel, imp, types);
+        }
+    }
+}
+
+/// Diğer sistemlerde küçültme olayı yok: ana pencere odağı kaybedince kısa süre küçültülmüş mü
+/// diye bakılır (görev çubuğundan küçültme pencereyi önce odaktan çıkarır).
+#[cfg(not(target_os = "macos"))]
+pub fn watch_minimize(_app: &AppHandle) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn on_main_blur(app: &AppHandle) {
+    if !wants_tray(app) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..15 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let Some(w) = app.get_webview_window("main") else {
+                return;
+            };
+            if w.is_minimized().unwrap_or(false) {
+                if wants_tray(&app) {
+                    hide_main(&app);
+                }
+                return;
+            }
+            if w.is_focused().unwrap_or(false) || !w.is_visible().unwrap_or(false) {
+                return;
+            }
+        }
+    });
+}
+
 /// Genel kısayol: pencere öndeyse gizle, değilse göster.
 pub fn toggle_main(app: &AppHandle) {
     if window_in_front(app) {

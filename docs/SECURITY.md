@@ -14,6 +14,7 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 | Uzaktan kontrol, aria2 RPC, otomasyon API'si | Kapalı | Yalnızca yerel ağ / yerel; gizli anahtar zorunlu |
 | Oturum açılışında başlatma | Kapalı | macOS'ta paketteki ajan `SMAppService` ile kaydedilir (dışarıya dosya yazılmaz, Sistem Ayarları'nda görünür ve oradan kapatılabilir); Linux'ta yalnızca kullanıcının autostart dosyası, Windows'ta yalnızca geçerli kullanıcının `Run` kaydı |
 | Genel kısayol | Kapalı | Yalnızca kullanıcının Genel penceresinde kaydettiği tek tuş birleşimi sistemde kaydedilir; tuş vuruşları dinlenmez, erişilebilirlik ya da giriş izleme izni istenmez |
+| Menü çubuğu paneli | Yalnızca panel açıkken | Panel açıkken yalnızca başka uygulamalara fare tıklaması yapıldığı bilgisi alınır (`NSEvent` genel gözlemcisi), panel gizlenince gözlemci kaldırılır; konum, içerik ya da tuş vuruşu okunmaz |
 
 ## Süreçler arası iletişim
 

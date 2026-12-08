@@ -144,6 +144,7 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Çekirdek `Preferences`: `hide_dock` (varsayılan kapalı), `toggle_shortcut` (`Option<String>`, ör. `Alt+Shift+KeyD`; boş ya da 64 karakterden uzunsa yok sayılır). `set_preferences` kısayolu değiştiremez; yalnızca `set_toggle_shortcut` komutu değiştirir.
 - Masaüstü `src-tauri/src/hotkey.rs`: `tauri-plugin-global-shortcut`. Yeni kısayol önce sistemde kaydedilir, ancak başarılıysa saklanır; başarısızsa eskisi geri kaydedilir ve Türkçe hata döner. Açılışta kaydedilemezse Genel penceresi `toggle_shortcut_active` ile uyarı gösterir.
 - `shell.rs`: `show_main` macOS'ta etkinleştirme ilkesini `Regular` yapar; `hide_main` pencereyi gizler, `hide_dock` açıksa `Accessory` yapar; `toggle_main` öndeyse gizler, değilse gösterir. Dock simgesi yalnızca pencere gizliyken kalkar, çünkü `Accessory` uygulamanın menü çubuğu olmaz ve Düzen kısayolları çalışmaz.
+- Simge durumuna küçültünce gizleme (`minimize_to_tray`, varsayılan kapalı): macOS'ta ana pencerenin `miniaturize:` yöntemi çalışma anında değiştirilir (`shell.rs`, `mac_minimize`); sarı düğme, ⌘M ve başlık çubuğuna çift tıklama buraya varır. Tercih açıksa pencere gizlenir, değilse asıl yöntem çalışır. Küçültüldükten sonra gizlemek işe yaramaz: `orderOut` Dock'taki küçük pencereyi kaldırmaz. Diğer sistemlerde ana pencere odağı kaybedince 1,5 sn boyunca küçültülmüş mü diye bakılır.
 - Arayüz: `lib/shortcut.ts` (`KeyboardEvent.code` → kısayol dizesi, platforma göre gösterim), `components/ShortcutField.tsx` (tuşa basarak kayıt, Esc vazgeçer).
 
 ## Menü çubuğu paneli (0.8.0-dev, M2)
@@ -152,6 +153,7 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Masaüstü `src-tauri/src/panel.rs`: `panel` etiketli pencere ilk sol tıklamada `panel.html` ile yaratılır, simgenin altına (görev çubuğu alttaysa üstüne) yerleşir. Odak kaybında gizlenir; odak kaybından hemen sonra gelen simge tıklaması paneli yeniden açmaz. 2 dakika gizli kalan panel kapatılır. Komutlar: `panel_snapshot`, `panel_hide`, `panel_open_main`, `panel_open_file` ve `panel_reveal` (indirme kimliği alır, yol almaz).
 - Arayüz: ayrı Vite girişi `panel.html` → `src/panel/Panel.tsx`. Olaylardan canlı ilerleme alır; durum değişince 250 ms içinde tek okumayla yeniler; gizliyken çizmez, gösterilince (`akis://panel-shown`) yeniden okur.
 - Menü çubuğunda sürme kapalıyken ana pencere kapanırsa uygulama çıkar; gizli panel uygulamayı açık tutmaz.
+- macOS 14'ten beri simge tıklaması uygulamayı her zaman öne geçiremez: panel ilk tıklamayı doğrudan kabul eder (`accept_first_mouse`), panel açıkken başka uygulamaya yapılan fare tıklaması (`NSEvent` genel gözlemcisi; tuş vuruşu dinlenmez, izin gerekmez) ve ana pencerenin öne gelmesi paneli gizler.
 
 ## Performans ölçümü (0.8.0-dev, M2)
 

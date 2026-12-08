@@ -8,7 +8,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 2 | P0 | Fazla indirmesiz planlayıcı | var | planner proptest, `tests/engine.rs` (≤ %1) |
 | 3 | P0 | Metalink 4 ve RFC 6249 | yok | |
 | 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | var | 10 sn geri alma, sonra sistem çöpü; `tests/queues.rs` delete_undo_and_trash |
-| 5 | P0 | macOS yerelliği | kısmi | `UNUserNotificationCenter` bildirimleri (Aç, Klasörde göster, Yeniden dene), `IOPMAssertion`, `SMAppService` ile oturum açılışında gizli başlatma, pencere kapalıyken Dock simgesini gizleme (isteğe bağlı), menü çubuğu simgesinden canlı indirme paneli. Bildirimler yalnızca geliştirici sertifikasıyla imzalı pakette çalışır; ad-hoc derlemede macOS izin vermez (Genel penceresi bunu söyler). Eksik: Developer ID imza ve noter onayı, universal2, `NSMenu` |
+| 5 | P0 | macOS yerelliği | kısmi | `UNUserNotificationCenter` bildirimleri (Aç, Klasörde göster, Yeniden dene), `IOPMAssertion`, `SMAppService` ile oturum açılışında gizli başlatma, pencere kapalıyken Dock simgesini gizleme ve küçültünce menü çubuğuna gizleme (isteğe bağlı), menü çubuğu simgesinden canlı indirme paneli. Bildirimler yalnızca geliştirici sertifikasıyla imzalı pakette çalışır; ad-hoc derlemede macOS izin vermez (Genel penceresi bunu söyler). Eksik: Developer ID imza ve noter onayı, universal2, `NSMenu` |
 | 6 | P0 | Onaylı tarayıcı entegrasyonu | yok | |
 | 7 | P0 | Güvenli IPC | yok | |
 | 8 | P0 | SQLite durum deposu (WAL) | var | `state.rs` birim, `tests/manager.rs` (çökme, yeniden açılış, sahiplik kilidi) |

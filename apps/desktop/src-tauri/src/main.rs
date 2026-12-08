@@ -548,6 +548,7 @@ fn main() {
                 }
             });
             shell::install(app.handle(), &manager)?;
+            shell::watch_minimize(app.handle());
             let p = manager.preferences();
             hotkey::install(app.handle(), &p);
             notify::init(
@@ -690,6 +691,18 @@ fn main() {
                 event: tauri::WindowEvent::Destroyed,
                 ..
             } if label == "main" => app.exit(0),
+            // Ana pencereye geçildi: panel açık kalmasın (panel odak almamış olabilir).
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Focused(true),
+                ..
+            } if label == "main" => panel::hide(app, false),
+            #[cfg(not(target_os = "macos"))]
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Focused(false),
+                ..
+            } if label == "main" => shell::on_main_blur(app),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => shell::show_main(app),
             _ => {}

@@ -241,6 +241,7 @@ export interface Preferences {
   /** Liste sütunları: sıra, görünürlük, genişlik (B02). Boşsa varsayılan. */
   columns: ColumnPref[];
   /** macOS: pencere kapalıyken Dock simgesini gizle (P01). */
+  minimize_to_tray: boolean;
   hide_dock: boolean;
   /** Pencereyi göster/gizle genel kısayolu, ör. "Alt+Shift+KeyD"; yalnızca setToggleShortcut değiştirir. */
   toggle_shortcut: string | null;

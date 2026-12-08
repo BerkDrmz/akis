@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
 import { engine, type AfterPending, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
 
-type BoolPref = "close_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
+type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
 import { ShortcutField } from "@/components/ShortcutField";
 
@@ -117,7 +117,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [cleared, setCleared] = useState(false);
   const [login, setLogin] = useState<LoginItem | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const ids = { login: useId(), tray: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
+  const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
@@ -195,11 +195,26 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {row(ids.tray, "close_to_tray", "Pencere kapatılınca menü çubuğunda sürsün", "İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.")}
+        {row(
+          ids.mini,
+          "minimize_to_tray",
+          mac ? "Simge durumuna küçültünce menü çubuğuna gizle" : "Simge durumuna küçültünce bildirim alanına gizle",
+          mac
+            ? "Sarı düğme ve ⌘M pencereyi Dock yerine menü çubuğuna gönderir. Geri getirmek için menü çubuğundaki simgeyi ya da kısayolu kullanın."
+            : "Pencere görev çubuğunda kalmaz. Geri getirmek için bildirim alanındaki simgeyi ya da kısayolu kullanın.",
+        )}
         {mac && prefs && (
-          <label htmlFor={ids.dock} className={cn("flex items-start gap-2 text-sm", !prefs.close_to_tray && "opacity-50")}>
-            <input id={ids.dock} type="checkbox" className="mt-1" disabled={!prefs.close_to_tray} checked={prefs.hide_dock} onChange={(e) => toggle("hide_dock", e.target.checked)} />
+          <label htmlFor={ids.dock} className={cn("flex items-start gap-2 text-sm", !(prefs.close_to_tray || prefs.minimize_to_tray) && "opacity-50")}>
+            <input
+              id={ids.dock}
+              type="checkbox"
+              className="mt-1"
+              disabled={!(prefs.close_to_tray || prefs.minimize_to_tray)}
+              checked={prefs.hide_dock}
+              onChange={(e) => toggle("hide_dock", e.target.checked)}
+            />
             <span>
-              Pencere kapalıyken Dock simgesini gizle
+              Pencere gizliyken Dock simgesini gizle
               <span className="block text-xs text-muted-foreground">
                 Akış yalnızca menü çubuğunda görünür ve ⌘Tab listesinden çıkar. Pencere açılınca simge geri gelir.
               </span>

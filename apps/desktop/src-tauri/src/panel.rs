@@ -78,6 +78,11 @@ fn show(app: &AppHandle, anchor: Rect) {
     let _ = w.show();
     let _ = w.set_focus();
     let _ = app.emit_to(LABEL, SHOWN_EVENT, ());
+    #[cfg(target_os = "macos")]
+    {
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || outside::start(&app2));
+    }
 }
 
 /// Paneli gizler. `restore_focus`: panel tıklamayla kapandıysa ve ana pencere de gizliyse
@@ -90,6 +95,8 @@ pub fn hide(app: &AppHandle, restore_focus: bool) {
         return;
     }
     let _ = w.hide();
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(outside::stop);
     let state = app.state::<PanelState>();
     *state.hidden_at.lock().unwrap() = Some(Instant::now());
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -127,6 +134,9 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .always_on_top(true)
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
+        // macOS 14'ten beri uygulama simge tıklamasıyla her zaman öne geçemiyor; panel öne
+        // geçmemiş olsa da ilk tıklama doğrudan düğmeye gider.
+        .accept_first_mouse(true)
         .visible(false);
     // macOS: başlıklı pencere yerel köşe yuvarlaması ve gölge verir; başlık çubuğu içerikle
     // örtüşür, düğmeler gizlenir. Diğerlerinde kenarsız.
@@ -168,6 +178,44 @@ fn bare_window(w: &WebviewWindow) {
         }
     }
     ns.setMovable(false);
+}
+
+/// macOS: panel açıkken başka uygulamaya yapılan tıklama paneli gizler. Akış öne geçemediyse
+/// panel odak almaz ve odak kaybı olayı da gelmez; bu yüzden sistem genelinde fare tıklaması
+/// dinlenir (yalnızca tıklama olduğu bilgisi; tuş vuruşu dinlenmez, izin gerekmez).
+#[cfg(target_os = "macos")]
+mod outside {
+    use std::cell::RefCell;
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSEvent, NSEventMask};
+    use tauri::AppHandle;
+
+    thread_local! {
+        static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    }
+
+    /// Ana iş parçacığında çağrılır.
+    pub fn start(app: &AppHandle) {
+        stop();
+        let app = app.clone();
+        let block = RcBlock::new(move |_: NonNull<NSEvent>| super::hide(&app, false));
+        let mask =
+            NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+        let m = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block);
+        MONITOR.with(|c| *c.borrow_mut() = m);
+    }
+
+    /// Ana iş parçacığında çağrılır.
+    pub fn stop() {
+        if let Some(m) = MONITOR.with(|c| c.borrow_mut().take()) {
+            // SAFETY: `addGlobalMonitor…` dönüşü olan gözlemci.
+            unsafe { NSEvent::removeMonitor(&m) };
+        }
+    }
 }
 
 /// Paneli simgenin altına (simge ekranın alt yarısındaysa üstüne) yerleştirir.
