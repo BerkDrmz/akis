@@ -146,6 +146,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `shell.rs`: `show_main` macOS'ta etkinleştirme ilkesini `Regular` yapar; `hide_main` pencereyi gizler, `hide_dock` açıksa `Accessory` yapar; `toggle_main` öndeyse gizler, değilse gösterir. Dock simgesi yalnızca pencere gizliyken kalkar, çünkü `Accessory` uygulamanın menü çubuğu olmaz ve Düzen kısayolları çalışmaz.
 - Arayüz: `lib/shortcut.ts` (`KeyboardEvent.code` → kısayol dizesi, platforma göre gösterim), `components/ShortcutField.tsx` (tuşa basarak kayıt, Esc vazgeçer).
 
+## Menü çubuğu paneli (0.8.0-dev, M2)
+
+- Çekirdek: `Store::active(limit)` süren ve sıradakileri (sürenler önce, kuyruk sırasıyla) ve toplam sayıyı, `Store::settled(limit)` en son biten / başarısız / duraklatılanları döndürür; `Manager::panel` ikisini `Panel` olarak verir. Büyük listede tümü okunmaz.
+- Masaüstü `src-tauri/src/panel.rs`: `panel` etiketli pencere ilk sol tıklamada `panel.html` ile yaratılır, simgenin altına (görev çubuğu alttaysa üstüne) yerleşir. Odak kaybında gizlenir; odak kaybından hemen sonra gelen simge tıklaması paneli yeniden açmaz. 2 dakika gizli kalan panel kapatılır. Komutlar: `panel_snapshot`, `panel_hide`, `panel_open_main`, `panel_open_file` ve `panel_reveal` (indirme kimliği alır, yol almaz).
+- Arayüz: ayrı Vite girişi `panel.html` → `src/panel/Panel.tsx`. Olaylardan canlı ilerleme alır; durum değişince 250 ms içinde tek okumayla yeniler; gizliyken çizmez, gösterilince (`akis://panel-shown`) yeniden okur.
+- Menü çubuğunda sürme kapalıyken ana pencere kapanırsa uygulama çıkar; gizli panel uygulamayı açık tutmaz.
+
 ## Performans ölçümü (0.8.0-dev, M2)
 
 - Bütçeler, yöntem ve son sonuçlar `docs/PERF.md`'de; ölçüm `scripts/perf.py`, sahte veritabanı `crates/akis-core/examples/seed.rs`.

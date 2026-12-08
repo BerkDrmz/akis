@@ -228,6 +228,15 @@ pub enum Event {
     },
 }
 
+/// `Manager::panel` yanıtı.
+#[derive(Debug, Clone, Serialize)]
+pub struct Panel {
+    pub active: Vec<Record>,
+    /// Süren ve sıradakilerin toplamı (`active` kısaltılmış olabilir).
+    pub active_total: usize,
+    pub recent: Vec<Record>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ManagerError {
     #[error(transparent)]
@@ -493,6 +502,20 @@ impl Manager {
         let mut l = self.store.list_page(after, limit)?;
         mark_missing(&mut l);
         Ok(l)
+    }
+
+    /// Menü çubuğu paneli (P01): süren ve sıradaki indirmeler ile son bitenler. Büyük listede
+    /// tümünü okumaz; yalnızca istenen kadar kayıt gelir.
+    pub fn panel(&self, active: usize, recent: usize) -> Result<Panel, StoreError> {
+        let (mut active, active_total) = self.store.active(active)?;
+        let mut recent = self.store.settled(recent)?;
+        mark_missing(&mut active);
+        mark_missing(&mut recent);
+        Ok(Panel {
+            active,
+            active_total,
+            recent,
+        })
     }
 
     pub fn categories(&self) -> Vec<Category> {

@@ -22,7 +22,7 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
 }
 
-fn done_path(m: &Mgr, id: DownloadId) -> Result<PathBuf, String> {
+pub(crate) fn done_path(m: &Mgr, id: DownloadId) -> Result<PathBuf, String> {
     let r = m.store().get(id).map_err(err)?;
     match r.path {
         Some(p) if r.status == Status::Done && p.is_file() => Ok(p),

@@ -9,6 +9,7 @@ mod files;
 mod hotkey;
 mod login;
 mod notify;
+mod panel;
 mod perf;
 mod preview;
 mod shell;
@@ -521,6 +522,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Pending::default())
         .manage(shell::Shell::default())
+        .manage(panel::PanelState::default())
         .setup(move |app| {
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
@@ -658,7 +660,12 @@ fn main() {
             adding::import_list,
             adding::read_list_file,
             adding::export_list,
-            adding::clipboard_links
+            adding::clipboard_links,
+            panel::panel_snapshot,
+            panel::panel_hide,
+            panel::panel_open_main,
+            panel::panel_open_file,
+            panel::panel_reveal
         ])
         .build(tauri::generate_context!())
         .expect("Akış başlatılamadı")
@@ -676,6 +683,13 @@ fn main() {
                 api.prevent_close();
                 shell::hide_main(app);
             }
+            // Menü çubuğunda sürme kapalıyken ana pencere kapandı: gizli panel uygulamayı açık
+            // tutmasın.
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } if label == "main" => app.exit(0),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => shell::show_main(app),
             _ => {}

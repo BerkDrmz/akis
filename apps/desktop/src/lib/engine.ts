@@ -417,6 +417,14 @@ export interface AddRequest {
   on_duplicate?: DuplicatePolicy | null;
 }
 
+/** Menü çubuğu paneli (`manager::Panel`). */
+export interface PanelSnapshot {
+  active: Record[];
+  /** Süren ve sıradakilerin toplamı; `active` kısaltılmış olabilir. */
+  active_total: number;
+  recent: Record[];
+}
+
 const PAGE = 1000;
 
 // Büyük listede bellek (docs/PERF.md): kayıtların çoğunda ayarlar varsayılan, özet listesi boş ve
@@ -548,5 +556,11 @@ export const engine = {
   readListFile: (path: string) => invoke<ImportedList>("read_list_file", { path }),
   exportList: (ids: number[], ef2: boolean, cookies: boolean) => invoke<string | null>("export_list", { ids, ef2, cookies }),
   clipboardLinks: () => invoke<Extracted>("clipboard_links"),
+  panel: () => invoke<PanelSnapshot>("panel_snapshot"),
+  panelHide: () => invoke<void>("panel_hide"),
+  panelOpenMain: () => invoke<void>("panel_open_main"),
+  panelOpenFile: (id: number) => invoke<void>("panel_open_file", { id }),
+  panelReveal: (id: number) => invoke<void>("panel_reveal", { id }),
+  onPanelShown: (cb: () => void): Promise<UnlistenFn> => listen("akis://panel-shown", () => cb()),
   onEvent: (cb: (e: EngineEvent) => void): Promise<UnlistenFn> => listen<EngineEvent>("akis://event", (m) => cb(m.payload)),
 };

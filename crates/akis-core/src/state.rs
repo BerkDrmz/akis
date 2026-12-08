@@ -517,6 +517,37 @@ impl Store {
         })
     }
 
+    /// Menü çubuğu paneli (P01): sürenler önce, sonra sıradakiler (kuyruk sırasıyla); en çok
+    /// `limit` kayıt ve toplam sayı. Sıra ilerledikçe değişmez, satırlar yer değiştirmez.
+    pub fn active(&self, limit: usize) -> Result<(Vec<Record>, usize), StoreError> {
+        let limit = limit.clamp(1, 200) as i64;
+        self.with(|c| {
+            let total: i64 = c.query_row(
+                "SELECT COUNT(*) FROM downloads WHERE deleting_at IS NULL AND status IN ('running','queued')",
+                [],
+                |r| r.get(0),
+            )?;
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM downloads WHERE deleting_at IS NULL AND status IN ('running','queued')
+                 ORDER BY status = 'running' DESC, queue_pos IS NULL, queue_pos, id LIMIT ?1"
+            ))?;
+            let l = st.query_map([limit], record)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((l, total as usize))
+        })
+    }
+
+    /// Menü çubuğu paneli: en son biten, başarısız olan ya da duraklatılanlar (en yeni önce).
+    pub fn settled(&self, limit: usize) -> Result<Vec<Record>, StoreError> {
+        let limit = limit.clamp(1, 200) as i64;
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM downloads WHERE deleting_at IS NULL AND status IN ('done','failed','paused')
+                 ORDER BY updated_at DESC, id DESC LIMIT ?1"
+            ))?;
+            st.query_map([limit], record)?.collect()
+        })
+    }
+
     /// Aynı adresli, silinmeyi beklemeyen kayıtlar (yinelenen bağlantı denetimi, A13).
     pub fn find_by_url(&self, url: &str) -> Result<Vec<Record>, StoreError> {
         self.with(|c| {
@@ -1160,6 +1191,36 @@ mod tests {
         }
         assert_eq!(full.len(), 22);
         assert_eq!(paged, full);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn panel_lists_running_first_and_latest_settled() {
+        let path = std::env::temp_dir().join(format!("akis-panel-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let s = Store::open(&path).unwrap();
+        let q = s.insert(&new("https://a/q"), Status::Queued).unwrap().id;
+        let r = s.insert(&new("https://a/r"), Status::Running).unwrap().id;
+        let q2 = s.insert(&new("https://a/q2"), Status::Queued).unwrap().id;
+        let d1 = s.insert(&new("https://a/d1"), Status::Done).unwrap().id;
+        let f = s.insert(&new("https://a/f"), Status::Failed).unwrap().id;
+        let d2 = s.insert(&new("https://a/d2"), Status::Done).unwrap().id;
+        let gone = s
+            .insert(&new("https://a/gone"), Status::Running)
+            .unwrap()
+            .id;
+        s.with(|c| c.execute("UPDATE downloads SET updated_at = id", []))
+            .unwrap();
+        s.with(|c| c.execute("UPDATE downloads SET deleting_at = 1 WHERE id = ?1", [gone]))
+            .unwrap();
+        let (active, total) = s.active(2).unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(active.iter().map(|r| r.id).collect::<Vec<_>>(), [r, q]);
+        let (active, _) = s.active(10).unwrap();
+        assert_eq!(active.iter().map(|r| r.id).collect::<Vec<_>>(), [r, q, q2]);
+        let settled: Vec<_> = s.settled(2).unwrap().into_iter().map(|r| r.id).collect();
+        assert_eq!(settled, [d2, f]);
+        assert!(!settled.contains(&d1));
         let _ = std::fs::remove_file(&path);
     }
 

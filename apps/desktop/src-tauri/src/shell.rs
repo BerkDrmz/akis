@@ -1,7 +1,7 @@
 //! Masaüstü kabuğu: menü çubuğu / tepsi simgesi (P01), bildirimler ve "kuyruk bitince" geri
 //! sayımı (E05).
 //!
-//! - Simge menüsü: pencereyi göster, her kuyruğu başlat/durdur, tümünü durdur, çık. macOS'ta
+//! - Sol tık: indirme paneli (`panel.rs`). Sağ tık menüsü: pencereyi göster, her kuyruğu başlat/durdur, tümünü durdur, çık. macOS'ta
 //!   simgenin yanında toplam hız yazar.
 //! - Bildirim: indirme bitti / başarısız / kuyruk bitti; pencere öndeyken gösterilmez.
 //! - Kuyruk bitince bilgisayarı uyutan, kapatan veya Akış'tan çıkan işler 60 sn geri sayımla
@@ -16,7 +16,7 @@ use akis_core::{AfterQueue, DownloadId, Event, Manager, Queue, Status, power};
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager as _, Wry};
 
 use crate::{EVENT, Mgr};
@@ -166,7 +166,19 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
         .icon_as_template(true)
         .tooltip("Akış")
         .menu(&menu(app, &queues)?)
-        .show_menu_on_left_click(true)
+        // Sol tık panel, sağ tık menü (Linux'ta tıklama olayı gelmez; orada menü açılır).
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
+                ..
+            } = e
+            {
+                crate::panel::toggle(tray.app_handle(), rect);
+            }
+        })
         .on_menu_event(|app, e| {
             let id = e.id().as_ref().to_string();
             let m = app.state::<Mgr>().inner().clone();

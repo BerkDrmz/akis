@@ -33,7 +33,7 @@ Swift sürümü App Sandbox içinde çalışıyordu. Tauri sürümünde:
 | İndirme sürerken uyku engeli | `IOPMAssertionCreateWithName` (`objc2-io-kit`); `caffeinate` kullanılmaz |
 | Dock simgesini gizleme | `NSApp.setActivationPolicy`: pencere gizliyken `Accessory`, açılınca `Regular` (0.8.0-dev, isteğe bağlı) |
 | Genel kısayol | `tauri-plugin-global-shortcut` (Carbon `RegisterEventHotKey`); erişilebilirlik izni gerekmez |
-| Menü çubuğu paneli | Tauri tray (`NSStatusItem`) + küçük pencere |
+| Menü çubuğu paneli | Tauri tray (`NSStatusItem`) + küçük pencere (0.8.0-dev): sol tık panel, sağ tık menü. Panel başlıklı pencere (yerel köşe yuvarlaması ve gölge), başlık çubuğu içerikle örtüşür, pencere düğmeleri `objc2-app-kit` ile gizlenir; özel API (`macOSPrivateApi`) kullanılmaz |
 | Dock ilerlemesi ve rozet | `NSDockTile` özel görünüm |
 | Quick Look, Paylaş, Finder etiketleri, Shortcuts | M6 (§13 madde 24) |
 | Ölçülü bağlantı | `NWPathMonitor` `isExpensive` / `isConstrained` |

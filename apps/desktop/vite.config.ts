@@ -10,5 +10,10 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   envPrefix: ["VITE_", "TAURI_ENV_"],
-  build: { target: "safari16", outDir: "dist" },
+  build: {
+    target: "safari16",
+    outDir: "dist",
+    // Menü çubuğu paneli ayrı bir pencere ve giriş noktası (P01).
+    rollupOptions: { input: { main: path.resolve(import.meta.dirname, "index.html"), panel: path.resolve(import.meta.dirname, "panel.html") } },
+  },
 });

@@ -22,7 +22,7 @@ pub use categories::Category;
 pub use download::{DownloadError, DownloadOptions, Outcome, Progress, run};
 pub use manager::{
     AddRequest, AddSummary, BulkOptions, DuplicatePolicy, Event, ImportedList, Inspection, Manager,
-    ManagerError, Preferences, UaMode, read_list,
+    ManagerError, Panel, Preferences, UaMode, read_list,
 };
 pub use net::{Dns, DnsServer, Network, NetworkConfig, Proxy};
 pub use planner::{PlanConfig, Planner};
