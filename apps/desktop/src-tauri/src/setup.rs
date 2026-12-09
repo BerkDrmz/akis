@@ -1,0 +1,463 @@
+//! İlk açılış penceresi (P10): dil, video yardımcı araçları, tarayıcılar.
+//!
+//! Tek pencere; ilk açılışta bir kez gösterilir, Genel ayarlardan yeniden açılır.
+//! - Video yardımcı araçları (yt-dlp, ffmpeg, gallery-dl, JavaScript çalışma zamanı) bu
+//!   bilgisayarda aranır: `PATH` ve paket yöneticilerinin bilinen klasörleri (masaüstü
+//!   uygulamaları kabuğun `PATH`'ini almaz). Hiçbiri çalıştırılmaz ve indirilmez; kullanıcı her
+//!   biri için ayrı izin verir. Video indirme gelince (M6) yalnızca izin verilenler kullanılır.
+//! - Tarayıcılar bilinen kurulum yollarından bulunur. Uzantı henüz yok; kullanıcı her tarayıcı
+//!   için "uzantı hazır olunca öner" der, seçim saklanır.
+//!
+//! Seçimler veri klasöründe `kurulum.json` dosyasındadır. Makineye özgü olduğu için (araç
+//! yolları, kurulu tarayıcılar) ayar aktarımına girmez.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "kurulum.json";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    /// Pencere bir kez kapatıldı (seçimle ya da seçimsiz).
+    done: bool,
+    /// Kullanılmasına izin verilen araçlar (`TOOLS` kimlikleri).
+    tools: Vec<String>,
+    /// Uzantısı hazır olunca önerilecek tarayıcılar (`BROWSERS` kimlikleri).
+    browsers: Vec<String>,
+}
+
+/// Araç: kimlik, görünen ad, aranan program adları (öncelik sırasıyla).
+const TOOLS: &[(&str, &str, &[&str])] = &[
+    ("yt-dlp", "yt-dlp", &["yt-dlp"]),
+    ("ffmpeg", "FFmpeg", &["ffmpeg"]),
+    ("gallery-dl", "gallery-dl", &["gallery-dl"]),
+    (
+        "js",
+        "JavaScript çalışma zamanı",
+        &["deno", "node", "bun", "qjs"],
+    ),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Os {
+    Mac,
+    Windows,
+    Linux,
+}
+
+const OS: Os = if cfg!(target_os = "macos") {
+    Os::Mac
+} else if cfg!(windows) {
+    Os::Windows
+} else {
+    Os::Linux
+};
+
+/// Tarayıcı: kimlik, ad, macOS uygulama adı, Windows göreli yolları, Linux program adları.
+type BrowserSpec = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+const BROWSERS: &[BrowserSpec] = &[
+    ("safari", "Safari", "Safari", &[], &[]),
+    (
+        "chrome",
+        "Google Chrome",
+        "Google Chrome",
+        &[r"Google\Chrome\Application\chrome.exe"],
+        &["google-chrome", "google-chrome-stable"],
+    ),
+    (
+        "edge",
+        "Microsoft Edge",
+        "Microsoft Edge",
+        &[r"Microsoft\Edge\Application\msedge.exe"],
+        &["microsoft-edge", "microsoft-edge-stable"],
+    ),
+    (
+        "firefox",
+        "Firefox",
+        "Firefox",
+        &[r"Mozilla Firefox\firefox.exe"],
+        &["firefox"],
+    ),
+    (
+        "brave",
+        "Brave",
+        "Brave Browser",
+        &[r"BraveSoftware\Brave-Browser\Application\brave.exe"],
+        &["brave-browser", "brave"],
+    ),
+    ("arc", "Arc", "Arc", &[], &[]),
+    (
+        "vivaldi",
+        "Vivaldi",
+        "Vivaldi",
+        &[r"Vivaldi\Application\vivaldi.exe"],
+        &["vivaldi", "vivaldi-stable"],
+    ),
+    (
+        "opera",
+        "Opera",
+        "Opera",
+        &[r"Programs\Opera\opera.exe", r"Opera\opera.exe"],
+        &["opera"],
+    ),
+    (
+        "chromium",
+        "Chromium",
+        "Chromium",
+        &[r"Chromium\Application\chrome.exe"],
+        &["chromium", "chromium-browser"],
+    ),
+];
+
+/// Aranacak klasörler: `PATH` ve paket yöneticilerinin bilinen klasörleri (yinelenenler bir kez).
+fn search_dirs(
+    os: Os,
+    path: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    local: Option<&Path>,
+) -> Vec<PathBuf> {
+    // Göreli `PATH` girdileri çalışma klasörüne göre çözülür; aranmaz.
+    let mut dirs: Vec<PathBuf> = path
+        .map(|p| {
+            std::env::split_paths(p)
+                .filter(|d| d.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut extra: Vec<PathBuf> = match os {
+        Os::Mac => ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+            .map(PathBuf::from)
+            .into(),
+        Os::Linux => ["/usr/local/bin", "/usr/bin", "/snap/bin"]
+            .map(PathBuf::from)
+            .into(),
+        Os::Windows => Vec::new(),
+    };
+    if let Some(h) = home {
+        match os {
+            Os::Windows => extra.push(h.join(r"scoop\shims")),
+            _ => {
+                extra.push(h.join(".local/bin"));
+                extra.push(h.join(".deno/bin"));
+                extra.push(h.join(".bun/bin"));
+            }
+        }
+    }
+    if let (Os::Windows, Some(l)) = (os, local) {
+        extra.push(l.join(r"Microsoft\WinGet\Links"));
+    }
+    for d in extra {
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
+}
+
+/// İlk bulunan programın yolu.
+fn find(
+    os: Os,
+    names: &[&str],
+    dirs: &[PathBuf],
+    is_file: &dyn Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    names.iter().find_map(|n| {
+        dirs.iter().find_map(|d| {
+            let exts: &[&str] = if os == Os::Windows {
+                &[".exe", ".cmd"]
+            } else {
+                &[""]
+            };
+            exts.iter()
+                .map(|e| d.join(format!("{n}{e}")))
+                .find(|p| is_file(p))
+        })
+    })
+}
+
+struct Env {
+    home: Option<PathBuf>,
+    /// Windows: `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`.
+    program_dirs: Vec<PathBuf>,
+}
+
+fn found_browsers(
+    os: Os,
+    env: &Env,
+    dirs: &[PathBuf],
+    exists: &dyn Fn(&Path) -> bool,
+) -> Vec<&'static str> {
+    BROWSERS
+        .iter()
+        .filter(|(_, _, app, win, linux)| match os {
+            Os::Mac => {
+                let bundle = format!("{app}.app");
+                let mut places = vec![PathBuf::from("/Applications").join(&bundle)];
+                if let Some(h) = &env.home {
+                    places.push(h.join("Applications").join(&bundle));
+                }
+                places.iter().any(|p| exists(p))
+            }
+            Os::Windows => win
+                .iter()
+                .any(|rel| env.program_dirs.iter().any(|d| exists(&d.join(rel)))),
+            Os::Linux => !linux.is_empty() && find(os, linux, dirs, exists).is_some(),
+        })
+        .map(|b| b.0)
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Tool {
+    id: &'static str,
+    name: &'static str,
+    /// Bulunan programın yolu.
+    path: Option<String>,
+    allowed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Browser {
+    id: &'static str,
+    name: &'static str,
+    remind: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SetupInfo {
+    /// Pencere henüz hiç kapatılmadı.
+    first_run: bool,
+    tools: Vec<Tool>,
+    browsers: Vec<Browser>,
+}
+
+fn file() -> Option<PathBuf> {
+    crate::crash::data_dir().map(|d| d.join(FILE))
+}
+
+fn load() -> Saved {
+    file()
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn store(s: &Saved) -> Result<(), String> {
+    let f = file().ok_or("Veri klasörü bulunamadı")?;
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let tmp = f.with_extension("json.tmp");
+    std::fs::write(
+        &tmp,
+        serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &f).map_err(|e| e.to_string())
+}
+
+fn env() -> Env {
+    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let home = var(if OS == Os::Windows {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    });
+    let program_dirs = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(|k| var(k))
+        .collect();
+    Env { home, program_dirs }
+}
+
+fn info(saved: &Saved) -> SetupInfo {
+    let env = env();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let dirs = search_dirs(
+        OS,
+        std::env::var_os("PATH").as_deref(),
+        env.home.as_deref(),
+        local.as_deref(),
+    );
+    let is_file = |p: &Path| p.is_file();
+    let tools = TOOLS
+        .iter()
+        .map(|&(id, name, names)| Tool {
+            id,
+            name,
+            path: find(OS, names, &dirs, &is_file).map(|p| p.display().to_string()),
+            allowed: saved.tools.iter().any(|t| t == id),
+        })
+        .collect();
+    let exists = |p: &Path| p.exists();
+    let browsers = found_browsers(OS, &env, &dirs, &exists)
+        .into_iter()
+        .filter_map(|id| BROWSERS.iter().find(|b| b.0 == id))
+        .map(|b| Browser {
+            id: b.0,
+            name: b.1,
+            remind: saved.browsers.iter().any(|x| x == b.0),
+        })
+        .collect();
+    SetupInfo {
+        first_run: !saved.done,
+        tools,
+        browsers,
+    }
+}
+
+/// Bilinmeyen kimlikleri atar, yinelenenleri bir kez tutar.
+fn known(ids: Vec<String>, valid: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        if valid.contains(&id.as_str()) && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn setup_info() -> SetupInfo {
+    tauri::async_runtime::spawn_blocking(|| info(&load()))
+        .await
+        .unwrap_or_else(|_| info(&Saved::default()))
+}
+
+/// Seçimleri kaydeder ve pencereyi görülmüş sayar. `None`: seçim yapılmadan kapatıldı.
+#[tauri::command]
+pub fn setup_finish(
+    tools: Option<Vec<String>>,
+    browsers: Option<Vec<String>>,
+) -> Result<(), String> {
+    let mut s = load();
+    s.done = true;
+    if let Some(t) = tools {
+        s.tools = known(t, &TOOLS.iter().map(|t| t.0).collect::<Vec<_>>());
+    }
+    if let Some(b) = browsers {
+        s.browsers = known(b, &BROWSERS.iter().map(|b| b.0).collect::<Vec<_>>());
+    }
+    store(&s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn set(paths: &[&str]) -> HashSet<PathBuf> {
+        paths.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn araclar_path_ve_bilinen_klasorlerde_aranir() {
+        let dirs = search_dirs(
+            Os::Mac,
+            Some("/usr/bin:/opt/homebrew/bin:goreli".as_ref()),
+            Some(Path::new("/Users/a")),
+            None,
+        );
+        assert_eq!(dirs[0], PathBuf::from("/usr/bin"));
+        assert_eq!(
+            dirs.iter().filter(|d| d.ends_with("homebrew/bin")).count(),
+            1
+        );
+        assert!(dirs.contains(&PathBuf::from("/Users/a/.deno/bin")));
+        assert!(!dirs.iter().any(|d| d.ends_with("goreli")));
+
+        let files = set(&[
+            "/opt/homebrew/bin/ffmpeg",
+            "/Users/a/.deno/bin/deno",
+            "/usr/local/bin/node",
+        ]);
+        let is = |p: &Path| files.contains(p);
+        assert_eq!(
+            find(Os::Mac, &["ffmpeg"], &dirs, &is),
+            Some(PathBuf::from("/opt/homebrew/bin/ffmpeg"))
+        );
+        assert_eq!(find(Os::Mac, &["yt-dlp"], &dirs, &is), None);
+        // Öncelik ad sırasına göre: deno, node'dan önce gelir.
+        assert_eq!(
+            find(Os::Mac, &["deno", "node"], &dirs, &is),
+            Some(PathBuf::from("/Users/a/.deno/bin/deno"))
+        );
+    }
+
+    #[test]
+    fn windows_exe_ve_winget_klasoru() {
+        let dirs = search_dirs(
+            Os::Windows,
+            None,
+            Some(Path::new(r"C:\Users\a")),
+            Some(Path::new(r"C:\Users\a\AppData\Local")),
+        );
+        let link = PathBuf::from(r"C:\Users\a\AppData\Local").join(r"Microsoft\WinGet\Links");
+        assert!(dirs.contains(&link));
+        let exe = link.join("yt-dlp.exe");
+        let is = |p: &Path| p == exe;
+        assert_eq!(
+            find(Os::Windows, &["yt-dlp"], &dirs, &is),
+            Some(exe.clone())
+        );
+    }
+
+    #[test]
+    fn tarayicilar_kurulum_yolundan_bulunur() {
+        let env = Env {
+            home: Some(PathBuf::from("/Users/a")),
+            program_dirs: vec![],
+        };
+        let there = set(&[
+            "/Applications/Safari.app",
+            "/Users/a/Applications/Arc.app",
+            "/Applications/Firefox.app",
+        ]);
+        let ex = |p: &Path| there.contains(p);
+        assert_eq!(
+            found_browsers(Os::Mac, &env, &[], &ex),
+            vec!["safari", "firefox", "arc"]
+        );
+
+        let env = Env {
+            home: None,
+            program_dirs: vec![
+                PathBuf::from(r"C:\Program Files"),
+                PathBuf::from(r"C:\Users\a\AppData\Local"),
+            ],
+        };
+        let chrome = PathBuf::from(r"C:\Users\a\AppData\Local")
+            .join(r"Google\Chrome\Application\chrome.exe");
+        let ex = |p: &Path| p == chrome;
+        assert_eq!(found_browsers(Os::Windows, &env, &[], &ex), vec!["chrome"]);
+
+        let dirs = vec![PathBuf::from("/usr/bin")];
+        let there = set(&["/usr/bin/firefox", "/usr/bin/chromium-browser"]);
+        let ex = |p: &Path| there.contains(p);
+        let env = Env {
+            home: None,
+            program_dirs: vec![],
+        };
+        assert_eq!(
+            found_browsers(Os::Linux, &env, &dirs, &ex),
+            vec!["firefox", "chromium"]
+        );
+    }
+
+    #[test]
+    fn bilinmeyen_kimlikler_atilir() {
+        let ids = vec!["ffmpeg".into(), "kotu".into(), "ffmpeg".into(), "js".into()];
+        assert_eq!(
+            known(ids, &["ffmpeg", "js"]),
+            vec!["ffmpeg".to_string(), "js".to_string()]
+        );
+    }
+}

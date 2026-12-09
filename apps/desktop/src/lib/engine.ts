@@ -283,6 +283,11 @@ export type UpdateStatus =
   | { state: "restarting"; version: string }
   | { state: "failed"; message: string };
 
+/** İlk açılış penceresi (P10). */
+export type SetupTool = { id: "yt-dlp" | "ffmpeg" | "gallery-dl" | "js"; name: string; path: string | null; allowed: boolean };
+export type SetupBrowser = { id: string; name: string; remind: boolean };
+export type SetupInfo = { first_run: boolean; tools: SetupTool[]; browsers: SetupBrowser[] };
+
 /** Taşınabilir kip (P04): veriler programın yanındaki `akis-data` klasöründe. */
 export interface PortableInfo {
   dir: string | null;
@@ -617,6 +622,9 @@ export const engine = {
   sendCrashReport: (id: string, dump: boolean) => invoke<void>("send_crash_report", { id, dump }),
   renderReady: (renderer?: string, software?: boolean) => invoke<RenderInfo>("render_ready", { renderer, software }),
   renderInfo: () => invoke<RenderInfo>("render_info"),
+  setupInfo: () => invoke<SetupInfo>("setup_info"),
+  /** Seçimleri kaydeder; `null` seçim yapılmadan kapatıldı demektir. */
+  setupFinish: (tools: string[] | null, browsers: string[] | null) => invoke<void>("setup_finish", { tools, browsers }),
   setHardwareAcceleration: (on: boolean) => invoke<RenderInfo>("set_hardware_acceleration", { on }),
   restartForRender: () => invoke<void>("restart_for_render"),
   hosts: () => invoke<HostProfile[]>("list_hosts"),

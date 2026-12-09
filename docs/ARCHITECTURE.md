@@ -186,6 +186,14 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## İlk açılış penceresi (0.8.0-dev, M2)
+
+- Tek pencere (`SetupDialog`), ilk açılışta bir kez; Genel ayarlardan yeniden açılır. Durum veri klasöründe `kurulum.json` (`src-tauri/src/setup.rs`): görüldü mü, izin verilen araçlar, uzantısı önerilecek tarayıcılar. Makineye özgü olduğu için ayar aktarımına girmez.
+- Dil: sistem dili gösterilir; arayüz şimdilik yalnızca Türkçe (O05, M6).
+- Video yardımcı araçları (yt-dlp, FFmpeg, gallery-dl, JavaScript çalışma zamanı: deno, node, bun, qjs): `PATH` ve paket yöneticilerinin bilinen klasörlerinde (Homebrew, MacPorts, `~/.local/bin`, `~/.deno/bin`, `~/.bun/bin`, Scoop, WinGet, snap) aranır; göreli `PATH` girdileri atlanır. Hiçbiri çalıştırılmaz ya da indirilmez; her biri ayrı onay kutusudur, video indirme (M6) yalnızca izin verilenleri kullanacak.
+- Tarayıcılar bilinen kurulum yollarından bulunur (macOS `/Applications` ve `~/Applications`, Windows Program Files ve `%LOCALAPPDATA%`, Linux program adları). Uzantı (M3) gelene kadar her tarayıcı için "hazır olunca öner" saklanır; şimdilik pano izleme (isteğe bağlı) önerilir.
+- "Başla" seçimleri kaydeder; pencereyi kapatmak yalnızca görüldü sayar, izin vermez.
+
 ## Sorun giderme rehberi (0.8.0-dev, M2)
 
 - Metin tek kaynakta: `apps/desktop/src/help/sorun-giderme.md` (depoda belge olarak da okunur). Konular `## Başlık {#kimlik}`; `[etiket](akis:eylem)` uygulamada düğme, `[etiket](#kimlik)` başka konuya geçiş. Eylemler: `diagnose`, `logs`, `connections`, `network`, `general`, `clock`.

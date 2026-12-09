@@ -23,6 +23,8 @@ import { UpdateBanner } from "@/components/UpdateControls";
 import { CrashReportsDialog, useNewCrashReports } from "@/components/CrashReports";
 import { HelpDialog, type HelpAction } from "@/components/HelpDialog";
 import { onOpenHelp } from "@/lib/help";
+import { SetupDialog } from "@/components/SetupDialog";
+import { onOpenSetup } from "@/lib/setup";
 import { Button } from "@/components/ui/button";
 import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
@@ -97,6 +99,12 @@ export default function App() {
   /** Sorun giderme rehberi (P09): açık konu; `undefined` kapalı. */
   const [help, setHelp] = useState<string | null | undefined>(undefined);
   useEffect(() => onOpenHelp(setHelp), []);
+  // İlk açılış penceresi (P10): yalnızca ilk açılışta kendiliğinden; Genel ayarlardan yeniden.
+  const [setup, setSetup] = useState(false);
+  useEffect(() => {
+    engine.setupInfo().then((i) => i.first_run && setSetup(true), () => {});
+    return onOpenSetup(() => setSetup(true));
+  }, []);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [adding, setAdding] = useState<AddOpen | null>(null);
   const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
@@ -1023,6 +1031,7 @@ export default function App() {
       </AnimatePresence>
       <AnimatePresence>{after && <AfterQueueDialog pending={after} />}</AnimatePresence>
       <AnimatePresence>{crashNew && <CrashReportsDialog onClose={dismissCrash} />}</AnimatePresence>
+      <AnimatePresence>{setup && <SetupDialog onClose={() => setSetup(false)} />}</AnimatePresence>
       <AnimatePresence>
         {help !== undefined && (
           <HelpDialog

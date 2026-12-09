@@ -16,6 +16,7 @@ mod perf;
 mod portable;
 mod preview;
 mod render;
+mod setup;
 mod shell;
 mod switches;
 mod transfer;
@@ -751,7 +752,9 @@ fn main() {
             render::render_ready,
             render::render_info,
             render::set_hardware_acceleration,
-            render::restart_for_render
+            render::restart_for_render,
+            setup::setup_info,
+            setup::setup_finish
         ])
         .build({
             let mut ctx = tauri::generate_context!();
