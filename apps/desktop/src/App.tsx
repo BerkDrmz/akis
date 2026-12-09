@@ -19,6 +19,7 @@ import { afterFirstList } from "@/lib/perf";
 import { useUiBusy } from "@/lib/busy";
 import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
+import { UpdateBanner } from "@/components/UpdateControls";
 import { Button } from "@/components/ui/button";
 import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
@@ -735,6 +736,7 @@ export default function App() {
           </motion.p>
         )}
       </AnimatePresence>
+      <UpdateBanner />
       {error && (
         <p role="alert" className="mx-4 mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <span className="flex-1">{error}</span>

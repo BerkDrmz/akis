@@ -54,9 +54,23 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
 
+      # Güncelleme (P06): açık anahtar ve adres depo değişkenlerinden, imza anahtarı depo
+      # sırrından gelir. Üçü de yoksa paketler güncellemesi kapalı ve imzasız derlenir.
       - name: Uygulama
         working-directory: apps/desktop
-        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          AKIS_UPDATE_PUBKEY: ${{ vars.AKIS_UPDATE_PUBKEY }}
+          AKIS_UPDATE_URL: ${{ vars.AKIS_UPDATE_URL }}
+        run: |
+          args=(--target ${{ matrix.target }} --bundles ${{ matrix.bundles }})
+          if [ -n "$AKIS_UPDATE_PUBKEY" ] && [ -n "$AKIS_UPDATE_URL" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            conf=$(node -e 'const e=process.env; console.log(JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:e.AKIS_UPDATE_PUBKEY,endpoints:[e.AKIS_UPDATE_URL]}}}))')
+            args+=(--config "$conf")
+          fi
+          npx tauri build "${args[@]}"
 
       - name: Komut satırı
         if: matrix.cli

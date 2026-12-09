@@ -130,6 +130,9 @@ pub struct Preferences {
     pub toggle_shortcut: Option<String>,
     /// Silmeden önce sorulsun mu (P02). Sorulmasa da silme 10 sn geri alınabilir.
     pub confirm_delete: ConfirmDelete,
+    /// Masaüstü: açılışta ve çalışırken günde bir güncelleme denetimi (P06). Yalnızca derlemede
+    /// güncelleme adresi ve imza anahtarı varsa ağa çıkar.
+    pub check_updates: bool,
 }
 
 /// Silme onayı (P02).
@@ -201,6 +204,7 @@ impl Default for Preferences {
             hide_dock: false,
             toggle_shortcut: None,
             confirm_delete: ConfirmDelete::Files,
+            check_updates: true,
         }
     }
 }

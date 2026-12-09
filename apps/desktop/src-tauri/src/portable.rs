@@ -52,7 +52,7 @@ pub fn cache() -> Option<PathBuf> {
 
 /// macOS karantinadaki uygulamayı rastgele, salt okunur bir yoldan çalıştırır (App
 /// Translocation); o zaman `akis-data` bulunamaz.
-fn translocated() -> bool {
+pub fn translocated() -> bool {
     cfg!(target_os = "macos")
         && std::env::current_exe()
             .ok()

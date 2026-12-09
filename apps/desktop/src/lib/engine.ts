@@ -249,7 +249,21 @@ export interface Preferences {
   toggle_shortcut: string | null;
   /** Silme onayı (P02). */
   confirm_delete: ConfirmDelete;
+  /** Açılışta ve günde bir güncelleme denetimi (P06). */
+  check_updates: boolean;
 }
+
+/** Güncelleme durumu (P06). */
+export type UpdateInstall = { mode: "auto" } | { mode: "manual"; reason: string };
+export type UpdateStatus =
+  | { state: "unavailable"; reason: string }
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "current"; version: string; checked_at: number }
+  | { state: "available"; version: string; current: string; notes: string | null; install: UpdateInstall }
+  | { state: "downloading"; version: string; done: number; total: number | null }
+  | { state: "restarting"; version: string }
+  | { state: "failed"; message: string };
 
 /** Taşınabilir kip (P04): veriler programın yanındaki `akis-data` klasöründe. */
 export interface PortableInfo {
@@ -412,6 +426,7 @@ export type EngineEvent =
   | { kind: "notice"; text: string }
   | { kind: "clipboard"; links: string[] }
   | { kind: "dragout"; dropped: boolean }
+  | { kind: "update"; status: UpdateStatus }
   | { kind: "resync" };
 
 export type DnsServer = { kind: "cloudflare" } | { kind: "google" } | { kind: "quad9" } | { kind: "custom"; ip: string; name: string; path?: string | null };
@@ -571,6 +586,9 @@ export const engine = {
   pasteSettings: () => invoke<IncomingSettings>("paste_settings"),
   importSettings: (text: string) => invoke<SettingsSummary>("import_settings", { text }),
   portableInfo: () => invoke<PortableInfo>("portable_info"),
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  checkUpdate: () => invoke<UpdateStatus>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   hosts: () => invoke<HostProfile[]>("list_hosts"),
   forgetHost: (host: string) => invoke<boolean>("forget_host", { host }),
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),

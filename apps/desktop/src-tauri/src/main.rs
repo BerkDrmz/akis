@@ -17,6 +17,7 @@ mod preview;
 mod shell;
 mod switches;
 mod transfer;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -523,10 +524,12 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Pending::default())
         .manage(shell::Shell::default())
         .manage(panel::PanelState::default())
         .manage(park::Park::default())
+        .manage(update::Updates::default())
         .setup(move |app| {
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
@@ -544,6 +547,7 @@ fn main() {
                 // Taşınabilir kipte parolalar bu bilgisayarın anahtar deposuna yazılmaz.
                 manager.set_secret_store(Arc::new(akis_core::secrets::MemoryStore::default()));
             }
+            update::spawn(app.handle().clone());
             let mut rx = manager.subscribe();
             let handle = app.handle().clone();
             let m2 = manager.clone();
@@ -688,7 +692,10 @@ fn main() {
             transfer::pick_settings_file,
             transfer::paste_settings,
             transfer::import_settings,
-            portable::portable_info
+            portable::portable_info,
+            update::update_status,
+            update::check_update,
+            update::install_update
         ])
         .build(tauri::generate_context!())
         .expect("Akış başlatılamadı")

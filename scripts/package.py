@@ -14,6 +14,9 @@ toplar, eksik biçimleri üretir ve `SHA256SUMS.txt` yazar.
 - Linux: `.deb`, `.rpm`, `.AppImage` (Tauri) ve `Akis-<s>-linux-<m>.tar.gz`.
 - macOS: `Akis-<s>-macos-<m>.dmg` (Tauri).
 - `winget`: `--out` klasöründeki Windows kurulumlarından WinGet bildirimleri.
+- `latest`: imzalı güncelleme dosyalarından (`*.sig`, P06) güncelleyicinin okuduğu `latest.json`.
+  İmzalı dosyalar `bundle.createUpdaterArtifacts` ve `TAURI_SIGNING_PRIVATE_KEY` ile üretilir:
+  macOS `.app.tar.gz`, Windows NSIS kurulumu, Linux AppImage.
 """
 
 from __future__ import annotations
@@ -97,6 +100,10 @@ def copy(src: Path | None, dest: Path, made: list[Path]) -> None:
         return
     shutil.copy2(src, dest)
     made.append(dest)
+    sig = src.with_name(src.name + ".sig")
+    if sig.is_file():
+        shutil.copy2(sig, dest.with_name(dest.name + ".sig"))
+        made.append(dest.with_name(dest.name + ".sig"))
 
 
 def zip_tree(dest: Path, files: dict[str, bytes | Path], dirs: tuple[str, ...] = ()) -> None:
@@ -172,6 +179,10 @@ def package(args: argparse.Namespace) -> None:
         if dmg is None:
             sys.exit(f"{bundle / 'dmg'} içinde DMG yok; `--bundles app,dmg` ile derleyin")
         copy(dmg, out / f"{stem}.dmg", made)
+        # Güncelleyici için imzalı arşiv (yalnızca imzayla birlikte işe yarar).
+        tgz = one(bundle / "macos", "*.app.tar.gz")
+        if tgz is not None and tgz.with_name(tgz.name + ".sig").is_file():
+            copy(tgz, out / f"{stem}.app.tar.gz", made)
 
     write_sums(out)
     for p in made:
@@ -242,6 +253,41 @@ def winget(args: argparse.Namespace) -> None:
         print(folder / n)
 
 
+# Güncellenebilir dosya uzantısı → `latest.json` platform anahtarının işletim sistemi kısmı.
+UPDATABLE = {".app.tar.gz": "darwin", "-setup.exe": "windows", ".AppImage": "linux"}
+UP_ARCH = {"x64": ["x86_64"], "arm64": ["aarch64"], "x86": ["i686"], "universal": ["aarch64", "x86_64"]}
+
+
+def latest(args: argparse.Namespace) -> None:
+    v = args.version or version()
+    out = Path(args.out)
+    base = args.url_base.rstrip("/")
+    platforms: dict[str, dict[str, str]] = {}
+    for sig in sorted(out.glob(f"Akis-{v}-*.sig")):
+        name = sig.name.removesuffix(".sig")
+        ext = next((e for e in UPDATABLE if name.endswith(e)), None)
+        if ext is None:
+            continue
+        _, arch = name.removesuffix(ext).removeprefix(f"Akis-{v}-").split("-", 1)
+        for a in UP_ARCH.get(arch, []):
+            platforms[f"{UPDATABLE[ext]}-{a}"] = {
+                "signature": sig.read_text(encoding="utf-8").strip(),
+                "url": f"{base}/{name}",
+            }
+    if not platforms:
+        sys.exit(f"{out} içinde Akis-{v}-*.sig yok; createUpdaterArtifacts ve imza anahtarıyla derleyin")
+    doc = {"version": v, "platforms": platforms}
+    if args.notes:
+        doc["notes"] = Path(args.notes).read_text(encoding="utf-8").strip()
+    if args.date:
+        doc["pub_date"] = args.date
+    dest = out / "latest.json"
+    dest.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(dest)
+    for k in sorted(platforms):
+        print(f"  {k}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Akış dağıtım paketleri (P05)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -257,6 +303,13 @@ def main() -> None:
     w.add_argument("--publisher", default="Akış")
     w.add_argument("--out", default=str(ROOT / "target/paketler"))
     w.set_defaults(func=winget)
+    lt = sub.add_parser("latest", help="imzalı güncelleme dosyalarından latest.json üret (P06)")
+    lt.add_argument("--url-base", required=True, help="dosyaların yayımlandığı https adresi")
+    lt.add_argument("--notes", help="sürüm notları dosyası (düz metin)")
+    lt.add_argument("--date", help="yayın zamanı, RFC 3339 (ör. 2026-12-09T12:00:00Z)")
+    lt.add_argument("--version", help="dosya adlarındaki sürüm (varsayılan tauri.conf.json)")
+    lt.add_argument("--out", default=str(ROOT / "target/paketler"))
+    lt.set_defaults(func=latest)
     args = p.parse_args()
     args.func(args)
 

@@ -6,10 +6,11 @@ import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
 import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type PortableInfo, type Preferences, type Record, type UaMode } from "@/lib/engine";
 
-type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
+type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard" | "check_updates";
 import { displayName } from "@/lib/view";
 import { ShortcutField } from "@/components/ShortcutField";
 import { SettingsTransfer } from "@/components/SettingsTransfer";
+import { UpdateSection } from "@/components/UpdateControls";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
@@ -151,7 +152,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [login, setLogin] = useState<LoginItem | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [portable, setPortable] = useState<PortableInfo | null>(null);
-  const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId() };
+  const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId(), upd: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
@@ -395,6 +396,9 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
           <span className="flex-1">Son eklenen adresler ve klasörler listesi</span>
           <Button size="sm" variant="secondary" disabled={cleared} onClick={() => engine.clearRecent().then(() => setCleared(true))}>{cleared ? "Temizlendi" : "Temizle"}</Button>
         </div>
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Güncellemeler</h3>
+        {row(ids.upd, "check_updates", "Güncellemeleri denetle", "Açılışta ve çalışırken günde bir kez. İmzası doğrulanmayan sürüm kurulmaz.")}
+        <UpdateSection />
         <SettingsTransfer />
       </div>
     </Dialog>
