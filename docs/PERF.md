@@ -127,6 +127,14 @@ thinkbroadband çok bağlantıyı gerçekten cezalandırıyor: MDM 16 bağlantı
 
 Sıkışık hattaki 2 katlık fark yeniden görülmedi ama hat sıkışmadığı için doğrulanamadı. Bilinen kayıp: yeni işçiler kendi TCP + TLS bağlantısını kurduğu için kademede 4 → 8 adımı internette 0,8–1,3 sn sürüyor; MDM 16 bağlantıyı baştan açıyor.
 
+Bunun için tanınan sunucuda basamaksız açılış eklendi (sunucu 16 bağlantıyı daha önce sınırsız kaldırdıysa 4 → 16). 16 bağlantı, 100 MB, 2 tur (hat ~8–9 MB/s ile sınırlıydı, 4 bağlantı hattı dolduruyordu; kazanç bu yüzden küçük):
+
+| | Akış ilk karşılaşma | Akış tanıdık | MDM |
+|---|---|---|---|
+| Vultr | 12,05 / 12,06 sn | 13,13 / 11,94 sn | 12,12 / 11,11 sn |
+| nforce | 13,35 / 12,06 sn | 12,06 / 12,08 sn | 13,12 / 11,13 sn |
+| thinkbroadband | 11,55 / 14,10 sn | 10,77 / 12,12 sn | 61,1 / 82,2 sn |
+
 ## Ölçüm
 
 ```bash

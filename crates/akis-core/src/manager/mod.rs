@@ -899,6 +899,7 @@ impl Manager {
         // toplam hızı düşürürse geri çekilip sınır öğrenilir; öğrenildiyse o sayıyla doğrudan
         // açılır.
         opts.ramp = profile.as_ref().and_then(|p| p.max_connections).is_none();
+        let proven = profile.as_ref().and_then(|p| p.proven_connections);
         opts.connections = match eff.connections {
             Some(n) => n,
             // Kullanıcı sayı vermediyse sunucunun öğrenilen sınırı da gözetilir (C06).
@@ -906,6 +907,9 @@ impl Manager {
                 .and_then(|p| p.max_connections)
                 .map_or(prefs.connections, |l| prefs.connections.min(l.max(1))),
         };
+        // Sunucu bu sayıyı daha önce sınır görmeden kaldırdıysa kademe basamaksız çıkar. İlk kez
+        // görülen sunucuda 4 → 8 → 16 basamakları korunur: aradaki bir sınırda IP engeli olmasın.
+        opts.ramp_jump = proven.is_some_and(|n| n >= opts.connections);
         opts
     }
 
@@ -1114,6 +1118,13 @@ impl Manager {
         p.ranges = r.ranges.or(p.ranges);
         if let Some(l) = r.limit {
             p.max_connections = Some(l);
+        }
+        // Sınır görülmeden biten indirme: sunucu bu kadar bağlantıyı kaldırdı.
+        if result.is_ok() && r.limit.is_none() {
+            p.proven_connections = p.proven_connections.max(r.peak);
+        }
+        if r.limit.is_some() {
+            p.proven_connections = None;
         }
         let refused = matches!(result, Err(DownloadError::RateLimited { .. }));
         if refused {

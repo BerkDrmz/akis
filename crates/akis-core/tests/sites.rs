@@ -281,6 +281,7 @@ async fn hanging_extra_connections_retire_and_finish() {
     assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
     let learned = m.hosts().unwrap()[0].max_connections;
     assert!(matches!(learned, Some(1..=3)), "{learned:?}");
+    assert_eq!(m.hosts().unwrap()[0].proven_connections, None);
     // Kademeli açılış 4 bağlantıyla başlar: sınır 3 iken yalnızca bir fazla bağlantı
     // açılır (aynı anda 8 açmak 5 asılı bağlantı demekti; OVH bunda IP'yi engelliyor).
     let opened = lab.connections.load(Ordering::SeqCst);
@@ -322,7 +323,10 @@ async fn ramp_reaches_full_connections_quickly() {
     for (i, t) in times.iter().enumerate() {
         assert!(*t < Duration::from_millis(3500), "{i}. indirme: {t:?}");
     }
-    assert_eq!(m.hosts().unwrap()[0].max_connections, None);
+    let h = &m.hosts().unwrap()[0];
+    assert_eq!(h.max_connections, None);
+    // Sunucu 8 bağlantıyı sınırsız kaldırdı: sonraki indirmeler basamaksız açılır.
+    assert_eq!(h.proven_connections, Some(8));
 }
 
 /// Sunucu 4'ten fazla bağlantıyı cezalandırıyor (her biri 50 KB/s'e düşüyor). Kademe

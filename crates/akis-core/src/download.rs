@@ -99,6 +99,9 @@ pub struct DownloadOptions {
     /// alınca; sunucu sınırı görülünce durur. Yönetici bilinmeyen sunucuda açar: bir anda çok
     /// bağlantı açan IP'yi engelleyen sunucular var (OVH).
     pub ramp: bool,
+    /// Sunucu bu indirmenin bağlantı sayısını daha önce sorunsuz kaldırdı: kademede ilk
+    /// ölçümden sonra basamaksız tam sayıya çıkılır (ceza denetimi sürer).
+    pub ramp_jump: bool,
     /// Çalışma sırasında öğrenilenler; yönetici sunucu profiline ve günlüğe yazar.
     pub report: Arc<Mutex<RunReport>>,
 }
@@ -113,6 +116,8 @@ pub struct RunReport {
     pub ranges: Option<bool>,
     /// Sunucu fazlasını reddettiyse aynı anda kaldırdığı bağlantı sayısı.
     pub limit: Option<usize>,
+    /// Aynı anda veri alan en çok bağlantı.
+    pub peak: Option<usize>,
     /// 429 veya 503 görüldü.
     pub rate_limited: bool,
     /// Sunucunun istediği bekleme (saniye).
@@ -148,6 +153,7 @@ impl DownloadOptions {
             mirrors: Vec::new(),
             ignore_mtime: false,
             ramp: false,
+            ramp_jump: false,
             report: Arc::default(),
         }
     }
@@ -570,6 +576,7 @@ pub async fn run(
                 recent: Arc::default(),
                 report: opts.report.clone(),
                 ramp: opts.ramp,
+                ramp_jump: opts.ramp_jump,
             };
             let reporter = {
                 let (planner, received, name) =
@@ -1214,6 +1221,8 @@ struct Ctx {
     running: Arc<AtomicUsize>,
     /// Bağlantılar kademeli açılır (bilinmeyen sunucu).
     ramp: bool,
+    /// Kademe ilk ölçümden sonra basamaksız tam sayıya çıkar (sunucu bu sayıyı kaldırdı).
+    ramp_jump: bool,
     /// Bağlantı üst sınırı: kademeli açılış fazla bağlantının hızı düşürdüğünü görünce
     /// konur; üstündeki işçiler işlerini bırakıp çekilir.
     cap: Arc<AtomicUsize>,
@@ -1278,6 +1287,7 @@ impl Ctx {
         if self.limit_hit.load(Ordering::Relaxed) {
             r.limit = Some(self.limit());
         }
+        r.peak = Some(self.peak.load(Ordering::Relaxed)).filter(|n| *n > 0);
         r.reopened = self.reopens.load(Ordering::Relaxed) + self.retried.load(Ordering::Relaxed);
         for s in self.sources.iter().filter(|s| s.mirror) {
             if let Some(m) = r.mirrors.iter_mut().find(|m| m.used && m.url == s.label) {
@@ -1451,7 +1461,14 @@ async fn ramp(
             Phase::Reference => {
                 reference = rate;
                 phase = Phase::Grow;
-                spawn_up_to(tasks, &mut spawned, (start * 2).min(conns));
+                // Sunucu bu sayıyı önceden kaldırdıysa basamaksız: her yeni bağlantının TCP + TLS
+                // kurulumu internette ~1 sn, basamak başına bir kez beklenmesin.
+                let n = if ctx.ramp_jump {
+                    conns
+                } else {
+                    (start * 2).min(conns)
+                };
+                spawn_up_to(tasks, &mut spawned, n);
             }
             Phase::Grow if ctx.running.load(Ordering::SeqCst) < conns => {
                 let n = (ctx.running.load(Ordering::SeqCst) * 2).min(conns);
