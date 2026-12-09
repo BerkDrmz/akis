@@ -46,3 +46,12 @@ input { user-select: text; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Yazılımsal çizim (P08): bulanıklık ve sürekli canlandırmalar her karede işlemciyi yorar. */
+html[data-hafif] *, html[data-hafif] *::before, html[data-hafif] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

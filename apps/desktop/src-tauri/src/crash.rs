@@ -46,7 +46,7 @@ pub fn reports_dir(data: &Path) -> PathBuf {
     data.join(REPORTS)
 }
 
-fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     akis_core::default_db_path().and_then(|p| p.parent().map(Path::to_path_buf))
 }
 

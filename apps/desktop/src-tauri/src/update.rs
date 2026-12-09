@@ -381,13 +381,18 @@ async fn install(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| describe(&e))?;
     st.pending.lock().unwrap().take();
     set(app, Status::Restarting { version });
+    restart(app);
+    Ok(())
+}
+
+/// Akış'ı yeniden başlatır; macOS'ta yeni süreç önde açılır.
+pub(crate) fn restart(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if relaunch_in_front() {
         app.exit(0);
-        return Ok(());
+        return;
     }
     app.request_restart();
-    Ok(())
 }
 
 /// macOS: Tauri'nin yeniden başlatması yeni sürümü arka planda (`open -g`) açar; pencere başka

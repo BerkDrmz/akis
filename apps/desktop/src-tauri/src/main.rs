@@ -15,6 +15,7 @@ mod park;
 mod perf;
 mod portable;
 mod preview;
+mod render;
 mod shell;
 mod switches;
 mod transfer;
@@ -531,6 +532,8 @@ fn main() {
     perf::mark("main");
     crash::main_stack::remember();
     portable::prepare();
+    // WebView kurulmadan, başka iş parçacığı yokken (Linux'ta ortam değişkenleri) (P08).
+    render::prepare();
     let cmd = match switches::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
@@ -554,6 +557,8 @@ fn main() {
                 }
             },
         ))
+        // Yalnızca ilk örnekte: çizilmeden biten açılışları sayar (P08).
+        .plugin(render::plugin())
         .plugin(tauri_plugin_notification::init())
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
@@ -567,6 +572,7 @@ fn main() {
             // Yalnızca ilk örnek buraya gelir: ikinci örnek komutunu iletip kapanır.
             crash::start();
             crash::watch(app.handle());
+            render::log_mode();
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -741,9 +747,17 @@ fn main() {
             crash::copy_crash_report,
             crash::reveal_crash_report,
             crash::reveal_logs,
-            crash::send_crash_report
+            crash::send_crash_report,
+            render::render_ready,
+            render::render_info,
+            render::set_hardware_acceleration,
+            render::restart_for_render
         ])
-        .build(tauri::generate_context!())
+        .build({
+            let mut ctx = tauri::generate_context!();
+            render::apply(&mut ctx);
+            ctx
+        })
         .expect("Akış başlatılamadı")
         .run(|app, event| match event {
             // Pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01); çıkış menüden.
@@ -786,6 +800,7 @@ fn main() {
             } if label == "main" => shell::on_main_blur(app),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => shell::show_main(app),
+            tauri::RunEvent::Exit => render::on_exit(),
             _ => {}
         });
 }

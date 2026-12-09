@@ -259,6 +259,20 @@ export type UpdateInstall = { mode: "auto" } | { mode: "manual"; reason: string 
 export type CrashReport = { id: string; kind: "crash" | "hang" | "panic"; time: string; dump_bytes: number | null; new: boolean };
 export type CrashReports = { reports: CrashReport[]; can_send: boolean; logs: boolean };
 
+/** Bu açılışın çizim yolu (P08). */
+export type RenderInfo = {
+  software: boolean;
+  reason: "user" | "no_gpu" | "fallback" | null;
+  /** Kayıtlı tercih (bir sonraki açılış için). */
+  hardware: boolean;
+  /** Kapalılığın sebebi çizilemeyen açılışlar. */
+  fallback: boolean;
+  restart_needed: boolean;
+  /** WebView'in grafik kartı kullanımı kapatılabilir mi (macOS'ta hayır). */
+  can_disable: boolean;
+  renderer: string | null;
+};
+
 export type UpdateStatus =
   | { state: "unavailable"; reason: string }
   | { state: "idle" }
@@ -601,6 +615,10 @@ export const engine = {
   revealCrashReport: (id: string) => invoke<void>("reveal_crash_report", { id }),
   revealLogs: () => invoke<void>("reveal_logs"),
   sendCrashReport: (id: string, dump: boolean) => invoke<void>("send_crash_report", { id, dump }),
+  renderReady: (renderer?: string, software?: boolean) => invoke<RenderInfo>("render_ready", { renderer, software }),
+  renderInfo: () => invoke<RenderInfo>("render_info"),
+  setHardwareAcceleration: (on: boolean) => invoke<RenderInfo>("set_hardware_acceleration", { on }),
+  restartForRender: () => invoke<void>("restart_for_render"),
   hosts: () => invoke<HostProfile[]>("list_hosts"),
   forgetHost: (host: string) => invoke<boolean>("forget_host", { host }),
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),

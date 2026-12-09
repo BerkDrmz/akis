@@ -138,6 +138,11 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // geçmemiş olsa da ilk tıklama doğrudan düğmeye gider.
         .accept_first_mouse(true)
         .visible(false);
+    // WebView2 aynı veri klasöründeki pencerelerde aynı bayrakları ister (P08).
+    let b = match crate::render::browser_args() {
+        Some(a) => b.additional_browser_args(a),
+        None => b,
+    };
     // macOS: başlıklı pencere yerel köşe yuvarlaması ve gölge verir; başlık çubuğu içerikle
     // örtüşür, düğmeler gizlenir. Diğerlerinde kenarsız.
     #[cfg(target_os = "macos")]
