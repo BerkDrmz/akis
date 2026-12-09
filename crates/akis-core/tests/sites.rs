@@ -281,7 +281,7 @@ async fn hanging_extra_connections_retire_and_finish() {
     assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
     let learned = m.hosts().unwrap()[0].max_connections;
     assert!(matches!(learned, Some(1..=3)), "{learned:?}");
-    // Bilinmeyen sunucuda kademeli açılış (2 → 4): sınır 3 iken yalnızca bir fazla bağlantı
+    // Kademeli açılış 4 bağlantıyla başlar: sınır 3 iken yalnızca bir fazla bağlantı
     // açılır (aynı anda 8 açmak 5 asılı bağlantı demekti; OVH bunda IP'yi engelliyor).
     let opened = lab.connections.load(Ordering::SeqCst);
     assert!(opened <= 5, "{opened} bağlantı açıldı");

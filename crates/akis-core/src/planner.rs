@@ -185,6 +185,14 @@ impl Planner {
         out
     }
 
+    /// Seyrek ve iri iş çalma: parçalar en az `min_split`, kalan süre en az 1,5 sn, koruma
+    /// payı en az 256 KiB. Bağlantı sınırlı sunucuda her kesim bir yeniden bağlanmadır.
+    pub fn cautious(&mut self) {
+        self.cfg.steal_min = self.cfg.steal_min.max(self.cfg.min_split);
+        self.cfg.min_steal_eta = self.cfg.min_steal_eta.max(1.5);
+        self.cfg.guard = self.cfg.guard.max(256 << 10);
+    }
+
     /// Kademeli açılış: dosya `conns` bağlantıya göre eşit bölünür, ilk `start` parça hemen
     /// verilir, gerisi atanmamış kalır; sonra gelen bağlantılar `next` ile aynı büyüklükte
     /// parçalar alır.

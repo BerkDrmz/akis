@@ -481,6 +481,7 @@ pub async fn run(
         .map_err(net_error)?;
     let t0 = Instant::now();
     let mut probe = with_retry(&cancel, &opts.report, || probe(&http, &url, &opts.headers)).await?;
+    let ttfb = t0.elapsed();
     {
         let mut r = opts.report.lock().unwrap();
         r.ttfb_ms = Some(t0.elapsed().as_millis() as u64);
@@ -539,7 +540,11 @@ pub async fn run(
             if !opts.mirrors.is_empty() {
                 sources.extend(check_mirrors(&http, &sources[0], &opts, size, &cancel).await);
             }
-            let planner = Arc::new(Mutex::new(Planner::new(size, opts.plan, &resume)));
+            let planner = Arc::new(Mutex::new(Planner::new(
+                size,
+                plan_for(opts.plan, ttfb),
+                &resume,
+            )));
             let ctx = Ctx {
                 wake: Arc::new(tokio::sync::Notify::new()),
                 cap: Arc::new(AtomicUsize::new(usize::MAX)),
@@ -1236,6 +1241,14 @@ impl Ctx {
             .max(1)
     }
 
+    /// Sunucunun bağlantı sınırı görüldü. İş çalma temkinli olur: kesilen bağlantı yeniden
+    /// bağlanırken sunucu eskisini henüz kapatmamış olabilir, yeni bağlantı sınırı aşıp
+    /// askıda kalır (OVH).
+    fn hit_limit(&self) {
+        self.limit_hit.store(true, Ordering::SeqCst);
+        self.planner.lock().unwrap().cautious();
+    }
+
     /// Çalışan işçi üst sınırın üstünde mi.
     fn over_cap(&self) -> bool {
         self.running.load(Ordering::SeqCst) > self.cap.load(Ordering::SeqCst)
@@ -1350,6 +1363,18 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
     }
 }
 
+/// İş çalma eşikleri sunucuya uzaklığa göre: kesilen bağlantı yeniden bağlanır (TCP + TLS +
+/// istek, ilk yanıt süresi kadar) ve yavaş başlar. Yakın sunucuda (yerel ağ) çalma sık ve
+/// küçük olabilir; uzak sunucuda kalan süre en az 3 × ilk yanıt süresi (en çok 2 sn) olmalı,
+/// koruma payı da en az bir ilk yanıt süresi kadar veri.
+fn plan_for(mut cfg: PlanConfig, ttfb: Duration) -> PlanConfig {
+    let t = ttfb.as_secs_f64();
+    cfg.min_steal_eta = cfg.min_steal_eta.max((3.0 * t).min(2.0));
+    cfg.guard_secs = cfg.guard_secs.max(t.min(0.5));
+    cfg.steal_min = cfg.steal_min.max(if t > 0.02 { 256 << 10 } else { 0 });
+    cfg
+}
+
 /// Kademeli açılış (bkz. `docs/ENGINE.md`). İlk `start` bağlantının toplam hızı `RAMP_DWELL`
 /// boyunca ölçülür (dayanak), sonra açılanların hepsi veri alır oldukça bağlantılar beklemeden
 /// ikiye katlanır. Tam sayıda `RAMP_CHECK` boyunca yeniden ölçülür: hız dayanağın yarısının
@@ -1443,7 +1468,7 @@ async fn ramp(
             Phase::Down { bad } => {
                 if rate >= reference * RAMP_WORSE || rate >= bad * 1.5 {
                     // Az bağlantıyla hız toparlandı: sınır bu.
-                    ctx.limit_hit.store(true, Ordering::SeqCst);
+                    ctx.hit_limit();
                     return;
                 }
                 if level > start {
@@ -1600,7 +1625,7 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
         ctx.wake.notify_waiters();
         // Sınır: işçi çekilir, işi diğerlerine kalır; canlı akış zirvesi sınır olarak öğrenilir.
         if matches!(result, Err(Fail::Limit(..))) && running.try_retire(1) {
-            ctx.limit_hit.store(true, Ordering::SeqCst);
+            ctx.hit_limit();
             return Ok(());
         }
         match result {

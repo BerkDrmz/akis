@@ -115,6 +115,18 @@ Dalgalı hatta kayıp sondaydı: son 1–2 sn tek tük yavaş bağlantı bekleni
 
 thinkbroadband çok bağlantıyı gerçekten cezalandırıyor: MDM 16 bağlantıda her denemede ~110 sn ya da zaman aşımı.
 
+**Sonraki ayar (ucuz kademe, sonda küçük parçalar).** Kademe yalnızca ilk 4 bağlantıda ölçer, sonra beklemeden 16'ya çıkar; çalmada en küçük parça yerelde 32 KiB. Yerel (3 tekrar): bağlantı sınırlı 16 bağlantı 3,92–4,05 sn (MDM 4,05), ceza 16 bağlantı 9,9 sn (MDM 65,6), dalgalı 16 bağlantı 9,24–9,54 sn (MDM 9,06–9,49).
+
+İnternette küçük parçalar zarar verdi: nforce'ta bir turda Akış 52–53 sn, MDM 27–28 sn (hat sıkışıktı). Her kesim işi kesilen bağlantıya yeniden bağlanma (TCP + TLS + yavaş başlangıç) demek; yerelde bedava, internette 0,3–1 sn. Bu yüzden eşikler yoklamanın ilk yanıt süresine bağlandı (`ENGINE.md`). Sonraki ölçümde (hat açık, art arda):
+
+| | Akış 8 | MDM 8 | Akış 16 | MDM 16 |
+|---|---|---|---|---|
+| Vultr | 15,9 sn | 11,6 sn | 10,8 sn | 10,6 sn |
+| nforce | 11,4 sn | 12,1 sn | 11,8 sn | 12,1 sn |
+| nforce, 3 tur daha (16) | 11 / 13 / 12 sn | | | 12 / 11 / 12 sn |
+
+Sıkışık hattaki 2 katlık fark yeniden görülmedi ama hat sıkışmadığı için doğrulanamadı. Bilinen kayıp: yeni işçiler kendi TCP + TLS bağlantısını kurduğu için kademede 4 → 8 adımı internette 0,8–1,3 sn sürüyor; MDM 16 bağlantıyı baştan açıyor.
+
 ## Ölçüm
 
 ```bash
