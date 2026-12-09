@@ -73,6 +73,10 @@ pub struct Planner {
     free: Vec<(u64, u64)>,
     done_bytes: u64,
     next_id: SegId,
+    /// Kademeli açılışta atanmamış alan bu büyüklükte parçalarla verilir: sonradan açılan
+    /// bağlantılar da ilk dağıtımdaki kadar iş alır, parçalar eşit kalır, sonda geç biten
+    /// bağlantı olmaz.
+    share: Option<u64>,
 }
 
 impl Planner {
@@ -99,6 +103,7 @@ impl Planner {
             free,
             done_bytes,
             next_id: 0,
+            share: None,
         }
     }
 
@@ -170,17 +175,37 @@ impl Planner {
         out
     }
 
+    /// Kademeli açılış: dosya `conns` bağlantıya göre eşit bölünür, ilk `start` parça hemen
+    /// verilir, gerisi atanmamış kalır; sonra gelen bağlantılar `next` ile aynı büyüklükte
+    /// parçalar alır.
+    pub fn initial_ramp(&mut self, conns: usize, start: usize) -> Vec<Assignment> {
+        let all = self.initial(conns);
+        for a in all.iter().skip(start) {
+            self.abort(a.seg);
+        }
+        if !self.cfg.sequential {
+            self.share = all.first().map(|a| a.end - a.start);
+        }
+        all.into_iter().take(start).collect()
+    }
+
     /// Boşalan bağlantı için iş: önce atanmamış alan, yoksa en uzun sürecek segmenti böl.
     /// `rate(seg)` o segmentin ölçülen hızıdır (bayt/sn). 0 = henüz ölçülmedi: böyle bir
     /// segmentin yanıtı yolda olabilir, bölünmez (takılırsa zaman aşımı onu serbest bırakır).
     pub fn next(&mut self, rate: impl Fn(SegId) -> f64) -> Option<Assignment> {
         if let Some(&(a, b)) = self.free.first() {
             // Sıralı kipte en öndeki boşluktan bir parça; kalan sonra.
-            let end = if self.cfg.sequential {
-                let c = self.align_up(a + self.cfg.chunk.max(self.cfg.min_split));
-                if c + self.cfg.min_split / 2 < b { c } else { b }
+            let piece = if self.cfg.sequential {
+                Some(self.cfg.chunk.max(self.cfg.min_split))
             } else {
-                b
+                self.share
+            };
+            let end = match piece {
+                Some(n) => {
+                    let c = self.align_up(a + n);
+                    if c + self.cfg.min_split / 2 < b { c } else { b }
+                }
+                None => b,
             };
             if end >= b {
                 self.free.remove(0);
@@ -336,6 +361,26 @@ mod tests {
         assert_eq!(a[1].end, 8 * MB);
         let n = p.next(|_| 0.0).unwrap();
         assert_eq!((n.start, n.end), (8 * MB, 9 * MB + MB / 4));
+    }
+
+    #[test]
+    fn ramp_hands_out_equal_pieces_later() {
+        let mut p = Planner::new(64 * MB, PlanConfig::default(), &[]);
+        let a = p.initial_ramp(8, 2);
+        assert_eq!(
+            a.iter().map(|x| (x.start, x.end)).collect::<Vec<_>>(),
+            [(0, 8 * MB), (8 * MB, 16 * MB)]
+        );
+        // Sonradan açılanlar da 8 MB'lık parçalar alır, dosyanın kalanını değil.
+        for i in 2..8 {
+            let n = p.next(|_| 0.0).unwrap();
+            assert_eq!((n.start, n.end), (i * 8 * MB, (i + 1) * 8 * MB));
+        }
+        assert!(p.next(|_| 0.0).is_none());
+        // Küçük dosyada istenenden az parça çıkar; hepsi hemen verilir.
+        let mut p = Planner::new(MB, PlanConfig::default(), &[]);
+        assert_eq!(p.initial_ramp(8, 4).len(), 1);
+        assert!(p.next(|_| 0.0).is_none());
     }
 
     #[test]

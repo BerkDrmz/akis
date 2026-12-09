@@ -233,6 +233,17 @@ async fn early_429s_retire_extra_connections_and_finish() {
     let dir = tmp("limit429");
     let m = manager(&dir);
     let mut rx = m.subscribe();
+    // Sunucu önce tanınır (sınırsız küçük indirme): ikinci indirme kademeli değil, 8 bağlantı
+    // birden açılır. Bilinmeyen sunucuda kademeli açılış 2'de kalıp hiç 429 almazdı.
+    let warm = start(content(64 << 10), Faults::default()).await;
+    let rec = m
+        .add(AddRequest {
+            url: warm.url("w.bin"),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(finished(&mut rx, rec.id).await.status, Status::Done);
+    assert_eq!(m.hosts().unwrap()[0].max_connections, None);
     let rec = m
         .add(AddRequest {
             url: lab.url("h.bin"),
@@ -280,6 +291,54 @@ async fn hanging_extra_connections_retire_and_finish() {
     assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
     let learned = m.hosts().unwrap()[0].max_connections;
     assert!(matches!(learned, Some(1..=3)), "{learned:?}");
+    // Bilinmeyen sunucuda kademeli açılış (2 → 4): sınır 3 iken yalnızca bir fazla bağlantı
+    // açılır (aynı anda 8 açmak 5 asılı bağlantı demekti; OVH bunda IP'yi engelliyor).
+    let opened = lab.connections.load(Ordering::SeqCst);
+    assert!(opened <= 5, "{opened} bağlantı açıldı");
+}
+
+/// Kademeli açılış hız kaybettirmemeli: bağlantı başına sınırlı ama bağlantı sayısı sınırsız
+/// sunucuda kısa sürede istenen sayıya çıkılır; sunucu bir kez görülünce doğrudan açılır.
+#[tokio::test(flavor = "multi_thread")]
+async fn ramp_reaches_full_connections_quickly() {
+    let body = content(24 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            rate: 2 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = tmp("ramp");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let mut times = Vec::new();
+    for name in ["r1.bin", "r2.bin"] {
+        let rec = m
+            .add(AddRequest {
+                url: lab.url(name),
+                expected_sha256: Some(sha(&body)),
+                ..Default::default()
+            })
+            .unwrap();
+        let t = Instant::now();
+        let done = finished(&mut rx, rec.id).await;
+        assert_eq!(done.status, Status::Done, "{:?}", done.error);
+        times.push(t.elapsed());
+    }
+    // 8 × 2 MB/s ile 24 MB ~1,5 sn; 2 bağlantıda kalsaydı 6 sn.
+    assert!(
+        times[0] < Duration::from_secs(4),
+        "kademeli: {:?}",
+        times[0]
+    );
+    assert!(
+        times[1] < Duration::from_secs(4),
+        "bilinen sunucu: {:?}",
+        times[1]
+    );
+    assert_eq!(m.hosts().unwrap()[0].max_connections, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]

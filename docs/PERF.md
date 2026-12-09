@@ -69,7 +69,15 @@ Aynı makine, pil, ~70 Mbit/sn hat; 100 MB dosya, sırayla:
 
 thinkbroadband'da ikisi de hattı dolduruyor. OVH ve Hetzner fazla bağlantıyı kabul etmiyor (Hetzner IP başına 2 bağlantı, gerisine 429; OVH gerisini yanıtsız bırakıyor); iki araç da bitiremedi. Akış'taki takılma bu ölçümde bulunup düzeltildi (`ENGINE.md` "Sınırlı sunucular"), yerel benzetimlerle sınandı. Düzeltmeden sonra gerçek sunucularla tekrar denenemedi: denemeler sırasındaki çoklu bağlantılar yüzünden OVH IP'yi, Hetzner rustls'in TLS el sıkışmasını geçici olarak engelledi (curl geçiyor, Akış ve MDM geçemiyor). Prize takılı makinede ve engeller kalkınca tekrarlanmalı.
 
-OVH engeli kalkınca düzeltilmiş Akış ile (temiz veritabanı, 8 bağlantı) yeniden denendi: fazla 5 bağlantı 5 sn içinde bırakıldı, indirme 3 bağlantıyla ~5 MB/s sürdü, ama OVH ~12. saniyede (30 MB) IP'yi yine kapattı. Engel, aynı anda açılan 8 bağlantıyla tetikleniyor; sınırı sonradan öğrenmek yetmiyor. MDM aynı sunucuda aynı şekilde takılıyor. Çözüm adayı: bilinmeyen sunucuda bağlantıları kademeli açmak (ör. 2 → 4 → 8, her adım öncekiler veri alınca).
+OVH engeli kalkınca düzeltilmiş Akış ile (temiz veritabanı, 8 bağlantı) yeniden denendi: fazla 5 bağlantı 5 sn içinde bırakıldı, indirme 3 bağlantıyla ~5 MB/s sürdü, ama OVH ~12. saniyede (30 MB) IP'yi yine kapattı. Engel, aynı anda açılan 8 bağlantıyla tetikleniyor; sınırı sonradan öğrenmek yetmiyor. MDM aynı sunucuda aynı şekilde takılıyor. Bunun üzerine bilinmeyen sunucuda kademeli açılış eklendi (`ENGINE.md`). Yerel sunucuda (bağlantı başına 2 MB/s + 150 ms) ilk karşılaşmada maliyeti küçük, MDM'den yine hızlı:
+
+| | Kademeli (ilk karşılaşma) | Tanınan sunucu | MDM |
+|---|---|---|---|
+| 16 bağlantı | 7,20–7,30 sn | 7,06–7,08 sn | 7,56–7,60 sn |
+| 8 bağlantı | 13,7–14,0 sn | 13,6 sn | 14,05 sn |
+| Sınırsız, 8 / 16 bağlantı | 0,44–0,50 / 0,45–0,51 sn | 0,43–0,55 / 0,45–0,52 sn | 0,54–0,60 / 0,54–0,57 sn |
+
+OVH engeli kalkınca kademeli açılışla tekrar denendi: sunucu yalnızca 1–2 bağlantıya yanıt verdi, indirme %62,5'e kadar ~5–6 MB/s sürdü, sonra IP yine kapandı. Önceki engellerden sonra OVH paralel isteklere çok daha sert davranıyor; aynı gün tekrar denemek engeli uzatıyor. Temiz bir IP'den ya da ertesi gün denenmeli.
 
 ## Ölçüm
 

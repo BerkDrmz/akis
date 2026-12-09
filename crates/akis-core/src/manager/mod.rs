@@ -887,16 +887,18 @@ impl Manager {
             None => base,
         };
         opts.trusted_certs = eff.trusted_certs;
+        let profile = url
+            .host_str()
+            .and_then(|h| self.store.host(h).ok().flatten());
+        // Hiç görülmemiş sunucuda bağlantılar kademeli açılır; bir anda çok bağlantı açan IP'yi
+        // engelleyen sunucular var. Sunucu bir kez görülünce öğrenilen sayıyla doğrudan açılır.
+        opts.ramp = profile.is_none();
         opts.connections = match eff.connections {
             Some(n) => n,
             // Kullanıcı sayı vermediyse sunucunun öğrenilen sınırı da gözetilir (C06).
-            None => {
-                let learned = url
-                    .host_str()
-                    .and_then(|h| self.store.host(h).ok().flatten())
-                    .and_then(|p| p.max_connections);
-                learned.map_or(prefs.connections, |l| prefs.connections.min(l.max(1)))
-            }
+            None => profile
+                .and_then(|p| p.max_connections)
+                .map_or(prefs.connections, |l| prefs.connections.min(l.max(1))),
         };
         opts
     }

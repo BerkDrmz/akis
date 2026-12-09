@@ -41,6 +41,10 @@ const STREAM_POLL: Duration = Duration::from_millis(100);
 const RATE_WINDOW: Duration = Duration::from_millis(250);
 /// Akış okunurken bu aralıkla uyanılır (susma ve yavaşlık denetimi).
 const TICK: Duration = Duration::from_millis(500);
+/// Kademeli açılışta ilk bağlantı sayısı.
+const RAMP_START: usize = 4;
+/// Kademeli açılışta bir sonraki adıma bakma aralığı.
+const RAMP_POLL: Duration = Duration::from_millis(50);
 /// Bağlantının ölçülen hızının ortak tabloya yazılma aralığı.
 const RATE_PUBLISH: Duration = Duration::from_millis(100);
 /// Diğerleri veri alırken bu kadar susan bağlantı bırakılıp yeniden açılır (MDM: ~2 sn).
@@ -81,6 +85,10 @@ pub struct DownloadOptions {
     pub mirrors: Vec<String>,
     /// Devam ederken yalnızca değişiklik tarihi farklıysa dosya aynı sayılır (C10).
     pub ignore_mtime: bool,
+    /// Bağlantıları kademeli aç (4 → 8 → 16 …): her adım, açılanların hepsi aynı anda veri
+    /// alınca; sunucu sınırı görülünce durur. Yönetici bilinmeyen sunucuda açar: bir anda çok
+    /// bağlantı açan IP'yi engelleyen sunucular var (OVH).
+    pub ramp: bool,
     /// Çalışma sırasında öğrenilenler; yönetici sunucu profiline ve günlüğe yazar.
     pub report: Arc<Mutex<RunReport>>,
 }
@@ -129,6 +137,7 @@ impl DownloadOptions {
             trusted_certs: Vec::new(),
             mirrors: Vec::new(),
             ignore_mtime: false,
+            ramp: false,
             report: Arc::default(),
         }
     }
@@ -543,6 +552,7 @@ pub async fn run(
                 retried: Arc::default(),
                 recent: Arc::default(),
                 report: opts.report.clone(),
+                ramp: opts.ramp,
             };
             let reporter = {
                 let (planner, received, name) =
@@ -1185,6 +1195,8 @@ struct Ctx {
     limit_hit: Arc<AtomicBool>,
     /// Bu turda hâlâ çalışan işçiler; sonuncusu sınıra takılsa da çekilmez.
     running: Arc<AtomicUsize>,
+    /// Bağlantılar kademeli açılır (bilinmeyen sunucu).
+    ramp: bool,
     started: Instant,
     /// Herhangi bir bağlantıdan son verinin geldiği an (`started`'dan ms).
     last_any_ms: Arc<AtomicU64>,
@@ -1261,28 +1273,43 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         } else {
             conns
         };
-        ctx.running.store(conns, Ordering::SeqCst);
-        let initial = ctx.planner.lock().unwrap().initial(conns);
-        let mut tasks = Vec::new();
-        for (i, first) in (0..conns).map(|i| (i, initial.get(i).copied())) {
-            let mut ctx = ctx.clone();
-            tasks.push(tokio::spawn(async move {
-                // Her işçinin kendi istemcisi = kendi TCP bağlantısı. Ortak istemcide HTTP/2 tüm
-                // aralıkları tek bağlantıda çoklar; akış başına hız sınırı olan sunucularda kazanç
-                // kalmaz. İstemciler görevlerin içinde, aynı anda kurulur; bağlantılar da hep
-                // birlikte açılır (aralıklı açmak 16 bağlantıda son bağlantıyı ~0,5 sn geciktiriyordu).
-                // Fazlasını istemeyen sunucuyu C06 sınır öğrenmesi yakalar (429/503 → işçi çekilir).
-                if i > 0 {
-                    // Ayarlar başta denetlendi; burada kurulamazsa ortak istemciyle devam edilir.
-                    if let Ok(c) =
-                        ctx.network
-                            .client_with(ctx.allow_insecure_http, &ctx.trusted_certs, None)
-                    {
-                        ctx.http = c;
-                    }
+        // Kademeli açılış: sınır henüz görülmediyse az bağlantıyla başlanır.
+        let ramping = ctx.ramp && !ctx.limit_hit.load(Ordering::Relaxed) && conns > RAMP_START;
+        let start = if ramping { RAMP_START } else { conns };
+        ctx.running.store(start, Ordering::SeqCst);
+        let initial = {
+            let mut p = ctx.planner.lock().unwrap();
+            if ramping {
+                p.initial_ramp(conns, start)
+            } else {
+                p.initial(conns)
+            }
+        };
+        let mut tasks: Vec<_> = (0..start)
+            .map(|i| spawn_worker(ctx, i, initial.get(i).copied()))
+            .collect();
+        if ramping {
+            // Açılanların hepsi aynı anda veri aldığında bağlantı sayısı ikiye katlanır; yeni
+            // işçiler ilk dağıtımla aynı büyüklükte atanmamış parçalar alır.
+            // Sınır görülürse, iş bitince ya da işçiler kalmayınca durulur.
+            let mut spawned = start;
+            while spawned < conns {
+                tokio::time::sleep(RAMP_POLL).await;
+                if ctx.cancel.load(Ordering::Relaxed)
+                    || ctx.limit_hit.load(Ordering::Relaxed)
+                    || tasks.iter().all(|t| t.is_finished())
+                    || ctx.planner.lock().unwrap().is_complete()
+                {
+                    break;
                 }
-                worker(ctx, i, first).await
-            }));
+                if ctx.peak.load(Ordering::SeqCst) < spawned {
+                    continue;
+                }
+                let next = (spawned * 2).min(conns);
+                ctx.running.fetch_add(next - spawned, Ordering::SeqCst);
+                tasks.extend((spawned..next).map(|i| spawn_worker(ctx, i, None)));
+                spawned = next;
+            }
         }
         let mut first_error = None;
         for t in tasks {
@@ -1310,6 +1337,29 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         sleep_or_cancel(BACKOFF[rounds.min(BACKOFF.len() - 1)], &ctx.cancel).await;
         rounds += 1;
     }
+}
+
+/// Bir işçi görevi başlatır. Her işçinin kendi istemcisi = kendi TCP bağlantısı: ortak
+/// istemcide HTTP/2 tüm aralıkları tek bağlantıda çoklar, akış başına hız sınırı olan
+/// sunucularda kazanç kalmaz. İstemci görevin içinde kurulur; işçiler birbirini beklemez.
+fn spawn_worker(
+    ctx: &Ctx,
+    i: usize,
+    first: Option<Assignment>,
+) -> tokio::task::JoinHandle<Result<(), DownloadError>> {
+    let mut ctx = ctx.clone();
+    tokio::spawn(async move {
+        if i > 0 {
+            // Ayarlar başta denetlendi; burada kurulamazsa ortak istemciyle devam edilir.
+            if let Ok(c) =
+                ctx.network
+                    .client_with(ctx.allow_insecure_http, &ctx.trusted_certs, None)
+            {
+                ctx.http = c;
+            }
+        }
+        worker(ctx, i, first).await
+    })
 }
 
 /// `fetch`'in başarısızlık türleri.
