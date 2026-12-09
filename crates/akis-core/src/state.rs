@@ -1156,6 +1156,11 @@ pub fn portable_dir() -> Option<PathBuf> {
     if std::env::var_os("AKIS_DB").is_some() {
         return None;
     }
+    // AppImage geçici bir bağlama noktasından çalışır; asıl dosyanın yolu `APPIMAGE`'dadır.
+    #[cfg(target_os = "linux")]
+    if let Some(a) = std::env::var_os("APPIMAGE") {
+        return portable_dir_for(Path::new(&a));
+    }
     portable_dir_for(&std::env::current_exe().ok()?)
 }
 

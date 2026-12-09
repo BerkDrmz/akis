@@ -168,6 +168,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Çekirdek `Preferences::confirm_delete` (`ConfirmDelete`: `files` varsayılan, `always`, `never`); eski tercih kaydında alan yoksa varsayılan gelir.
 - Arayüz: bütün silme yolları (araç çubuğu, sağ tık, Delete / ⇧⌫, yan panel) `App.tsx` `remove`'dan geçer. Tercih o an taze okunur; sorulacaksa `DeleteDialog` (`ListDialogs.tsx`) açılır, onaylanınca `removeNow` çalışır. "Bir daha sorma" tercihi `never` yapar. Geri alma (10 sn) her durumda sürer.
 
+## Dağıtım paketleri (0.8.0-dev, M2)
+
+- `tauri.conf.json` `bundle.targets`: `app`, `dmg` (macOS), `nsis` (Windows), `deb`, `rpm`, `appimage` (Linux); Tauri her platformda yalnızca kendi biçimlerini üretir. Windows kurulumu `installMode: both` ile kullanıcıya "yalnızca ben / bu bilgisayardaki herkes" seçimini sorar (tüm makine yönetici ister), dili sistemden seçer (Türkçe, İngilizce), WebView2 yoksa önyükleyiciyle sessiz kurar.
+- `scripts/package.py` (yalnızca standart kitaplık): `paketle --target <üçlü>` Tauri çıktılarını `target/paketler/Akis-<sürüm>-<os>-<mimari>.*` adıyla toplar; Windows'ta `Akis.exe` (+ `akis-cli.exe`) zip'i ve `akis-data/` klasörlü taşınabilir zip'i, Linux'ta `akis-desktop`, `akis-cli`, `.desktop` ve simgeli `tar.gz`'yi üretir; klasördeki her dosya için `SHA256SUMS.txt` yazar. CLI arşivde `akis-cli` adını alır: Windows'ta `Akis.exe` ile `akis.exe` büyük/küçük harf duyarsız dosya sisteminde çakışır. `winget --url-base … --license …` aynı klasördeki kurulumlardan WinGet 1.9 bildirimlerini (`tr-TR` varsayılan dil, `nullsoft`) yazar.
+- `.github/workflows/paketler.yml`: `v*` etiketi ya da elle; matris macOS `universal-apple-darwin` (`app,dmg`), Windows `x86_64` / `i686` / `aarch64` (`nsis` + CLI), Linux `x86_64` / `aarch64` (`deb,rpm,appimage` + CLI; `libwebkit2gtk-4.1`, `libayatana-appindicator3`, `librsvg2`, `libdbus-1` gerekir). Çıktılar iş eseri olarak bırakılır. İmzalama, noter onayı ve sürüm yayımlama henüz yoktur.
+- Taşınabilir kip AppImage'da `APPIMAGE` ortam değişkenindeki asıl dosyanın yanına bakar (AppImage geçici bağlama noktasından çalışır).
+
 ## Taşınabilir kip (0.8.0-dev, M2)
 
 - Çekirdek `state.rs`: `portable_dir()` çalışan programın yanındaki `akis-data` (`PORTABLE_DIR`) klasörünü arar; macOS'ta `X.app/Contents/MacOS/…` için `X.app`'in yanına bakar. `default_db_path` önce `AKIS_DB`'ye, sonra bu klasöre bakar; `AKIS_DB` verilmişse (testler) taşınabilir kip kapalıdır. Klasör kullanıcı tarafından oluşturulur; Akış kendiliğinden kipe geçmez.

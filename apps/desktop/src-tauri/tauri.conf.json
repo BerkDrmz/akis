@@ -26,8 +26,19 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "publisher": "Akış",
+    "copyright": "© Akış katkıcıları",
     "category": "Utility",
+    "shortDescription": "İndirme yöneticisi",
+    "longDescription": "Akış: çok bağlantılı, kuyruklu ve zamanlanabilir indirme yöneticisi.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -35,11 +46,53 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": [
+          "Turkish",
+          "English"
+        ],
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Akış",
+        "compression": "lzma"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "net",
+        "priority": "optional"
+      },
+      "rpm": {
+        "release": "1"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",
       "files": {
         "Library/LaunchAgents/local.akis.downloads.login.plist": "./login/local.akis.downloads.login.plist"
+      },
+      "dmg": {
+        "windowSize": {
+          "width": 540,
+          "height": 340
+        },
+        "appPosition": {
+          "x": 140,
+          "y": 160
+        },
+        "applicationFolderPosition": {
+          "x": 400,
+          "y": 160
+        }
       }
     }
   }
