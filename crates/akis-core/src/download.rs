@@ -41,6 +41,9 @@ const STREAM_POLL: Duration = Duration::from_millis(100);
 const RATE_WINDOW: Duration = Duration::from_millis(250);
 /// Akış okunurken bu aralıkla uyanılır (susma ve yavaşlık denetimi).
 const TICK: Duration = Duration::from_millis(500);
+/// Yoklama dosyanın bu kadar başını ister; yanıt indirmenin ilk parçası olur. Bundan küçük
+/// dosyalar tek istekte iner.
+const PROBE_HEAD: u64 = 2 << 20;
 /// Kademeli açılışta ilk bağlantı sayısı.
 const RAMP_START: usize = 4;
 /// Kademeli açılışta bir sonraki adıma bakma aralığı.
@@ -383,6 +386,9 @@ struct Probe {
     /// Sunucu aralığı yok sayıp 200 ile tüm dosyayı göndermeye başladıysa o yanıt;
     /// ikinci istek açmak yerine buradan okunur.
     full_body: Option<reqwest::Response>,
+    /// Yoklama dosyanın başını da istedi (`bytes=0-…`): sunucunun gönderdiği ilk parça ve
+    /// uzunluğu. İndirme bu yanıtla başlar; ilk veri ayrı bir istek beklemez.
+    head_body: Option<(reqwest::Response, u64)>,
 }
 
 impl Probe {
@@ -431,7 +437,7 @@ pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> 
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
         .map_err(net_error)?;
     let t0 = Instant::now();
-    let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers))
+    let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers, 0))
         .await
         .map_err(|_| {
             DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
@@ -486,7 +492,10 @@ pub async fn run(
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
         .map_err(net_error)?;
     let t0 = Instant::now();
-    let mut probe = with_retry(&cancel, &opts.report, || probe(&http, &url, &opts.headers)).await?;
+    let mut probe = with_retry(&cancel, &opts.report, || {
+        probe(&http, &url, &opts.headers, PROBE_HEAD)
+    })
+    .await?;
     let ttfb = t0.elapsed();
     {
         let mut r = opts.report.lock().unwrap();
@@ -552,6 +561,7 @@ pub async fn run(
                 &resume,
             )));
             let ctx = Ctx {
+                head: Arc::new(Mutex::new(probe.head_body.take())),
                 wake: Arc::new(tokio::sync::Notify::new()),
                 cap: Arc::new(AtomicUsize::new(usize::MAX)),
                 http: http.clone(),
@@ -754,7 +764,7 @@ pub async fn check_new_link(
         .network
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
         .map_err(net_error)?;
-    let p = probe(&http, &url, &opts.headers).await?;
+    let p = probe(&http, &url, &opts.headers, 0).await?;
     if p.is_html() {
         return Err(DownloadError::Refused(
             "Bu adres dosya yerine bir web sayfası gönderiyor (giriş veya bekleme sayfası olabilir)."
@@ -858,6 +868,17 @@ fn is_html(resp: &reqwest::Response) -> bool {
         .is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html"))
 }
 
+/// `Content-Range: bytes A-B/T` başlığındaki `(A, B)`.
+fn content_range(resp: &reqwest::Response) -> Option<(u64, u64)> {
+    let v = resp.headers().get(header::CONTENT_RANGE)?.to_str().ok()?;
+    let (a, b) = v
+        .strip_prefix("bytes ")?
+        .split('/')
+        .next()?
+        .split_once('-')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
 fn total_from_range(resp: &reqwest::Response) -> Option<u64> {
     total_from_headers(resp.headers())
 }
@@ -877,9 +898,11 @@ async fn probe(
     http: &reqwest::Client,
     url: &reqwest::Url,
     headers: &[(String, String)],
+    head: u64,
 ) -> Result<Probe, DownloadError> {
+    let range = format!("bytes=0-{}", head.saturating_sub(1));
     let resp = apply_headers(http.get(url.clone()), headers)
-        .header(header::RANGE, "bytes=0-0")
+        .header(header::RANGE, range)
         .send()
         .await?;
     let status = resp.status();
@@ -916,9 +939,21 @@ async fn probe(
         _ => "HTTP/1.1",
     }
     .to_string();
+    let final_url = resp.url().clone();
+    // Başı isteyen yoklamada 206 ve 0'dan başlayan aralık: yanıt ilk parça olarak okunur.
+    let head_len = (head > 1 && status == StatusCode::PARTIAL_CONTENT)
+        .then(|| content_range(&resp))
+        .flatten()
+        .filter(|(start, _)| *start == 0)
+        .map(|(_, end)| end + 1);
+    let (full_body, head_body) = match head_len {
+        _ if status == StatusCode::OK => (Some(resp), None),
+        Some(n) => (None, Some((resp, n))),
+        None => (None, None),
+    };
     Ok(Probe {
         protocol,
-        url: resp.url().clone(),
+        url: final_url,
         size,
         ranges,
         etag,
@@ -926,7 +961,8 @@ async fn probe(
         name,
         content_type,
         digests,
-        full_body: (status == StatusCode::OK).then_some(resp),
+        head_body,
+        full_body,
     })
 }
 
@@ -1202,6 +1238,8 @@ async fn check_mirrors(
 
 #[derive(Clone)]
 struct Ctx {
+    /// Yoklamanın getirdiği dosya başı (`[0, n)` yanıtı); ilk işçi yeni istek açmadan okur.
+    head: Arc<Mutex<Option<(reqwest::Response, u64)>>>,
     http: reqwest::Client,
     allow_insecure_http: bool,
     network: Network,
@@ -1333,11 +1371,25 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         ctx.running.store(start, Ordering::SeqCst);
         let initial = {
             let mut p = ctx.planner.lock().unwrap();
-            if ramping {
+            // Yoklama dosyanın başını getirdiyse o kısım ilk işçinin: istek beklemeden akar.
+            let head = ctx.head.lock().unwrap().take();
+            let head_seg = head.as_ref().and_then(|(_, n)| p.reserve_head(*n));
+            let mut v = if ramping {
                 p.initial_ramp(conns, start)
             } else {
                 p.initial(conns)
+            };
+            if let Some(h) = head_seg {
+                *ctx.head.lock().unwrap() = head;
+                v.insert(0, h);
+                // İşçi sayısı değişmez: fazla kalan parça boşluğa döner, sonra alınır.
+                while v.len() > start {
+                    if let Some(a) = v.pop() {
+                        p.abort(a.seg);
+                    }
+                }
             }
+            v
         };
         let mut tasks: Vec<_> = (0..start)
             .map(|i| spawn_worker(ctx, i, initial.get(i).copied()))
@@ -1679,108 +1731,121 @@ fn mirror_trouble(ctx: &Ctx, i: usize, why: String) -> Fail {
 
 async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
     let src = &ctx.sources[si];
-    let mut rb = apply_headers(ctx.http.get(src.url.clone()), &src.headers).header(
-        header::RANGE,
-        format!("bytes={}-{}", asg.start, asg.end - 1),
-    );
-    if let Some(v) = &src.if_range {
-        rb = rb.header(header::IF_RANGE, v);
-    }
-    // Yanıt beklenirken: sunucu bu indirmede veri verdiyse ek bağlantı en çok EXTRA_CONN_WAIT
-    // bekler; sınırın üstündeki bağlantıyı yanıtsız bırakan sunucuda (OVH) işçi çekilir, iş
-    // veri alan bağlantılara geçer. Hiç yanıt yoksa FIRST_BYTE_LIMIT sonra yeniden denenir.
-    let asked = Instant::now();
-    let send = rb.send();
-    tokio::pin!(send);
-    let sent = loop {
-        match tokio::time::timeout(STREAM_POLL, &mut send).await {
-            Ok(r) => break r,
-            Err(_) => {
-                if ctx.cancel.load(Ordering::Relaxed) {
-                    return Err(DownloadError::Paused.into());
-                }
-                let waited = asked.elapsed();
-                // Yanıtsız istek için genel sınır (eskiden yoktu: başlık gelmeyen istek
-                // sonsuza dek bekliyordu).
-                if waited >= FIRST_BYTE_LIMIT {
-                    if src.mirror {
-                        return Err(mirror_trouble(ctx, si, "yanıt gelmedi".into()));
+    // Yoklamanın getirdiği dosya başı: bu parça için istek zaten yapıldı ve yanıt yolda.
+    let head = (si == 0 && asg.start == 0 && !src.mirror)
+        .then(|| ctx.head.lock().unwrap().take())
+        .flatten()
+        .filter(|(_, n)| asg.end <= *n);
+    let resp = if let Some((resp, _)) = head {
+        resp
+    } else {
+        let mut rb = apply_headers(ctx.http.get(src.url.clone()), &src.headers).header(
+            header::RANGE,
+            format!("bytes={}-{}", asg.start, asg.end - 1),
+        );
+        if let Some(v) = &src.if_range {
+            rb = rb.header(header::IF_RANGE, v);
+        }
+        // Yanıt beklenirken: sunucu bu indirmede veri verdiyse ek bağlantı en çok EXTRA_CONN_WAIT
+        // bekler; sınırın üstündeki bağlantıyı yanıtsız bırakan sunucuda (OVH) işçi çekilir, iş
+        // veri alan bağlantılara geçer. Hiç yanıt yoksa FIRST_BYTE_LIMIT sonra yeniden denenir.
+        let asked = Instant::now();
+        let send = rb.send();
+        tokio::pin!(send);
+        let sent = loop {
+            match tokio::time::timeout(STREAM_POLL, &mut send).await {
+                Ok(r) => break r,
+                Err(_) => {
+                    if ctx.cancel.load(Ordering::Relaxed) {
+                        return Err(DownloadError::Paused.into());
                     }
-                    return Err(Fail::Error(
-                        DownloadError::Network(Code::Stalled, "sunucu yanıt vermedi".into()),
-                        None,
-                    ));
-                }
-                // Sunucu bu indirmede en az bir bağlantıya veri verdiyse (o bağlantı işini
-                // bitirmiş olsa da) yanıtsız kalan ek bağlantı sınır sayılır.
-                if !src.mirror && ctx.peak.load(Ordering::SeqCst) > 0 && waited >= EXTRA_CONN_WAIT {
-                    return Err(Fail::Limit(
-                        DownloadError::Network(
-                            Code::Stalled,
-                            "sunucu ek bağlantıya yanıt vermedi".into(),
-                        ),
-                        None,
-                    ));
+                    let waited = asked.elapsed();
+                    // Yanıtsız istek için genel sınır (eskiden yoktu: başlık gelmeyen istek
+                    // sonsuza dek bekliyordu).
+                    if waited >= FIRST_BYTE_LIMIT {
+                        if src.mirror {
+                            return Err(mirror_trouble(ctx, si, "yanıt gelmedi".into()));
+                        }
+                        return Err(Fail::Error(
+                            DownloadError::Network(Code::Stalled, "sunucu yanıt vermedi".into()),
+                            None,
+                        ));
+                    }
+                    // Sunucu bu indirmede en az bir bağlantıya veri verdiyse (o bağlantı işini
+                    // bitirmiş olsa da) yanıtsız kalan ek bağlantı sınır sayılır.
+                    if !src.mirror
+                        && ctx.peak.load(Ordering::SeqCst) > 0
+                        && waited >= EXTRA_CONN_WAIT
+                    {
+                        return Err(Fail::Limit(
+                            DownloadError::Network(
+                                Code::Stalled,
+                                "sunucu ek bağlantıya yanıt vermedi".into(),
+                            ),
+                            None,
+                        ));
+                    }
                 }
             }
-        }
-    };
-    let resp = match sent {
-        Ok(r) => r,
-        Err(e) if src.mirror => return Err(mirror_trouble(ctx, si, explain(&e))),
-        Err(e) => return Err(Fail::Error(e.into(), None)),
-    };
-    let status = resp.status();
-    let starts_right = resp
-        .headers()
-        .get(header::CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("bytes "))
-        .and_then(|v| v.split('-').next())
-        .and_then(|v| v.parse::<u64>().ok())
-        == Some(asg.start);
-    if src.mirror {
-        // Ayna reddederse, sayfa veya başka dosya gönderirse hemen bırakılır.
-        let why = if status == StatusCode::OK {
-            Some("parça yerine tüm dosyayı gönderdi (dosya değişmiş olabilir)".to_string())
-        } else if status != StatusCode::PARTIAL_CONTENT {
-            Some(format!("HTTP {}", status.as_u16()))
-        } else if is_html(&resp) {
-            Some("web sayfası gönderdi".into())
-        } else if !starts_right {
-            Some("yanlış aralık gönderdi".into())
-        } else {
-            None
         };
-        if let Some(why) = why {
-            ctx.drop_mirror(si, why);
-            return Err(Fail::Reopen);
-        }
-    } else {
-        if status == StatusCode::OK {
-            // If-Range uyuşmadı veya sunucu aralığı yok saydı: dosya değişmiş olabilir.
-            return Err(DownloadError::Changed.into());
-        }
-        if matches!(status.as_u16(), 429 | 503) {
-            let wait = retry_after(&resp);
-            // Ret, diğer bağlantılar daha veri almadan da gelebilir (hepsi aynı anda açılır;
-            // Hetzner 2 bağlantıdan fazlasına ilk bayttan önce 429 verir). İşçi son işçi
-            // değilse çekilir; sonuncusu Retry-After'a uyarak yeniden dener.
-            return Err(Fail::Limit(
-                DownloadError::RateLimited {
-                    status: status.as_u16(),
+        let resp = match sent {
+            Ok(r) => r,
+            Err(e) if src.mirror => return Err(mirror_trouble(ctx, si, explain(&e))),
+            Err(e) => return Err(Fail::Error(e.into(), None)),
+        };
+        let status = resp.status();
+        let starts_right = resp
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("bytes "))
+            .and_then(|v| v.split('-').next())
+            .and_then(|v| v.parse::<u64>().ok())
+            == Some(asg.start);
+        if src.mirror {
+            // Ayna reddederse, sayfa veya başka dosya gönderirse hemen bırakılır.
+            let why = if status == StatusCode::OK {
+                Some("parça yerine tüm dosyayı gönderdi (dosya değişmiş olabilir)".to_string())
+            } else if status != StatusCode::PARTIAL_CONTENT {
+                Some(format!("HTTP {}", status.as_u16()))
+            } else if is_html(&resp) {
+                Some("web sayfası gönderdi".into())
+            } else if !starts_right {
+                Some("yanlış aralık gönderdi".into())
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                ctx.drop_mirror(si, why);
+                return Err(Fail::Reopen);
+            }
+        } else {
+            if status == StatusCode::OK {
+                // If-Range uyuşmadı veya sunucu aralığı yok saydı: dosya değişmiş olabilir.
+                return Err(DownloadError::Changed.into());
+            }
+            if matches!(status.as_u16(), 429 | 503) {
+                let wait = retry_after(&resp);
+                // Ret, diğer bağlantılar daha veri almadan da gelebilir (hepsi aynı anda açılır;
+                // Hetzner 2 bağlantıdan fazlasına ilk bayttan önce 429 verir). İşçi son işçi
+                // değilse çekilir; sonuncusu Retry-After'a uyarak yeniden dener.
+                return Err(Fail::Limit(
+                    DownloadError::RateLimited {
+                        status: status.as_u16(),
+                        wait,
+                    },
                     wait,
-                },
-                wait,
-            ));
+                ));
+            }
+            if status != StatusCode::PARTIAL_CONTENT {
+                return Err(DownloadError::Status(status.as_u16()).into());
+            }
+            if !starts_right {
+                return Err(DownloadError::BadRange.into());
+            }
         }
-        if status != StatusCode::PARTIAL_CONTENT {
-            return Err(DownloadError::Status(status.as_u16()).into());
-        }
-        if !starts_right {
-            return Err(DownloadError::BadRange.into());
-        }
-    }
+        resp
+    };
     let _live = (!src.mirror).then(|| Live::new(ctx));
 
     let requested = Instant::now();

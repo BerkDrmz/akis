@@ -135,6 +135,25 @@ Bunun için tanınan sunucuda basamaksız açılış eklendi (sunucu 16 bağlant
 | nforce | 13,35 / 12,06 sn | 12,06 / 12,08 sn | 13,12 / 11,13 sn |
 | thinkbroadband | 11,55 / 14,10 sn | 10,77 / 12,12 sn | 61,1 / 82,2 sn |
 
+Küçük ve orta dosyalar (art arda ayrı komutlar, süreç açılışı dahil). Yoklama dosyanın ilk 2 MB'ını da getirdiği için küçük dosya tek istekte iner:
+
+| | Akış önce | Akış sonra | MDM |
+|---|---|---|---|
+| 20 × 2 MB, yerel (50 ms gecikme) | 4,42 sn | 4,76 sn | 10,51 sn |
+| 20 × 200 KB, yerel | 4,19 sn | 4,24 sn | 10,50 sn |
+| 8 × 10 MB, nforce | 26,16 sn | 19,22 sn | 20,25 sn |
+| 5 × 1 MB, OVH | — | 5,10 sn | 7,64 sn |
+
+Bağlantı başına 2 MB/s sınırlı yerel sunucu, 200 MB, 150 ms gecikme (32'nin üstü için `--allow-more on`):
+
+| Bağlantı | Akış | MDM |
+|---|---|---|
+| 16 | 7,64 sn | 7,56 sn |
+| 32 | 4,35–4,63 sn | 4,02–4,07 sn |
+| 64 | 2,71–2,75 sn | 2,57 sn |
+
+Kalan fark kademenin ilk ölçümü (~0,2 sn) ve son parçanın tek bağlantıda bitmesi. Bitmeye yakın daha cesur çalma denendi, kazandırmadı.
+
 ## Ölçüm
 
 ```bash

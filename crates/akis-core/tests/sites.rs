@@ -329,6 +329,51 @@ async fn ramp_reaches_full_connections_quickly() {
     assert_eq!(h.proven_connections, Some(8));
 }
 
+/// Yoklama dosyanın başını da ister: küçük dosya tek istekte iner, büyük dosyada ilk parça
+/// ayrı bir istek beklemez (başı yeniden istenmez).
+#[tokio::test(flavor = "multi_thread")]
+async fn probe_brings_the_start_of_the_file() {
+    let small = content(300 << 10);
+    let lab = start(small.clone(), Faults::default()).await;
+    let dir = tmp("head");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("s.bin"),
+            expected_sha256: Some(sha(&small)),
+            ..Default::default()
+        })
+        .unwrap();
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    let ranges: Vec<_> = lab
+        .requests()
+        .iter()
+        .filter_map(|r| r.header("range").map(str::to_string))
+        .collect();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+
+    let big = content(8 * MB);
+    let lab = start(big.clone(), Faults::default()).await;
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("b.bin"),
+            expected_sha256: Some(sha(&big)),
+            ..Default::default()
+        })
+        .unwrap();
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    let starts: Vec<_> = lab
+        .requests()
+        .iter()
+        .filter_map(|r| r.header("range").map(str::to_string))
+        .filter(|r| r.starts_with("bytes=0-"))
+        .collect();
+    assert_eq!(starts.len(), 1, "{starts:?}");
+}
+
 /// Sunucu 4'ten fazla bağlantıyı cezalandırıyor (her biri 50 KB/s'e düşüyor). Kademe
 /// 8'e çıkınca toplam hız çöker; Akış 4'e döner, sınırı öğrenir, ikinci indirme
 /// doğrudan 4 bağlantıyla açılır.

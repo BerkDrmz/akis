@@ -207,6 +207,22 @@ impl Planner {
         all.into_iter().take(start).collect()
     }
 
+    /// Dosyanın başı `[0, n)` zaten gelen bir yanıttan okunacaksa o kısmı segment yapar
+    /// (yalnızca baştan başlayan, atanmamış bir boşluk varsa).
+    pub fn reserve_head(&mut self, n: u64) -> Option<Assignment> {
+        let &(a, b) = self.free.first()?;
+        if a != 0 || n == 0 {
+            return None;
+        }
+        let end = n.min(b);
+        if end >= b {
+            self.free.remove(0);
+        } else {
+            self.free[0].0 = end;
+        }
+        Some(self.new_seg(0, end))
+    }
+
     /// Boşalan bağlantı için iş: önce atanmamış alan, yoksa en uzun sürecek segmenti böl.
     /// `rate(seg)` o segmentin ölçülen hızıdır (bayt/sn). 0 = henüz ölçülmedi: böyle bir
     /// segmentin yanıtı yolda olabilir, bölünmez (takılırsa zaman aşımı onu serbest bırakır).
