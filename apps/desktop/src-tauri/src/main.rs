@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adding;
+mod crash;
 mod explain;
 mod files;
 mod hotkey;
@@ -495,8 +496,40 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
     }
 }
 
+/// Günlüğe yalnızca durum değişimleri yazılır: indirme numarası, durum ve hata kodu (adres ve
+/// dosya adı yazılmaz).
+fn log_event(
+    e: &akis_core::manager::Event,
+    seen: &mut std::collections::HashMap<i64, akis_core::state::Status>,
+) {
+    use akis_core::manager::Event;
+    match e {
+        Event::Updated { record: r } if seen.insert(r.id, r.status) != Some(r.status) => {
+            let code = r
+                .error_code
+                .map(|c| format!(" ({c:?})"))
+                .unwrap_or_default();
+            log::info!(target: "akis::indirme", "#{} {:?}{code}", r.id, r.status);
+        }
+        Event::Removed { id } => {
+            seen.remove(id);
+            log::info!(target: "akis::indirme", "#{id} kaldırıldı");
+        }
+        Event::QueueDone { id, launched, .. } => {
+            log::info!(target: "akis::kuyruk", "kuyruk {id} bitti ({launched} indirme)");
+        }
+        _ => {}
+    }
+}
+
 fn main() {
+    // Çökme izleyicisi aynı programdır; Tauri hiç başlatılmaz (P07).
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(crash::SWITCH) {
+        std::process::exit(crash::monitor_main(&args[2..]));
+    }
     perf::mark("main");
+    crash::main_stack::remember();
     portable::prepare();
     let cmd = match switches::parse(std::env::args().skip(1)) {
         Ok(c) => c,
@@ -531,6 +564,9 @@ fn main() {
         .manage(park::Park::default())
         .manage(update::Updates::default())
         .setup(move |app| {
+            // Yalnızca ilk örnek buraya gelir: ikinci örnek komutunu iletip kapanır.
+            crash::start();
+            crash::watch(app.handle());
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -552,9 +588,11 @@ fn main() {
             let handle = app.handle().clone();
             let m2 = manager.clone();
             tauri::async_runtime::spawn(async move {
+                let mut seen = std::collections::HashMap::new();
                 loop {
                     match rx.recv().await {
                         Ok(e) => {
+                            log_event(&e, &mut seen);
                             shell::on_event(&handle, &m2, &e);
                             let _ = handle.emit(EVENT, e);
                         }
@@ -695,7 +733,15 @@ fn main() {
             portable::portable_info,
             update::update_status,
             update::check_update,
-            update::install_update
+            update::install_update,
+            crash::crash_reports,
+            crash::crash_report,
+            crash::mark_crash_reports_seen,
+            crash::delete_crash_report,
+            crash::copy_crash_report,
+            crash::reveal_crash_report,
+            crash::reveal_logs,
+            crash::send_crash_report
         ])
         .build(tauri::generate_context!())
         .expect("Akış başlatılamadı")

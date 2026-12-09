@@ -21,8 +21,26 @@ arboard = { version = "3", default-features = false }
 drag = "2.1"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "2"
+minidumper = "0.11"
+crash-handler = "0.8"
+minidump-processor = { version = "0.28", default-features = false }
+minidump = "0.28"
+minidump-unwind = "0.28"
+backtrace = "0.3"
+rustc-demangle = "0.1"
+base64 = "0.22"
+jiff = "1.1.0"
+log = "0.4"
+reqwest.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+mach2 = "0.6"
 objc2 = "0.6"
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSWindow", "NSButton", "NSControl", "NSView", "NSResponder", "NSEvent"] }

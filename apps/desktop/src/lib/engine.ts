@@ -255,6 +255,10 @@ export interface Preferences {
 
 /** Güncelleme durumu (P06). */
 export type UpdateInstall = { mode: "auto" } | { mode: "manual"; reason: string };
+/** Çökme, panik ve donma raporları (P07); yalnızca bu bilgisayarda durur. */
+export type CrashReport = { id: string; kind: "crash" | "hang" | "panic"; time: string; dump_bytes: number | null; new: boolean };
+export type CrashReports = { reports: CrashReport[]; can_send: boolean; logs: boolean };
+
 export type UpdateStatus =
   | { state: "unavailable"; reason: string }
   | { state: "idle" }
@@ -589,6 +593,14 @@ export const engine = {
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkUpdate: () => invoke<UpdateStatus>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
+  crashReports: () => invoke<CrashReports>("crash_reports"),
+  crashReport: (id: string) => invoke<string>("crash_report", { id }),
+  markCrashReportsSeen: () => invoke<void>("mark_crash_reports_seen"),
+  deleteCrashReport: (id: string) => invoke<void>("delete_crash_report", { id }),
+  copyCrashReport: (id: string) => invoke<void>("copy_crash_report", { id }),
+  revealCrashReport: (id: string) => invoke<void>("reveal_crash_report", { id }),
+  revealLogs: () => invoke<void>("reveal_logs"),
+  sendCrashReport: (id: string, dump: boolean) => invoke<void>("send_crash_report", { id, dump }),
   hosts: () => invoke<HostProfile[]>("list_hosts"),
   forgetHost: (host: string) => invoke<boolean>("forget_host", { host }),
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),

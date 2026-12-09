@@ -113,6 +113,16 @@ fn configured(app: &AppHandle) -> Result<(), String> {
 }
 
 fn set(app: &AppHandle, s: Status) {
+    match &s {
+        Status::Available { version, .. } => {
+            log::info!(target: "akis::guncelleme", "{version} sürümü bulundu");
+        }
+        Status::Restarting { version } => {
+            log::info!(target: "akis::guncelleme", "{version} kuruldu, yeniden başlatılıyor");
+        }
+        Status::Failed { message } => log::warn!(target: "akis::guncelleme", "{message}"),
+        _ => {}
+    }
     *app.state::<Updates>().status.lock().unwrap() = s.clone();
     let _ = app.emit(EVENT, serde_json::json!({ "kind": "update", "status": s }));
 }
@@ -270,7 +280,7 @@ fn install_mode() -> Install {
 }
 
 /// Güncelleme isteği Akış'ın elle girilmiş proxy'sinden geçer; "Proxy yok" seçiliyse doğrudan.
-fn proxy(app: &AppHandle) -> Option<Option<tauri::Url>> {
+pub(crate) fn proxy(app: &AppHandle) -> Option<Option<tauri::Url>> {
     let m = app.try_state::<Mgr>()?;
     match m.network().config().proxy.clone() {
         Proxy::None => Some(None),

@@ -219,13 +219,14 @@ mod mac {
                     if e.code() == 1 {
                         NOT_ALLOWED.store(true, Ordering::Relaxed);
                     }
-                    eprintln!(
-                        "akis: bildirim izni alınamadı ({}): {}",
+                    log::warn!(
+                        target: "akis",
+                        "bildirim izni alınamadı ({}): {}",
                         e.code(),
                         e.localizedDescription()
                     );
                 } else if !granted.as_bool() {
-                    eprintln!("akis: bildirim izni verilmedi");
+                    log::warn!(target: "akis", "bildirim izni verilmedi");
                 }
             });
             center.requestAuthorizationWithOptions_completionHandler(
@@ -259,7 +260,7 @@ mod mac {
         );
         let done = RcBlock::new(|err: *mut NSError| {
             if let Some(e) = unsafe { err.as_ref() } {
-                eprintln!("akis: bildirim gönderilemedi: {}", e.localizedDescription());
+                log::warn!(target: "akis", "bildirim gönderilemedi: {}", e.localizedDescription());
             }
         });
         UNUserNotificationCenter::currentNotificationCenter()

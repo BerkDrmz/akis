@@ -53,7 +53,7 @@ fn apply(app: &AppHandle, s: Option<&str>) -> Result<(), String> {
 /// kapalı kalır; Genel penceresi bunu gösterir.
 pub fn install(app: &AppHandle, prefs: &Preferences) {
     if let Err(e) = apply(app, prefs.toggle_shortcut.as_deref()) {
-        eprintln!("akis: genel kısayol etkinleştirilemedi: {e}");
+        log::warn!(target: "akis", "genel kısayol etkinleştirilemedi: {e}");
     }
 }
 

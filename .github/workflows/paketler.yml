@@ -64,6 +64,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           AKIS_UPDATE_PUBKEY: ${{ vars.AKIS_UPDATE_PUBKEY }}
           AKIS_UPDATE_URL: ${{ vars.AKIS_UPDATE_URL }}
+          # Sorun raporu gönderim adresi (P07); boşsa "Gönder" düğmesi çıkmaz.
+          AKIS_REPORT_URL: ${{ vars.AKIS_REPORT_URL }}
         run: |
           args=(--target ${{ matrix.target }} --bundles ${{ matrix.bundles }})
           if [ -n "$AKIS_UPDATE_PUBKEY" ] && [ -n "$AKIS_UPDATE_URL" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then

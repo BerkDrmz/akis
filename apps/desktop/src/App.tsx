@@ -20,6 +20,7 @@ import { useUiBusy } from "@/lib/busy";
 import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
 import { UpdateBanner } from "@/components/UpdateControls";
+import { CrashReportsDialog, useNewCrashReports } from "@/components/CrashReports";
 import { Button } from "@/components/ui/button";
 import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
@@ -81,6 +82,7 @@ export default function App() {
 
   const [showNetwork, setShowNetwork] = useState(false);
   const [showGeneral, setShowGeneral] = useState(false);
+  const [crashNew, dismissCrash] = useNewCrashReports();
   const [after, setAfter] = useState<AfterPending | null>(null);
   const [showConnections, setShowConnections] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
@@ -1012,6 +1014,7 @@ export default function App() {
         )}
       </AnimatePresence>
       <AnimatePresence>{after && <AfterQueueDialog pending={after} />}</AnimatePresence>
+      <AnimatePresence>{crashNew && <CrashReportsDialog onClose={dismissCrash} />}</AnimatePresence>
       <AnimatePresence>{showConnections && <ConnectionsDialog onClose={() => setShowConnections(false)} />}</AnimatePresence>
       <AnimatePresence>
         {showCategories && (

@@ -11,6 +11,7 @@ import { displayName } from "@/lib/view";
 import { ShortcutField } from "@/components/ShortcutField";
 import { SettingsTransfer } from "@/components/SettingsTransfer";
 import { UpdateSection } from "@/components/UpdateControls";
+import { CrashSection } from "@/components/CrashReports";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
@@ -399,6 +400,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Güncellemeler</h3>
         {row(ids.upd, "check_updates", "Güncellemeleri denetle", "Açılışta ve çalışırken günde bir kez. İmzası doğrulanmayan sürüm kurulmaz.")}
         <UpdateSection />
+        <CrashSection />
         <SettingsTransfer />
       </div>
     </Dialog>

@@ -66,7 +66,7 @@ fn show(app: &AppHandle, anchor: Rect) {
         None => match build(app) {
             Ok(w) => w,
             Err(e) => {
-                eprintln!("akis-desktop: panel açılamadı: {e}");
+                log::warn!(target: "akis", "panel açılamadı: {e}");
                 return;
             }
         },

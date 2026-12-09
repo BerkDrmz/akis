@@ -102,7 +102,7 @@ fn park_now(app: &AppHandle, generation: u64) {
     park.busy.store(false, Ordering::SeqCst);
     if let Err(e) = w.destroy() {
         park.parked.store(false, Ordering::SeqCst);
-        eprintln!("akis-desktop: pencere park edilemedi: {e}");
+        log::warn!(target: "akis", "pencere park edilemedi: {e}");
     }
 }
 
@@ -125,7 +125,7 @@ pub fn ensure_main(app: &AppHandle) -> Option<WebviewWindow> {
     let w = match WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build()) {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("akis-desktop: pencere yeniden kurulamadı: {e}");
+            log::warn!(target: "akis", "pencere yeniden kurulamadı: {e}");
             return None;
         }
     };
