@@ -10,7 +10,7 @@ import { CertificateDialog, DownloadSettingsDialog } from "@/components/Download
 import { PropertiesDialog, type PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable, fitWidth } from "@/components/DownloadTable";
 import { Inspector } from "@/components/Inspector";
-import { AfterQueueDialog, DuplicateDialog, GeneralDialog, UndoToast } from "@/components/ListDialogs";
+import { AfterQueueDialog, DeleteDialog, DuplicateDialog, GeneralDialog, UndoToast } from "@/components/ListDialogs";
 import { QueueDialog } from "@/components/QueueDialog";
 import { NetworkSettings } from "@/components/NetworkSettings";
 import { DiagnoseDialog } from "@/components/DiagnoseDialog";
@@ -21,7 +21,7 @@ import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
-import { canPause, canResume, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
+import { canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
 import { DEF, resolveLayout, toPrefs, type Col, type ColumnId } from "@/lib/columns";
@@ -75,6 +75,8 @@ export default function App() {
   const [prefill, setPrefill] = useState<Prefill | null>(null);
   const [duplicates, setDuplicates] = useState<Pending[]>([]);
   const [toast, setToast] = useState<Toast | null>(null);
+  /** Onay bekleyen silme (P02). */
+  const [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; withFile: boolean; names: string[] } | null>(null);
 
   const [showNetwork, setShowNetwork] = useState(false);
   const [showGeneral, setShowGeneral] = useState(false);
@@ -430,8 +432,34 @@ export default function App() {
     setFocus(null);
   }
 
+  /** Silme; tercihe göre önce sorulur (P02). */
   async function remove(ids: number[], withFile: boolean) {
     if (ids.length === 0) return;
+    // Genel penceresindeki değişiklik hemen geçerli olsun diye tercih taze okunur.
+    const mode = (await engine.getPreferences().catch(() => prefsRef.current))?.confirm_delete ?? "files";
+    if (mode === "always" || (mode === "files" && withFile)) {
+      const set = new Set(ids);
+      setConfirmDelete({ ids, withFile, names: items.filter((x) => set.has(x.id)).map(displayName) });
+      return;
+    }
+    await removeNow(ids, withFile);
+  }
+
+  async function confirmRemove(remember: boolean) {
+    const c = confirmDelete;
+    setConfirmDelete(null);
+    if (!c) return;
+    if (remember) {
+      const p = await engine.getPreferences();
+      const next = { ...p, confirm_delete: "never" as const };
+      await act(engine.setPreferences(next));
+      prefsRef.current = next;
+      setPrefs(next);
+    }
+    await removeNow(c.ids, c.withFile);
+  }
+
+  async function removeNow(ids: number[], withFile: boolean) {
     setError(null);
     try {
       const n = await engine.deleteDownloads(ids, withFile);
@@ -911,6 +939,9 @@ export default function App() {
         )}
       </div>
 
+      <AnimatePresence>
+        {confirmDelete && <DeleteDialog names={confirmDelete.names} withFile={confirmDelete.withFile} onConfirm={confirmRemove} onClose={() => setConfirmDelete(null)} />}
+      </AnimatePresence>
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
       <AnimatePresence>

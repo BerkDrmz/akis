@@ -227,3 +227,29 @@ async fn second_process_does_not_pause_owners_downloads() {
     let third = manager(&dir, &db);
     assert!(third.is_owner(), "sahip kapanınca kilit serbest kalmalı");
 }
+
+/// P02: eski tercihlerde alan yoksa dosyalar çöpe atılırken sorulur; seçim yeniden açılışta kalır.
+#[test]
+fn delete_confirmation_defaults_to_files_and_persists() {
+    use akis_core::{ConfirmDelete, Preferences};
+    let dir = tmp("confirm");
+    let db = dir.join("akis.db");
+    {
+        let store = Store::open(&db).unwrap();
+        store
+            .set_setting("preferences", &serde_json::json!({ "connections": 4 }))
+            .unwrap();
+    }
+    let m = manager(&dir, &db);
+    assert_eq!(m.preferences().confirm_delete, ConfirmDelete::Files);
+    assert_eq!(m.preferences().connections, 4);
+    m.set_preferences(Preferences {
+        confirm_delete: ConfirmDelete::Never,
+        ..m.preferences()
+    })
+    .unwrap();
+    drop(m);
+    let m = manager(&dir, &db);
+    assert_eq!(m.preferences().confirm_delete, ConfirmDelete::Never);
+    let _ = std::fs::remove_dir_all(&dir);
+}

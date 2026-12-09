@@ -21,8 +21,8 @@ pub mod storage;
 pub use categories::Category;
 pub use download::{DownloadError, DownloadOptions, Outcome, Progress, run};
 pub use manager::{
-    AddRequest, AddSummary, BulkOptions, DuplicatePolicy, Event, ImportedList, Inspection, Manager,
-    ManagerError, Panel, Preferences, UaMode, read_list,
+    AddRequest, AddSummary, BulkOptions, ConfirmDelete, DuplicatePolicy, Event, ImportedList,
+    Inspection, Manager, ManagerError, Panel, Preferences, UaMode, read_list,
 };
 pub use net::{Dns, DnsServer, Network, NetworkConfig, Proxy};
 pub use planner::{PlanConfig, Planner};

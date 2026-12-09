@@ -126,6 +126,21 @@ pub struct Preferences {
     pub hide_dock: bool,
     /// Pencereyi göster/gizle genel kısayolu (P01), ör. `Alt+Shift+KeyD`. Yoksa kapalı.
     pub toggle_shortcut: Option<String>,
+    /// Silmeden önce sorulsun mu (P02). Sorulmasa da silme 10 sn geri alınabilir.
+    pub confirm_delete: ConfirmDelete,
+}
+
+/// Silme onayı (P02).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfirmDelete {
+    /// Yalnızca dosyalar da çöpe atılırken sor; listeden kaldırma "Geri al"la yetinir.
+    #[default]
+    Files,
+    /// Her silmede sor.
+    Always,
+    /// Hiç sorma.
+    Never,
 }
 
 /// Bir liste sütununun kullanıcı ayarı.
@@ -183,6 +198,7 @@ impl Default for Preferences {
             minimize_to_tray: false,
             hide_dock: false,
             toggle_shortcut: None,
+            confirm_delete: ConfirmDelete::Files,
         }
     }
 }

@@ -163,6 +163,11 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Kaybolmaması gereken girdi varken park edilmez: arayüz `lib/busy.ts` (`useUiBusy`) ile açık diyalogları (`Dialog`, Ağ ayarları) ve bağlantı kutusundaki yazıyı sayar, değişince `set_ui_busy` gönderir; meşgulse sayaç yeniden kurulur.
 - macOS küçültme kancası yeni pencerenin adresini öğrenir (`mac_minimize::MAIN` artık `AtomicUsize`; yöntem bir kez değiştirilir). Dock ilerleme çubuğu pencere kuşağı değişince yeniden yazılır.
 
+## Silme onayı (0.8.0-dev, M2)
+
+- Çekirdek `Preferences::confirm_delete` (`ConfirmDelete`: `files` varsayılan, `always`, `never`); eski tercih kaydında alan yoksa varsayılan gelir.
+- Arayüz: bütün silme yolları (araç çubuğu, sağ tık, Delete / ⇧⌫, yan panel) `App.tsx` `remove`'dan geçer. Tercih o an taze okunur; sorulacaksa `DeleteDialog` (`ListDialogs.tsx`) açılır, onaylanınca `removeNow` çalışır. "Bir daha sorma" tercihi `never` yapar. Geri alma (10 sn) her durumda sürer.
+
 ## Performans ölçümü (0.8.0-dev, M2)
 
 - Bütçeler, yöntem ve son sonuçlar `docs/PERF.md`'de; ölçüm `scripts/perf.py`, sahte veritabanı `crates/akis-core/examples/seed.rs`.

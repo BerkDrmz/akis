@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from "react";
 import { motion } from "motion/react";
-import { Copy, FileCheck2, Power, Replace, Undo2 } from "lucide-react";
+import { Copy, FileCheck2, Power, Replace, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type AfterPending, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
+import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
 
 type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
@@ -55,6 +55,38 @@ export function DuplicateDialog({ existing, onChoose, onClose }: { existing: Rec
         <input id={rememberId} type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
         Bir daha sorma, hep böyle yap (Bağlantılar penceresinden değişir)
       </label>
+    </Dialog>
+  );
+}
+
+/** Silme onayı (P02). Enter siler, Esc vazgeçer; silinen yine 10 sn geri alınabilir. */
+export function DeleteDialog({ names, withFile, onConfirm, onClose }: { names: string[]; withFile: boolean; onConfirm: (remember: boolean) => void; onClose: () => void }) {
+  const [remember, setRemember] = useState(false);
+  const rememberId = useId();
+  const n = names.length;
+  const title = withFile ? (n === 1 ? "Dosya çöpe atılsın mı?" : `${n} dosya çöpe atılsın mı?`) : n === 1 ? "Listeden kaldırılsın mı?" : `${n} indirme listeden kaldırılsın mı?`;
+  return (
+    <Dialog title={title} onClose={onClose} className="max-w-sm">
+      <ul className="mb-3 max-h-28 overflow-y-auto text-sm text-muted-foreground">
+        {names.slice(0, 5).map((name, i) => (
+          <li key={i} className="truncate" title={name}>{name}</li>
+        ))}
+        {n > 5 && <li>ve {n - 5} tane daha</li>}
+      </ul>
+      <p className="mb-4 text-xs text-muted-foreground">
+        {withFile ? "İndirme listeden kalkar, dosya sistem çöpüne gider. " : "Dosya diskte kalır. "}10 saniye içinde geri alabilirsiniz.
+      </p>
+      <label htmlFor={rememberId} className="mb-4 flex items-center gap-2 text-xs">
+        <input id={rememberId} type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        Bir daha sorma (Genel penceresinden değişir)
+      </label>
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>Vazgeç</Button>
+        <Button autoFocus variant={withFile ? "destructive" : "default"} onClick={() => onConfirm(remember)}>
+          <Trash2 aria-hidden />
+          {withFile ? "Çöpe at" : "Kaldır"}
+        </Button>
+      </div>
     </Dialog>
   );
 }
@@ -117,7 +149,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [cleared, setCleared] = useState(false);
   const [login, setLogin] = useState<LoginItem | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId() };
+  const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
@@ -269,6 +301,23 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
               <option value="properties">Özellikleri aç</option>
             </select>
             <p className="text-xs text-muted-foreground">Enter dosyayı açar, {navigator.platform.includes("Mac") ? "⌥" : "Alt+"}Enter özellikleri, F2 yeniden adlandırır. Bitmemiş indirmede çift tıklama sürdürür ya da özellikleri açar.</p>
+          </div>
+        )}
+
+        {prefs && (
+          <div className="grid gap-1.5">
+            <label htmlFor={ids.del} className="text-sm">Silmeden önce sor</label>
+            <select
+              id={ids.del}
+              className="h-8 rounded-md border border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              value={prefs.confirm_delete}
+              onChange={(e) => save({ ...prefs, confirm_delete: e.target.value as ConfirmDelete })}
+            >
+              <option value="files">Dosyalar çöpe atılırken</option>
+              <option value="always">Her zaman</option>
+              <option value="never">Hiçbir zaman</option>
+            </select>
+            <p className="text-xs text-muted-foreground">Sorulmasa da silinen 10 saniye içinde geri alınabilir.</p>
           </div>
         )}
 

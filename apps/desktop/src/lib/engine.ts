@@ -129,6 +129,8 @@ export interface LogEntry {
 }
 
 export type DoubleClick = "open" | "folder" | "properties";
+/** Silmeden önce sor (P02): yalnızca dosyalar çöpe atılırken, her zaman ya da hiç. */
+export type ConfirmDelete = "files" | "always" | "never";
 
 export const MAIN_QUEUE = 1;
 
@@ -245,6 +247,8 @@ export interface Preferences {
   hide_dock: boolean;
   /** Pencereyi göster/gizle genel kısayolu, ör. "Alt+Shift+KeyD"; yalnızca setToggleShortcut değiştirir. */
   toggle_shortcut: string | null;
+  /** Silme onayı (P02). */
+  confirm_delete: ConfirmDelete;
 }
 
 export interface ColumnPref {
