@@ -9,6 +9,8 @@ mod explain;
 mod files;
 mod hotkey;
 mod login;
+#[cfg(target_os = "macos")]
+mod menu;
 mod notify;
 mod panel;
 mod park;
@@ -577,6 +579,15 @@ fn main() {
             render::log_mode();
             // Pencere gösterilmeden eski yerine konur (P11).
             winstate::restore(app.handle());
+            // Türkçe menü çubuğu ve Yardım menüsü (P12).
+            #[cfg(target_os = "macos")]
+            match menu::build(app.handle()) {
+                Ok(m) => {
+                    let _ = app.set_menu(m);
+                    app.on_menu_event(|app, e| menu::on_event(app, e.id().as_ref()));
+                }
+                Err(e) => log::warn!(target: "akis", "menü kurulamadı: {e}"),
+            }
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -751,6 +762,7 @@ fn main() {
             crash::copy_crash_report,
             crash::reveal_crash_report,
             crash::reveal_logs,
+            crash::problem_report,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

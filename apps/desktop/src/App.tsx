@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, LifeBuoy, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -22,7 +22,11 @@ import { Sidebar } from "@/components/Sidebar";
 import { UpdateBanner } from "@/components/UpdateControls";
 import { CrashReportsDialog, useNewCrashReports } from "@/components/CrashReports";
 import { HelpDialog, type HelpAction } from "@/components/HelpDialog";
-import { onOpenHelp } from "@/lib/help";
+import { onOpenHelp, type HelpOpen } from "@/lib/help";
+import { ShortcutsDialog } from "@/components/ShortcutsDialog";
+import { ReportDialog } from "@/components/ReportDialog";
+import { AboutDialog, type AboutTab } from "@/components/AboutDialog";
+import type { MenuAction } from "@/lib/engine";
 import { SetupDialog } from "@/components/SetupDialog";
 import { onOpenSetup } from "@/lib/setup";
 import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate";
@@ -100,8 +104,42 @@ export default function App() {
   /** "Neden indiremiyorum?": sınanacak adres ve (varsa) ilgili indirme. */
   const [diagnose, setDiagnose] = useState<{ url: string; id: number | null } | null>(null);
   /** Sorun giderme rehberi (P09): açık konu; `undefined` kapalı. */
-  const [help, setHelp] = useState<string | null | undefined>(undefined);
+  const [help, setHelp] = useState<HelpOpen | undefined>(undefined);
   useEffect(() => onOpenHelp(setHelp), []);
+  // Yardım menüsü (P12): macOS menü çubuğu ve araç çubuğundaki düğme.
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [showCrash, setShowCrash] = useState(false);
+  const [about, setAbout] = useState<AboutTab | null>(null);
+  const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
+  const onMenu = useCallback((a: MenuAction) => {
+    switch (a) {
+      case "about":
+        return setAbout("akis");
+      case "general":
+        return setShowGeneral(true);
+      case "sidebar":
+        return setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+      case "guide":
+        return setHelp({ doc: "kilavuz", topic: null });
+      case "troubleshoot":
+        return setHelp({ doc: "sorun", topic: null });
+      case "shortcuts":
+        return setShowShortcuts(true);
+      case "report":
+        return setShowReport(true);
+      case "updates":
+        setAbout("akis");
+        engine.checkUpdate().catch(() => {});
+        return;
+    }
+  }, []);
+  useEffect(() => {
+    const off = engine.onMenu(onMenu);
+    return () => {
+      off.then((f) => f());
+    };
+  }, [onMenu]);
   // Pencere içi durum (P11): kayıt yüklenmeden varsayılanlar yazılmasın.
   const [sidebar, setSidebar] = useState(DEFAULT_UI.sidebar);
   const [uiLoaded, setUiLoaded] = useState(false);
@@ -251,6 +289,12 @@ export default function App() {
       if (e.altKey && e.code === "KeyS") {
         e.preventDefault();
         setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+      } else if (e.key === "/") {
+        e.preventDefault();
+        setShowShortcuts(true);
+      } else if (e.key === ",") {
+        e.preventDefault();
+        setShowGeneral(true);
       } else if (e.key === "f") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -738,8 +782,19 @@ export default function App() {
         <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label="Ağ ayarları" title="Ağ ayarları">
           <Network />
         </Button>
-        <Button variant="ghost" size="icon" onClick={() => setHelp(null)} aria-label="Sorun giderme" title="Sorun giderme">
-          <LifeBuoy />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Yardım"
+          aria-haspopup="menu"
+          aria-expanded={!!helpMenu}
+          title="Yardım: kılavuz, kısayollar, sorun giderme"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setHelpMenu(helpMenu ? null : { x: r.right - 224, y: r.bottom + 4 });
+          }}
+        >
+          <CircleHelp />
         </Button>
       </header>
 
@@ -1072,19 +1127,45 @@ export default function App() {
         )}
       </AnimatePresence>
       <AnimatePresence>{after && <AfterQueueDialog pending={after} />}</AnimatePresence>
-      <AnimatePresence>{crashNew && <CrashReportsDialog onClose={dismissCrash} />}</AnimatePresence>
+      <AnimatePresence>{(crashNew || showCrash) && <CrashReportsDialog onClose={() => (dismissCrash(), setShowCrash(false))} />}</AnimatePresence>
+      <AnimatePresence>{showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}</AnimatePresence>
+      <AnimatePresence>{showReport && <ReportDialog onClose={() => setShowReport(false)} onCrashReports={() => (setShowReport(false), setShowCrash(true))} />}</AnimatePresence>
+      <AnimatePresence>{about && <AboutDialog tab={about} onClose={() => setAbout(null)} />}</AnimatePresence>
+      {helpMenu && (
+        <ContextMenu
+          x={helpMenu.x}
+          y={helpMenu.y}
+          label="Yardım"
+          onClose={() => setHelpMenu(null)}
+          entries={[
+            { label: "Kullanım kılavuzu", icon: BookOpen, onSelect: () => onMenu("guide") },
+            { label: "Klavye kısayolları", icon: Keyboard, hint: mac ? "⌘/" : "Ctrl+/", onSelect: () => onMenu("shortcuts") },
+            { label: "Sorun giderme", icon: LifeBuoy, onSelect: () => onMenu("troubleshoot") },
+            "sep",
+            { label: "Sorun bildir…", icon: MessageSquareWarning, onSelect: () => onMenu("report") },
+            { label: "Güncellemeleri denetle…", icon: RefreshCw, onSelect: () => onMenu("updates") },
+            "sep",
+            { label: "Akış hakkında", icon: Info, onSelect: () => onMenu("about") },
+          ]}
+        />
+      )}
       <AnimatePresence>{setup && <SetupDialog onClose={() => setSetup(false)} />}</AnimatePresence>
       <AnimatePresence>
         {help !== undefined && (
           <HelpDialog
-            topic={help}
+            key={help.doc}
+            doc={help.doc}
+            topic={help.topic}
             onClose={() => setHelp(undefined)}
             onAction={(a: HelpAction) => {
               // Saat ve günlük sistemde açılır; rehber açık kalır.
               if (a === "clock") return act(engine.openClockSettings());
               if (a === "logs") return act(engine.revealLogs());
+              if (a.startsWith("help-")) return setHelp({ doc: "sorun", topic: a.slice(5) });
               setHelp(undefined);
               if (a === "diagnose") setDiagnose({ url: "", id: null });
+              else if (a === "add") setAdding({});
+              else if (a === "categories") setShowCategories(true);
               else if (a === "network") setShowNetwork(true);
               else if (a === "general") setShowGeneral(true);
               else if (a === "connections") setShowConnections(true);

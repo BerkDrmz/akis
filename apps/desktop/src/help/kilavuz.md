@@ -1,0 +1,110 @@
+# Kullanım kılavuzu
+
+Akış'ı tanımak için kısa rehberler. Bir şey ters giderse **Sorun giderme** rehberine bakın; kısayolların tamamı **Klavye kısayolları** sayfasında.
+
+## İlk indirme {#ilk}
+
+1. Tarayıcıda dosyanın bağlantısını kopyalayın.
+2. Akış'ın üstündeki bağlantı kutusuna yapıştırın. **⌘L** / **Ctrl+L** kutuya gider.
+3. Yanındaki **Ne zaman** seçiminde **Hemen başlat** ya da bir kuyruk seçin.
+4. **Ekle**'ye basın.
+
+Birden fazla bağlantıyı boşlukla ayırarak aynı anda yapıştırabilirsiniz. Bağlantıyı ya da bağlantı içeren metni pencereye sürükleyip bırakmak da olur.
+
+İndirme listede görünür; satırı seçince sağdaki panelde ayrıntısı açılır.
+
+## Dosya bilgisi penceresi {#dosya-bilgisi}
+
+Eklemeden önce dosyanın adını, boyutunu ve nereye ineceğini görmek için:
+
+1. [Genel ayarlar](akis:general) → **Eklerken dosya bilgisi penceresini göster**'i açın.
+2. Bir bağlantı ekleyin. Akış sunucuya sorar ve pencereyi açar.
+3. Gerekirse **Dosya adı**, **Klasör**, **Kategori**, **Kuyruk** ve **Not**'u değiştirin.
+4. **Başlat** (**⌘↵** / **Ctrl+Enter**) hemen indirir; **Sonra** seçili kuyruğa ekler ama başlatmaz.
+
+Pencerede **Sürdürülebilir** yazıyorsa indirme durdurulup kaldığı yerden sürer; **Sürdürülemez** ise durdurulursa baştan başlar.
+
+## Toplu ekleme {#toplu}
+
+**⌘N** / **Ctrl+N** ya da [Bağlantı ekle](akis:add) penceresinde üç yol var:
+
+- **Bağlantılar**: düz liste, forum iletisi ya da HTML yapıştırın; içindeki adresler bulunur. Eklenecekleri işaretleyin.
+- **Şablon**: numaralı dosyalar için. Örnek: `https://site.com/galeri/foto[001-120].jpg` 001'den 120'ye 120 adres üretir. **Basamak** sıfırla doldurmayı belirler.
+- **Liste dosyası**: IDM'in `.ef2` dosyası ya da her satırda bir adres olan `.txt`. Dosyayı pencereye bırakmak da olur.
+
+Listedeki indirmeleri **Dışa aktar** ile `.ef2` ya da metin olarak kaydedip başka bir bilgisayarda yeniden ekleyebilirsiniz.
+
+## İndirmeleri yönetme {#liste}
+
+- Satırı seçip araç çubuğundan **Sürdür**, **Durdur**, **Kaldır**; **Boşluk** tuşu seçilileri durdurur ya da sürdürür.
+- Sağ tık (ya da **Shift+F10**) menüsünde açma, klasörde gösterme, yeniden adlandırma (**F2**), başka klasöre taşıma, kuyruğa ekleme ve özellikler var.
+- Çift tıklayınca ne olacağını [Genel ayarlar](akis:general) → **Listede çift tıklayınca** belirler.
+- **⌘F** / **Ctrl+F** ile arayın; huni düğmesiyle süzün, sütun başlığına tıklayıp sıralayın.
+- Sütunları sağ üstteki sütun düğmesiyle seçin, kenarlarını sürükleyip genişletin. Sütunlar, sıralama, kenar çubuğu ve pencerenin yeri bir sonraki açılışta aynı kalır.
+- Bitenleri listeden toplu kaldırmak için **Bitenleri kaldır**; dosyalar diskte kalır.
+
+## Kuyruklar ve zamanlama {#kuyruk}
+
+Kuyruk, indirmeleri sırayla ya da belli saatte indirmek içindir.
+
+1. Kenar çubuğunda **Kuyruklar**'ın yanındaki **+** ile yeni kuyruk açın ya da bir kuyruğun kalem düğmesine basın.
+2. **Aynı anda** kaç indirmenin süreceğini seçin.
+3. **Zamanlama**'da **Bir kez**, **Her gün** ya da **Seçili günler** için başlama ve durma saatini verin.
+4. **Kuyruk bitince** ne olacağını seçin: hiçbir şey yapma, bir dosya aç, Akış'tan çık, bilgisayarı uyut, hazırda beklet ya da kapat. Bilgisayarı etkileyenler 60 saniye geri sayar; vazgeçebilirsiniz.
+5. **Kaydet**.
+
+İndirmeleri listeden kuyruğun üstüne sürükleyerek taşıyabilirsiniz. Kuyruğu hemen başlatmak için yanındaki ▶ düğmesi.
+
+**Senkronizasyon** kuyruğunda bitmiş indirmeler de listede kalır.
+
+Zamanlayıcı yalnızca Akış açıkken çalışır; uyuyan bilgisayarı uyandırmaz. Ayrıntı için [Zamanlayıcı çalışmadı](akis:help-zamanlayici).
+
+## Kategoriler {#kategori}
+
+Akış dosyayı türüne göre bir kategoriye koyar (Sıkıştırılmış, Belgeler, Video…). Kenar çubuğunda kategoriye tıklayınca yalnızca onun indirmeleri görünür.
+
+[Kategorileri düzenle](akis:categories) penceresinde her kategorinin:
+
+- **Dosya türleri**: hangi uzantılar bu kategoriye girer.
+- **Siteler**: bu sitelerden gelenler türüne bakılmadan bu kategoriye girer.
+- **Klasör**: pencerenin üstündeki **Kategorinin klasörü varsa oraya kaydet** açıksa dosyalar buraya iner. Kapalıyken her şey genel indirme klasörüne gider.
+
+Yeni kategoriyi dosya bilgisi penceresinden de ekleyebilirsiniz.
+
+## Hız ve site kuralları {#site}
+
+[Bağlantılar ve site kuralları](akis:connections) penceresinde:
+
+- **Varsayılan bağlantı sayısı**: bir indirmenin aynı anda açacağı bağlantı. Akış her sunucuda neyin iyi çalıştığını öğrenir; **Öğrenilen sunucular** listesinde görünür.
+- **Site kuralları**: bir site için bağlantı sayısı, tarayıcı kimliği, istek başlıkları ya da proxy. Sıra önemlidir: dar kuralı genişin üstüne koyun.
+- **Aynı bağlantı yeniden eklenince**: sor, var olanı aç / sürdür, yeni kopya ya da eskisinin yerine indir.
+
+Proxy ve DNS için [Ağ ayarları](akis:network).
+
+## Giriş isteyen siteler {#giris}
+
+Sunucu kullanıcı adı ve parola isterse Akış sorar; dosya bilgisi penceresinde **Kullanıcı** ve **Parola** alanları da var.
+
+- Parola macOS'ta Anahtar Zinciri'nde, Windows ve Linux'ta sistemin parola deposunda durur; Akış'ın veritabanına yazılmaz.
+- Parola yalnızca şifreli (HTTPS) bağlantıda ve kaydedildiği siteye gönderilir.
+- Kayıtlı girişleri [Genel ayarlar](akis:general) altında görüp **Unut** ile silebilirsiniz.
+
+Çerez isteyen siteler için indirmenin ayarlarında **İstek başlıkları**'na `Cookie:` satırı eklenebilir.
+
+## Menü çubuğunda çalışma {#arka-plan}
+
+[Genel ayarlar](akis:general) → **Başlangıç ve pencere**:
+
+- **Pencere kapatılınca menü çubuğunda sürsün**: pencereyi kapatınca indirmeler, kuyruklar ve zamanlayıcı sürer. Çıkmak için menü çubuğundaki simgeden "Akış'tan çık" ya da **⌘Q**.
+- **Oturum açılınca başlat**: bilgisayar açılınca Akış pencere açmadan başlar.
+- **Pencereyi göster / gizle kısayolu**: her uygulamadayken çalışan bir kısayol.
+
+Menü çubuğu simgesine tıklayınca süren indirmeleri gösteren küçük bir panel açılır.
+
+## Ayarları taşıma {#tasima}
+
+[Genel ayarlar](akis:general) → **Ayarları taşı**: tercihler, ağ ayarı, site kuralları ve kategoriler bir dosyaya ya da panoya yazılır. Öbür bilgisayarda aynı yerden içe aktarın; uygulamadan önce neyin değişeceği gösterilir.
+
+Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
+
+**Taşınabilir kip**: Akış'ın programının yanına `akis-data` adlı bir klasör açın. Akış bunu görünce veritabanını, indirmeleri ve önbelleği oraya yazar; bilgisayarda iz bırakmaz. Bu kipte parolalar kaydedilmez, Akış kapanınca unutulur.

@@ -1,14 +1,18 @@
 import type { ErrorCode } from "@/lib/engine";
 
-/** Sorun giderme rehberini herhangi bir yerden açar (App dinler). */
+/** Rehberler: sorun giderme (P09) ve kullanım kılavuzu (P12). */
+export type HelpDoc = "sorun" | "kilavuz";
+export type HelpOpen = { doc: HelpDoc; topic: string | null };
+
+/** Rehberi herhangi bir yerden açar (App dinler). */
 const EVENT = "akis:sorun-giderme";
 
-export function openHelp(topic?: string) {
-  window.dispatchEvent(new CustomEvent(EVENT, { detail: topic ?? null }));
+export function openHelp(topic?: string, doc: HelpDoc = "sorun") {
+  window.dispatchEvent(new CustomEvent<HelpOpen>(EVENT, { detail: { doc, topic: topic ?? null } }));
 }
 
-export function onOpenHelp(f: (topic: string | null) => void) {
-  const h = (e: Event) => f((e as CustomEvent<string | null>).detail);
+export function onOpenHelp(f: (h: HelpOpen) => void) {
+  const h = (e: Event) => f((e as CustomEvent<HelpOpen>).detail);
   window.addEventListener(EVENT, h);
   return () => window.removeEventListener(EVENT, h);
 }

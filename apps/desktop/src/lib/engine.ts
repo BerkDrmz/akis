@@ -283,6 +283,9 @@ export type UpdateStatus =
   | { state: "restarting"; version: string }
   | { state: "failed"; message: string };
 
+/** Menü çubuğu ve Yardım düğmesi eylemleri (P12). */
+export type MenuAction = "about" | "general" | "sidebar" | "guide" | "shortcuts" | "troubleshoot" | "report" | "updates";
+
 /** İlk açılış penceresi (P10). */
 export type SetupTool = { id: "yt-dlp" | "ffmpeg" | "gallery-dl" | "js"; name: string; path: string | null; allowed: boolean };
 export type SetupBrowser = { id: string; name: string; remind: boolean };
@@ -617,6 +620,8 @@ export const engine = {
   markCrashReportsSeen: () => invoke<void>("mark_crash_reports_seen"),
   deleteCrashReport: (id: string) => invoke<void>("delete_crash_report", { id }),
   copyCrashReport: (id: string) => invoke<void>("copy_crash_report", { id }),
+  /** Sorun bildir (P12): sürüm, sistem ve süzülmüş son günlük satırları. */
+  problemReport: () => invoke<string>("problem_report"),
   revealCrashReport: (id: string) => invoke<void>("reveal_crash_report", { id }),
   revealLogs: () => invoke<void>("reveal_logs"),
   sendCrashReport: (id: string, dump: boolean) => invoke<void>("send_crash_report", { id, dump }),
@@ -658,5 +663,7 @@ export const engine = {
   panelOpenFile: (id: number) => invoke<void>("panel_open_file", { id }),
   panelReveal: (id: number) => invoke<void>("panel_reveal", { id }),
   onPanelShown: (cb: () => void): Promise<UnlistenFn> => listen("akis://panel-shown", () => cb()),
+  /** macOS menü çubuğundan gelen eylem (P12, `menu.rs`). */
+  onMenu: (cb: (action: MenuAction) => void): Promise<UnlistenFn> => listen<MenuAction>("akis://menu", (m) => cb(m.payload)),
   onEvent: (cb: (e: EngineEvent) => void): Promise<UnlistenFn> => listen<EngineEvent>("akis://event", (m) => cb(m.payload)),
 };

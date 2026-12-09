@@ -186,6 +186,14 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## Yardım menüsü (0.8.0-dev, M2)
+
+- macOS menü çubuğu `src-tauri/src/menu.rs`: Tauri'nin İngilizce hazır menüsü yerine Türkçe Akış, Düzen, Görünüm, Pencere, Yardım. Hazır öğeler (kes, kopyala, gizle, çık) sistemin; Akış'a özgü öğeler `akis:<eylem>` kimliğiyle ana pencereyi öne getirip `akis://menu` olayını yollar. Pencere ve Yardım menüleri Tauri'nin kimlikleriyle kurulur (macOS pencere listesi ve yardım araması). Windows ve Linux'ta menü çubuğu yok; aynı öğeler araç çubuğundaki Yardım düğmesinde.
+- Kullanım kılavuzu `src/help/kilavuz.md`, sorun giderme rehberiyle aynı okuyucu ve pencere (`HelpDialog doc`). `akis:help-<konu>` kılavuzdan rehberin konusuna geçer.
+- Klavye kısayolları (`ShortcutsDialog`): tablo koddaki tuşlardan elle tutulur; tuş adları platforma göre (⌘ ⌥ ⇧ / Ctrl Alt Shift). Pencereyi göster / gizle kısayolu tercihten okunur.
+- Sorun bildir (`ReportDialog`, `crash::problem_report`): kullanıcının yazdığı açıklama, sürüm, işletim sistemi, mimari, taşınabilir kip ve `logs::redact`'tan geçmiş son 200 günlük satırı. Gönderilmez, kopyalanır; çökme raporlarına bağlantı verir.
+- Hakkında (`AboutDialog`): sürüm, güncelleme denetimi (`UpdateSection`), gizlilik (`src/help/gizlilik.md`), üçüncü taraf lisansları. Liste `scripts/licenses.py` ile üretilir (`src/help/lisanslar.json`: akis-desktop'un normal Rust bağımlılıkları, tüm platformlar, ve masaüstü arayüzünün npm çalışma bağımlılıkları); ayrı parça olarak yalnızca açılınca yüklenir. Bağımlılık değişince betik yeniden çalıştırılır.
+
 ## Pencere durumu (0.8.0-dev, M2)
 
 - `src-tauri/src/winstate.rs`, veri klasöründe `pencere.json`: ana pencerenin dış konumu ve iç boyutu (mantıksal piksel), büyütülmüş mü, arayüzün durumu (`ui`). Ekrana özgü olduğu için ayar aktarımına girmez.

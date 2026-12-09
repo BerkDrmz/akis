@@ -1039,6 +1039,32 @@ pub fn reveal_logs() -> Result<(), String> {
     crate::reveal(&p).map_err(|e| e.to_string())
 }
 
+/// "Sorun bildir" (P12): sistem bilgisi ve son günlük satırları, kullanıcı kopyalasın diye.
+/// Günlük `logs::redact`'tan geçer; hiçbir yere gönderilmez.
+#[tauri::command]
+pub fn problem_report() -> String {
+    let tail = dirs()
+        .map(|(_, logs)| logs::redact(&logs::tail(&logs, 200)))
+        .unwrap_or_default();
+    format!(
+        "Akış sorun bildirimi\nZaman: {}\nSürüm: {}\nİşletim sistemi: {}\nMimari: {}\nTaşınabilir kip: {}\n\nSon günlük satırları:\n{}\n",
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S %z"),
+        version_line(),
+        os_line(),
+        std::env::consts::ARCH,
+        if crate::portable::dir().is_some() {
+            "açık"
+        } else {
+            "kapalı"
+        },
+        if tail.trim().is_empty() {
+            "(boş)".to_string()
+        } else {
+            tail
+        },
+    )
+}
+
 /// Kullanıcının onayıyla raporu (ve istenirse dökümü) derlemedeki adrese yollar.
 #[tauri::command]
 pub async fn send_crash_report(app: AppHandle, id: String, dump: bool) -> Result<(), String> {

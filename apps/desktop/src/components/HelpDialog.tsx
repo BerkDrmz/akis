@@ -5,14 +5,17 @@ import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { parseGuide, searchTopics, type Block, type Guide, type Inline } from "@/lib/guide";
 import { cn } from "@/lib/utils";
-import source from "@/help/sorun-giderme.md?raw";
+import sorun from "@/help/sorun-giderme.md?raw";
+import kilavuz from "@/help/kilavuz.md?raw";
+import type { HelpDoc } from "@/lib/help";
 
+const SOURCES: Record<HelpDoc, string> = { sorun, kilavuz };
 // Açılışı yavaşlatmasın: ilk açılışta ayrıştırılır.
-let parsed: Guide | null = null;
-const getGuide = () => (parsed ??= parseGuide(source));
+const parsed: Partial<Record<HelpDoc, Guide>> = {};
+const getGuide = (doc: HelpDoc) => (parsed[doc] ??= parseGuide(SOURCES[doc]));
 
-/** Rehberdeki `akis:` eylemleri. */
-export type HelpAction = "diagnose" | "logs" | "connections" | "network" | "general" | "clock";
+/** Rehberdeki `akis:` eylemleri; `help-<konu>` sorun giderme rehberinin o konusunu açar. */
+export type HelpAction = "diagnose" | "logs" | "connections" | "network" | "general" | "clock" | "add" | "categories" | `help-${string}`;
 
 /** `onAction`: `akis:` eylemi ya da `#konu` (başında `#`). */
 function Text({ inl, onAction }: { inl: Inline[]; onAction: (a: string) => void }) {
@@ -40,7 +43,7 @@ function Text({ inl, onAction }: { inl: Inline[]; onAction: (a: string) => void 
   );
 }
 
-function Blocks({ blocks, onAction }: { blocks: Block[]; onAction: (a: string) => void }) {
+export function Blocks({ blocks, onAction }: { blocks: Block[]; onAction: (a: string) => void }) {
   return (
     <>
       {blocks.map((b, k) => {
@@ -76,9 +79,9 @@ function Blocks({ blocks, onAction }: { blocks: Block[]; onAction: (a: string) =
   );
 }
 
-/** Sorun giderme rehberi (P09): solda konular ve arama, sağda seçili konu. */
-export function HelpDialog({ topic, onClose, onAction }: { topic: string | null; onClose: () => void; onAction: (a: HelpAction) => void }) {
-  const guide = getGuide();
+/** Sorun giderme rehberi (P09) ve kullanım kılavuzu (P12): solda konular ve arama, sağda seçili konu. */
+export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; topic: string | null; onClose: () => void; onAction: (a: HelpAction) => void }) {
+  const guide = getGuide(doc);
   const [query, setQuery] = useState("");
   const [current, setCurrent] = useState(() => guide.topics.find((t) => t.id === topic)?.id ?? guide.topics[0].id);
   const article = useRef<HTMLDivElement>(null);
