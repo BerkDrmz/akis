@@ -15,6 +15,7 @@ mod perf;
 mod preview;
 mod shell;
 mod switches;
+mod transfer;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -666,7 +667,12 @@ fn main() {
             panel::panel_open_main,
             panel::panel_open_file,
             panel::panel_reveal,
-            park::set_ui_busy
+            park::set_ui_busy,
+            transfer::export_settings_file,
+            transfer::copy_settings,
+            transfer::pick_settings_file,
+            transfer::paste_settings,
+            transfer::import_settings
         ])
         .build(tauri::generate_context!())
         .expect("Akış başlatılamadı")

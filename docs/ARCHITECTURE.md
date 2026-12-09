@@ -168,6 +168,12 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Çekirdek `Preferences::confirm_delete` (`ConfirmDelete`: `files` varsayılan, `always`, `never`); eski tercih kaydında alan yoksa varsayılan gelir.
 - Arayüz: bütün silme yolları (araç çubuğu, sağ tık, Delete / ⇧⌫, yan panel) `App.tsx` `remove`'dan geçer. Tercih o an taze okunur; sorulacaksa `DeleteDialog` (`ListDialogs.tsx`) açılır, onaylanınca `removeNow` çalışır. "Bir daha sorma" tercihi `never` yapar. Geri alma (10 sn) her durumda sürer.
 
+## Ayarları taşıma (0.8.0-dev, M2)
+
+- Çekirdek `manager/transfer.rs`: `export_settings` → (JSON metni, `SettingsSummary`); `inspect_settings` denetler ve özet verir; `import_settings` önce her bölümü denetler, sonra ağ, kurallar, kategoriler, tercihler sırasıyla uygular. Biçim `SettingsFile` (`akis_settings` sürümü, yoksa ya da daha yeniyse reddedilir; en çok 1 MB). Olmayan bölüm değişmez.
+- Sırlar: dışa aktarmada proxy adresindeki kimlik bilgisi silinir (şemasız `kullanıcı:parola@sunucu` dahil), adı `auth` / `token` / `secret` / `session` / `api-key` / `cookie` içeren başlıklar ve `trusted_certs` yazılmaz, kısayol boş yazılır. İçe aktarmada dosyadaki `trusted_certs` atılır, yereldeki aynı sitenin onayları, gizli başlıkları ve proxy parolası (adres aynıysa) korunur; kısayol yerel kalır; `watch_clipboard` içe aktarmayla açılmaz.
+- Masaüstü `src-tauri/src/transfer.rs`: `export_settings_file` (kaydetme penceresi), `copy_settings` (`arboard`), `pick_settings_file`, `paste_settings` (yalnızca okur ve denetler), `import_settings`. Arayüz `components/SettingsTransfer.tsx` Genel penceresinin sonunda; uygulandıktan sonra sayfa yeniden yüklenir.
+
 ## Performans ölçümü (0.8.0-dev, M2)
 
 - Bütçeler, yöntem ve son sonuçlar `docs/PERF.md`'de; ölçüm `scripts/perf.py`, sahte veritabanı `crates/akis-core/examples/seed.rs`.

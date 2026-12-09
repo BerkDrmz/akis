@@ -9,6 +9,7 @@ mod diagnose;
 mod files;
 mod preview;
 mod queues;
+mod transfer;
 mod trash;
 
 pub use adding::{
@@ -18,6 +19,7 @@ pub use adding::{
 pub use diagnose::{Step, StepState, inspector};
 pub use files::move_file;
 pub use preview::{MIN_PREVIEW, Preview};
+pub use transfer::{MAX_SETTINGS_BYTES, SETTINGS_FORMAT, SettingsFile, SettingsSummary};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

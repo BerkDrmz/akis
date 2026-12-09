@@ -9,6 +9,7 @@ import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type L
 type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
 import { ShortcutField } from "@/components/ShortcutField";
+import { SettingsTransfer } from "@/components/SettingsTransfer";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
@@ -379,6 +380,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
           <span className="flex-1">Son eklenen adresler ve klasörler listesi</span>
           <Button size="sm" variant="secondary" disabled={cleared} onClick={() => engine.clearRecent().then(() => setCleared(true))}>{cleared ? "Temizlendi" : "Temizle"}</Button>
         </div>
+        <SettingsTransfer />
       </div>
     </Dialog>
   );

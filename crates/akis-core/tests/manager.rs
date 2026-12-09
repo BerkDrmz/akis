@@ -253,3 +253,125 @@ fn delete_confirmation_defaults_to_files_and_persists() {
     assert_eq!(m.preferences().confirm_delete, ConfirmDelete::Never);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// P03: dışa aktarılan metinde sır yok; başka bir kurulumda içe aktarınca ayarlar gelir, yerel
+/// sertifika onayları ve kısayol korunur, pano izleme açılmaz.
+#[test]
+fn settings_round_trip_without_secrets() {
+    use akis_core::{NetworkConfig, Preferences, Proxy, SiteRule};
+    let fp = "ab".repeat(32);
+    let dir = tmp("settings");
+    let a = manager(&dir, &dir.join("a.db"));
+    a.set_preferences(Preferences {
+        connections: 6,
+        watch_clipboard: true,
+        toggle_shortcut: Some("Alt+Shift+KeyD".into()),
+        ..a.preferences()
+    })
+    .unwrap();
+    a.set_network(NetworkConfig {
+        proxy: Proxy::Manual {
+            url: "socks5h://kullanici:gizli-parola@proxy.example:1080".into(),
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    a.set_site_rules(vec![SiteRule {
+        site: "files.example".into(),
+        user_agent: Some("Ozel/1.0".into()),
+        headers: vec![
+            ("Authorization".into(), "Bearer gizli-anahtar".into()),
+            ("Accept-Language".into(), "tr".into()),
+        ],
+        trusted_certs: vec![fp.clone()],
+        ..Default::default()
+    }])
+    .unwrap();
+
+    let (text, summary) = a.export_settings();
+    for secret in ["gizli-parola", "gizli-anahtar", "kullanici", &fp, "KeyD"] {
+        assert!(!text.contains(secret), "dışa aktarılan metinde {secret}");
+    }
+    assert_eq!(summary.site_rules, Some(1));
+    assert!(summary.notes.iter().any(|n| n.contains("başlık")));
+
+    // Aynı kuruluma geri yükleme: dışa aktarılmayan sırlar yerinde kalır.
+    a.import_settings(&text).unwrap();
+    let r = &a.site_rules()[0];
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v.contains("gizli-anahtar"))
+    );
+    assert_eq!(r.trusted_certs, vec![fp.clone()]);
+    assert_eq!(
+        a.network().config().proxy,
+        Proxy::Manual {
+            url: "socks5h://kullanici:gizli-parola@proxy.example:1080".into()
+        }
+    );
+    assert!(a.preferences().watch_clipboard);
+    assert_eq!(
+        a.preferences().toggle_shortcut.as_deref(),
+        Some("Alt+Shift+KeyD")
+    );
+
+    // Başka kurulum: kendi kısayolu ve aynı site için kendi onayı var.
+    let b = manager(&dir, &dir.join("b.db"));
+    b.set_preferences(Preferences {
+        toggle_shortcut: Some("Alt+KeyA".into()),
+        ..b.preferences()
+    })
+    .unwrap();
+    b.trust_certificate("files.example", &"cd".repeat(32))
+        .unwrap();
+    let preview = b.inspect_settings(&text).unwrap();
+    assert!(preview.notes.iter().any(|n| n.contains("Pano izleme")));
+    assert_eq!(
+        b.preferences().connections,
+        akis_core::Preferences::default().connections
+    );
+
+    b.import_settings(&text).unwrap();
+    let p = b.preferences();
+    assert_eq!(p.connections, 6);
+    assert!(!p.watch_clipboard, "içe aktarma pano izlemeyi açmamalı");
+    assert_eq!(p.toggle_shortcut.as_deref(), Some("Alt+KeyA"));
+    assert_eq!(
+        b.network().config().proxy,
+        Proxy::Manual {
+            url: "socks5h://proxy.example:1080".into()
+        }
+    );
+    let rules = b.site_rules();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].user_agent.as_deref(), Some("Ozel/1.0"));
+    assert_eq!(
+        rules[0].headers,
+        vec![("Accept-Language".into(), "tr".into())]
+    );
+    assert_eq!(rules[0].trusted_certs, vec!["cd".repeat(32)]);
+
+    // Dosyaya eklenen sertifika onayı alınmaz.
+    let forged = text.replace(
+        "\"trusted_certs\": []",
+        &format!("\"trusted_certs\": [\"{}\"]", "ef".repeat(32)),
+    );
+    assert_ne!(forged, text);
+    let s = b.import_settings(&forged).unwrap();
+    assert!(
+        s.notes
+            .iter()
+            .any(|n| n.contains("sertifika onayı alınmadı"))
+    );
+    assert_eq!(b.site_rules()[0].trusted_certs, vec!["cd".repeat(32)]);
+
+    // Geçersiz bölüm varsa hiçbir şey değişmez.
+    let bad = text
+        .replace("\"connections\": 6", "\"connections\": 7")
+        .replace("proxy.example:1080", "::bozuk::");
+    assert!(b.import_settings(&bad).is_err());
+    assert_eq!(b.preferences().connections, 6);
+    assert!(b.import_settings("merhaba").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

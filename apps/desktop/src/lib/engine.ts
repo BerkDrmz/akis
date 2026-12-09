@@ -251,6 +251,22 @@ export interface Preferences {
   confirm_delete: ConfirmDelete;
 }
 
+/** Ayar aktarımının özeti (P03). */
+export interface SettingsSummary {
+  preferences: boolean;
+  network: boolean;
+  site_rules: number | null;
+  categories: number | null;
+  /** Dışarıda bırakılan ya da uygulanmayan şeyler (Türkçe cümleler). */
+  notes: string[];
+}
+
+/** İçe aktarılmayı bekleyen ayar metni. */
+export interface IncomingSettings {
+  text: string;
+  summary: SettingsSummary;
+}
+
 export interface ColumnPref {
   id: string;
   visible: boolean;
@@ -539,6 +555,14 @@ export const engine = {
   setRules: (rules: SiteRule[]) => invoke<void>("set_site_rules", { rules }),
   getPreferences: () => invoke<Preferences>("get_preferences"),
   setPreferences: (prefs: Preferences) => invoke<void>("set_preferences", { prefs }),
+  /** Ayarları dosyaya yazar (P03); vazgeçilirse null. */
+  exportSettingsFile: () => invoke<[string, SettingsSummary] | null>("export_settings_file"),
+  copySettings: () => invoke<SettingsSummary>("copy_settings"),
+  /** Dosya seçtirip denetler; uygulamaz. */
+  pickSettingsFile: () => invoke<IncomingSettings | null>("pick_settings_file"),
+  /** Panodaki metni denetler; uygulamaz. */
+  pasteSettings: () => invoke<IncomingSettings>("paste_settings"),
+  importSettings: (text: string) => invoke<SettingsSummary>("import_settings", { text }),
   hosts: () => invoke<HostProfile[]>("list_hosts"),
   forgetHost: (host: string) => invoke<boolean>("forget_host", { host }),
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),
