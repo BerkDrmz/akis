@@ -190,7 +190,7 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 
 - Tek pencere (`SetupDialog`), ilk açılışta bir kez; Genel ayarlardan yeniden açılır. Durum veri klasöründe `kurulum.json` (`src-tauri/src/setup.rs`): görüldü mü, izin verilen araçlar, uzantısı önerilecek tarayıcılar. Makineye özgü olduğu için ayar aktarımına girmez.
 - Dil: sistem dili gösterilir; arayüz şimdilik yalnızca Türkçe (O05, M6).
-- Video yardımcı araçları (yt-dlp, FFmpeg, gallery-dl, JavaScript çalışma zamanı: deno, node, bun, qjs): `PATH` ve paket yöneticilerinin bilinen klasörlerinde (Homebrew, MacPorts, `~/.local/bin`, `~/.deno/bin`, `~/.bun/bin`, Scoop, WinGet, snap) aranır; göreli `PATH` girdileri atlanır. Hiçbiri çalıştırılmaz ya da indirilmez; her biri ayrı onay kutusudur, video indirme (M6) yalnızca izin verilenleri kullanacak.
+- Video yardımcı araçları (yt-dlp, FFmpeg, gallery-dl, JavaScript çalışma zamanı: deno, node, bun, qjs): `PATH` ve paket yöneticilerinin bilinen klasörlerinde (Homebrew, MacPorts, `~/.local/bin`, `~/.deno/bin`, `~/.bun/bin`, `~/.volta/bin`, nvm'nin Node sürümleri yeniden eskiye, Scoop, WinGet, snap) aranır; göreli `PATH` girdileri atlanır. Hiçbiri çalıştırılmaz ya da indirilmez; her biri ayrı onay kutusudur, video indirme (M6) yalnızca izin verilenleri kullanacak.
 - Tarayıcılar bilinen kurulum yollarından bulunur (macOS `/Applications` ve `~/Applications`, Windows Program Files ve `%LOCALAPPDATA%`, Linux program adları). Uzantı (M3) gelene kadar her tarayıcı için "hazır olunca öner" saklanır; şimdilik pano izleme (isteğe bağlı) önerilir.
 - "Başla" seçimleri kaydeder; pencereyi kapatmak yalnızca görüldü sayar, izin vermez.
 

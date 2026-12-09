@@ -148,6 +148,7 @@ fn search_dirs(
                 extra.push(h.join(".local/bin"));
                 extra.push(h.join(".deno/bin"));
                 extra.push(h.join(".bun/bin"));
+                extra.push(h.join(".volta/bin"));
             }
         }
     }
@@ -160,6 +161,28 @@ fn search_dirs(
         }
     }
     dirs
+}
+
+/// nvm'nin kurduğu Node sürümlerinin `bin` klasörleri, yeniden eskiye. nvm kabuğa
+/// yüklendiği için uygulamanın `PATH`'inde görünmez.
+fn nvm_dirs(home: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(home.join(".nvm/versions/node")) else {
+        return Vec::new();
+    };
+    let mut v: Vec<(Vec<u64>, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let ver = name
+                .trim_start_matches('v')
+                .split('.')
+                .map(|p| p.parse().ok())
+                .collect::<Option<Vec<u64>>>()?;
+            Some((ver, e.path().join("bin")))
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().map(|(_, p)| p).collect()
 }
 
 /// İlk bulunan programın yolu.
@@ -281,12 +304,19 @@ fn env() -> Env {
 fn info(saved: &Saved) -> SetupInfo {
     let env = env();
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let dirs = search_dirs(
+    let mut dirs = search_dirs(
         OS,
         std::env::var_os("PATH").as_deref(),
         env.home.as_deref(),
         local.as_deref(),
     );
+    if let (false, Some(h)) = (OS == Os::Windows, &env.home) {
+        for d in nvm_dirs(h) {
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+    }
     let is_file = |p: &Path| p.is_file();
     let tools = TOOLS
         .iter()
@@ -450,6 +480,27 @@ mod tests {
             found_browsers(Os::Linux, &env, &dirs, &ex),
             vec!["firefox", "chromium"]
         );
+    }
+
+    #[test]
+    fn nvm_surumleri_yeniden_eskiye() {
+        let home = std::env::temp_dir().join(format!("akis-nvm-{}", std::process::id()));
+        for v in ["v9.11.2", "v24.18.0", "v20.1.0", "bozuk"] {
+            std::fs::create_dir_all(home.join(".nvm/versions/node").join(v).join("bin")).unwrap();
+        }
+        let got: Vec<String> = nvm_dirs(&home)
+            .iter()
+            .map(|p| {
+                p.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(got, ["v24.18.0", "v20.1.0", "v9.11.2"]);
     }
 
     #[test]

@@ -106,75 +106,79 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Akış'a hoş geldiniz" onClose={dismiss} className="max-w-xl p-0" bare>
-      <header className="px-6 pt-6 pb-5">
-        <ArrowDownToLine className="mb-3 size-6 text-primary" aria-hidden />
-        <p className="text-lg font-semibold tracking-tight">Akış'a hoş geldiniz</p>
-        <p className="mt-1 text-sm text-muted-foreground">Birkaç seçim; hepsi sonradan Genel ayarlardan değişir.</p>
-      </header>
+    <Dialog title="Akış'a hoş geldiniz" onClose={dismiss} className="flex max-h-[calc(100vh-3rem)] max-w-xl flex-col p-0" bare>
+      {/* Alçak pencerede içerik kayar, "Başla" hep görünür. */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <header className="px-6 pt-6 pb-5">
+          <ArrowDownToLine className="mb-3 size-6 text-primary" aria-hidden />
+          <p className="text-lg font-semibold tracking-tight">Akış'a hoş geldiniz</p>
+          <p className="mt-1 text-sm text-muted-foreground">Birkaç seçim; hepsi sonradan Genel ayarlardan değişir.</p>
+        </header>
 
-      <Section
-        icon={<Languages />}
-        title="Dil"
-        hint={other ? `Sistem diliniz ${other}. Akış şimdilik yalnızca Türkçe; başka diller eklenince burada seçilecek.` : "Sistem dilinizle aynı."}
-      >
-        <p className="text-sm">Türkçe</p>
-      </Section>
+        <Section
+          icon={<Languages />}
+          title="Dil"
+          hint={other ? `Sistem diliniz ${other}. Akış şimdilik yalnızca Türkçe; başka diller eklenince burada seçilecek.` : "Sistem dilinizle aynı."}
+        >
+          <p className="text-sm">Türkçe</p>
+        </Section>
 
-      <Section
-        icon={<Clapperboard />}
-        title="Video yardımcı araçları"
-        hint="Video indirme henüz yok; gelince yalnızca izin verdikleriniz kullanılır. Akış bunları şimdi çalıştırmaz ve kendiliğinden indirmez."
-      >
-        {info ? (
-          info.tools.map((t) => (
-            <Check
-              key={t.id}
-              checked={tools.has(t.id)}
-              disabled={!t.path && !tools.has(t.id)}
-              onChange={(v) => setTools((s) => toggled(s, t.id, v))}
-              label={
-                <>
-                  <span className="font-medium">{t.name}</span> <span className="text-muted-foreground">· {PURPOSE[t.id]}</span>
-                </>
-              }
-              detail={t.path ? <span className="font-mono" title={t.path}>{t.path}</span> : "Bu bilgisayarda bulunamadı"}
-            />
-          ))
-        ) : (
-          <p className="text-xs text-muted-foreground">Aranıyor…</p>
-        )}
-      </Section>
-
-      <Section
-        icon={<Globe />}
-        title="Tarayıcılar"
-        hint="Tarayıcı uzantısı henüz hazır değil. Hazır olunca hangilerine kurmayı önerelim?"
-      >
-        {info &&
-          (info.browsers.length ? (
-            <div className="flex flex-wrap gap-x-5 gap-y-2">
-              {info.browsers.map((b) => (
-                <Check key={b.id} checked={browsers.has(b.id)} onChange={(v) => setBrowsers((s) => toggled(s, b.id, v))} label={b.name} />
-              ))}
-            </div>
+        <Section
+          icon={<Clapperboard />}
+          title="Video yardımcı araçları"
+          hint="Video indirme henüz yok; gelince yalnızca izin verdikleriniz kullanılır. Akış bunları şimdi çalıştırmaz ve kendiliğinden indirmez."
+        >
+          {info ? (
+            info.tools.map((t) => (
+              <Check
+                key={t.id}
+                checked={tools.has(t.id)}
+                disabled={!t.path && !tools.has(t.id)}
+                onChange={(v) => setTools((s) => toggled(s, t.id, v))}
+                label={
+                  <>
+                    <span className="font-medium">{t.name}</span> <span className="text-muted-foreground">· {PURPOSE[t.id]}</span>
+                  </>
+                }
+                detail={t.path ? <span className="font-mono" title={t.path}>{t.path}</span> : "Bu bilgisayarda bulunamadı"}
+              />
+            ))
           ) : (
-            <p className="text-xs text-muted-foreground">Bilinen bir tarayıcı bulunamadı.</p>
-          ))}
-        {clip !== null && (
-          <div className="mt-1 rounded-lg bg-muted/50 p-3">
-            <Check
-              checked={clip}
-              onChange={setClip}
-              label="Şimdilik: panoyu izle"
-              detail={<span className="whitespace-normal">Bir dosya bağlantısı kopyalayınca eklemeyi önerir. Pano hiçbir yere gönderilmez.</span>}
-            />
-            <p className="mt-2 pl-6 text-xs text-muted-foreground">
-              Bağlantıyı pencereye sürükleyebilir ya da {mac ? "⌘L" : "Ctrl+L"} ile kutuya yapıştırabilirsiniz.
-            </p>
-          </div>
-        )}
-      </Section>
+            <p className="text-xs text-muted-foreground">Aranıyor…</p>
+          )}
+        </Section>
+
+        <Section
+          icon={<Globe />}
+          title="Tarayıcılar"
+          hint="Tarayıcı uzantısı henüz hazır değil. Hazır olunca hangilerine kurmayı önerelim?"
+        >
+          {info &&
+            (info.browsers.length ? (
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {info.browsers.map((b) => (
+                  <Check key={b.id} checked={browsers.has(b.id)} onChange={(v) => setBrowsers((s) => toggled(s, b.id, v))} label={b.name} />
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Bilinen bir tarayıcı bulunamadı.</p>
+            ))}
+          {clip !== null && (
+            <div className="mt-1 rounded-lg bg-muted/50 p-3">
+              <Check
+                checked={clip}
+                onChange={setClip}
+                label="Şimdilik: panoyu izle"
+                detail={<span className="whitespace-normal">Bir dosya bağlantısı kopyalayınca eklemeyi önerir. Pano hiçbir yere gönderilmez.</span>}
+              />
+              <p className="mt-2 pl-6 text-xs text-muted-foreground">
+                Bağlantıyı pencereye sürükleyebilir ya da {mac ? "⌘L" : "Ctrl+L"} ile kutuya yapıştırabilirsiniz.
+              </p>
+            </div>
+          )}
+        </Section>
+
+      </div>
 
       <footer className="flex items-center gap-3 border-t border-border px-6 py-4">
         <p role={error ? "alert" : undefined} className={"flex-1 text-xs " + (error ? "text-destructive" : "text-muted-foreground")}>
