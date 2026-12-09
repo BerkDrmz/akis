@@ -47,6 +47,9 @@ const RATE_PUBLISH: Duration = Duration::from_millis(100);
 const QUIET_LIMIT: Duration = Duration::from_secs(2);
 /// İlk bayt için en uzun bekleme.
 const FIRST_BYTE_LIMIT: Duration = Duration::from_secs(30);
+/// Diğer bağlantılar veri alırken ek bağlantının yanıt (ya da ilk bayt) için bekleme sınırı.
+/// Aşılırsa sunucu fazlasını istemiyor sayılır (OVH: sınırın üstündeki bağlantı asılı kalır).
+const EXTRA_CONN_WAIT: Duration = Duration::from_secs(5);
 /// Yavaşlık yalnızca bu kadar ölçümden sonra değerlendirilir.
 const SLOW_MIN_AGE: Duration = Duration::from_secs(3);
 /// Diğerlerinin ortanca hızından bu kat yavaş bağlantı yeniden açılır.
@@ -532,6 +535,7 @@ pub async fn run(
                 live: Arc::default(),
                 peak: Arc::default(),
                 limit_hit: Arc::default(),
+                running: Arc::default(),
                 started: Instant::now(),
                 last_any_ms: Arc::default(),
                 reopens: Arc::default(),
@@ -1179,6 +1183,8 @@ struct Ctx {
     peak: Arc<AtomicUsize>,
     /// Sunucu, diğerleri sürerken yeni bağlantıyı reddetti (C06 sınır öğrenme).
     limit_hit: Arc<AtomicBool>,
+    /// Bu turda hâlâ çalışan işçiler; sonuncusu sınıra takılsa da çekilmez.
+    running: Arc<AtomicUsize>,
     started: Instant,
     /// Herhangi bir bağlantıdan son verinin geldiği an (`started`'dan ms).
     last_any_ms: Arc<AtomicU64>,
@@ -1249,6 +1255,13 @@ impl Drop for Live<'_> {
 async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
     let mut rounds = 0usize;
     loop {
+        // Önceki turda sunucu sınırı görüldüyse yeni tur o kadar bağlantıyla başlar.
+        let conns = if ctx.limit_hit.load(Ordering::Relaxed) {
+            ctx.peak.load(Ordering::Relaxed).clamp(1, conns)
+        } else {
+            conns
+        };
+        ctx.running.store(conns, Ordering::SeqCst);
         let initial = ctx.planner.lock().unwrap().initial(conns);
         let mut tasks = Vec::new();
         for (i, first) in (0..conns).map(|i| (i, initial.get(i).copied())) {
@@ -1303,8 +1316,9 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
 enum Fail {
     /// Bağlantı yenilenir (yavaş, susan veya bırakılan ayna); hata sayılmaz.
     Reopen,
-    /// Sunucu daha fazla bağlantı istemiyor; bu işçi çekilir, diğerleri sürer.
-    Retire,
+    /// Sunucu daha fazla bağlantı istemiyor (429/503 ya da ek bağlantıya yanıt yok): işçi
+    /// son işçi değilse çekilir, diğerleri sürer; sonuncuysa `Error` gibi bekleyip yeniden dener.
+    Limit(DownloadError, Option<Duration>),
     Error(DownloadError, Option<Duration>),
 }
 
@@ -1314,8 +1328,47 @@ impl From<DownloadError> for Fail {
     }
 }
 
+/// Turda çalışan işçi sayacı: işçi bitince düşer; çekilme sırasında zaten düşürülmüştür.
+struct Running {
+    n: Arc<AtomicUsize>,
+    retired: bool,
+}
+
+impl Running {
+    /// Başka işçi kaldıysa çekilir. Karşılaştırmalı azaltma: iki işçi aynı anda son ikiyse
+    /// yalnızca biri çekilir.
+    fn try_retire(&mut self) -> bool {
+        let mut n = self.n.load(Ordering::SeqCst);
+        while n > 1 {
+            match self
+                .n
+                .compare_exchange_weak(n, n - 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => {
+                    self.retired = true;
+                    return true;
+                }
+                Err(now) => n = now,
+            }
+        }
+        false
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if !self.retired {
+            self.n.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<(), DownloadError> {
     let mut failures = 0usize;
+    let mut running = Running {
+        n: ctx.running.clone(),
+        retired: false,
+    };
     loop {
         if ctx.cancel.load(Ordering::Relaxed) {
             return Ok(());
@@ -1346,11 +1399,15 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
             ctx.planner.lock().unwrap().abort(asg.seg);
             ctx.rates.lock().unwrap().remove(&asg.seg);
         }
+        // Sınır: işçi çekilir, işi diğerlerine kalır; canlı akış zirvesi sınır olarak öğrenilir.
+        if matches!(result, Err(Fail::Limit(..))) && running.try_retire() {
+            ctx.limit_hit.store(true, Ordering::SeqCst);
+            return Ok(());
+        }
         match result {
             Ok(()) => failures = 0,
             Err(Fail::Reopen) => {}
-            Err(Fail::Retire) => return Ok(()),
-            Err(Fail::Error(e, wait)) => {
+            Err(Fail::Error(e, wait) | Fail::Limit(e, wait)) => {
                 if !is_transient(&e) || failures >= BACKOFF.len() {
                     return Err(e);
                 }
@@ -1388,8 +1445,44 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
     if let Some(v) = &src.if_range {
         rb = rb.header(header::IF_RANGE, v);
     }
-    let Some(sent) = or_cancel(&ctx.cancel, rb.send()).await else {
-        return Err(DownloadError::Paused.into());
+    // Yanıt beklenirken: sunucu bu indirmede veri verdiyse ek bağlantı en çok EXTRA_CONN_WAIT
+    // bekler; sınırın üstündeki bağlantıyı yanıtsız bırakan sunucuda (OVH) işçi çekilir, iş
+    // veri alan bağlantılara geçer. Hiç yanıt yoksa FIRST_BYTE_LIMIT sonra yeniden denenir.
+    let asked = Instant::now();
+    let send = rb.send();
+    tokio::pin!(send);
+    let sent = loop {
+        match tokio::time::timeout(STREAM_POLL, &mut send).await {
+            Ok(r) => break r,
+            Err(_) => {
+                if ctx.cancel.load(Ordering::Relaxed) {
+                    return Err(DownloadError::Paused.into());
+                }
+                let waited = asked.elapsed();
+                // Yanıtsız istek için genel sınır (eskiden yoktu: başlık gelmeyen istek
+                // sonsuza dek bekliyordu).
+                if waited >= FIRST_BYTE_LIMIT {
+                    if src.mirror {
+                        return Err(mirror_trouble(ctx, si, "yanıt gelmedi".into()));
+                    }
+                    return Err(Fail::Error(
+                        DownloadError::Network(Code::Stalled, "sunucu yanıt vermedi".into()),
+                        None,
+                    ));
+                }
+                // Sunucu bu indirmede en az bir bağlantıya veri verdiyse (o bağlantı işini
+                // bitirmiş olsa da) yanıtsız kalan ek bağlantı sınır sayılır.
+                if !src.mirror && ctx.peak.load(Ordering::SeqCst) > 0 && waited >= EXTRA_CONN_WAIT {
+                    return Err(Fail::Limit(
+                        DownloadError::Network(
+                            Code::Stalled,
+                            "sunucu ek bağlantıya yanıt vermedi".into(),
+                        ),
+                        None,
+                    ));
+                }
+            }
+        }
     };
     let resp = match sent {
         Ok(r) => r,
@@ -1429,12 +1522,10 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
         }
         if matches!(status.as_u16(), 429 | 503) {
             let wait = retry_after(&resp);
-            // Diğer bağlantılar veri alırken gelen ret: sunucunun bağlantı sınırı.
-            if ctx.live.load(Ordering::SeqCst) > 0 {
-                ctx.limit_hit.store(true, Ordering::SeqCst);
-                return Err(Fail::Retire);
-            }
-            return Err(Fail::Error(
+            // Ret, diğer bağlantılar daha veri almadan da gelebilir (hepsi aynı anda açılır;
+            // Hetzner 2 bağlantıdan fazlasına ilk bayttan önce 429 verir). İşçi son işçi
+            // değilse çekilir; sonuncusu Retry-After'a uyarak yeniden dener.
+            return Err(Fail::Limit(
                 DownloadError::RateLimited {
                     status: status.as_u16(),
                     wait,
@@ -1471,6 +1562,17 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
                     .now_ms()
                     .saturating_sub(ctx.last_any_ms.load(Ordering::Relaxed))
                     < TICK.as_millis() as u64;
+                if !src.mirror
+                    && got == 0
+                    && others_moving
+                    && requested.elapsed() >= EXTRA_CONN_WAIT
+                {
+                    // Başlık geldi, veri gelmiyor ama diğerleri alıyor: sunucu sınırı.
+                    return Err(Fail::Limit(
+                        DownloadError::Network(Code::Stalled, "bağlantı takıldı".into()),
+                        None,
+                    ));
+                }
                 let stalled = if got == 0 {
                     requested.elapsed() >= FIRST_BYTE_LIMIT
                 } else if others_moving {

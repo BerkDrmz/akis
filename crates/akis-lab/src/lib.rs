@@ -20,6 +20,13 @@ pub struct Faults {
     pub slow_rate: u64,
     /// Aynı anda en çok bu kadar bağlantı; fazlası 503 alır. 0 = sınırsız.
     pub max_conns: usize,
+    /// Sınırı aşanlara giden durum kodu (boşsa 503).
+    pub limit_status: Option<u16>,
+    /// Sınırı aşan bağlantının reddi `latency` beklemeden gider; retler kabul edilen
+    /// bağlantıların ilk baytından önce gelir (Hetzner hız sunucuları: 2 bağlantı, gerisi 429).
+    pub refuse_fast: bool,
+    /// Sınırı aşan bağlantı hiç yanıt almaz, istemci kapatana dek asılı kalır (OVH).
+    pub hang_over_limit: bool,
     /// Her `drop_every`'inci bağlantı `drop_after` bayttan sonra kesilir.
     pub drop_every: usize,
     pub drop_after: u64,
@@ -187,6 +194,16 @@ async fn launch(body: Vec<u8>, faults: Faults, tls: Option<tokio_rustls::TlsAcce
     }
 }
 
+/// Bağlantı sınırını aşan isteğe ret (503 ya da `limit_status`) ve bağlantıyı kapat.
+async fn refuse_over_limit<W: AsyncWrite + Unpin>(w: &mut W, f: &Faults) -> std::io::Result<()> {
+    let ra = f.retry_after.as_deref().unwrap_or("1");
+    let status = match f.limit_status.unwrap_or(503) {
+        429 => "429 Too Many Requests",
+        _ => "503 Service Unavailable",
+    };
+    w.write_all(format!("HTTP/1.1 {status}\r\nRetry-After: {ra}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await
+}
+
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     sock: S,
     n: usize,
@@ -223,6 +240,13 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             headers,
         });
         let nth = sh.served.fetch_add(1, Ordering::SeqCst) + 1;
+        let over = f.max_conns > 0 && active > f.max_conns;
+        if over && f.hang_over_limit {
+            std::future::pending::<()>().await;
+        }
+        if over && f.refuse_fast {
+            return refuse_over_limit(&mut w, f).await;
+        }
         if !f.latency.is_zero() {
             tokio::time::sleep(f.latency).await;
         }
@@ -258,10 +282,8 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 .await?;
             continue;
         }
-        if f.max_conns > 0 && active > f.max_conns {
-            let ra = f.retry_after.as_deref().unwrap_or("1");
-            w.write_all(format!("HTTP/1.1 503 Service Unavailable\r\nRetry-After: {ra}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
-            return Ok(());
+        if over {
+            return refuse_over_limit(&mut w, f).await;
         }
         if f.html {
             let page = b"<!doctype html><title>Oturum</title><p>Giri\xc5\x9f yap\xc4\xb1n</p>";

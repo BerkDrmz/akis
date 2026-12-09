@@ -213,6 +213,75 @@ async fn server_connection_limit_is_learned_and_respected_next_time() {
     assert!(m.forget_host("127.0.0.1").unwrap());
 }
 
+/// Hetzner hız sunucuları gibi: 2 bağlantıdan fazlasına 429, kabul edilenlerin ilk baytından
+/// önce. Bağlantılar aynı anda açıldığı için retlerde henüz veri alan bağlantı yoktur.
+#[tokio::test(flavor = "multi_thread")]
+async fn early_429s_retire_extra_connections_and_finish() {
+    let body = content(12 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            max_conns: 2,
+            limit_status: Some(429),
+            refuse_fast: true,
+            latency: Duration::from_millis(150),
+            rate: 4 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = tmp("limit429");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("h.bin"),
+            expected_sha256: Some(sha(&body)),
+            ..Default::default()
+        })
+        .unwrap();
+    let t = std::time::Instant::now();
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    // 2 bağlantı × 4 MB/s ile 12 MB ~1,5 sn; geri çekilip beklemek (2/8/30 sn) olmamalı.
+    assert!(t.elapsed() < Duration::from_secs(8), "{:?}", t.elapsed());
+    let learned = m.hosts().unwrap()[0].max_connections;
+    assert!(matches!(learned, Some(1..=2)), "{learned:?}");
+}
+
+/// OVH gibi: sınırın üstündeki bağlantılar hiç yanıt almaz. 30 sn takılmak yerine ek
+/// bağlantılar 5 sn sonra çekilir, iş yanıt alan bağlantılarla biter.
+#[tokio::test(flavor = "multi_thread")]
+async fn hanging_extra_connections_retire_and_finish() {
+    let body = content(12 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            max_conns: 3,
+            hang_over_limit: true,
+            rate: 2 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = tmp("limithang");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("o.bin"),
+            expected_sha256: Some(sha(&body)),
+            ..Default::default()
+        })
+        .unwrap();
+    let t = std::time::Instant::now();
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
+    let learned = m.hosts().unwrap()[0].max_connections;
+    assert!(matches!(learned, Some(1..=3)), "{learned:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn good_mirror_shares_the_work_and_gets_no_site_headers() {
     let body = content(16 * MB);

@@ -57,7 +57,17 @@ Mister Download Manager 0.5.2 (`misterdownloadmanager-cli get`, `--direct`) ile 
 
 Önce: 16 bağlantı 8'den yavaştı (aralıklı açılış), indirme bittikten sonra ~0,4 sn özet bekleniyordu. Düzeltmeler `ENGINE.md` "İndirme hızı" bölümünde.
 
-İnternet sunucularıyla (OVH, Hetzner, thinkbroadband) karşılaştırma bu ölçümde tamamlanamadı: Mac pilde uyuyup uyandıkça bağlantı kopuyordu, iki araç da aynı koşularda hata verdi. Gerçek hat ölçümü prize takılı ve uyanık makinede tekrarlanmalı.
+### Gerçek hat
+
+Aynı makine, pil, ~70 Mbit/sn hat; 100 MB dosya, sırayla:
+
+| Sunucu | curl, tek bağlantı | Akış 8 / 16 bağlantı | MDM 8 / 16 bağlantı |
+|---|---|---|---|
+| download.thinkbroadband.com | 3,1 MB/s | 8,6 / 8,4 MB/s | 8,6 / 0,9 MB/s (16'da bir koşu 115 sn) |
+| proof.ovh.net | 10,2 MB/s | bitmedi | bitmedi |
+| fsn1-speed.hetzner.com | 2,9 MB/s | bitmedi | bitmedi |
+
+thinkbroadband'da ikisi de hattı dolduruyor. OVH ve Hetzner fazla bağlantıyı kabul etmiyor (Hetzner IP başına 2 bağlantı, gerisine 429; OVH gerisini yanıtsız bırakıyor); iki araç da bitiremedi. Akış'taki takılma bu ölçümde bulunup düzeltildi (`ENGINE.md` "Sınırlı sunucular"), yerel benzetimlerle sınandı. Düzeltmeden sonra gerçek sunucularla tekrar denenemedi: denemeler sırasındaki çoklu bağlantılar yüzünden OVH IP'yi, Hetzner rustls'in TLS el sıkışmasını geçici olarak engelledi (curl geçiyor, Akış ve MDM geçemiyor). Prize takılı makinede ve engeller kalkınca tekrarlanmalı.
 
 ## Ölçüm
 
