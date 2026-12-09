@@ -79,6 +79,16 @@ OVH engeli kalkınca düzeltilmiş Akış ile (temiz veritabanı, 8 bağlantı) 
 
 OVH engeli kalkınca kademeli açılışla tekrar denendi: sunucu yalnızca 1–2 bağlantıya yanıt verdi, indirme %62,5'e kadar ~5–6 MB/s sürdü, sonra IP yine kapandı. Önceki engellerden sonra OVH paralel isteklere çok daha sert davranıyor; aynı gün tekrar denemek engeli uzatıyor. Temiz bir IP'den ya da ertesi gün denenmeli.
 
+**İnternette sıralı karşılaştırma (100 MB, 3 tur).** Her turda aynı sunucuda curl, Akış ve MDM 8 / 16 bağlantıyla art arda koştu; Akış her koşuda ilk karşılaşma (kademeli açılış). Hat çok dalgalı (curl tek bağlantı aynı sunucuda 1,5–12 MB/s), bu yüzden tek koşular yanıltıcı; aynı turdaki çiftler karşılaştırılmalı. thinkbroadband'ın 2. turunda ağ koptu (hepsi hata), sayılmadı.
+
+| Sunucu | Akış 8 (ortanca) | MDM 8 | Akış 16 | MDM 16 | Akış'ın önde olduğu çift |
+|---|---|---|---|---|---|
+| Vultr | 18,0 sn | 36,6 sn | 17,6 sn | 20,6 sn | 4 / 6 |
+| nforce | 10,9 sn | 15,6 sn | 11,6 sn | 17,6 sn | 6 / 6 |
+| thinkbroadband | 10,6 / 16,3 sn | 11,6 / 21,1 sn | 11,6 / 94,7 sn | 108,6 / 116,6 sn | 4 / 4 |
+
+16 çiftin 14'ünde Akış önde. thinkbroadband 16 bağlantıyı sert yavaşlatıyor (MDM her seferinde ~110 sn); Akış bir turda kurtuldu, bir turda hat da kötüyken (curl zaman aşımı) 94,7 sn sürdü. Bu ölçümde Akış'a özgü bir yavaşlık görülmedi.
+
 ## Ölçüm
 
 ```bash
