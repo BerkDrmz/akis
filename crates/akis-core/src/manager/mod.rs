@@ -894,9 +894,11 @@ impl Manager {
         let profile = url
             .host_str()
             .and_then(|h| self.store.host(h).ok().flatten());
-        // Hiç görülmemiş sunucuda bağlantılar kademeli açılır; bir anda çok bağlantı açan IP'yi
-        // engelleyen sunucular var. Sunucu bir kez görülünce öğrenilen sayıyla doğrudan açılır.
-        opts.ramp = profile.is_none();
+        // Sınırı öğrenilmemiş sunucuda bağlantılar kademeli açılır: bir anda çok bağlantı açan
+        // IP'yi engelleyen ya da fazla bağlantıyı yavaşlatan sunucular var. Fazla bağlantı
+        // toplam hızı düşürürse geri çekilip sınır öğrenilir; öğrenildiyse o sayıyla doğrudan
+        // açılır.
+        opts.ramp = profile.as_ref().and_then(|p| p.max_connections).is_none();
         opts.connections = match eff.connections {
             Some(n) => n,
             // Kullanıcı sayı vermediyse sunucunun öğrenilen sınırı da gözetilir (C06).

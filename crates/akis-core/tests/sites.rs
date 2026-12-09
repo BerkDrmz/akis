@@ -233,17 +233,7 @@ async fn early_429s_retire_extra_connections_and_finish() {
     let dir = tmp("limit429");
     let m = manager(&dir);
     let mut rx = m.subscribe();
-    // Sunucu önce tanınır (sınırsız küçük indirme): ikinci indirme kademeli değil, 8 bağlantı
-    // birden açılır. Bilinmeyen sunucuda kademeli açılış 2'de kalıp hiç 429 almazdı.
-    let warm = start(content(64 << 10), Faults::default()).await;
-    let rec = m
-        .add(AddRequest {
-            url: warm.url("w.bin"),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(finished(&mut rx, rec.id).await.status, Status::Done);
-    assert_eq!(m.hosts().unwrap()[0].max_connections, None);
+    // Kademeli açılış 4 bağlantıyla başlar: sınır 2 olduğu için ikisi hemen 429 alır.
     let rec = m
         .add(AddRequest {
             url: lab.url("h.bin"),
@@ -301,7 +291,7 @@ async fn hanging_extra_connections_retire_and_finish() {
 /// sunucuda kısa sürede istenen sayıya çıkılır; sunucu bir kez görülünce doğrudan açılır.
 #[tokio::test(flavor = "multi_thread")]
 async fn ramp_reaches_full_connections_quickly() {
-    let body = content(24 * MB);
+    let body = content(32 * MB);
     let lab = start(
         body.clone(),
         Faults {
@@ -327,18 +317,52 @@ async fn ramp_reaches_full_connections_quickly() {
         assert_eq!(done.status, Status::Done, "{:?}", done.error);
         times.push(t.elapsed());
     }
-    // 8 × 2 MB/s ile 24 MB ~1,5 sn; 2 bağlantıda kalsaydı 6 sn.
-    assert!(
-        times[0] < Duration::from_secs(4),
-        "kademeli: {:?}",
-        times[0]
-    );
-    assert!(
-        times[1] < Duration::from_secs(4),
-        "bilinen sunucu: {:?}",
-        times[1]
-    );
+    // 8 × 2 MB/s ile 32 MB ~2 sn (+ kademe ölçümü); 4 bağlantıda kalsaydı 4 sn. Sınır
+    // öğrenilmediği için ikinci indirme de kademeli açılır.
+    for (i, t) in times.iter().enumerate() {
+        assert!(*t < Duration::from_millis(3500), "{i}. indirme: {t:?}");
+    }
     assert_eq!(m.hosts().unwrap()[0].max_connections, None);
+}
+
+/// Sunucu 4'ten fazla bağlantıyı cezalandırıyor (her biri 50 KB/s'e düşüyor). Kademe
+/// 8'e çıkınca toplam hız çöker; Akış 4'e döner, sınırı öğrenir, ikinci indirme
+/// doğrudan 4 bağlantıyla açılır.
+#[tokio::test(flavor = "multi_thread")]
+async fn ramp_backs_off_when_more_connections_slow_down() {
+    let body = content(8 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            rate: 2 * MB,
+            crowd_over: 4,
+            crowd_rate: 50 << 10,
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = tmp("crowd");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    for name in ["c1.bin", "c2.bin"] {
+        let rec = m
+            .add(AddRequest {
+                url: lab.url(name),
+                expected_sha256: Some(sha(&body)),
+                ..Default::default()
+            })
+            .unwrap();
+        let t = Instant::now();
+        let done = finished(&mut rx, rec.id).await;
+        assert_eq!(done.status, Status::Done, "{:?}", done.error);
+        // 4 × 2 MB/s ile ~1 sn; 8 bağlantıda kalsaydı 8 × 50 KB/s ile ~20 sn.
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "{name}: {:?}",
+            t.elapsed()
+        );
+        assert_eq!(m.hosts().unwrap()[0].max_connections, Some(4));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -542,6 +566,9 @@ async fn far_slower_connection_is_reopened() {
     o.allow_insecure_http = true;
     o.connections = 4;
     o.expected_sha256 = Some(sha(&body));
+    // İş çalma kapalı: yavaş bağlantının işi bölünerek de bitebilir; burada yeniden açma
+    // mekanizması tek başına denenir.
+    o.plan.min_steal_eta = f64::INFINITY;
     let report = o.report.clone();
     let out = download::run(o, None, Arc::new(AtomicBool::new(false)))
         .await

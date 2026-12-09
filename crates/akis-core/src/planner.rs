@@ -14,8 +14,12 @@ pub struct PlanConfig {
     pub guard: u64,
     /// Hız biliniyorsa koruma payı en az `hız × guard_secs` olur (RTT + soket arabellekleri).
     pub guard_secs: f64,
-    /// Kalan süresi bundan kısa segment bölünmez; yeni bağlantı kurmak kazançtan pahalıdır.
+    /// Kalan süresi bundan kısa segment bölünmez. Çalan işçinin bağlantısı açıktır
+    /// (keep-alive), yeni istek bir gidiş-dönüş tutar; bu yüzden eşik kısadır.
     pub min_steal_eta: f64,
+    /// Çalmada iki parçanın her birinin en küçük boyutu. Sondaki yavaş bağlantıların 1–2 MB'lık
+    /// kalanları da paylaşılabilsin diye `min_split`ten küçüktür.
+    pub steal_min: u64,
     /// Sıralı indirme (B07): bağlantılar dosyayı baştan sona `chunk` büyüklüğünde ardışık
     /// parçalarla alır; baştaki kesintisiz kısım hızla büyür, oynatıcıya verilebilir.
     pub sequential: bool,
@@ -27,9 +31,10 @@ impl Default for PlanConfig {
         Self {
             align: 4096,
             min_split: 1 << 20,
-            guard: 256 << 10,
-            guard_secs: 0.3,
-            min_steal_eta: 1.5,
+            guard: 64 << 10,
+            guard_secs: 0.1,
+            min_steal_eta: 0.3,
+            steal_min: 128 << 10,
             sequential: false,
             chunk: 4 << 20,
         }
@@ -128,6 +133,11 @@ impl Planner {
         v.div_ceil(a) * a
     }
 
+    fn align_down(&self, v: u64) -> u64 {
+        let a = self.cfg.align.max(1);
+        v / a * a
+    }
+
     fn new_seg(&mut self, start: u64, end: u64) -> Assignment {
         let id = self.next_id;
         self.next_id += 1;
@@ -215,16 +225,20 @@ impl Planner {
             return Some(self.new_seg(a, end));
         }
         // İş çalma: kalan süresi en uzun segment.
-        let min_split = self.cfg.min_split;
+        let min_piece = self.cfg.steal_min;
+        let rates: Vec<f64> = self.segs.iter().map(|s| rate(s.id)).collect();
+        let measured: Vec<f64> = rates.iter().copied().filter(|r| *r > 0.0).collect();
+        // Çalanın hızı bilinmez; diğer bağlantıların ortalaması varsayılır.
+        let thief = measured.iter().sum::<f64>() / measured.len().max(1) as f64;
         let mut best: Option<(usize, f64, u64)> = None;
         for (i, s) in self.segs.iter().enumerate() {
             let remaining = s.end.saturating_sub(s.pos);
-            let r = rate(s.id);
+            let r = rates[i];
             if r <= 0.0 {
                 continue;
             }
             let guard = self.cfg.guard.max((r * self.cfg.guard_secs) as u64);
-            if remaining < guard + 2 * min_split {
+            if remaining < guard + 2 * min_piece {
                 continue;
             }
             let eta = remaining as f64 / r;
@@ -237,8 +251,13 @@ impl Planner {
         }
         let (i, _, guard) = best?;
         let (pos, end) = (self.segs[i].pos, self.segs[i].end);
-        let cut = self.align_up(pos + guard + (end - pos - guard) / 2);
-        if cut + min_split > end || cut < pos + guard {
+        // Kesim, iki tarafın aynı anda bitmesi için hızlarla orantılı: yavaş sahip az tutar.
+        let owner = rates[i];
+        let keep = ((end - pos) as f64 * owner / (owner + thief)) as u64;
+        let cut = self
+            .align_up(pos + keep.max(guard))
+            .min(self.align_down(end - min_piece));
+        if cut < pos + guard || cut + min_piece > end {
             return None;
         }
         self.segs[i].end = cut;
@@ -417,6 +436,32 @@ mod tests {
     }
 
     #[test]
+    fn slow_owner_keeps_only_its_share_when_stolen() {
+        let mut p = Planner::new(16 * MB, PlanConfig::default(), &[]);
+        let a = p.initial(2);
+        let (slow, fast) = (a[0].seg, a[1].seg);
+        // Yavaş sahip 0,1 MB/s, diğeri 4 MB/s: çalan, kalanın ~%97'sini alır.
+        let b = p
+            .next(|id| {
+                if id == slow {
+                    1e5
+                } else if id == fast {
+                    4e6
+                } else {
+                    0.0
+                }
+            })
+            .expect("bölünmeli");
+        assert_eq!(b.end, 8 * MB);
+        assert!(b.start < a[0].start + MB / 2, "{}", b.start);
+        // Sondaki küçük kalanlar da paylaşılır (1 MB'ın altı).
+        let mut p = Planner::new(MB, PlanConfig::default(), &[]);
+        let a = p.initial(1)[0];
+        p.accept(a.seg, MB / 4);
+        assert!(p.next(|_| 1e6).is_some());
+    }
+
+    #[test]
     fn fast_segments_are_not_stolen_and_guard_scales_with_rate() {
         let cfg = PlanConfig::default();
         let mut p = Planner::new(64 * MB, cfg, &[]);
@@ -425,9 +470,9 @@ mod tests {
         assert_eq!(p.next(|_| 0.0), None);
         // 1 GB/s: kalan 64 MiB ~0,07 sn sürer, bölmeye değmez.
         assert_eq!(p.next(|_| 1e9), None);
-        // 8 MB/s: bölünür, koruma payı 0,3 sn × 8 MB = 2,4 MB.
+        // 8 MB/s: bölünür, koruma payı 0,1 sn × 8 MB = 0,8 MB.
         let b = p.next(|_| 8e6).expect("bölünmeli");
-        assert!(b.start >= a.start + 2_400_000);
+        assert!(b.start >= a.start + 800_000);
     }
 
     #[test]
@@ -449,6 +494,7 @@ mod tests {
             guard: 16 * 1024,
             guard_secs: 0.0,
             min_steal_eta: 0.0,
+            steal_min: 64 * 1024,
             ..Default::default()
         };
         let mut p = Planner::new(size, cfg, &[]);

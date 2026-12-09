@@ -45,6 +45,12 @@ const TICK: Duration = Duration::from_millis(500);
 const RAMP_START: usize = 4;
 /// Kademeli açılışta bir sonraki adıma bakma aralığı.
 const RAMP_POLL: Duration = Duration::from_millis(50);
+/// Kademeli açılışta her adımda, açılanların hepsi veri alır olduktan sonra toplam hızın
+/// ölçüldüğü süre.
+const RAMP_DWELL: Duration = Duration::from_millis(200);
+/// Bağlantılar ikiye katlanınca toplam hız bu oranın altına düşerse (sunucu çok bağlantıyı
+/// cezalandırıyor) önceki sayıya dönülür ve sınır öğrenilir.
+const RAMP_WORSE: f64 = 0.7;
 /// Bağlantının ölçülen hızının ortak tabloya yazılma aralığı.
 const RATE_PUBLISH: Duration = Duration::from_millis(100);
 /// Diğerleri veri alırken bu kadar susan bağlantı bırakılıp yeniden açılır (MDM: ~2 sn).
@@ -531,6 +537,8 @@ pub async fn run(
             }
             let planner = Arc::new(Mutex::new(Planner::new(size, opts.plan, &resume)));
             let ctx = Ctx {
+                wake: Arc::new(tokio::sync::Notify::new()),
+                cap: Arc::new(AtomicUsize::new(usize::MAX)),
                 http: http.clone(),
                 allow_insecure_http: opts.allow_insecure_http,
                 network: opts.network.clone(),
@@ -1197,6 +1205,12 @@ struct Ctx {
     running: Arc<AtomicUsize>,
     /// Bağlantılar kademeli açılır (bilinmeyen sunucu).
     ramp: bool,
+    /// Bağlantı üst sınırı: kademeli açılış fazla bağlantının hızı düşürdüğünü görünce
+    /// konur; üstündeki işçiler işlerini bırakıp çekilir.
+    cap: Arc<AtomicUsize>,
+    /// Bir segment bitince ya da işi serbest kalınca boşta bekleyen işçileri uyandırır;
+    /// sonda yoklama aralığı kadar beklenmez.
+    wake: Arc<tokio::sync::Notify>,
     started: Instant,
     /// Herhangi bir bağlantıdan son verinin geldiği an (`started`'dan ms).
     last_any_ms: Arc<AtomicU64>,
@@ -1210,6 +1224,19 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// Öğrenilen bağlantı sınırı: canlı akış zirvesi, üst sınır konduysa ondan büyük değil.
+    fn limit(&self) -> usize {
+        self.peak
+            .load(Ordering::Relaxed)
+            .min(self.cap.load(Ordering::Relaxed))
+            .max(1)
+    }
+
+    /// Çalışan işçi üst sınırın üstünde mi.
+    fn over_cap(&self) -> bool {
+        self.running.load(Ordering::SeqCst) > self.cap.load(Ordering::SeqCst)
+    }
+
     fn now_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
@@ -1232,7 +1259,7 @@ impl Ctx {
     fn finish_report(&self) {
         let mut r = self.report.lock().unwrap();
         if self.limit_hit.load(Ordering::Relaxed) {
-            r.limit = Some(self.peak.load(Ordering::Relaxed).max(1));
+            r.limit = Some(self.limit());
         }
         r.reopened = self.reopens.load(Ordering::Relaxed) + self.retried.load(Ordering::Relaxed);
         for s in self.sources.iter().filter(|s| s.mirror) {
@@ -1269,7 +1296,7 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
     loop {
         // Önceki turda sunucu sınırı görüldüyse yeni tur o kadar bağlantıyla başlar.
         let conns = if ctx.limit_hit.load(Ordering::Relaxed) {
-            ctx.peak.load(Ordering::Relaxed).clamp(1, conns)
+            ctx.limit().clamp(1, conns)
         } else {
             conns
         };
@@ -1289,11 +1316,16 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
             .map(|i| spawn_worker(ctx, i, initial.get(i).copied()))
             .collect();
         if ramping {
-            // Açılanların hepsi aynı anda veri aldığında bağlantı sayısı ikiye katlanır; yeni
-            // işçiler ilk dağıtımla aynı büyüklükte atanmamış parçalar alır.
-            // Sınır görülürse, iş bitince ya da işçiler kalmayınca durulur.
+            // Açılanların hepsi veri alır olunca RAMP_DWELL boyunca toplam hız ölçülür, sonra
+            // bağlantılar ikiye katlanır. Katlama toplam hızı düşürdüyse (sunucu çok bağlantıyı
+            // cezalandırıyor) önceki sayıya dönülür ve bu sınır öğrenilir. Hız artmasa da
+            // durulmaz: dalgalı hatta fazla bağlantı yavaş kalanları dengeler. Yeni işçiler ilk
+            // dağıtımla aynı büyüklükte atanmamış parçalar alır.
             let mut spawned = start;
-            while spawned < conns {
+            let mut samples: std::collections::VecDeque<(Instant, u64)> = Default::default();
+            let mut level_since: Option<Instant> = None;
+            let mut before: Option<(usize, f64)> = None;
+            loop {
                 tokio::time::sleep(RAMP_POLL).await;
                 if ctx.cancel.load(Ordering::Relaxed)
                     || ctx.limit_hit.load(Ordering::Relaxed)
@@ -1302,13 +1334,36 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
                 {
                     break;
                 }
+                let now = Instant::now();
+                samples.push_back((now, ctx.received.load(Ordering::Relaxed)));
+                while samples.len() > 200 {
+                    samples.pop_front();
+                }
                 if ctx.peak.load(Ordering::SeqCst) < spawned {
                     continue;
                 }
+                let since = *level_since.get_or_insert(now);
+                if now - since < RAMP_DWELL {
+                    continue;
+                }
+                let rate = rate_since(&samples, since);
+                if let Some((prev, r0)) = before
+                    && rate < r0 * RAMP_WORSE
+                {
+                    ctx.cap.store(prev, Ordering::SeqCst);
+                    ctx.limit_hit.store(true, Ordering::SeqCst);
+                    ctx.wake.notify_waiters();
+                    break;
+                }
+                if spawned >= conns {
+                    break;
+                }
+                before = Some((spawned, rate));
                 let next = (spawned * 2).min(conns);
                 ctx.running.fetch_add(next - spawned, Ordering::SeqCst);
                 tasks.extend((spawned..next).map(|i| spawn_worker(ctx, i, None)));
                 spawned = next;
+                level_since = None;
             }
         }
         let mut first_error = None;
@@ -1337,6 +1392,19 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         sleep_or_cancel(BACKOFF[rounds.min(BACKOFF.len() - 1)], &ctx.cancel).await;
         rounds += 1;
     }
+}
+
+/// `since` anından son örneğe kadar toplam hız (bayt/sn).
+fn rate_since(samples: &std::collections::VecDeque<(Instant, u64)>, since: Instant) -> f64 {
+    let (Some(first), Some(last)) = (samples.iter().find(|(t, _)| *t >= since), samples.back())
+    else {
+        return 0.0;
+    };
+    let dt = (last.0 - first.0).as_secs_f64();
+    if dt <= 0.0 {
+        return 0.0;
+    }
+    (last.1 - first.1) as f64 / dt
 }
 
 /// Bir işçi görevi başlatır. Her işçinin kendi istemcisi = kendi TCP bağlantısı: ortak
@@ -1369,6 +1437,8 @@ enum Fail {
     /// Sunucu daha fazla bağlantı istemiyor (429/503 ya da ek bağlantıya yanıt yok): işçi
     /// son işçi değilse çekilir, diğerleri sürer; sonuncuysa `Error` gibi bekleyip yeniden dener.
     Limit(DownloadError, Option<Duration>),
+    /// Bağlantı üst sınırın üstünde: iş bırakılır, işçi çekilir (sınır kadarı kalır).
+    Shed,
     Error(DownloadError, Option<Duration>),
 }
 
@@ -1387,9 +1457,10 @@ struct Running {
 impl Running {
     /// Başka işçi kaldıysa çekilir. Karşılaştırmalı azaltma: iki işçi aynı anda son ikiyse
     /// yalnızca biri çekilir.
-    fn try_retire(&mut self) -> bool {
+    /// Çalışan sayısı `floor`'un üstündeyse bu işçiyi çeker.
+    fn try_retire(&mut self, floor: usize) -> bool {
         let mut n = self.n.load(Ordering::SeqCst);
-        while n > 1 {
+        while n > floor.max(1) {
             match self
                 .n
                 .compare_exchange_weak(n, n - 1, Ordering::SeqCst, Ordering::SeqCst)
@@ -1423,6 +1494,13 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
         if ctx.cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
+        if ctx.over_cap() && running.try_retire(ctx.cap.load(Ordering::SeqCst)) {
+            if let Some(a) = next.take() {
+                ctx.planner.lock().unwrap().abort(a.seg);
+            }
+            ctx.wake.notify_waiters();
+            return Ok(());
+        }
         let asg = match next.take() {
             Some(a) => a,
             None => {
@@ -1436,7 +1514,10 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
                     Some(a) => a,
                     // Bölünecek iş henüz yok ama segmentler sürüyor: hızlar ölçülünce tekrar bak.
                     None if waiting => {
-                        tokio::time::sleep(IDLE_POLL).await;
+                        tokio::select! {
+                            _ = tokio::time::sleep(IDLE_POLL) => {}
+                            _ = ctx.wake.notified() => {}
+                        }
                         continue;
                     }
                     None => return Ok(()),
@@ -1449,14 +1530,15 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
             ctx.planner.lock().unwrap().abort(asg.seg);
             ctx.rates.lock().unwrap().remove(&asg.seg);
         }
+        ctx.wake.notify_waiters();
         // Sınır: işçi çekilir, işi diğerlerine kalır; canlı akış zirvesi sınır olarak öğrenilir.
-        if matches!(result, Err(Fail::Limit(..))) && running.try_retire() {
+        if matches!(result, Err(Fail::Limit(..))) && running.try_retire(1) {
             ctx.limit_hit.store(true, Ordering::SeqCst);
             return Ok(());
         }
         match result {
             Ok(()) => failures = 0,
-            Err(Fail::Reopen) => {}
+            Err(Fail::Reopen | Fail::Shed) => {}
             Err(Fail::Error(e, wait) | Fail::Limit(e, wait)) => {
                 if !is_transient(&e) || failures >= BACKOFF.len() {
                     return Err(e);
@@ -1607,6 +1689,9 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
                 if ctx.cancel.load(Ordering::Relaxed) {
                     return Err(DownloadError::Paused.into());
                 }
+                if ctx.over_cap() {
+                    return Err(Fail::Shed);
+                }
                 let quiet = last.elapsed();
                 let others_moving = ctx
                     .now_ms()
@@ -1717,6 +1802,9 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
         }
         if ctx.cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::Paused.into());
+        }
+        if ctx.over_cap() {
+            return Err(Fail::Shed);
         }
         // Diğerlerinden çok yavaş bağlantı bırakılıp yeniden açılır (C07).
         if span >= SLOW_MIN_AGE && last_slow_check.elapsed() >= Duration::from_secs(1) {

@@ -27,6 +27,10 @@ pub struct Faults {
     pub refuse_fast: bool,
     /// Sınırı aşan bağlantı hiç yanıt almaz, istemci kapatana dek asılı kalır (OVH).
     pub hang_over_limit: bool,
+    /// Aynı anda veri gönderilen bağlantı bundan fazlaysa her biri `crowd_rate` hızına düşer
+    /// (çok bağlantıyı cezalandıran sunucu). 0 = kapalı.
+    pub crowd_over: usize,
+    pub crowd_rate: u64,
     /// Her `drop_every`'inci bağlantı `drop_after` bayttan sonra kesilir.
     pub drop_every: usize,
     pub drop_after: u64,
@@ -111,6 +115,8 @@ struct Shared {
     requests: Arc<Mutex<Vec<Request>>>,
     revoked: Arc<Mutex<HashSet<String>>>,
     served: AtomicUsize,
+    /// Şu an gövde gönderilen bağlantılar.
+    streaming: AtomicUsize,
 }
 
 pub async fn start(body: Vec<u8>, faults: Faults) -> Lab {
@@ -156,6 +162,7 @@ async fn launch(body: Vec<u8>, faults: Faults, tls: Option<tokio_rustls::TlsAcce
         requests: requests.clone(),
         revoked: revoked.clone(),
         served: AtomicUsize::new(0),
+        streaming: AtomicUsize::new(0),
     });
     let active = Arc::new(AtomicUsize::new(0));
     let c = connections.clone();
@@ -338,6 +345,14 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         let t0 = tokio::time::Instant::now();
         let mut off = start;
         let mut this = 0u64;
+        sh.streaming.fetch_add(1, Ordering::SeqCst);
+        struct Streaming<'a>(&'a AtomicUsize);
+        impl Drop for Streaming<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let _streaming = Streaming(&sh.streaming);
         while off < end {
             let chunk = (end - off).min(16 * 1024);
             w.write_all(&body[off as usize..(off + chunk) as usize])
@@ -354,7 +369,12 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 tokio::time::sleep(Duration::from_secs(600)).await;
                 return Ok(());
             }
-            if rate > 0 {
+            if f.crowd_over > 0 && sh.streaming.load(Ordering::SeqCst) > f.crowd_over {
+                tokio::time::sleep(Duration::from_secs_f64(
+                    chunk as f64 / f.crowd_rate.max(1) as f64,
+                ))
+                .await;
+            } else if rate > 0 {
                 let due = Duration::from_secs_f64(this as f64 / rate as f64);
                 tokio::time::sleep_until(t0 + due).await;
             }

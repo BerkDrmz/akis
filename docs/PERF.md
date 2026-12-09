@@ -89,6 +89,32 @@ OVH engeli kalkınca kademeli açılışla tekrar denendi: sunucu yalnızca 1–
 
 16 çiftin 14'ünde Akış önde. thinkbroadband 16 bağlantıyı sert yavaşlatıyor (MDM her seferinde ~110 sn); Akış bir turda kurtuldu, bir turda hat da kötüyken (curl zaman aşımı) 94,7 sn sürdü. Bu ölçümde Akış'a özgü bir yavaşlık görülmedi.
 
+**Gerçekçi yerel sunucu.** İnternet ölçümleri dalgalı olduğu için tekrarlanabilir bir sunucuyla karşılaştırıldı (100 MB, 3 tekrar, Akış her seferinde sunucuyu ilk kez görüyor):
+
+- *Dalgalı hat:* 12 MB/s ortak hat, bağlantı başına 2,5 MB/s × [0,1 … 1,5], 1,5 sn'de bir yeniden çekilir.
+- *Ceza:* 8'den fazla bağlantı aynı anda veri alırsa hepsi 100 KB/s'e düşer.
+- *Bağlantı sınırlı:* bağlantı başına 2 MB/s, 150 ms gecikme.
+
+| | Akış önce | Akış şimdi | MDM |
+|---|---|---|---|
+| Dalgalı, 8 bağlantı | 9,9–11,2 sn | 9,4–10,3 sn | 9,1–9,6 sn |
+| Dalgalı, 16 bağlantı | 9,6–10,4 sn | 9,7 sn | 9,05 sn |
+| Ceza, 8 bağlantı | 9,1 sn | 9,0 sn | 9,05 sn |
+| Ceza, 16 bağlantı | 65,4 sn | **9,6 sn** | 65,6 sn |
+| Bağlantı sınırlı, 8 / 16 | 7,1 / 4,1 sn | 7,15 / 4,13 sn | 7,1–7,5 / 4,05 sn |
+
+Dalgalı hatta kayıp sondaydı: son 1–2 sn tek tük yavaş bağlantı bekleniyordu (kesim ortadan, en küçük parça 1 MB, eşik 1,5 sn), son işçi bitince de 150 ms yoklama bekleniyordu. Orantılı kesim ve uyandırmayla bu kayıp ~0,2 sn'ye indi. Kademe ölçümü (her adımda 200 ms) dalgalı hatta ~0,3 sn tutuyor; karşılığında çok bağlantıyı cezalandıran sunucuda 16 bağlantı 7 kat hızlı.
+
+**İnternette (aynı gün, art arda, 100 MB):**
+
+| | Akış 8 | MDM 8 | Akış 16 | MDM 16 |
+|---|---|---|---|---|
+| Vultr | 20,0 sn | 26,6 sn | 22,9 sn | 36,1 sn |
+| nforce | 21,5 sn | 26,1 sn | 14,2 sn | 17,6 sn |
+| thinkbroadband | 11,3 sn | 13,1 sn | **24,7 sn** | 120 sn'de bitmedi |
+
+thinkbroadband çok bağlantıyı gerçekten cezalandırıyor: MDM 16 bağlantıda her denemede ~110 sn ya da zaman aşımı.
+
 ## Ölçüm
 
 ```bash
