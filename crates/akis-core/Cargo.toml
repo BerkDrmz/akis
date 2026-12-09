@@ -19,13 +19,14 @@ url.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# SHA-1/256/512: işlemcinin SHA komutlarıyla (sha2 crate'i burada yazılımla hesaplıyor).
+ring = "0.17"
 webpki-roots = "1"
 httpdate = "1"
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "https-ring", "tls-ring", "webpki-roots"] }
 trash = "5"
 jiff = "1.1.0"
 md-5 = "0.10"
-sha1 = "0.10"
 crc32fast = "1"
 
 [target.'cfg(unix)'.dependencies]

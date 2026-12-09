@@ -1,10 +1,8 @@
 //! Geçici `.akis.part` dosyası, konumlu yazma, özet ve atomik yayımlama.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
-
-use sha2::{Digest, Sha256};
 
 pub const PART_SUFFIX: &str = ".akis.part";
 
@@ -106,17 +104,8 @@ fn preallocate(f: &File, size: u64) -> io::Result<()> {
 
 /// Dosyanın SHA-256 özetini (küçük harf onaltılık) hesaplar.
 pub fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut f = File::open(path)?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(hex::encode(h.finalize()))
+    let mut sums = crate::checksum::hash_file(path, &[crate::checksum::Algo::Sha256], None)?;
+    Ok(sums.pop().map(|(_, v)| v).unwrap_or_default())
 }
 
 /// Klasörün (yoksa var olan en yakın üst klasörün) bulunduğu diskteki boş alan.

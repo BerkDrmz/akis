@@ -13,8 +13,7 @@ use std::path::Path;
 
 use md5::Md5;
 use serde::{Deserialize, Serialize};
-use sha1::Sha1;
-use sha2::{Digest, Sha256, Sha512};
+use sha2::Digest;
 
 use crate::links::base64_decode;
 
@@ -103,9 +102,9 @@ pub enum Source {
 
 enum Hasher {
     Md5(Md5),
-    Sha1(Sha1),
-    Sha256(Sha256),
-    Sha512(Sha512),
+    /// SHA ailesi `ring` ile: işlemcinin SHA komutlarını kullanır (ARMv8/SHA-NI), `sha2`'nin
+    /// yazılım hesabından birkaç kat hızlı. Büyük dosyada indirme sonrası bekleme buradan.
+    Sha(ring::digest::Context),
     Crc32(crc32fast::Hasher),
 }
 
@@ -113,9 +112,11 @@ impl Hasher {
     fn new(a: Algo) -> Self {
         match a {
             Algo::Md5 => Hasher::Md5(Md5::new()),
-            Algo::Sha1 => Hasher::Sha1(Sha1::new()),
-            Algo::Sha256 => Hasher::Sha256(Sha256::new()),
-            Algo::Sha512 => Hasher::Sha512(Sha512::new()),
+            Algo::Sha1 => Hasher::Sha(ring::digest::Context::new(
+                &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+            )),
+            Algo::Sha256 => Hasher::Sha(ring::digest::Context::new(&ring::digest::SHA256)),
+            Algo::Sha512 => Hasher::Sha(ring::digest::Context::new(&ring::digest::SHA512)),
             Algo::Crc32 => Hasher::Crc32(crc32fast::Hasher::new()),
         }
     }
@@ -123,9 +124,7 @@ impl Hasher {
     fn update(&mut self, b: &[u8]) {
         match self {
             Hasher::Md5(h) => h.update(b),
-            Hasher::Sha1(h) => h.update(b),
-            Hasher::Sha256(h) => h.update(b),
-            Hasher::Sha512(h) => h.update(b),
+            Hasher::Sha(h) => h.update(b),
             Hasher::Crc32(h) => h.update(b),
         }
     }
@@ -133,9 +132,7 @@ impl Hasher {
     fn finish(self) -> String {
         match self {
             Hasher::Md5(h) => hex::encode(h.finalize()),
-            Hasher::Sha1(h) => hex::encode(h.finalize()),
-            Hasher::Sha256(h) => hex::encode(h.finalize()),
-            Hasher::Sha512(h) => hex::encode(h.finalize()),
+            Hasher::Sha(h) => hex::encode(h.finish()),
             Hasher::Crc32(h) => format!("{:08x}", h.finalize()),
         }
     }
@@ -156,19 +153,44 @@ pub fn hash_file(
     }
     let mut hs: Vec<Hasher> = list.iter().map(|a| Hasher::new(*a)).collect();
     let mut f = File::open(path)?;
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "durduruldu"));
-        }
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        for h in &mut hs {
-            h.update(&buf[..n]);
-        }
+    let stopped = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
+    // Okuma ayrı iş parçacığında: disk okurken özet hesaplanır (iki iş üst üste biner).
+    // Arabellekler iki kanal arasında döner; bellek en fazla 3 MB.
+    let (full_tx, full_rx) = std::sync::mpsc::sync_channel::<(Vec<u8>, usize)>(2);
+    let (free_tx, free_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    for _ in 0..3 {
+        free_tx.send(vec![0u8; 1 << 20]).ok();
     }
+    std::thread::scope(|sc| -> io::Result<()> {
+        let reader = sc.spawn(move || -> io::Result<()> {
+            while let Ok(mut buf) = free_rx.recv() {
+                let n = f.read(&mut buf)?;
+                if full_tx.send((buf, n)).is_err() || n == 0 {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let mut result = Ok(());
+        for (buf, n) in full_rx.iter() {
+            if n == 0 {
+                break;
+            }
+            if stopped() {
+                result = Err(io::Error::new(io::ErrorKind::Interrupted, "durduruldu"));
+                break;
+            }
+            for h in &mut hs {
+                h.update(&buf[..n]);
+            }
+            let _ = free_tx.send(buf);
+        }
+        // Okuyucu kanal kapanınca çıkar (erken bırakışta da).
+        drop(free_tx);
+        drop(full_rx);
+        let read = reader.join().unwrap_or(Ok(()));
+        result.and(read)
+    })?;
     Ok(list
         .into_iter()
         .zip(hs.into_iter().map(Hasher::finish))
@@ -263,6 +285,25 @@ mod tests {
         );
         assert!(get(Algo::Sha512).starts_with("ddaf35a193617aba"));
         assert_eq!(get(Algo::Crc32), "352441c2");
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// Okuma iş parçacığı ve dönen arabellekler: birkaç arabellek dolusu, tam katı olmayan boyut.
+    #[test]
+    fn large_file_matches_reference_and_stops() {
+        use sha2::{Sha256, Sha512};
+        let p = std::env::temp_dir().join(format!("akis-sum-big-{}", std::process::id()));
+        let body: Vec<u8> = (0..(7 << 20) + 12_345u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        std::fs::write(&p, &body).unwrap();
+        let r = hash_file(&p, &[Algo::Sha256, Algo::Sha512, Algo::Md5], None).unwrap();
+        assert_eq!(r[0].1, hex::encode(Sha256::digest(&body)));
+        assert_eq!(r[1].1, hex::encode(Sha512::digest(&body)));
+        assert_eq!(r[2].1, hex::encode(Md5::digest(&body)));
+        let stop = std::sync::atomic::AtomicBool::new(true);
+        let e = hash_file(&p, &[Algo::Sha256], Some(&stop)).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::Interrupted);
         let _ = std::fs::remove_file(p);
     }
 

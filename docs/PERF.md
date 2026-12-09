@@ -44,6 +44,21 @@ Dolu listede WebContent daha büyüktür (1.000 kayıtta WebView süreçleri top
 - **Arayüzde paylaşılan nesneler:** varsayılan bağlantı ayarları, boş özet listesi ve aynı klasör yolu kayıt başına ayrı nesne yerine tek donmuş örnek; `toItem` kaydı kopyalamaz.
 - Bildirim eylemi tek kaydı bulmak için tüm listeyi okumuyor (`Store::get`).
 
+## İndirme hızı
+
+Mister Download Manager 0.5.2 (`misterdownloadmanager-cli get`, `--direct`) ile aynı dosyada karşılaştırma. Apple M4, pil; yayın derlemesi. Sunucu yerel ve aralık destekli (200 MB rastgele veri, düz HTTP, Akış'ta `--allow-http`); iki araç sırayla, ikişer kez. Süre `CLOCK_UPTIME_RAW` ile ölçülür, Mac'in uyuduğu koşular işaretlenip ayrıca değerlendirildi. Süreye özet hesabı ve yayımlama dahildir.
+
+| Senaryo | Akış önce | Akış şimdi | MDM |
+|---|---|---|---|
+| Sınırsız, 8 bağlantı | 0,84–0,87 sn | 0,44 sn | 0,57 sn |
+| Sınırsız, 16 bağlantı | 1,10–1,70 sn | 0,45–0,48 sn | 0,57 sn |
+| Bağlantı başına 2 MB/s + 150 ms ilk bayt, 8 bağlantı | 14,2 sn | 13,6–14,4 sn | 14,1–14,3 sn |
+| Bağlantı başına 2 MB/s + 150 ms ilk bayt, 16 bağlantı | 7,8 sn | 7,06–7,11 sn | 7,56–7,57 sn |
+
+Önce: 16 bağlantı 8'den yavaştı (aralıklı açılış), indirme bittikten sonra ~0,4 sn özet bekleniyordu. Düzeltmeler `ENGINE.md` "İndirme hızı" bölümünde.
+
+İnternet sunucularıyla (OVH, Hetzner, thinkbroadband) karşılaştırma bu ölçümde tamamlanamadı: Mac pilde uyuyup uyandıkça bağlantı kopuyordu, iki araç da aynı koşularda hata verdi. Gerçek hat ölçümü prize takılı ve uyanık makinede tekrarlanmalı.
+
 ## Ölçüm
 
 ```bash

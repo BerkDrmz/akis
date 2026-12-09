@@ -41,6 +41,8 @@ const STREAM_POLL: Duration = Duration::from_millis(100);
 const RATE_WINDOW: Duration = Duration::from_millis(250);
 /// Akış okunurken bu aralıkla uyanılır (susma ve yavaşlık denetimi).
 const TICK: Duration = Duration::from_millis(500);
+/// Bağlantının ölçülen hızının ortak tabloya yazılma aralığı.
+const RATE_PUBLISH: Duration = Duration::from_millis(100);
 /// Diğerleri veri alırken bu kadar susan bağlantı bırakılıp yeniden açılır (MDM: ~2 sn).
 const QUIET_LIMIT: Duration = Duration::from_secs(2);
 /// İlk bayt için en uzun bekleme.
@@ -631,11 +633,24 @@ pub async fn run(
         }
     };
 
-    part.sync()?;
     // SHA-256 her zaman; sunucu başka özet bildirdiyse o da aynı okumada.
     let mut algos = vec![checksum::Algo::Sha256];
     algos.extend(probe.digests.iter().map(|(a, _)| *a));
-    let sums = checksum::hash_file(part.path(), &algos, None)?;
+    // Diske yazdırma (fsync) ile özet aynı anda ve çalışma iş parçacıklarının dışında: özet
+    // sayfa önbelleğinden okur, ikisi birbirini beklemez (büyük dosyada bitiş beklemesi kısalır).
+    let syncing = {
+        let part = part.clone();
+        tokio::task::spawn_blocking(move || part.sync())
+    };
+    let hashing = {
+        let path = part.path().to_path_buf();
+        tokio::task::spawn_blocking(move || checksum::hash_file(&path, &algos, None))
+    };
+    fn joined<T>(r: Result<std::io::Result<T>, tokio::task::JoinError>) -> std::io::Result<T> {
+        r.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+    }
+    let sums = joined(hashing.await)?;
+    joined(syncing.await)?;
     let sum_of = |a| {
         sums.iter()
             .find(|(x, _)| *x == a)
@@ -1238,20 +1253,21 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         let mut tasks = Vec::new();
         for (i, first) in (0..conns).map(|i| (i, initial.get(i).copied())) {
             let mut ctx = ctx.clone();
-            // Her işçinin kendi istemcisi = kendi TCP bağlantısı. Ortak istemcide HTTP/2 tüm
-            // aralıkları tek bağlantıda çoklar; akış başına hız sınırı olan sunucularda kazanç kalmaz.
-            if i > 0 {
-                // Ayarlar başta denetlendi; burada kurulamazsa ortak istemciyle devam edilir.
-                if let Ok(c) =
-                    ctx.network
-                        .client_with(ctx.allow_insecure_http, &ctx.trusted_certs, None)
-                {
-                    ctx.http = c;
-                }
-            }
             tasks.push(tokio::spawn(async move {
-                // Bağlantılar biraz aralıklı açılır; sunucuyu bir anda yüklememek için.
-                tokio::time::sleep(Duration::from_millis(30 * i as u64)).await;
+                // Her işçinin kendi istemcisi = kendi TCP bağlantısı. Ortak istemcide HTTP/2 tüm
+                // aralıkları tek bağlantıda çoklar; akış başına hız sınırı olan sunucularda kazanç
+                // kalmaz. İstemciler görevlerin içinde, aynı anda kurulur; bağlantılar da hep
+                // birlikte açılır (aralıklı açmak 16 bağlantıda son bağlantıyı ~0,5 sn geciktiriyordu).
+                // Fazlasını istemeyen sunucuyu C06 sınır öğrenmesi yakalar (429/503 → işçi çekilir).
+                if i > 0 {
+                    // Ayarlar başta denetlendi; burada kurulamazsa ortak istemciyle devam edilir.
+                    if let Ok(c) =
+                        ctx.network
+                            .client_with(ctx.allow_insecure_http, &ctx.trusted_certs, None)
+                    {
+                        ctx.http = c;
+                    }
+                }
                 worker(ctx, i, first).await
             }));
         }
@@ -1441,6 +1457,7 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
     let mut longest_gap = Duration::ZERO;
     let mut last = Instant::now();
     let mut last_slow_check = Instant::now();
+    let mut last_rate: Option<Instant> = None;
     let mut stream = resp.bytes_stream();
     loop {
         let item = match tokio::time::timeout(STREAM_POLL, stream.next()).await {
@@ -1528,7 +1545,10 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
         let (t0, base) = *first_byte.get_or_insert((Instant::now(), got));
         let span = t0.elapsed();
         let own = (got - base) as f64 / span.as_secs_f64().max(1e-3);
-        if span >= RATE_WINDOW {
+        // Ortak hız tablosu en çok RATE_PUBLISH'te bir güncellenir: her parçada kilit almak
+        // hızlı bağlantıda 16 işçiyi aynı kilitte sıraya sokuyordu.
+        if span >= RATE_WINDOW && last_rate.is_none_or(|t: Instant| t.elapsed() >= RATE_PUBLISH) {
+            last_rate = Some(Instant::now());
             ctx.rates.lock().unwrap().insert(asg.seg, own);
         }
         if acc.stop {

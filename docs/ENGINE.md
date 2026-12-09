@@ -65,3 +65,14 @@ Benchmark senaryoları `MDM-GELISTIRME-PROMPTU.md` §11'deki 7 senaryodur; `crat
 
 - reqwest her istemci için sistem anahtarlığından kök sertifikaları yeniden okuyordu (~80 ms, 8 bağlantıda ~0,6 sn ve iş parçacığını kilitliyordu). Artık `tls::standard()` önbelleğe alınmış bir `ClientConfig` verir ve her istemci `use_preconfigured_tls` ile kurulur; `net::prewarm()` bunu `Manager::new` içinde ısıtır. İstemci kurma ~0,1 ms'ye indi.
 - İptal: `or_cancel` iptali 50 ms'de bir yoklar; yeniden deneme, istek gönderme ve tek akış okuması buna sarılı. Akış döngüsü 100 ms'de bir uyanır. Sonuç: duraklatma ~15 ms, kaydedilen ilerleme doğru.
+
+## İndirme hızı (0.8.0-dev, M2)
+
+Mister Download Manager 0.5.2'nin komut satırıyla (`misterdownloadmanager-cli get`) aynı dosya, aynı yerel sunucuda karşılaştırıldı; sonuçlar `PERF.md` "İndirme hızı" bölümünde. Bulunup düzeltilenler:
+
+- **Bitişteki özet yazılımla hesaplanıyordu.** `sha2` 0.10 burada işlemcinin SHA komutlarını kullanmıyordu (~500 MB/s); 200 MB'ta indirme sonrası ~400 ms bekleme. SHA-1/256/512 artık `ring` ile (ARMv8 / SHA-NI): 71 ms. Okuma ayrı iş parçacığında, hesapla üst üste biner (3 × 1 MB arabellek). MD5 ve CRC32 değişmedi.
+- **`fsync` ile özet aynı anda** ve `spawn_blocking` içinde; ikisi de eskiden async iş parçacığını kilitliyordu.
+- **Bağlantılar aralıklı açılıyordu** (`30 ms × sıra`): 16 bağlantıda son bağlantı ~450 ms geç başlıyor, 16 bağlantı 8'den yavaş kalıyordu. Artık hepsi aynı anda açılır; işçi istemcileri de kendi görevlerinde paralel kurulur. Fazlasını istemeyen sunucuyu sınır öğrenmesi (C06) yakalar.
+- **Hız tablosu kilidi:** her parçada ortak `rates` kilidi alınıyordu; artık bağlantı başına en çok 100 ms'de bir.
+- **HTTP/2 uyarlanır pencere** (`http2_adaptive_window`): sabit 2 MB akış penceresi uzak ve hızlı sunucuda bağlantı başına hızı `pencere / RTT` ile sınırlıyordu.
+

@@ -106,7 +106,7 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 
 ## Sağ tık ve özellikler (0.8.0-dev, M2)
 
-- `checksum.rs`: MD5, SHA-1, SHA-256, SHA-512, CRC32 tek okumada; yapıştırılan değerin algoritması uzunluktan. Sunucu özetleri ilk yanıtın başlıklarından (`Repr-Digest`, `Digest`, `x-goog-hash`; `Content-MD5` / `Content-Digest` yalnızca 200 yanıtta). İndirme bitince SHA-256 ile birlikte hesaplanır, sonuç kaydın `checks` sütununa (JSON) yazılır.
+- `checksum.rs`: MD5, SHA-1, SHA-256, SHA-512, CRC32 tek okumada (SHA ailesi `ring` ile, işlemcinin SHA komutlarıyla; okuma ayrı iş parçacığında); yapıştırılan değerin algoritması uzunluktan. Sunucu özetleri ilk yanıtın başlıklarından (`Repr-Digest`, `Digest`, `x-goog-hash`; `Content-MD5` / `Content-Digest` yalnızca 200 yanıtta). İndirme bitince SHA-256 ile birlikte hesaplanır, sonuç kaydın `checks` sütununa (JSON) yazılır.
 - `manager/files.rs`: `relocate` (bitmiş dosya ya da yarım parça + `.part.json` birlikte; başka diske kopyala-sil; sürerken ad `pending_name` olarak bekler, klasör değişmez), `redownload` (eski yol `replaces` sütununda; bitince eski çöpe, yeni onun adına), `checksums`, `verify`, `history`. `after_finish` indirme bitince bu ikisini uygular.
 - Şema 6: `checks`, `pending_name`, `replaces`.
 - Masaüstü: `components/ContextMenu.tsx` (genel menü: ok tuşları, alt menü, pencereye sığdırma), `components/PropertiesDialog.tsx` (Genel / Bağlantı / Sağlama / Geçmiş), `src-tauri/src/files.rs` (köprü; uzun işler `spawn_blocking`). Dock / görev çubuğu ilerlemesi `shell.rs`'de saniyede bir `set_progress_bar`.

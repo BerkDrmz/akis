@@ -258,7 +258,10 @@ impl Network {
         let mut b = reqwest::Client::builder()
             .redirect(policy)
             .user_agent(USER_AGENT)
-            .connect_timeout(Duration::from_secs(20));
+            .connect_timeout(Duration::from_secs(20))
+            // HTTP/2 akış penceresi bağlantının hızına ve gecikmesine göre büyür (BDP tahmini);
+            // sabit 2 MB pencere uzak ve hızlı sunucuda bağlantı başına hızı kısıyordu.
+            .http2_adaptive_window(true);
         b = match &self.cfg.proxy {
             Proxy::None => b.no_proxy(),
             // reqwest varsayılanı: sistem ayarı ve ortam değişkenleri.
