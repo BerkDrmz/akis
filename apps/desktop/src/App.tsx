@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, LifeBuoy, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -21,6 +21,8 @@ import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
 import { UpdateBanner } from "@/components/UpdateControls";
 import { CrashReportsDialog, useNewCrashReports } from "@/components/CrashReports";
+import { HelpDialog, type HelpAction } from "@/components/HelpDialog";
+import { onOpenHelp } from "@/lib/help";
 import { Button } from "@/components/ui/button";
 import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
@@ -92,6 +94,9 @@ export default function App() {
   const [signInFor, setSignInFor] = useState<Record | null>(null);
   /** "Neden indiremiyorum?": sınanacak adres ve (varsa) ilgili indirme. */
   const [diagnose, setDiagnose] = useState<{ url: string; id: number | null } | null>(null);
+  /** Sorun giderme rehberi (P09): açık konu; `undefined` kapalı. */
+  const [help, setHelp] = useState<string | null | undefined>(undefined);
+  useEffect(() => onOpenHelp(setHelp), []);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [adding, setAdding] = useState<AddOpen | null>(null);
   const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
@@ -700,6 +705,9 @@ export default function App() {
         <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label="Ağ ayarları" title="Ağ ayarları">
           <Network />
         </Button>
+        <Button variant="ghost" size="icon" onClick={() => setHelp(null)} aria-label="Sorun giderme" title="Sorun giderme">
+          <LifeBuoy />
+        </Button>
       </header>
 
       {prefill && (
@@ -1015,6 +1023,24 @@ export default function App() {
       </AnimatePresence>
       <AnimatePresence>{after && <AfterQueueDialog pending={after} />}</AnimatePresence>
       <AnimatePresence>{crashNew && <CrashReportsDialog onClose={dismissCrash} />}</AnimatePresence>
+      <AnimatePresence>
+        {help !== undefined && (
+          <HelpDialog
+            topic={help}
+            onClose={() => setHelp(undefined)}
+            onAction={(a: HelpAction) => {
+              // Saat ve günlük sistemde açılır; rehber açık kalır.
+              if (a === "clock") return act(engine.openClockSettings());
+              if (a === "logs") return act(engine.revealLogs());
+              setHelp(undefined);
+              if (a === "diagnose") setDiagnose({ url: "", id: null });
+              else if (a === "network") setShowNetwork(true);
+              else if (a === "general") setShowGeneral(true);
+              else if (a === "connections") setShowConnections(true);
+            }}
+          />
+        )}
+      </AnimatePresence>
       <AnimatePresence>{showConnections && <ConnectionsDialog onClose={() => setShowConnections(false)} />}</AnimatePresence>
       <AnimatePresence>
         {showCategories && (

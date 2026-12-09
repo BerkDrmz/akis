@@ -1,0 +1,123 @@
+# Sorun giderme
+
+Akış'ta karşılaşabileceğiniz sorunlar ve ne yapabileceğiniz. Bu metin uygulamada da gösterilir; `akis:` ile başlayan bağlantılar orada ilgili pencereyi açan düğmelerdir.
+
+## İndirme hata verdi {#hata}
+
+Bir indirme durunca listede kırmızı simgeyle görünür. Seçince sağdaki panelde **Ne oldu** kartı nedenini sade bir dille yazar ve düzeltme düğmeleri sunar: yeniden deneme, yeni bağlantı verme, site girişi, sertifikaya bakma gibi.
+
+1. Kartın önerdiği ilk düğmeyi deneyin; çoğu sorun orada biter.
+2. Sorun ağdaysa (site adı bulunamadı, zaman aşımı, bağlantı kesildi) **Bağlantıyı sına** her adımı ayrı dener: ad çözme, bağlantı, şifreli bağlantı, sunucunun yanıtı. Hangi adımın düştüğünü gösterir.
+3. Kartın altındaki **Ayrıntı** sunucunun ya da sistemin verdiği özgün iletiyi gösterir; yardım isterken bunu paylaşın.
+4. Akış'ın kendisi beklenmedik bir şey yaptıysa günlük dosyasına bakın. Günlükte adreslerin yalnızca sunucu adı yazılır; parola ve dosya adı yazılmaz.
+
+[Bağlantıyı sına](akis:diagnose) [Günlüğü göster](akis:logs)
+
+### Akış çöktü ya da dondu
+
+Akış çöktüğünde, kendi içinde bir hataya düştüğünde ya da 8 saniye yanıt vermediğinde bir rapor yazar ve bir sonraki açılışta size gösterir. Rapor yalnızca bu bilgisayarda durur; içeriğini görüp isterseniz gönderirsiniz. Eski raporlar **Genel → Günlük ve sorun raporları**nda durur.
+
+[Genel ayarlar](akis:general)
+
+## İnen dosya bozuk ya da açılmıyor {#hasarli}
+
+1. Dosyanın üzerinde sağ tıklayıp **Sağlamayı doğrula…** seçin. Sunucu bir özet (MD5, SHA-256…) bildirdiyse Akış indirme bitince kendiliğinden karşılaştırır; **Özet uyuşmuyor** yazıyorsa dosya bozuk inmiştir. Sitede yayımlanan özeti de oraya yapıştırıp karşılaştırabilirsiniz.
+2. Özet tutmuyorsa açmadan önce **Baştan indir** ile yeniden indirin.
+3. Dosya çok küçükse ya da açılınca bir web sayfası görünüyorsa site dosya yerine bir giriş sayfası göndermiş olabilir. Site girişi ekleyin ya da sayfadan yeni bir bağlantı kopyalayın.
+4. Antivirüs dosyayı indirilirken ya da hemen sonra değiştirmiş veya karantinaya almış olabilir; antivirüsün geçmişine bakın.
+5. Dış diskte ya da ağ sürücüsündeyse dosyayı bilgisayarın kendi diskine taşıyıp yeniden deneyin.
+
+## İndirme baştan başladı ya da kaldığı yerden sürmüyor {#bastan}
+
+Akış bir indirmeyi kendiliğinden baştan başlatmaz; eldeki kısmı silmek her zaman sizin **Baştan indir** demenizle olur. Kaldığı yerden süremediğinde nedenini yazar:
+
+- **Dosya sunucuda değişmiş:** İndirme sürerken sunucudaki dosya yenilenmiş. Eski parçalarla yenisini birleştirmek bozuk dosya verir. Akış eldeki kısmı saklar ve durur; yeni sürümü istiyorsanız baştan indirin.
+- **Bağlantının süresi dolmuş:** Bazı siteler indirme bağlantısını birkaç saatte geçersiz kılar. Sayfaya dönüp bağlantıyı yeniden kopyalayın ve **Yeni bağlantı ver** ile yapıştırın. Akış yeni bağlantının aynı dosyayı verdiğini doğrular ve kaldığı yerden sürer.
+- **Sunucu parça göndermiyor:** Bazı sunucular dosyayı yalnızca baştan sona tek parça verir. Böyle bir indirme duraklatılırsa ya da bağlantı koparsa kaldığı yerden süremez. **Bağlantılar ve site kuralları** penceresi bu sunucuları "parça göndermiyor" diye gösterir. Bu tür indirmeleri duraklatmayın.
+- **Sunucu parçalı indirmeyi bozuyor:** İndirmenin bağlantı ayarlarında bağlantı sayısını 1'e indirin.
+
+Sunucudaki dosyanın yalnızca tarihi değişip içeriği aynı kalıyorsa (bazı aynalar böyledir), **Bağlantılar ve site kuralları**ndaki "Sürdürürken yalnızca değişiklik tarihi farklıysa dosyayı aynı say" seçeneği yardımcı olur.
+
+[Bağlantılar ve site kuralları](akis:connections)
+
+## İndirme yavaş {#yavas}
+
+1. Aynı dosyayı tarayıcıda da deneyin. Orada da yavaşsa sınır büyük olasılıkla sunucuda ya da bağlantınızdadır.
+2. Akış bir dosyayı aynı anda birden çok bağlantıyla indirir (varsayılan 8). Bazı sunucular kişi başına bağlantıyı sınırlar; Akış bunu fark edince kendiliğinden azaltır. Sürekli kopan ya da "çok fazla istek" diyen bir sitede bağlantı sayısını site kuralıyla düşürün; tek tek hızlı ama toplamda yavaş bir sitede artırmayı deneyin.
+3. VPN ya da proxy kullanıyorsanız hızı onlar belirler. **Ağ ayarları**ndan hangi proxy'nin ve hangi ağ bağdaştırıcısının kullanıldığına bakın.
+4. Kablosuz ağda modeme yaklaşın ya da kablo kullanın.
+5. Hedef klasör yavaş bir USB bellekte ya da ağ sürücüsündeyse disk yetişemeyebilir; önce bilgisayarın kendi diskine indirin.
+6. Antivirüs her yazılan parçayı tarıyorsa hız düşer.
+7. Aynı anda çok indirme varsa bant genişliğini paylaşırlar; kuyruğun **Aynı anda** sayısını azaltın.
+
+[Bağlantılar ve site kuralları](akis:connections) [Ağ ayarları](akis:network) [Bağlantıyı sına](akis:diagnose)
+
+## Tarayıcıdaki indirmeleri yakalamıyor {#tarayici}
+
+Akış'ın tarayıcı uzantısı henüz yok; tarayıcı indirmeleri Akış'a kendiliğinden gelmez. Şimdilik:
+
+- Bağlantıyı kopyalayın, Akış'ın üstündeki bağlantı kutusuna yapıştırın (**⌘L** / **Ctrl+L** kutuya gider).
+- **Genel → Panoyu izle** açıksa panoya kopyaladığınız dosya bağlantılarını Akış kendisi önerir. Bu ayar isteğe bağlıdır ve varsayılan olarak kapalıdır.
+- Bağlantıyı ya da bir bağlantı listesini (`.txt`, IDM `.ef2`) Akış penceresine sürükleyip bırakın.
+- Giriş gerektiren sitelerde hata kartındaki **Site girişi ekle** ile kullanıcı adı ve parola verin. Site tarayıcı oturumu istiyorsa indirmenin bağlantı ayarlarındaki **İstek başlıkları**na tarayıcıdaki `Cookie:` satırını yazabilirsiniz; çerez yalnızca o indirmede kullanılır.
+
+[Genel ayarlar](akis:general)
+
+## Zamanlanmış kuyruk çalışmadı {#zamanlayici}
+
+1. Akış o saatte açık olmalı. Pencereyi kapatınca Akış'ın sürmesi için **Genel → Pencere kapatılınca menü çubuğunda sürsün** (Windows ve Linux'ta bildirim alanı) açık olsun. Bilgisayar her açıldığında çalışması için **Oturum açılınca başlat**ı da açın.
+2. Bilgisayar o saatte uykudaysa kuyruk başlamaz; Akış bilgisayarı uykudan henüz uyandıramaz. Kuyruk sürerken ise bilgisayarı uyanık tutar.
+3. Kuyruğun zamanlamasında günlerin ve saatin doğru seçildiğine, kuyrukta bekleyen indirme olduğuna bakın.
+4. Bilgisayarın saati ve saat dilimi doğru olmalı.
+5. macOS'ta oturum açılışında başlatma için Sistem Ayarları'nda Akış'a izin verilmiş olmalı; Genel penceresi izin bekliyorsa bunu söyler.
+
+[Genel ayarlar](akis:general) [Saat ayarları](akis:clock)
+
+## Magnet ve torrent {#magnet}
+
+Akış henüz torrent indirmiyor. Magnet bağlantıları ekleme penceresinde "eklenemez" listesinde nedeniyle görünür; bu yüzden yavaş değil, hiç başlamazlar. Bir `.torrent` dosyasının bağlantısı sıradan bir dosya gibi iner, ama içindeki torrent indirilmez. Torrent desteği sonraki bir sürümde gelecek; o zamana dek bu bağlantılar için bir torrent istemcisi kullanın.
+
+## Akış çok bellek kullanıyor {#bellek}
+
+- Akış'ın arayüzü ayrı süreçlerde çalışır (macOS'ta adı "Web" ile başlayan WebKit süreçleri, Windows'ta "WebView2"). Etkinlik Monitörü ya da Görev Yöneticisi bunları ayrı satırlarda gösterir; toplamı birlikte değerlendirin. Akış ayrıca çökme izleyicisi için ~10 MB'lık küçük bir süreç çalıştırır.
+- Pencere 5 dakika gizli kalırsa Akış arayüzü kapatıp belleğini sisteme geri verir; indirmeler, kuyruklar ve zamanlayıcı sürer. Pencereyi açınca kaldığınız yerden gelir.
+- Listede on binlerce bitmiş indirme varsa **Bitenleri kaldır** listeyi hafifletir; dosyalar diskte kalır.
+- Çok sayıda indirme aynı anda sürüyorsa her biri bellek kullanır; kuyruğun **Aynı anda** sayısını azaltın.
+
+## Pencere boş, titriyor ya da yazılar bulanık {#cizim}
+
+- **Boş ya da titreyen pencere (Windows, Linux):** Bazı ekran kartı sürücüleri arayüzün çizimini bozar. **Genel → Çizim → Grafik hızlandırmayı kullan** kutusunu kaldırıp Akış'ı yeniden başlatın. Art arda iki açılış arayüz çizilemeden kapanırsa Akış bunu kendisi yapar. Ekran kartı olmayan bilgisayarlarda (sanal makine, uzak masaüstü) arayüz yazılımsal çizilir; Akış saydamlığı ve canlandırmaları azaltarak işlemciyi korur.
+- **Bulanık yazılar (Windows):** Ayarlar → Sistem → Ekran'da ölçeği değiştirdikten sonra bulanıklık kalırsa oturumu kapatıp yeniden açın. Akış'ın uyumluluk ayarlarında "yüksek DPI" ayarını değiştirmeyin.
+- **Bulanık yazılar (Linux):** Kesirli ölçeklemede (%125, %150) bazı masaüstleri X11 uygulamalarını büyütürken bulanıklaştırır. Wayland oturumunda Akış'ı `GDK_BACKEND=wayland` ile başlatmayı deneyin.
+- **macOS:** Çizimi sistem yönetir. Pencere boş kalırsa Akış'tan çıkıp yeniden açın; sürerse sorun raporu gönderin.
+
+[Genel ayarlar](akis:general)
+
+## Antivirüs ya da sistem uyarısı {#antivirus}
+
+### Kurarken ya da ilk açılışta
+
+Bu Akış sürümü henüz bir geliştirici sertifikasıyla imzalanmadı; sistemler bu yüzden uyarır.
+
+- **Windows:** "Windows kişisel bilgisayarınızı korudu" (SmartScreen) penceresi çıkar.
+- **macOS:** "geliştiricisi doğrulanamıyor" uyarısı çıkar; Sistem Ayarları → Gizlilik ve Güvenlik'ten açılabilir.
+
+Uyarıyı geçmeden önce dosyayı yalnızca Akış'ın kendi yayın sayfasından indirdiğinizden emin olun ve özetini yayındaki `SHA256SUMS.txt` ile karşılaştırın. Özet tutmuyorsa dosyayı açmayın.
+
+### İndirirken
+
+- Antivirüs HTTPS bağlantılarını inceliyorsa "Sitenin kimliği doğrulanamadı" ya da "Bağlantı yarıda kesildi" hataları görülebilir. Antivirüsün "şifreli bağlantı tarama" ayarı bunun nedenidir; antivirüsü kapatmayın, gerekirse yalnızca o özelliği ya da o siteyi ayarlayın.
+- Antivirüs inen bir dosyayı silerse ya da karantinaya alırsa Akış dosyayı "diskte yok" diye gösterir. Antivirüsün uyarısını ciddiye alın; dosyanın güvenli olduğundan emin değilseniz geri yüklemeyin.
+
+## Sertifika hataları {#sertifika}
+
+Akış her sitenin kimliğini sistemin güvendiği sertifikalarla doğrular ve bu denetimi hiçbir zaman toptan kapatmaz.
+
+1. **"Sertifikanın süresi dolmuş ya da henüz geçerli değil":** Çoğu zaman bilgisayarın saati yanlıştır. Tarih, saat ve saat dilimini düzeltin.
+2. **"Sitenin kimliği doğrulanamadı":** **Bağlantıyı sına** nedenini gösterir. Sertifikayı bilinen bir HTTPS inceleme yazılımı (antivirüs, kurum güvenlik aygıtı) verdiyse adını söyler.
+   - Şirket ya da okul ağında bir güvenlik aygıtı trafiği inceliyor olabilir. Kurumun kök sertifikasını sistemin sertifika deposuna kurun; Akış onu kullanır.
+   - Antivirüsün şifreli bağlantı taraması da aynı hatayı verir; bkz. [Antivirüs ya da sistem uyarısı](#antivirus).
+   - Linux'ta sistemin sertifika paketi (`ca-certificates`) kurulu ve güncel olmalı.
+3. Siteye güvendiğinizden eminseniz hata kartındaki **Sertifikaya bak** penceresinde yalnızca bu sertifikaya, SHA-256 parmak iziyle güvenebilirsiniz. Bu güven yalnızca o site ve o sertifika içindir; sertifika değişirse Akış yeniden sorar. Onaylı sertifikalar **Bağlantılar ve site kuralları**nda listelenir ve oradan kaldırılır. Parmak izini güvenilir bir yoldan doğrulayamıyorsanız, hele herkese açık bir ağdaysanız (kafe, otel), bunu yapmayın.
+
+[Bağlantıyı sına](akis:diagnose) [Saat ayarları](akis:clock)

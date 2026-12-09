@@ -1,9 +1,10 @@
 import { useId, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, Clock, FileWarning, Globe, HardDrive, KeyRound, Link2Off, ServerCrash, ShieldAlert, Unplug, type LucideIcon } from "lucide-react";
+import { ChevronRight, Clock, LifeBuoy, FileWarning, Globe, HardDrive, KeyRound, Link2Off, ServerCrash, ShieldAlert, Unplug, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ErrorCode, Explanation, FixKind } from "@/lib/engine";
 import { cn } from "@/lib/utils";
+import { openHelp, topicFor } from "@/lib/help";
 
 const ICON: { [k in ErrorCode]: LucideIcon } = {
   bad_url: Link2Off,
@@ -72,17 +73,28 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
           </Button>
         ))}
       </div>
-      {raw && (
-        <div>
+      <div>
+        <div className="flex items-center gap-3">
+          {raw && (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={detailId}
+              onClick={() => setOpen((o) => !o)}
+              className="flex items-center gap-1 rounded text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden /> Ayrıntı
+            </button>
+          )}
           <button
             type="button"
-            aria-expanded={open}
-            aria-controls={detailId}
-            onClick={() => setOpen((o) => !o)}
-            className="flex items-center gap-1 rounded text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => openHelp(topicFor(x.code))}
+            className="ml-auto flex items-center gap-1 rounded text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden /> Ayrıntı
+            <LifeBuoy className="size-3" aria-hidden /> Sorun giderme
           </button>
+        </div>
+        {raw && (
           <AnimatePresence initial={false}>
             {open && (
               <motion.p
@@ -97,8 +109,8 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
               </motion.p>
             )}
           </AnimatePresence>
-        </div>
-      )}
+        )}
+      </div>
     </motion.section>
   );
 }

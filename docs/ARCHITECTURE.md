@@ -186,6 +186,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## Sorun giderme rehberi (0.8.0-dev, M2)
+
+- Metin tek kaynakta: `apps/desktop/src/help/sorun-giderme.md` (depoda belge olarak da okunur). Konular `## Başlık {#kimlik}`; `[etiket](akis:eylem)` uygulamada düğme, `[etiket](#kimlik)` başka konuya geçiş. Eylemler: `diagnose`, `logs`, `connections`, `network`, `general`, `clock`.
+- `src/lib/guide.ts` küçük bir Markdown alt kümesini (başlık, paragraf, liste, kalın, kod, bağlantı) bloklara ayırır; HTML yorumlanmaz, metin React'le metin olarak çizilir. Rehber ilk açılışta ayrıştırılır (`?raw` ile pakete girer, ~10 KB).
+- `HelpDialog`: solda arama (Türkçe küçük harfle, her sözcük geçmeli) ve konular, sağda konu. İçerik geçişi çıkış canlandırmasını beklemez: pencere arkadayken WebKit kare üretmez ve `AnimatePresence mode="wait"` geçişi takılıyordu.
+- Açılış: araç çubuğunda "Sorun giderme" ve hata kartındaki "Sorun giderme" bağlantısı (`lib/help.ts`: `openHelp`, hata kodundan konu `topicFor`). Saat ve günlük eylemleri rehberi kapatmaz; diğerleri kapatıp ilgili pencereyi açar.
+
 ## Güncelleme (0.8.0-dev, M2)
 
 - `tauri-plugin-updater` (Ed25519 / minisign). Anahtar ve adres `plugins.updater` ayarındadır; depoda ikisi de boştur, yayın derlemesinde `--config` ile verilir ve ikiliye gömülür (çalışırken değiştirilemez). Boşken `update_status` "Bu derlemede güncelleme…" der ve ağa çıkılmaz. `requireSignedVersion: true`: imzanın güvenilir yorumundaki sürüm duyurulanla eşleşmezse kurulmaz (eski imzalı paketi yeni sürüm diye sunma saldırısı).
