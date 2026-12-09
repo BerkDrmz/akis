@@ -45,12 +45,16 @@ const TICK: Duration = Duration::from_millis(500);
 const RAMP_START: usize = 4;
 /// Kademeli açılışta bir sonraki adıma bakma aralığı.
 const RAMP_POLL: Duration = Duration::from_millis(50);
-/// Kademeli açılışta her adımda, açılanların hepsi veri alır olduktan sonra toplam hızın
-/// ölçüldüğü süre.
+/// Kademeli açılışta ilk bağlantıların, hepsi veri alır olduktan sonra toplam hızının
+/// (dayanak) ölçüldüğü süre.
 const RAMP_DWELL: Duration = Duration::from_millis(200);
-/// Bağlantılar ikiye katlanınca toplam hız bu oranın altına düşerse (sunucu çok bağlantıyı
-/// cezalandırıyor) önceki sayıya dönülür ve sınır öğrenilir.
-const RAMP_WORSE: f64 = 0.7;
+/// Tam bağlantı sayısında ve geri çekilirken hızın ölçüldüğü süre (beklenmez, iş sürer).
+const RAMP_CHECK: Duration = Duration::from_millis(400);
+/// Bağlantılar azaltıldıktan sonra ölçüme başlamadan önce beklenen süre.
+const RAMP_SETTLE: Duration = Duration::from_millis(300);
+/// Tam bağlantı sayısında toplam hız dayanağın bu oranının altına düşerse (sunucu çok
+/// bağlantıyı cezalandırıyor) bağlantılar azaltılır.
+const RAMP_WORSE: f64 = 0.5;
 /// Bağlantının ölçülen hızının ortak tabloya yazılma aralığı.
 const RATE_PUBLISH: Duration = Duration::from_millis(100);
 /// Diğerleri veri alırken bu kadar susan bağlantı bırakılıp yeniden açılır (MDM: ~2 sn).
@@ -1316,55 +1320,7 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
             .map(|i| spawn_worker(ctx, i, initial.get(i).copied()))
             .collect();
         if ramping {
-            // Açılanların hepsi veri alır olunca RAMP_DWELL boyunca toplam hız ölçülür, sonra
-            // bağlantılar ikiye katlanır. Katlama toplam hızı düşürdüyse (sunucu çok bağlantıyı
-            // cezalandırıyor) önceki sayıya dönülür ve bu sınır öğrenilir. Hız artmasa da
-            // durulmaz: dalgalı hatta fazla bağlantı yavaş kalanları dengeler. Yeni işçiler ilk
-            // dağıtımla aynı büyüklükte atanmamış parçalar alır.
-            let mut spawned = start;
-            let mut samples: std::collections::VecDeque<(Instant, u64)> = Default::default();
-            let mut level_since: Option<Instant> = None;
-            let mut before: Option<(usize, f64)> = None;
-            loop {
-                tokio::time::sleep(RAMP_POLL).await;
-                if ctx.cancel.load(Ordering::Relaxed)
-                    || ctx.limit_hit.load(Ordering::Relaxed)
-                    || tasks.iter().all(|t| t.is_finished())
-                    || ctx.planner.lock().unwrap().is_complete()
-                {
-                    break;
-                }
-                let now = Instant::now();
-                samples.push_back((now, ctx.received.load(Ordering::Relaxed)));
-                while samples.len() > 200 {
-                    samples.pop_front();
-                }
-                if ctx.peak.load(Ordering::SeqCst) < spawned {
-                    continue;
-                }
-                let since = *level_since.get_or_insert(now);
-                if now - since < RAMP_DWELL {
-                    continue;
-                }
-                let rate = rate_since(&samples, since);
-                if let Some((prev, r0)) = before
-                    && rate < r0 * RAMP_WORSE
-                {
-                    ctx.cap.store(prev, Ordering::SeqCst);
-                    ctx.limit_hit.store(true, Ordering::SeqCst);
-                    ctx.wake.notify_waiters();
-                    break;
-                }
-                if spawned >= conns {
-                    break;
-                }
-                before = Some((spawned, rate));
-                let next = (spawned * 2).min(conns);
-                ctx.running.fetch_add(next - spawned, Ordering::SeqCst);
-                tasks.extend((spawned..next).map(|i| spawn_worker(ctx, i, None)));
-                spawned = next;
-                level_since = None;
-            }
+            ramp(ctx, &mut tasks, start, conns).await;
         }
         let mut first_error = None;
         for t in tasks {
@@ -1391,6 +1347,117 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         }
         sleep_or_cancel(BACKOFF[rounds.min(BACKOFF.len() - 1)], &ctx.cancel).await;
         rounds += 1;
+    }
+}
+
+/// Kademeli açılış (bkz. `docs/ENGINE.md`). İlk `start` bağlantının toplam hızı `RAMP_DWELL`
+/// boyunca ölçülür (dayanak), sonra açılanların hepsi veri alır oldukça bağlantılar beklemeden
+/// ikiye katlanır. Tam sayıda `RAMP_CHECK` boyunca yeniden ölçülür: hız dayanağın yarısının
+/// altındaysa (sunucu çok bağlantıyı cezalandırıyor) sayı yarıya indirilir; hız toparlanınca o
+/// sayı sınır olarak öğrenilir. İlk sayıya inildiği hâlde toparlanmazsa düşüş hattan
+/// gelmiştir: bağlantılar geri açılır, sınır öğrenilmez.
+async fn ramp(
+    ctx: &Ctx,
+    tasks: &mut Vec<tokio::task::JoinHandle<Result<(), DownloadError>>>,
+    start: usize,
+    conns: usize,
+) {
+    enum Phase {
+        Reference,
+        Grow,
+        Check,
+        Down { bad: f64 },
+    }
+    let mut phase = Phase::Reference;
+    let mut spawned = start;
+    let mut level = conns;
+    let mut reference = 0.0;
+    let mut samples: std::collections::VecDeque<(Instant, u64)> = Default::default();
+    let mut since: Option<Instant> = None;
+    let spawn_up_to = |tasks: &mut Vec<_>, spawned: &mut usize, n: usize| {
+        let have = ctx.running.load(Ordering::SeqCst);
+        if n > have {
+            ctx.running.fetch_add(n - have, Ordering::SeqCst);
+            tasks.extend((*spawned..*spawned + n - have).map(|i| spawn_worker(ctx, i, None)));
+            *spawned += n - have;
+        }
+    };
+    loop {
+        tokio::time::sleep(RAMP_POLL).await;
+        if ctx.cancel.load(Ordering::Relaxed)
+            || ctx.limit_hit.load(Ordering::Relaxed)
+            || tasks.iter().all(|t| t.is_finished())
+            || ctx.planner.lock().unwrap().is_complete()
+        {
+            return;
+        }
+        let now = Instant::now();
+        samples.push_back((now, ctx.received.load(Ordering::Relaxed)));
+        while samples.len() > 200 {
+            samples.pop_front();
+        }
+        // Ölçüm, hedef sayıdaki bağlantıların hepsi veri alır olunca başlar.
+        let ready = match phase {
+            Phase::Down { .. } => ctx.running.load(Ordering::SeqCst) <= level,
+            _ => ctx.peak.load(Ordering::SeqCst) >= ctx.running.load(Ordering::SeqCst),
+        };
+        if !ready {
+            since = None;
+            continue;
+        }
+        let t0 = *since.get_or_insert(now);
+        let dwell = match phase {
+            Phase::Reference => RAMP_DWELL,
+            Phase::Grow => Duration::ZERO,
+            Phase::Check => RAMP_CHECK,
+            // Çekilen bağlantıları sunucu hemen görmeyebilir: ölçüm biraz sonra başlar.
+            Phase::Down { .. } => RAMP_SETTLE + RAMP_CHECK,
+        };
+        if now - t0 < dwell {
+            continue;
+        }
+        let from = match phase {
+            Phase::Down { .. } => t0 + RAMP_SETTLE,
+            _ => t0,
+        };
+        let rate = rate_since(&samples, from);
+        since = None;
+        match phase {
+            Phase::Reference => {
+                reference = rate;
+                phase = Phase::Grow;
+                spawn_up_to(tasks, &mut spawned, (start * 2).min(conns));
+            }
+            Phase::Grow if ctx.running.load(Ordering::SeqCst) < conns => {
+                let n = (ctx.running.load(Ordering::SeqCst) * 2).min(conns);
+                spawn_up_to(tasks, &mut spawned, n);
+            }
+            Phase::Grow => phase = Phase::Check,
+            Phase::Check if rate >= reference * RAMP_WORSE => return,
+            Phase::Check => {
+                level = (conns / 2).max(start);
+                ctx.cap.store(level, Ordering::SeqCst);
+                ctx.wake.notify_waiters();
+                phase = Phase::Down { bad: rate };
+            }
+            Phase::Down { bad } => {
+                if rate >= reference * RAMP_WORSE || rate >= bad * 1.5 {
+                    // Az bağlantıyla hız toparlandı: sınır bu.
+                    ctx.limit_hit.store(true, Ordering::SeqCst);
+                    return;
+                }
+                if level > start {
+                    level = (level / 2).max(start);
+                    ctx.cap.store(level, Ordering::SeqCst);
+                    ctx.wake.notify_waiters();
+                } else {
+                    // Bağlantı azalınca da toparlanmadı: düşüş hattan; geri açılır.
+                    ctx.cap.store(usize::MAX, Ordering::SeqCst);
+                    spawn_up_to(tasks, &mut spawned, conns);
+                    return;
+                }
+            }
+        }
     }
 }
 

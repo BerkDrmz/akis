@@ -31,10 +31,10 @@ impl Default for PlanConfig {
         Self {
             align: 4096,
             min_split: 1 << 20,
-            guard: 64 << 10,
+            guard: 32 << 10,
             guard_secs: 0.1,
             min_steal_eta: 0.3,
-            steal_min: 128 << 10,
+            steal_min: 32 << 10,
             sequential: false,
             chunk: 4 << 20,
         }
