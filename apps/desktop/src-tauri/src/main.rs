@@ -21,6 +21,7 @@ mod shell;
 mod switches;
 mod transfer;
 mod update;
+mod winstate;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -574,6 +575,8 @@ fn main() {
             crash::start();
             crash::watch(app.handle());
             render::log_mode();
+            // Pencere gösterilmeden eski yerine konur (P11).
+            winstate::restore(app.handle());
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -754,7 +757,9 @@ fn main() {
             render::set_hardware_acceleration,
             render::restart_for_render,
             setup::setup_info,
-            setup::setup_finish
+            setup::setup_finish,
+            winstate::ui_state,
+            winstate::set_ui_state
         ])
         .build({
             let mut ctx = tauri::generate_context!();
@@ -762,48 +767,51 @@ fn main() {
             ctx
         })
         .expect("Akış başlatılamadı")
-        .run(|app, event| match event {
-            // Pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01); çıkış menüden.
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::CloseRequested { api, .. },
-                ..
-            } if label == "main"
-                && app
-                    .try_state::<Mgr>()
-                    .is_some_and(|m| m.preferences().close_to_tray) =>
-            {
-                api.prevent_close();
-                shell::hide_main(app);
+        .run(|app, event| {
+            winstate::on_event(app, &event);
+            match event {
+                // Pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01); çıkış menüden.
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if label == "main"
+                    && app
+                        .try_state::<Mgr>()
+                        .is_some_and(|m| m.preferences().close_to_tray) =>
+                {
+                    api.prevent_close();
+                    shell::hide_main(app);
+                }
+                // Menü çubuğunda sürme kapalıyken ana pencere kapandı: gizli panel uygulamayı açık
+                // tutmasın.
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Destroyed,
+                    ..
+                } if label == "main" && !park::is_parked(app) => app.exit(0),
+                // Park edilen ana pencere (ve kapanmış panel) son pencereydi: Akış tepside sürer.
+                tauri::RunEvent::ExitRequested {
+                    code: None, api, ..
+                } if park::is_parked(app) => {
+                    api.prevent_exit();
+                }
+                // Ana pencereye geçildi: panel açık kalmasın (panel odak almamış olabilir).
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Focused(true),
+                    ..
+                } if label == "main" => panel::hide(app, false),
+                #[cfg(not(target_os = "macos"))]
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Focused(false),
+                    ..
+                } if label == "main" => shell::on_main_blur(app),
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => shell::show_main(app),
+                tauri::RunEvent::Exit => render::on_exit(),
+                _ => {}
             }
-            // Menü çubuğunda sürme kapalıyken ana pencere kapandı: gizli panel uygulamayı açık
-            // tutmasın.
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::Destroyed,
-                ..
-            } if label == "main" && !park::is_parked(app) => app.exit(0),
-            // Park edilen ana pencere (ve kapanmış panel) son pencereydi: Akış tepside sürer.
-            tauri::RunEvent::ExitRequested {
-                code: None, api, ..
-            } if park::is_parked(app) => {
-                api.prevent_exit();
-            }
-            // Ana pencereye geçildi: panel açık kalmasın (panel odak almamış olabilir).
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::Focused(true),
-                ..
-            } if label == "main" => panel::hide(app, false),
-            #[cfg(not(target_os = "macos"))]
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::Focused(false),
-                ..
-            } if label == "main" => shell::on_main_blur(app),
-            #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { .. } => shell::show_main(app),
-            tauri::RunEvent::Exit => render::on_exit(),
-            _ => {}
         });
 }

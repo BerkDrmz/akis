@@ -622,6 +622,9 @@ export const engine = {
   sendCrashReport: (id: string, dump: boolean) => invoke<void>("send_crash_report", { id, dump }),
   renderReady: (renderer?: string, software?: boolean) => invoke<RenderInfo>("render_ready", { renderer, software }),
   renderInfo: () => invoke<RenderInfo>("render_info"),
+  /** Kenar çubuğu, seçili görünüm, sıralama (P11); biçimi `lib/uistate.ts` belirler. */
+  uiState: () => invoke<unknown>("ui_state"),
+  setUiState: (state: unknown) => invoke<void>("set_ui_state", { state }),
   setupInfo: () => invoke<SetupInfo>("setup_info"),
   /** Seçimleri kaydeder; `null` seçim yapılmadan kapatıldı demektir. */
   setupFinish: (tools: string[] | null, browsers: string[] | null) => invoke<void>("setup_finish", { tools, browsers }),

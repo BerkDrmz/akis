@@ -186,6 +186,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## Pencere durumu (0.8.0-dev, M2)
+
+- `src-tauri/src/winstate.rs`, veri klasöründe `pencere.json`: ana pencerenin dış konumu ve iç boyutu (mantıksal piksel), büyütülmüş mü, arayüzün durumu (`ui`). Ekrana özgü olduğu için ayar aktarımına girmez.
+- Açılışta pencere gösterilmeden yerine konur. Başlık çubuğundan en az 120×32 piksellik bir şerit bugünkü ekranlardan birinin iş alanında görünmüyorsa (ekran çıkarıldı, çözünürlük değişti) pencere ana ekranın ortasına, ekrana sığan boyutla açılır.
+- Taşıma ve boyutlandırma 400 ms durulunca, kapatırken ve çıkarken kaydedilir. Büyütülmüşken normal boyut ezilmez; simge durumundaki, gizli ya da tam ekran pencere kaydedilmez. Park edilen pencere (P01) bellekteki konumla yeniden kurulur.
+- Arayüz (`lib/uistate.ts`): kenar çubuğu genişliği (168–360 px, sürükle, ok tuşları, çift tıkla varsayılan) ve görünürlüğü (araç çubuğundaki düğme, ⌥⌘S / Ctrl+Alt+S), seçili görünüm, sıralama. Okunurken doğrulanır; artık olmayan kuyruk ya da kategori Tümü'ne döner. Sütunlar tercihlerde kalır (B02).
+
 ## İlk açılış penceresi (0.8.0-dev, M2)
 
 - Tek pencere (`SetupDialog`), ilk açılışta bir kez; Genel ayarlardan yeniden açılır. Durum veri klasöründe `kurulum.json` (`src-tauri/src/setup.rs`): görüldü mü, izin verilen araçlar, uzantısı önerilecek tarayıcılar. Makineye özgü olduğu için ayar aktarımına girmez.

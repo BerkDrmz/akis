@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { whenText } from "@/components/QueueDialog";
 
 type Props = {
+  /** Piksel; kullanıcı sürükleyerek değiştirir (P11). */
+  width: number;
   items: Item[];
   queues: Queue[];
   categories: Category[];
@@ -21,7 +23,7 @@ type Props = {
 };
 
 /** Kategori ağacı (B04): Tümü / Bitmemiş / Bitmiş, kuyruklar ve kategoriler; her düğümde sayı. */
-export function Sidebar({ items, queues, categories, view, onView, onStartQueue, onStopQueue, onEditQueue, onEditCategories, onDropToQueue }: Props) {
+export function Sidebar({ width, items, queues, categories, view, onView, onStartQueue, onStopQueue, onEditQueue, onEditCategories, onDropToQueue }: Props) {
   const count = (v: View) => items.reduce((n, it) => n + (inView(it, v, queues) ? 1 : 0), 0);
   const node = (v: View, icon: ReactNode, label: string, extra?: ReactNode, drop?: (ids: number[]) => void) => {
     const active = sameView(view, v);
@@ -56,7 +58,7 @@ export function Sidebar({ items, queues, categories, view, onView, onStartQueue,
   );
 
   return (
-    <nav aria-label="Görünümler" className="flex w-56 shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-3">
+    <nav aria-label="Görünümler" style={{ width }} className="flex shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-3">
       <ul className="grid gap-0.5">
         {node({ kind: "all" }, <Layers />, "Tümü")}
         {node({ kind: "unfinished" }, <CircleDashed />, "Bitmemiş")}

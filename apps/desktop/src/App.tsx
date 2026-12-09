@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, LifeBuoy, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, LifeBuoy, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -25,6 +25,9 @@ import { HelpDialog, type HelpAction } from "@/components/HelpDialog";
 import { onOpenHelp } from "@/lib/help";
 import { SetupDialog } from "@/components/SetupDialog";
 import { onOpenSetup } from "@/lib/setup";
+import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate";
+
+const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
 import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
@@ -99,6 +102,25 @@ export default function App() {
   /** Sorun giderme rehberi (P09): açık konu; `undefined` kapalı. */
   const [help, setHelp] = useState<string | null | undefined>(undefined);
   useEffect(() => onOpenHelp(setHelp), []);
+  // Pencere içi durum (P11): kayıt yüklenmeden varsayılanlar yazılmasın.
+  const [sidebar, setSidebar] = useState(DEFAULT_UI.sidebar);
+  const [uiLoaded, setUiLoaded] = useState(false);
+  useEffect(() => {
+    loadUi().then((u) => {
+      setView(u.view);
+      setSort(u.sort);
+      setSidebar(u.sidebar);
+      setUiLoaded(true);
+    });
+  }, []);
+  useEffect(() => {
+    if (uiLoaded) saveUi({ sidebar, view, sort });
+  }, [uiLoaded, sidebar, view, sort]);
+  // Kayıtlı (ya da açıkken silinen) kuyruk veya kategori artık yoksa Tümü'ne dönülür.
+  useEffect(() => {
+    if (view.kind === "queue" && queues.length > 0 && !queues.some((q) => q.id === view.id)) setView({ kind: "all" });
+    if (view.kind === "category" && categories.length > 0 && !categories.some((c) => c.id === view.id)) setView({ kind: "all" });
+  }, [view, queues, categories]);
   // İlk açılış penceresi (P10): yalnızca ilk açılışta kendiliğinden; Genel ayarlardan yeniden.
   const [setup, setSetup] = useState(false);
   useEffect(() => {
@@ -222,11 +244,14 @@ export default function App() {
     };
   }, [reloadCategories]);
 
-  // Kısayollar: ⌘F arama, ⌘L / ⌘N bağlantı ekle.
+  // Kısayollar: ⌘F arama, ⌘L / ⌘N bağlantı ekle, ⌥⌘S kenar çubuğu.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
-      if (e.key === "f") {
+      if (e.altKey && e.code === "KeyS") {
+        e.preventDefault();
+        setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+      } else if (e.key === "f") {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
@@ -763,21 +788,38 @@ export default function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        <Sidebar
-          items={items}
-          queues={queues}
-          categories={categories}
-          view={view}
-          onView={changeView}
-          onStartQueue={(q) => act(engine.startQueue(q.id))}
-          onStopQueue={(q) => act(engine.stopQueue(q.id))}
-          onEditQueue={setEditQueue}
-          onEditCategories={() => setShowCategories(true)}
-          onDropToQueue={(q, ids) => act(engine.moveToQueue(ids, q.id))}
-        />
+        {!sidebar.hidden && (
+          <>
+            <Sidebar
+              width={sidebar.width}
+              items={items}
+              queues={queues}
+              categories={categories}
+              view={view}
+              onView={changeView}
+              onStartQueue={(q) => act(engine.startQueue(q.id))}
+              onStopQueue={(q) => act(engine.stopQueue(q.id))}
+              onEditQueue={setEditQueue}
+              onEditCategories={() => setShowCategories(true)}
+              onDropToQueue={(q, ids) => act(engine.moveToQueue(ids, q.id))}
+            />
+            <SidebarResizer width={sidebar.width} onWidth={(width) => setSidebar((s) => ({ ...s, width }))} />
+          </>
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label="İndirme eylemleri">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-ml-1 shrink-0 text-muted-foreground"
+              aria-label={sidebar.hidden ? "Kenar çubuğunu göster" : "Kenar çubuğunu gizle"}
+              aria-keyshortcuts={mac ? "Alt+Meta+S" : "Control+Alt+S"}
+              title={`${sidebar.hidden ? "Kenar çubuğunu göster" : "Kenar çubuğunu gizle"}  ${mac ? "⌥⌘S" : "Ctrl+Alt+S"}`}
+              onClick={() => setSidebar((s) => ({ ...s, hidden: !s.hidden }))}
+            >
+              {sidebar.hidden ? <PanelLeftOpen /> : <PanelLeftClose />}
+            </Button>
             <div className="relative mr-1 w-36 shrink @3xl:w-56">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <label htmlFor="search" className="sr-only">Ara</label>
@@ -1133,5 +1175,42 @@ export default function App() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+/** Kenar çubuğunun sağ kenarı: sürükle, ok tuşları, çift tıkla varsayılana dön (P11). */
+function SidebarResizer({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const drag = useRef<{ x: number; w: number } | null>(null);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Kenar çubuğu genişliği"
+      aria-valuemin={SIDEBAR.min}
+      aria-valuemax={SIDEBAR.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      title="Sürükleyin; çift tıklayınca varsayılan genişlik"
+      className="relative z-10 -ml-[3px] w-[5px] shrink-0 cursor-col-resize outline-none transition-colors hover:bg-primary/25 focus-visible:bg-primary/40 active:bg-primary/40"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, w: width };
+      }}
+      onPointerMove={(e) => drag.current && onWidth(clampSidebar(drag.current.w + e.clientX - drag.current.x))}
+      onPointerUp={() => (drag.current = null)}
+      onPointerCancel={() => (drag.current = null)}
+      onDoubleClick={() => onWidth(SIDEBAR.initial)}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 48 : 16;
+        if (e.key === "ArrowLeft") onWidth(clampSidebar(width - step));
+        else if (e.key === "ArrowRight") onWidth(clampSidebar(width + step));
+        else if (e.key === "Home") onWidth(SIDEBAR.min);
+        else if (e.key === "End") onWidth(SIDEBAR.max);
+        else return;
+        e.preventDefault();
+      }}
+    />
   );
 }
