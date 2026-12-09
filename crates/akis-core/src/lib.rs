@@ -30,6 +30,6 @@ pub use planner::{PlanConfig, Planner};
 pub use rules::{DownloadSettings, RuleProxy, SiteRule};
 pub use schedule::{AfterQueue, Repeat, Schedule, Trigger};
 pub use state::{
-    DownloadId, HostProfile, MAIN_QUEUE, Queue, QueueId, QueueKind, Record, SYNC_QUEUE, Status,
-    Store, StoreError, default_db_path,
+    DownloadId, HostProfile, MAIN_QUEUE, PORTABLE_DIR, Queue, QueueId, QueueKind, Record,
+    SYNC_QUEUE, Status, Store, StoreError, default_db_path, portable_dir,
 };

@@ -12,6 +12,7 @@ mod notify;
 mod panel;
 mod park;
 mod perf;
+mod portable;
 mod preview;
 mod shell;
 mod switches;
@@ -75,10 +76,12 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// Varsayılan indirme klasörü; `AKIS_DOWNLOADS` verilmişse o (testler, `AKIS_DB` gibi).
+/// Varsayılan indirme klasörü; `AKIS_DOWNLOADS` verilmişse o (testler, `AKIS_DB` gibi), taşınabilir
+/// kipte programın yanındaki veri klasörü (P04).
 fn downloads_dir(app: &AppHandle) -> PathBuf {
     std::env::var_os("AKIS_DOWNLOADS")
         .map(PathBuf::from)
+        .or_else(portable::downloads)
         .or_else(|| app.path().download_dir().ok())
         .unwrap_or_else(std::env::temp_dir)
 }
@@ -493,6 +496,7 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
 
 fn main() {
     perf::mark("main");
+    portable::prepare();
     let cmd = match switches::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
@@ -528,7 +532,18 @@ fn main() {
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
             let downloads = downloads_dir(app.handle());
-            let manager = Manager::new(Arc::new(Store::open(&db)?), downloads)?;
+            let store = Store::open(&db).map_err(|e| match portable::dir() {
+                Some(d) => format!(
+                    "Taşınabilir veri klasörüne yazılamıyor ({}): {e}",
+                    d.display()
+                ),
+                None => e.to_string(),
+            })?;
+            let manager = Manager::new(Arc::new(store), downloads)?;
+            if portable::dir().is_some() {
+                // Taşınabilir kipte parolalar bu bilgisayarın anahtar deposuna yazılmaz.
+                manager.set_secret_store(Arc::new(akis_core::secrets::MemoryStore::default()));
+            }
             let mut rx = manager.subscribe();
             let handle = app.handle().clone();
             let m2 = manager.clone();
@@ -672,7 +687,8 @@ fn main() {
             transfer::copy_settings,
             transfer::pick_settings_file,
             transfer::paste_settings,
-            transfer::import_settings
+            transfer::import_settings,
+            portable::portable_info
         ])
         .build(tauri::generate_context!())
         .expect("Akış başlatılamadı")

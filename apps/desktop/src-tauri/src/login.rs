@@ -234,15 +234,32 @@ fn desktop_entry(exe: &str) -> String {
     )
 }
 
+/// Taşınabilir kipte (P04) program başka bilgisayarda ya da başka yolda olabilir; açıkken
+/// kapatılabilir ama açılamaz.
+const PORTABLE: &str = "Taşınabilir kipte kullanılamaz: Akış başka bir bilgisayarda ya da başka bir yolda çalıştırılabilir.";
+
+fn status() -> LoginItem {
+    let s = imp::status();
+    if crate::portable::dir().is_some() && s != LoginItem::On {
+        return LoginItem::Unavailable {
+            reason: PORTABLE.into(),
+        };
+    }
+    s
+}
+
 #[tauri::command]
 pub fn login_item() -> LoginItem {
-    imp::status()
+    status()
 }
 
 #[tauri::command]
 pub fn set_login_item(on: bool) -> Result<LoginItem, String> {
+    if on && crate::portable::dir().is_some() {
+        return Err(PORTABLE.into());
+    }
     imp::set(on)?;
-    Ok(imp::status())
+    Ok(status())
 }
 
 #[tauri::command]

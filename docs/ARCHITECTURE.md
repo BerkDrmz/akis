@@ -168,6 +168,11 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Çekirdek `Preferences::confirm_delete` (`ConfirmDelete`: `files` varsayılan, `always`, `never`); eski tercih kaydında alan yoksa varsayılan gelir.
 - Arayüz: bütün silme yolları (araç çubuğu, sağ tık, Delete / ⇧⌫, yan panel) `App.tsx` `remove`'dan geçer. Tercih o an taze okunur; sorulacaksa `DeleteDialog` (`ListDialogs.tsx`) açılır, onaylanınca `removeNow` çalışır. "Bir daha sorma" tercihi `never` yapar. Geri alma (10 sn) her durumda sürer.
 
+## Taşınabilir kip (0.8.0-dev, M2)
+
+- Çekirdek `state.rs`: `portable_dir()` çalışan programın yanındaki `akis-data` (`PORTABLE_DIR`) klasörünü arar; macOS'ta `X.app/Contents/MacOS/…` için `X.app`'in yanına bakar. `default_db_path` önce `AKIS_DB`'ye, sonra bu klasöre bakar; `AKIS_DB` verilmişse (testler) taşınabilir kip kapalıdır. Klasör kullanıcı tarafından oluşturulur; Akış kendiliğinden kipe geçmez.
+- Masaüstü `src-tauri/src/portable.rs`: klasör bir kez bulunur (`OnceLock`). `prepare()` `main`'in başında Windows'ta `WEBVIEW2_USER_DATA_FOLDER`'ı ayarlar. Varsayılan indirme klasörü `akis-data/İndirilenler`, küçük resim önbelleği `akis-data/önbellek`. Kipte `Manager` `MemoryStore` ile çalışır (parola anahtar deposuna yazılmaz). `login.rs` kipte oturum açılışı öğesini `Unavailable` gösterir ve açmayı reddeder (açık kalmışsa kapatılabilir). `portable_info` komutu klasörü ve macOS App Translocation durumunu arayüze verir.
+
 ## Ayarları taşıma (0.8.0-dev, M2)
 
 - Çekirdek `manager/transfer.rs`: `export_settings` → (JSON metni, `SettingsSummary`); `inspect_settings` denetler ve özet verir; `import_settings` önce her bölümü denetler, sonra ağ, kurallar, kategoriler, tercihler sırasıyla uygular. Biçim `SettingsFile` (`akis_settings` sürümü, yoksa ya da daha yeniyse reddedilir; en çok 1 MB). Olmayan bölüm değişmez.

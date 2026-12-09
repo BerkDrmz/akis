@@ -1124,10 +1124,14 @@ impl Store {
 
 /// Uygulama ve CLI'nin ortak veritabanı yolu (Tauri'nin `app_data_dir` kuralıyla aynı):
 /// macOS `~/Library/Application Support/<kimlik>`, Linux `$XDG_DATA_HOME` veya
-/// `~/.local/share/<kimlik>`, Windows `%APPDATA%\<kimlik>`. `AKIS_DB` ortam değişkeni önceliklidir.
+/// `~/.local/share/<kimlik>`, Windows `%APPDATA%\<kimlik>`. `AKIS_DB` ortam değişkeni önceliklidir;
+/// programın yanında taşınabilir veri klasörü varsa veritabanı oradadır (P04).
 pub fn default_db_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("AKIS_DB") {
         return Some(PathBuf::from(p));
+    }
+    if let Some(d) = portable_dir() {
+        return Some(d.join("akis.db"));
     }
     let base = if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
@@ -1144,9 +1148,64 @@ pub fn default_db_path() -> Option<PathBuf> {
 /// Paket kimliği; `apps/desktop/src-tauri/tauri.conf.json` ile aynı olmalıdır.
 pub const APP_ID: &str = "local.akis.downloads";
 
+/// Taşınabilir kip (P04): programın yanında bu adda bir klasör varsa bütün veriler oradadır.
+pub const PORTABLE_DIR: &str = "akis-data";
+
+/// Çalışan programın yanındaki taşınabilir veri klasörü. `AKIS_DB` verilmişse (testler) yok sayılır.
+pub fn portable_dir() -> Option<PathBuf> {
+    if std::env::var_os("AKIS_DB").is_some() {
+        return None;
+    }
+    portable_dir_for(&std::env::current_exe().ok()?)
+}
+
+/// Programın bulunduğu klasör: macOS'ta `.app` paketinin yanı, diğerlerinde çalıştırılabilir
+/// dosyanın klasörü. Orada `akis-data` klasörü varsa onu döndürür.
+pub fn portable_dir_for(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    // `X.app/Contents/MacOS/akis-desktop` → `X.app`'in yanı.
+    let base = match (dir.file_name(), dir.parent()) {
+        (Some(m), Some(contents))
+            if m == "MacOS"
+                && contents.file_name().is_some_and(|c| c == "Contents")
+                && contents
+                    .parent()
+                    .and_then(Path::extension)
+                    .is_some_and(|e| e == "app") =>
+        {
+            contents.parent()?.parent()?
+        }
+        _ => dir,
+    };
+    let d = base.join(PORTABLE_DIR);
+    d.is_dir().then_some(d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_dir_is_found_next_to_the_program() {
+        let root = std::env::temp_dir().join(format!("akis-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mac = root.join("Akış.app/Contents/MacOS");
+        std::fs::create_dir_all(&mac).unwrap();
+        assert_eq!(portable_dir_for(&mac.join("akis-desktop")), None);
+        std::fs::create_dir_all(root.join(PORTABLE_DIR)).unwrap();
+        assert_eq!(
+            portable_dir_for(&mac.join("akis-desktop")),
+            Some(root.join(PORTABLE_DIR))
+        );
+        // Windows / Linux: çalıştırılabilir dosyanın yanı.
+        assert_eq!(
+            portable_dir_for(&root.join("akis-desktop.exe")),
+            Some(root.join(PORTABLE_DIR))
+        );
+        // Paketin içindeki klasör sayılmaz.
+        assert_eq!(portable_dir_for(&root.join("baska/akis")), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn new(url: &str) -> NewDownload {
         NewDownload {

@@ -251,6 +251,13 @@ export interface Preferences {
   confirm_delete: ConfirmDelete;
 }
 
+/** Taşınabilir kip (P04): veriler programın yanındaki `akis-data` klasöründe. */
+export interface PortableInfo {
+  dir: string | null;
+  /** macOS uygulamayı geçici bir yoldan çalıştırıyor; taşınabilir klasör bulunamaz. */
+  translocated: boolean;
+}
+
 /** Ayar aktarımının özeti (P03). */
 export interface SettingsSummary {
   preferences: boolean;
@@ -563,6 +570,7 @@ export const engine = {
   /** Panodaki metni denetler; uygulamaz. */
   pasteSettings: () => invoke<IncomingSettings>("paste_settings"),
   importSettings: (text: string) => invoke<SettingsSummary>("import_settings", { text }),
+  portableInfo: () => invoke<PortableInfo>("portable_info"),
   hosts: () => invoke<HostProfile[]>("list_hosts"),
   forgetHost: (host: string) => invoke<boolean>("forget_host", { host }),
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),

@@ -4,7 +4,7 @@ import { Copy, FileCheck2, Power, Replace, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type Preferences, type Record, type UaMode } from "@/lib/engine";
+import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type PortableInfo, type Preferences, type Record, type UaMode } from "@/lib/engine";
 
 type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard";
 import { displayName } from "@/lib/view";
@@ -150,12 +150,14 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [cleared, setCleared] = useState(false);
   const [login, setLogin] = useState<LoginItem | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [portable, setPortable] = useState<PortableInfo | null>(null);
   const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
     engine.logins().then(setLogins);
     engine.browserUserAgent().then(setBrowserUa);
+    engine.portableInfo().then(setPortable).catch(() => {});
     // Kullanıcı öğeyi Sistem Ayarları'nda değiştirip dönerse yeniden oku.
     const refresh = () => engine.loginItem().then(setLogin).catch(() => {});
     refresh();
@@ -195,6 +197,19 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Genel" onClose={onClose} className="max-w-md">
       <div className="grid gap-3">
+        {portable?.dir && (
+          <div role="status" className="grid gap-0.5 rounded-md border border-border px-3 py-2 text-xs">
+            <span className="text-sm font-medium">Taşınabilir kip</span>
+            <span className="text-muted-foreground">
+              Veriler ve indirmeler programın yanındaki <span className="font-mono text-foreground" title={portable.dir}>akis-data</span> klasöründe. Site parolaları bu bilgisayara kaydedilmez; Akış kapanana kadar hatırlanır.
+            </span>
+          </div>
+        )}
+        {portable?.translocated && !portable.dir && (
+          <p role="status" className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">
+            macOS Akış'ı geçici bir yoldan çalıştırıyor; yanındaki <span className="font-mono">akis-data</span> klasörü görülemez. Taşınabilir kip için Akış'ı Finder'da başka bir klasöre taşıyıp oradan açın.
+          </p>
+        )}
         <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Başlangıç ve pencere</h3>
         {login && prefs && (
           <div className="grid gap-2">
@@ -373,7 +388,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
                 </li>
               ))}
             </ul>
-            <p className="text-xs text-muted-foreground">Parolalar Anahtar Zinciri'nde durur.</p>
+            <p className="text-xs text-muted-foreground">{portable?.dir ? "Taşınabilir kip: parolalar kaydedilmez, Akış kapanınca unutulur." : mac ? "Parolalar Anahtar Zinciri'nde durur." : "Parolalar sistemin parola deposunda durur."}</p>
           </div>
         )}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">

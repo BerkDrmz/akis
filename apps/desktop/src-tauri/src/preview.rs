@@ -40,9 +40,8 @@ fn done_file(r: &Record) -> Option<PathBuf> {
 }
 
 fn cache_dir(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_cache_dir()
-        .ok()
+    crate::portable::cache()
+        .or_else(|| app.path().app_cache_dir().ok())
         .map(|d| d.join("kucuk-resim"))
 }
 
