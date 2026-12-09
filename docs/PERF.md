@@ -69,6 +69,8 @@ Aynı makine, pil, ~70 Mbit/sn hat; 100 MB dosya, sırayla:
 
 thinkbroadband'da ikisi de hattı dolduruyor. OVH ve Hetzner fazla bağlantıyı kabul etmiyor (Hetzner IP başına 2 bağlantı, gerisine 429; OVH gerisini yanıtsız bırakıyor); iki araç da bitiremedi. Akış'taki takılma bu ölçümde bulunup düzeltildi (`ENGINE.md` "Sınırlı sunucular"), yerel benzetimlerle sınandı. Düzeltmeden sonra gerçek sunucularla tekrar denenemedi: denemeler sırasındaki çoklu bağlantılar yüzünden OVH IP'yi, Hetzner rustls'in TLS el sıkışmasını geçici olarak engelledi (curl geçiyor, Akış ve MDM geçemiyor). Prize takılı makinede ve engeller kalkınca tekrarlanmalı.
 
+OVH engeli kalkınca düzeltilmiş Akış ile (temiz veritabanı, 8 bağlantı) yeniden denendi: fazla 5 bağlantı 5 sn içinde bırakıldı, indirme 3 bağlantıyla ~5 MB/s sürdü, ama OVH ~12. saniyede (30 MB) IP'yi yine kapattı. Engel, aynı anda açılan 8 bağlantıyla tetikleniyor; sınırı sonradan öğrenmek yetmiyor. MDM aynı sunucuda aynı şekilde takılıyor. Çözüm adayı: bilinmeyen sunucuda bağlantıları kademeli açmak (ör. 2 → 4 → 8, her adım öncekiler veri alınca).
+
 ## Ölçüm
 
 ```bash
