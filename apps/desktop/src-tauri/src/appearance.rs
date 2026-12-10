@@ -37,6 +37,8 @@ pub enum Scheme {
 #[serde(default)]
 pub struct Appearance {
     pub scheme: Scheme,
+    /// Etkin tema kimliği (O02); hazır temalardan biri ya da `temalar/<kimlik>.json`.
+    pub theme: String,
     /// Arayüz boyutu, yüzde.
     pub zoom: u16,
     /// `system`, `rounded`, `serif`, `mono` ya da `custom`.
@@ -55,6 +57,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             scheme: Scheme::System,
+            theme: "akis".into(),
             zoom: 100,
             font: "system".into(),
             font_name: String::new(),
@@ -71,6 +74,9 @@ impl Appearance {
         let (lo, hi, step) = ZOOM;
         self.zoom = (self.zoom.clamp(lo, hi) + step / 2) / step * step;
         self.text = self.text.clamp(TEXT.0, TEXT.1);
+        if self.theme.trim().is_empty() || !crate::theme::exists(&self.theme) {
+            self.theme = "akis".into();
+        }
         if !matches!(
             self.font.as_str(),
             "system" | "rounded" | "serif" | "mono" | "custom"
@@ -102,6 +108,12 @@ impl Appearance {
 }
 
 pub struct AppearanceState(Mutex<Appearance>);
+
+impl AppearanceState {
+    pub fn current_theme(&self) -> String {
+        self.0.lock().unwrap().theme.clone()
+    }
+}
 
 fn file() -> Option<PathBuf> {
     crate::crash::data_dir().map(|d| d.join(FILE))
@@ -162,11 +174,25 @@ pub fn appearance(st: State<'_, AppearanceState>) -> Appearance {
 
 fn set(app: &AppHandle, st: &AppearanceState, value: Appearance) -> Result<Appearance, String> {
     let a = value.normalize();
-    store(&a).map_err(|e| format!("Görünüm kaydedilemedi: {e}"))?;
+    store(&a).map_err(|e| {
+        if crate::lang::is_en(app) {
+            format!("Could not save appearance: {e}")
+        } else {
+            format!("Görünüm kaydedilemedi: {e}")
+        }
+    })?;
     *st.0.lock().unwrap() = a.clone();
     apply(app, &a);
     let _ = app.emit(EVENT, &a);
+    crate::theme::emit_active(app, &a.theme);
     Ok(a)
+}
+
+/// Etkin kullanıcı teması silindiğinde varsayılan `"akis"` temasına dön.
+pub fn reset_theme(app: &AppHandle, st: &AppearanceState) -> Result<Appearance, String> {
+    let mut a = st.0.lock().unwrap().clone();
+    a.theme = "akis".into();
+    set(app, st, a)
 }
 
 #[tauri::command]
@@ -252,7 +278,20 @@ mod tests {
         );
         let a: Appearance = serde_json::from_str(r#"{"scheme":"dark","bilinmeyen":1}"#).unwrap();
         assert_eq!(a.scheme, Scheme::Dark);
+        assert_eq!(a.theme, "akis");
         assert_eq!(a.zoom, 100);
         assert_eq!(a.theme(), Some(Theme::Dark));
+        let bad_theme = Appearance {
+            theme: "olmayan-tema-xyz".into(),
+            ..Default::default()
+        }
+        .normalize();
+        assert_eq!(bad_theme.theme, "akis");
+        let builtin = Appearance {
+            theme: "kagit".into(),
+            ..Default::default()
+        }
+        .normalize();
+        assert_eq!(builtin.theme, "kagit");
     }
 }

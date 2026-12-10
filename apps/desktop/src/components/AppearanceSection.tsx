@@ -4,6 +4,7 @@ import { TEXT_SIZES, ZOOM, fontStack, updateAppearance, useAppearance, zoomStep 
 import type { Appearance, ColorScheme, FontChoice } from "@/lib/engine";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
+import { ThemeSection } from "@/components/ThemeSection";
 
 const mac = navigator.platform.includes("Mac");
 const mod = mac ? "⌘" : "Ctrl+";
@@ -88,6 +89,7 @@ export function AppearanceSection() {
       <Row label={t("Renk kipi", "Color mode")}>
         <Segmented label={t("Renk kipi", "Color mode")} value={a.scheme} options={SCHEMES} onChange={(scheme) => set({ scheme })} />
       </Row>
+      <ThemeSection />
       <Row label={t("Arayüz boyutu", "Interface size")} hint={t(`${mod}+ büyütür, ${mod}− küçültür, ${mod}0 gerçek boyuta döner.`, `${mod}+ zooms in, ${mod}− zooms out, ${mod}0 returns to actual size.`)}>
         <div className="inline-flex w-fit items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label={t("Arayüz boyutu", "Interface size")}>
           <button type="button" className={stepBtn} aria-label={t("Küçült", "Zoom out")} disabled={a.zoom <= ZOOM.min} onClick={() => zoomStep(-1)}>

@@ -28,6 +28,7 @@ mod setup;
 mod shell;
 mod sounds;
 mod switches;
+mod theme;
 mod transfer;
 mod update;
 mod winstate;
@@ -812,6 +813,13 @@ fn main() {
             crash::problem_report,
             appearance::appearance,
             appearance::set_appearance,
+            theme::themes_list,
+            theme::theme_active,
+            theme::theme_import_file,
+            theme::theme_import_clipboard,
+            theme::theme_export_file,
+            theme::theme_copy,
+            theme::theme_delete,
             done::done_items,
             done::done_close,
             done::done_act,

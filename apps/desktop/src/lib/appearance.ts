@@ -1,15 +1,16 @@
 import { useSyncExternalStore } from "react";
-import { engine, type Appearance, type FontChoice } from "@/lib/engine";
+import { engine, type Appearance, type ColorScheme, type FontChoice, type ResolvedTheme } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 
 /**
- * Görünüm (O01). Renk kipi ve arayüz boyutu Rust'ta pencereye uygulanır; burada yazı tipi,
- * yazı boyutu, kenar yumuşatma ve hareket CSS'e geçer (`index.css`: `--font-sans`, `--yazi`,
- * `html[data-sistem-yumusatma]`, `html[data-az-hareket]`).
+ * Görünüm (O01) ve tema sistemi (O02). Renk kipi ve arayüz boyutu Rust'ta pencereye uygulanır;
+ * burada yazı tipi, yazı boyutu, kenar yumuşatma, hareket ve tema belirteçleri CSS'e geçer
+ * (`index.css`: `--color-*`, `--font-sans`, `--yazi`, `--theme-*`, `html[data-*]`).
  */
 
 export const DEFAULT: Appearance = {
   scheme: "system",
+  theme: "akis",
   zoom: 100,
   font: "system",
   font_name: "",
@@ -39,7 +40,48 @@ export function fontStack(a: Pick<Appearance, "font" | "font_name">): string {
 }
 
 let current: Appearance = DEFAULT;
+let currentTheme: ResolvedTheme | null = null;
+let darkQuery: MediaQueryList | null = null;
+let systemDark = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)").matches : false;
 const subs = new Set<() => void>();
+
+function notify() {
+  subs.forEach((f) => f());
+}
+
+function resolveDark(scheme: ColorScheme): boolean {
+  if (scheme === "dark") return true;
+  if (scheme === "light") return false;
+  return systemDark;
+}
+
+function applyThemeTokens(a: Appearance, theme: ResolvedTheme | null) {
+  if (!theme) return;
+  const root = document.documentElement;
+  const pal = resolveDark(a.scheme) ? theme.dark : theme.light;
+  root.style.setProperty("--color-background", pal.background);
+  root.style.setProperty("--color-foreground", pal.foreground);
+  root.style.setProperty("--color-muted", pal.muted);
+  root.style.setProperty("--color-muted-foreground", pal.muted_foreground);
+  root.style.setProperty("--color-border", pal.border);
+  root.style.setProperty("--color-primary", pal.primary);
+  root.style.setProperty("--color-primary-foreground", pal.primary_foreground);
+  root.style.setProperty("--color-secondary", pal.secondary);
+  root.style.setProperty("--color-secondary-foreground", pal.secondary_foreground);
+  root.style.setProperty("--color-accent", pal.accent);
+  root.style.setProperty("--color-accent-foreground", pal.accent_foreground);
+  root.style.setProperty("--color-destructive", pal.destructive);
+  root.style.setProperty("--color-success", pal.success);
+  root.style.setProperty("--color-ring", pal.ring);
+  root.style.setProperty("--theme-radius", `${theme.metrics.radius}px`);
+  root.style.setProperty("--theme-border-w", `${theme.metrics.border_width}px`);
+  root.style.setProperty("--theme-ring-w", `${theme.controls.focus_ring}px`);
+  root.dataset.theme = theme.id;
+  root.dataset.density = theme.metrics.density;
+  root.dataset.controls = theme.controls.style;
+  root.dataset.icons = theme.icons;
+  root.toggleAttribute("data-high-contrast", theme.high_contrast);
+}
 
 function apply(a: Appearance) {
   current = a;
@@ -48,7 +90,14 @@ function apply(a: Appearance) {
   root.style.setProperty("--yazi", String(a.text / 100));
   root.toggleAttribute("data-sistem-yumusatma", a.system_smoothing);
   root.toggleAttribute("data-az-hareket", a.reduce_motion);
-  subs.forEach((f) => f());
+  applyThemeTokens(a, currentTheme);
+  notify();
+}
+
+function applyTheme(theme: ResolvedTheme) {
+  currentTheme = theme;
+  applyThemeTokens(current, theme);
+  notify();
 }
 
 function subscribe(f: () => void) {
@@ -60,11 +109,34 @@ export function useAppearance(): Appearance {
   return useSyncExternalStore(subscribe, () => current);
 }
 
-/** Kayıtlı görünümü uygular ve değişiklikleri izler. İlk yükleme beklenebilir (yanıp sönme olmasın). */
+export function useResolvedTheme(): ResolvedTheme | null {
+  return useSyncExternalStore(subscribe, () => currentTheme);
+}
+
+export function useIsDark(): boolean {
+  return useSyncExternalStore(subscribe, () => resolveDark(current.scheme));
+}
+
+/** Kayıtlı görünümü ve temayı uygular, değişiklikleri izler. İlk yükleme beklenebilir (yanıp sönme olmasın). */
 export async function startAppearance(): Promise<void> {
+  if (!darkQuery && typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    systemDark = darkQuery.matches;
+    darkQuery.addEventListener("change", (e) => {
+      systemDark = e.matches;
+      applyThemeTokens(current, currentTheme);
+      notify();
+    });
+  }
   void engine.onAppearance(apply);
+  void engine.onTheme(applyTheme);
   try {
-    apply(await Promise.race([engine.appearance(), new Promise<Appearance>((_, no) => setTimeout(() => no(new Error("zaman aşımı")), 800))]));
+    const [a, th] = await Promise.race([
+      Promise.all([engine.appearance(), engine.themeActive()]),
+      new Promise<never>((_, no) => setTimeout(() => no(new Error("zaman aşımı")), 800)),
+    ]);
+    currentTheme = th;
+    apply(a);
   } catch {
     // Görünüm okunamazsa varsayılanla açılır.
   }

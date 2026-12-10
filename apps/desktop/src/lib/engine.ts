@@ -317,6 +317,8 @@ export type ColorScheme = "system" | "light" | "dark";
 export type FontChoice = "system" | "rounded" | "serif" | "mono" | "custom";
 export type Appearance = {
   scheme: ColorScheme;
+  /** Etkin tema kimliği (O02); hazır temalardan biri ya da kullanıcı teması. */
+  theme: string;
   /** Arayüz boyutu, yüzde (100–200). */
   zoom: number;
   font: FontChoice;
@@ -326,6 +328,63 @@ export type Appearance = {
   system_smoothing: boolean;
   reduce_motion: boolean;
 };
+
+/** Tema sistemi (O02, `theme.rs`). */
+export type ThemeDensity = "compact" | "normal" | "comfortable";
+export type ControlStyle = "soft" | "outline" | "solid";
+export type IconMode = "outline" | "bold" | "minimal";
+export interface ResolvedPalette {
+  background: string;
+  foreground: string;
+  muted: string;
+  muted_foreground: string;
+  border: string;
+  primary: string;
+  primary_foreground: string;
+  secondary: string;
+  secondary_foreground: string;
+  accent: string;
+  accent_foreground: string;
+  destructive: string;
+  success: string;
+  ring: string;
+}
+export interface ResolvedMetrics {
+  radius: number;
+  density: ThemeDensity;
+  border_width: number;
+}
+export interface ResolvedControls {
+  style: ControlStyle;
+  focus_ring: number;
+}
+export interface ResolvedTheme {
+  id: string;
+  name: string;
+  name_en: string;
+  author: string | null;
+  builtin: boolean;
+  high_contrast: boolean;
+  light: ResolvedPalette;
+  dark: ResolvedPalette;
+  metrics: ResolvedMetrics;
+  controls: ResolvedControls;
+  icons: IconMode;
+}
+export interface ThemeSummary {
+  id: string;
+  name: string;
+  name_en: string;
+  author: string | null;
+  builtin: boolean;
+  high_contrast: boolean;
+  light_bg: string;
+  light_primary: string;
+  light_border: string;
+  dark_bg: string;
+  dark_primary: string;
+  dark_border: string;
+}
 
 /** "İndirme tamamlandı" penceresi (C05, `done.rs`). */
 export type DoneItem = { id: number; name: string; size: number | null; dir: string; exists: boolean; category: string | null };
@@ -782,6 +841,14 @@ export const engine = {
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
   onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),
+  themesList: () => invoke<ThemeSummary[]>("themes_list"),
+  themeActive: () => invoke<ResolvedTheme>("theme_active"),
+  themeImportFile: () => invoke<ThemeSummary | null>("theme_import_file"),
+  themeImportClipboard: () => invoke<ThemeSummary>("theme_import_clipboard"),
+  themeExportFile: (id: string) => invoke<string | null>("theme_export_file", { id }),
+  themeCopy: (id: string) => invoke<void>("theme_copy", { id }),
+  themeDelete: (id: string) => invoke<void>("theme_delete", { id }),
+  onTheme: (cb: (theme: ResolvedTheme) => void): Promise<UnlistenFn> => listen<ResolvedTheme>("akis://theme", (m) => cb(m.payload)),
   uiState: () => invoke<unknown>("ui_state"),
   setUiState: (state: unknown) => invoke<void>("set_ui_state", { state }),
   setupInfo: () => invoke<SetupInfo>("setup_info"),
