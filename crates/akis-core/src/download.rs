@@ -487,6 +487,21 @@ pub fn saved_prefix(dir: &Path, name: &str) -> Option<u64> {
     )
 }
 
+/// `wanted` adının ya da boşta olan ilk numaralı adın (`ad (1).uzantı` …) geçici dosyası.
+fn claim_part(dir: &Path, wanted: &str) -> Result<(String, PartFile), DownloadError> {
+    for n in 0..1000 {
+        let name = if n == 0 {
+            wanted.to_string()
+        } else {
+            storage::numbered(wanted, n)
+        };
+        if let Some(part) = PartFile::claim(dir, &name)? {
+            return Ok((name, part));
+        }
+    }
+    Err(std::io::Error::other("bu adla süren çok fazla indirme var").into())
+}
+
 /// `<ad>.akis.part.json` yolu.
 pub fn state_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}{}", storage::PART_SUFFIX))
@@ -517,7 +532,7 @@ pub async fn run(
         r.endless = probe.size.is_none();
         r.protocol = Some(probe.protocol.clone());
     }
-    let file_name = opts
+    let wanted = opts
         .name
         .as_deref()
         .and_then(name::sanitize)
@@ -525,6 +540,9 @@ pub async fn run(
         .or_else(|| name::from_url(&probe.url))
         .unwrap_or_else(|| "indirme".into());
     std::fs::create_dir_all(&opts.dir)?;
+    // Aynı klasörde aynı adı süren başka indirme varsa numaralı ad (geçici dosya paylaşılmaz).
+    // Seçilen ad ilk ilerlemeyle yöneticiye gider; devam ederken aynı dosya bulunur.
+    let (file_name, part) = claim_part(&opts.dir, &wanted)?;
     let state_path = state_path(&opts.dir, &file_name);
     // Dosya sunucuda değiştiyse eldeki kısma dokunmadan durulur (yer ayırma bile yapılmaz).
     let resume = match (probe.size, probe.ranges) {
@@ -535,7 +553,8 @@ pub async fn run(
         },
         _ => Vec::new(),
     };
-    let part = Arc::new(PartFile::open(&opts.dir, &file_name, probe.size)?);
+    part.reserve(probe.size)?;
+    let part = Arc::new(part);
     let received = Arc::new(AtomicU64::new(0));
     let max = if opts.allow_more_connections {
         MAX_CONNECTIONS_UNLOCKED

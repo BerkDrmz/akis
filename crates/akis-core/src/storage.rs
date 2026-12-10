@@ -9,22 +9,63 @@ pub const PART_SUFFIX: &str = ".akis.part";
 pub struct PartFile {
     file: File,
     path: PathBuf,
+    _claim: Claim,
+}
+
+/// Bu süreçte süren indirmelerin geçici dosyaları (küçük harfli yol: büyük/küçük harf
+/// duyarsız dosya sistemlerinde `A` ile `a` aynı dosyadır).
+static CLAIMED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Geçici dosya adının sahipliği; düşünce ad serbest kalır.
+struct Claim(String);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        CLAIMED.lock().unwrap().retain(|k| *k != self.0);
+    }
 }
 
 impl PartFile {
-    /// Hedef klasörde `<ad>.akis.part` oluşturur veya açar; boyut biliniyorsa yer ayırır.
-    pub fn open(dir: &Path, name: &str, size: Option<u64>) -> io::Result<Self> {
+    /// Hedef klasörde `<ad>.akis.part` dosyasını bu indirme için alır (yoksa oluşturur). Aynı
+    /// klasörde aynı adı süren başka bir indirme kullanıyorsa `None`: iki indirme tek geçici
+    /// dosyaya yazıp birbirini bozmasın. Bu süreç içinde her yerde, Unix'te başka süreçlere
+    /// karşı da (dosya kilidi). Windows'ta kilit kullanılmaz: zorunlu kilit özetin okumasını
+    /// engellerdi.
+    pub fn claim(dir: &Path, name: &str) -> io::Result<Option<Self>> {
         let path = dir.join(format!("{name}{PART_SUFFIX}"));
+        let key = path.to_string_lossy().to_lowercase();
+        {
+            let mut claimed = CLAIMED.lock().unwrap();
+            if claimed.contains(&key) {
+                return Ok(None);
+            }
+            claimed.push(key.clone());
+        }
+        let claim = Claim(key);
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(&path)?;
-        if let Some(size) = size {
-            preallocate(&file, size)?;
+        // Kilit desteklenmiyorsa (bazı ağ dosya sistemleri) yalnızca süreç içi koruma kalır.
+        #[cfg(unix)]
+        if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
+            return Ok(None);
         }
-        Ok(Self { file, path })
+        Ok(Some(Self {
+            file,
+            path,
+            _claim: claim,
+        }))
+    }
+
+    /// Boyut biliniyorsa yer ayırır.
+    pub fn reserve(&self, size: Option<u64>) -> io::Result<()> {
+        match size {
+            Some(size) => preallocate(&self.file, size),
+            None => Ok(()),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -188,14 +229,19 @@ pub fn free_name(dir: &Path, name: &str) -> PathBuf {
     if !first.exists() {
         return first;
     }
+    (1..)
+        .map(|n| dir.join(numbered(name, n)))
+        .find(|p| !p.exists())
+        .expect("sonsuz aday")
+}
+
+/// `ad.uzantı` → `ad (n).uzantı`.
+pub fn numbered(name: &str, n: usize) -> String {
     let (stem, ext) = match name.rfind('.') {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),
     };
-    (1..)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .expect("sonsuz aday")
+    format!("{stem} ({n}){ext}")
 }
 
 /// Yayımlanan dosyaya uygulananlar (F03, F04).

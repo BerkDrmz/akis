@@ -1099,3 +1099,46 @@ async fn endless_stream_is_stopped_and_kept() {
     assert_eq!(paused.status, Status::Paused);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Aynı klasöre aynı anda başlayan, aynı adı alan (sunucu ad vermiyor: "indirme") üç farklı
+/// indirme ayrı geçici dosyaya yazar; üçü de kendi içeriğiyle, ayrı adla biter.
+#[tokio::test(flavor = "multi_thread")]
+async fn same_name_downloads_at_once_do_not_share_a_part_file() {
+    let dir = tmp("samename");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let mut labs = Vec::new();
+    let mut ids = Vec::new();
+    for i in 0..3u64 {
+        let body = content(2 * MB + i * 4096);
+        let lab = start(
+            body.clone(),
+            Faults {
+                rate: 4 * MB,
+                ..Default::default()
+            },
+        )
+        .await;
+        labs.push((lab, body));
+    }
+    for (lab, body) in &labs {
+        let rec = m
+            .add(AddRequest {
+                url: lab.url(""),
+                expected_sha256: Some(sha(body)),
+                ..Default::default()
+            })
+            .unwrap();
+        ids.push(rec.id);
+    }
+    let mut paths = Vec::new();
+    for id in ids {
+        let done = finished(&mut rx, id).await;
+        assert_eq!(done.status, Status::Done, "{:?}", done.error);
+        paths.push(done.path.unwrap());
+    }
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), 3, "{paths:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

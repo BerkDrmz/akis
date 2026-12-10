@@ -35,6 +35,7 @@ Bir segment kısaltıldığında sahibine ait istek zaten `bytes=a-b` ile gönde
 ## Depolama (`akis_core::storage`)
 
 - Geçici dosya: hedef klasörde `<ad>.akis.part`; durum SQLite'ta.
+- Geçici dosya indirmeye özeldir (`PartFile::claim`): aynı klasörde aynı adı süren başka indirme varsa (süreç içinde kayıt, Unix'te ayrıca dosya kilidi) numaralı ad (`ad (1).uzantı`) seçilir ve ilk ilerlemeyle yöneticiye bildirilir. Eskiden aynı adı alan eşzamanlı indirmeler tek geçici dosyaya yazıyordu (içerik karışıyor, biri yayımlanamıyordu).
 - Konumlu yazma (`pwrite` / `seek_write`); önceden ayırma: macOS `F_PREALLOCATE`, Linux `fallocate`, Windows `SetEndOfFile` (+ isteğe bağlı `SetFileValidData`).
 - Devam ederken `If-Range` + ETag/Last-Modified; uyuşmazlıkta tamamlanan parçalar atılır.
 - Yayımlama: SHA-256 doğrulaması → aynı ad varsa numaralı ad → atomik `rename` → kaynak etiketi.
