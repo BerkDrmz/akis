@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, Keyboard, BookOpen, MessageSquareWarning, Package, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
 import { AccountsDialog } from "@/components/AccountsDialog";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
+import { TorrentDialog } from "@/components/TorrentDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
@@ -107,6 +108,7 @@ export default function App() {
   const [showGeneral, setShowGeneral] = useState(false);
   const [showBrowsers, setShowBrowsers] = useState(false);
   const [showAccounts, setShowAccounts] = useState(false);
+  const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
@@ -447,6 +449,12 @@ export default function App() {
     e.preventDefault();
     const raw = url.trim();
     if (!raw) return;
+    // A02 / K01: Magnet bağlantısı doğrudan BitTorrent penceresinde açılır.
+    if (raw.toLowerCase().startsWith("magnet:?")) {
+      setUrl("");
+      setTorrentDialog({ magnet: raw });
+      return;
+    }
     const found = await engine.extractLinks(raw);
     const links = found.links.length ? found.links : raw.split(/\s+/).filter(Boolean);
     // Birden çok bağlantı ya da eklenemeyen bağlantı: ekleme penceresinde gözden geçirilir.
@@ -956,6 +964,9 @@ export default function App() {
         <Button variant="ghost" size="icon" onClick={() => setGrabber({})} aria-label={t("Bağlantı toplayıcı", "Link grabber")} title={t(`Bağlantı toplayıcı (${isMac ? "⇧⌘G" : "Ctrl+Shift+G"})`, `Link grabber (${isMac ? "⇧⌘G" : "Ctrl+Shift+G"})`)}>
           <Package />
         </Button>
+        <Button variant="ghost" size="icon" onClick={() => setTorrentDialog({})} aria-label={t("BitTorrent ve RSS", "BitTorrent & RSS")} title={t("BitTorrent, Magnet ve RSS", "BitTorrent, Magnet & RSS")}>
+          <Magnet />
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t(`Toplu ekle, şablon, liste dosyası (${modKey}N / ${modKey}B)`, `Bulk add, pattern, list file (${modKey}N / ${modKey}B)`)}>
           <ListPlus />
         </Button>
@@ -1359,6 +1370,9 @@ export default function App() {
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
       <AnimatePresence>{showBrowsers && <BrowsersDialog onClose={() => setShowBrowsers(false)} />}</AnimatePresence>
       <AnimatePresence>{showAccounts && <AccountsDialog onClose={() => setShowAccounts(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} onClose={() => setTorrentDialog(null)} />}
+      </AnimatePresence>
       <AnimatePresence>
         {grabber && (
           <LinkGrabberDialog

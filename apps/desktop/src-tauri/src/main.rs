@@ -35,6 +35,7 @@ mod shell;
 mod sounds;
 mod switches;
 mod theme;
+mod torrent_ui;
 mod transfer;
 mod update;
 mod winstate;
@@ -896,6 +897,29 @@ fn main() {
             extract_ui::archive_extract_download,
             extract_ui::archive_test_download,
             extract_ui::archive_repair_zip,
+            torrent_ui::torrent_list,
+            torrent_ui::torrent_settings_get,
+            torrent_ui::torrent_settings_set,
+            torrent_ui::torrent_add_magnet,
+            torrent_ui::torrent_add_file,
+            torrent_ui::torrent_pick_file,
+            torrent_ui::torrent_pick_blocklist,
+            torrent_ui::torrent_set_files,
+            torrent_ui::torrent_rename_file,
+            torrent_ui::torrent_recheck,
+            torrent_ui::torrent_reannounce,
+            torrent_ui::torrent_add_tracker,
+            torrent_ui::torrent_set_sequential,
+            torrent_ui::torrent_set_state,
+            torrent_ui::torrent_delete,
+            torrent_ui::torrent_copy_magnet,
+            torrent_ui::torrent_parse_preview,
+            torrent_ui::torrent_rss_state,
+            torrent_ui::torrent_rss_save_feed,
+            torrent_ui::torrent_rss_delete_feed,
+            torrent_ui::torrent_rss_save_rule,
+            torrent_ui::torrent_rss_delete_rule,
+            torrent_ui::torrent_rss_poll,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

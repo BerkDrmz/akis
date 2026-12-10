@@ -354,6 +354,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - **Debrid hesapları (H02, `hosts.rs`, `AccountsDialog.tsx`, `FileInfoDialog.tsx`)**: Real-Debrid, AllDebrid, Premiumize, TorBox ve Mega-Debrid. Hesap üst verisi SQLite'ta (`debrid_accounts`), sırlar yalnızca `SecretStore`'da tutulur. Kodla oturum açmada `validate_official_auth_url` yalnızca servisin resmi HTTPS alan adının açılmasına izin verir. Dosya bilgisi penceresinde etkin hesap rozeti ve "doğrudan indir (Debrid atla)" anahtarı görünür; magnet gönderimi ve servis bakımında 1 saate kadar artan bekleme takvimi desteklenir.
 - **Yol kapsamlı girişler ve taşınabilir kasa (H03, `manager/adding.rs`, `secrets.rs::EncryptedVault`)**: `Login.path_prefix` HTTP/HTTPS ve FTP/FTPS adreslerinde en uzun segment uyumlu önek eşleşmesi yapar; parolalar arayüzde gizlenir. Taşınabilir kipte sırlar `<akis-data>/kasa.enc` (`0600`) dosyasında PBKDF2-HMAC-SHA256 (200.000 yineleme) + AES-256-GCM ile şifreli saklanır.
 
+## BitTorrent ve RSS otomasyonu (0.8.0-dev, M4: K01–K08)
+
+- **Bencode, SHA-1, `.torrent` oluşturucu, Magnet ve IP engel listesi (`crates/akis-core/src/manager/bencode.rs`)**: Dış bağımlılık eklemeden derinlik (64) ve boyut (10 MB, K06) korumalı Bencode kodlayıcı/çözücü, FIPS 180-4 SHA-1 (`btih`) ve SHA-256 (`btmh` v2) özetleme, `create_torrent` (K07, `akis torrent-create` + `akis torrent-info`), P2P aralık + CIDR destekli `IpBlocklist`, SSRF koruyucu (`is_allowed_peer`, `is_allowed_tracker_url`) ve yalnızca ana sürüm gösteren `CLIENT_USER_AGENT` (`Akis/0`).
+- **Oturum yönetimi ve K08 dosya güvenliği (`crates/akis-core/src/manager/torrent.rs`)**: Çakışan kullanıcı dosyalarının üzerine asla yazmaz (`non_colliding_name` + `owned_by_akis`), silerken yalnızca Akış'ın oluşturduğu dosyaları siler, `OpenFilePool` ile açık dosya bütçesini sınırlar, duraklatılmış torrentlerin bitmiş parça bit haritasını kalıcı saklar. Gerçek SHA-1 `recheck_torrent`, ilk ve son parçayı öne alan `next_sequential_pieces`, BEP-3 HTTP `reannounce_torrent` ve sonradan dosya seçimi / ad-uzantı ayrı yeniden adlandırma desteklenir.
+- **RSS otomasyonu (`crates/akis-core/src/manager/torrent_rss.rs`, K04)**: RSS 2.0/Atom besleme ayrıştırıcısı, joker ve regex içermeli/içermemeli kurallar, `1x5-8` / `S01E05` / `S01E05-E12` bölüm aralığı süzgeci, bölüm tekilleştirme (`seen_keys`), kural klasörü ve başlatmadan ekleme.
+- **Masaüstü (`torrent_ui.rs`, `TorrentDialog.tsx`, `App.tsx`)**: Üst çubukta BitTorrent düğmesi ve doğrudan `magnet:?` algılama; 5 sekmeli torrent inceleme (Dosyalar, Eşler, Tracker'lar, Parçalar haritası, Genel), RSS kuralları ve Ayarlar/Güvenlik ekranı.
+
 
 
 

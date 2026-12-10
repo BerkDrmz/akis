@@ -371,6 +371,131 @@ export interface GrabAddSummary {
   errors: string[];
 }
 
+/** BitTorrent ve RSS (K01–K08, `torrent.rs`, `torrent_rss.rs`). */
+export type TorrentState = "downloading" | "seeding" | "paused" | "checking" | "done" | "error";
+
+export interface TorrentFileEntry {
+  index: number;
+  rel_path: string;
+  display_name: string;
+  size: number;
+  selected: boolean;
+  owned_by_akis: boolean;
+  completed_bytes: number;
+}
+
+export interface TorrentTracker {
+  url: string;
+  status: string;
+  seeders: number | null;
+  leechers: number | null;
+  peers: number;
+  last_error: string | null;
+}
+
+export interface TorrentPeer {
+  ip: string;
+  port: number;
+  client: string;
+  down_bps: number;
+  up_bps: number;
+  progress: number;
+}
+
+export interface TorrentRecord {
+  id: number;
+  info_hash: string;
+  info_hash_v2: string | null;
+  name: string;
+  save_dir: string;
+  no_outer_folder: boolean;
+  use_existing_files: boolean;
+  sequential: boolean;
+  state: TorrentState;
+  total_size: number;
+  downloaded_bytes: number;
+  uploaded_bytes: number;
+  seeding_secs: number;
+  piece_length: number;
+  piece_count: number;
+  pieces_have: boolean[];
+  files: TorrentFileEntry[];
+  trackers: TorrentTracker[];
+  peers: TorrentPeer[];
+  is_multi_file: boolean;
+  error: string | null;
+  added_at: number;
+}
+
+export interface TorrentAddOptions {
+  save_dir?: string | null;
+  no_outer_folder?: boolean;
+  use_existing_files?: boolean;
+  start_paused?: boolean;
+  sequential?: boolean;
+  selected_files?: number[] | null;
+}
+
+export interface TorrentSettings {
+  seed_after_finish: boolean;
+  seed_ratio_limit: number | null;
+  seed_minutes_limit: number | null;
+  global_upload_limit_kib: number | null;
+  associate_magnet: boolean;
+  associate_torrent: boolean;
+  save_torrent_links_as_file: boolean;
+  incoming_enabled: boolean;
+  upnp_enabled: boolean;
+  utp_enabled: boolean;
+  dht_enabled: boolean;
+  local_peer_discovery: boolean;
+  announce_local_network: boolean;
+  socks5_proxy: string | null;
+  bind_interface: string | null;
+  blocklist_path: string | null;
+  public_trackers: string[];
+  custom_trackers: string[];
+  max_open_files: number;
+}
+
+export type RssMatchMode = "wildcard" | "regex";
+
+export interface RssFeed {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  last_checked: number | null;
+  last_error: string | null;
+}
+
+export interface RssRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  include: string;
+  exclude: string;
+  mode: RssMatchMode;
+  episode_filter: string | null;
+  dedupe_episodes: boolean;
+  save_dir: string | null;
+  add_paused: boolean;
+  feed_ids: string[];
+  seen_keys: string[];
+}
+
+export interface RssState {
+  feeds: RssFeed[];
+  rules: RssRule[];
+}
+
+export interface RssPollSummary {
+  checked_feeds: number;
+  matched_items: number;
+  added_torrents: number;
+  errors: string[];
+}
+
 /** Debrid hesapları ve site modülleri (H01–H02, `hosts.rs`). */
 export type DebridProvider = "real_debrid" | "all_debrid" | "premiumize" | "tor_box" | "mega_debrid";
 
@@ -1089,6 +1214,32 @@ export const engine = {
   testDownloadArchive: (id: number, password?: string | null) =>
     invoke<ArchiveTestReport>("archive_test_download", { id, password: password ?? null }),
   repairDamagedZip: (id: number) => invoke<ZipRepairReport>("archive_repair_zip", { id }),
+  torrentList: () => invoke<TorrentRecord[]>("torrent_list"),
+  torrentSettings: () => invoke<TorrentSettings>("torrent_settings_get"),
+  setTorrentSettings: (settings: TorrentSettings) => invoke<TorrentSettings>("torrent_settings_set", { settings }),
+  torrentAddMagnet: (magnet: string, options?: TorrentAddOptions | null) =>
+    invoke<TorrentRecord>("torrent_add_magnet", { magnet, options: options ?? null }),
+  torrentAddFile: (path: string, options?: TorrentAddOptions | null) =>
+    invoke<TorrentRecord>("torrent_add_file", { path, options: options ?? null }),
+  torrentPickFile: () => invoke<string | null>("torrent_pick_file"),
+  torrentPickBlocklist: () => invoke<string | null>("torrent_pick_blocklist"),
+  torrentSetFiles: (id: number, selected: number[]) => invoke<TorrentRecord>("torrent_set_files", { id, selected }),
+  torrentRenameFile: (id: number, fileIndex: number, stem: string, ext: string) =>
+    invoke<TorrentRecord>("torrent_rename_file", { id, fileIndex, stem, ext }),
+  torrentRecheck: (id: number) => invoke<TorrentRecord>("torrent_recheck", { id }),
+  torrentReannounce: (id: number) => invoke<TorrentRecord>("torrent_reannounce", { id }),
+  torrentAddTracker: (id: number, url: string) => invoke<TorrentRecord>("torrent_add_tracker", { id, url }),
+  torrentSetSequential: (id: number, sequential: boolean) =>
+    invoke<TorrentRecord>("torrent_set_sequential", { id, sequential }),
+  torrentSetState: (id: number, state: TorrentState) => invoke<TorrentRecord>("torrent_set_state", { id, state }),
+  torrentDelete: (id: number, withFiles: boolean) => invoke<number>("torrent_delete", { id, withFiles }),
+  torrentCopyMagnet: (id: number) => invoke<string>("torrent_copy_magnet", { id }),
+  torrentRssState: () => invoke<RssState>("torrent_rss_state"),
+  torrentRssSaveFeed: (feed: RssFeed) => invoke<RssState>("torrent_rss_save_feed", { feed }),
+  torrentRssDeleteFeed: (id: string) => invoke<RssState>("torrent_rss_delete_feed", { id }),
+  torrentRssSaveRule: (rule: RssRule) => invoke<RssState>("torrent_rss_save_rule", { rule }),
+  torrentRssDeleteRule: (id: string) => invoke<RssState>("torrent_rss_delete_rule", { id }),
+  torrentRssPoll: () => invoke<RssPollSummary>("torrent_rss_poll"),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

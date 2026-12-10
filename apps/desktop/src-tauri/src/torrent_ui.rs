@@ -1,0 +1,197 @@
+//! BitTorrent ve RSS masaüstü köprüsü (K01–K06).
+
+use std::path::PathBuf;
+
+use akis_core::manager::torrent::{
+    self, MAX_TORRENT_BYTES, TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState,
+};
+use akis_core::manager::torrent_rss::{RssFeed, RssPollSummary, RssRule, RssState};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::lang::{self, t};
+use crate::{Mgr, err};
+
+#[tauri::command]
+pub fn torrent_list(m: State<'_, Mgr>) -> Vec<TorrentRecord> {
+    m.list_torrents()
+}
+
+#[tauri::command]
+pub fn torrent_settings_get(m: State<'_, Mgr>) -> TorrentSettings {
+    m.torrent_settings()
+}
+
+#[tauri::command]
+pub fn torrent_settings_set(
+    m: State<'_, Mgr>,
+    settings: TorrentSettings,
+) -> Result<TorrentSettings, String> {
+    m.set_torrent_settings(settings).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_add_magnet(
+    m: State<'_, Mgr>,
+    magnet: String,
+    options: Option<TorrentAddOptions>,
+) -> Result<TorrentRecord, String> {
+    m.add_magnet(&magnet, options.unwrap_or_default())
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_add_file(
+    m: State<'_, Mgr>,
+    path: PathBuf,
+    options: Option<TorrentAddOptions>,
+) -> Result<TorrentRecord, String> {
+    let meta = std::fs::metadata(&path).map_err(err)?;
+    if meta.len() > MAX_TORRENT_BYTES as u64 {
+        return Err("Torrent dosyası 10 MB üst sınırını aşıyor.".into());
+    }
+    let bytes = std::fs::read(&path).map_err(err)?;
+    m.add_torrent_bytes(&bytes, options.unwrap_or_default())
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_pick_file(app: AppHandle) -> Option<String> {
+    let en = lang::is_en(&app);
+    app.dialog()
+        .file()
+        .set_title(t(en, ".torrent dosyası seç", "Select .torrent file"))
+        .add_filter("BitTorrent", &["torrent"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn torrent_pick_blocklist(app: AppHandle) -> Option<String> {
+    let en = lang::is_en(&app);
+    app.dialog()
+        .file()
+        .set_title(t(en, "IP engel listesi seç", "Select IP blocklist"))
+        .add_filter(t(en, "Engel listesi", "Blocklist"), &["p2p", "txt", "dat", "cidr"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn torrent_set_files(
+    m: State<'_, Mgr>,
+    id: u64,
+    selected: Vec<usize>,
+) -> Result<TorrentRecord, String> {
+    m.set_torrent_files(id, &selected).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_rename_file(
+    m: State<'_, Mgr>,
+    id: u64,
+    file_index: usize,
+    stem: String,
+    ext: String,
+) -> Result<TorrentRecord, String> {
+    m.rename_torrent_file(id, file_index, &stem, &ext)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_recheck(m: State<'_, Mgr>, id: u64) -> Result<TorrentRecord, String> {
+    m.recheck_torrent(id).map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_reannounce(m: State<'_, Mgr>, id: u64) -> Result<TorrentRecord, String> {
+    m.reannounce_torrent(id).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_add_tracker(
+    m: State<'_, Mgr>,
+    id: u64,
+    url: String,
+) -> Result<TorrentRecord, String> {
+    m.add_torrent_tracker(id, &url).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_set_sequential(
+    m: State<'_, Mgr>,
+    id: u64,
+    sequential: bool,
+) -> Result<TorrentRecord, String> {
+    m.set_torrent_sequential(id, sequential).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_set_state(
+    m: State<'_, Mgr>,
+    id: u64,
+    state: TorrentState,
+) -> Result<TorrentRecord, String> {
+    m.set_torrent_state(id, state).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_delete(m: State<'_, Mgr>, id: u64, with_files: bool) -> Result<usize, String> {
+    m.delete_torrent(id, with_files).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_copy_magnet(m: State<'_, Mgr>, id: u64) -> Result<String, String> {
+    let rec = m
+        .list_torrents()
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or("Torrent bulunamadı.")?;
+    let uri = rec.magnet_uri();
+    let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(uri.clone()));
+    Ok(uri)
+}
+
+#[tauri::command]
+pub fn torrent_parse_preview(path: PathBuf) -> Result<torrent::TorrentMeta, String> {
+    let meta = std::fs::metadata(&path).map_err(err)?;
+    if meta.len() > MAX_TORRENT_BYTES as u64 {
+        return Err("Torrent dosyası 10 MB üst sınırını aşıyor.".into());
+    }
+    let bytes = std::fs::read(&path).map_err(err)?;
+    torrent::parse_torrent(&bytes)
+}
+
+// RSS komutları (K04)
+
+#[tauri::command]
+pub fn torrent_rss_state(m: State<'_, Mgr>) -> RssState {
+    m.rss_state()
+}
+
+#[tauri::command]
+pub fn torrent_rss_save_feed(m: State<'_, Mgr>, feed: RssFeed) -> Result<RssState, String> {
+    m.save_rss_feed(feed).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_rss_delete_feed(m: State<'_, Mgr>, id: String) -> Result<RssState, String> {
+    m.delete_rss_feed(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_rss_save_rule(m: State<'_, Mgr>, rule: RssRule) -> Result<RssState, String> {
+    m.save_rss_rule(rule).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_rss_delete_rule(m: State<'_, Mgr>, id: String) -> Result<RssState, String> {
+    m.delete_rss_rule(&id).map_err(err)
+}
+
+#[tauri::command]
+pub async fn torrent_rss_poll(m: State<'_, Mgr>) -> Result<RssPollSummary, String> {
+    m.poll_rss_feeds().await.map_err(err)
+}
