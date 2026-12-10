@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import { engine, errorText, type AddSummary, type ImportedList, type ListEntry, type Queue, type Unsupported, type Wildcard } from "@/lib/engine";
 import { cn } from "@/lib/utils";
+import { isEn, locale, plural, t } from "@/lib/i18n";
+import { queueName } from "@/lib/names";
 import { FolderField, nameFromUrl, Note, Segmented } from "./parts";
 
 export type AddTab = "links" | "template" | "file";
@@ -32,9 +34,9 @@ function LinkRows({ urls, unsupported, checked, onToggle }: { urls: string[]; un
   return (
     <div className="overflow-hidden rounded-xl border border-border">
       <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-        <input type="checkbox" aria-label="Tümünü seç" checked={all} onChange={() => onToggle(null)} />
-        <span className="tabular-nums">{checked.size} / {urls.length} seçili</span>
-        {unsupported.length > 0 && <span className="ml-auto">{unsupported.length} bağlantı eklenemez</span>}
+        <input type="checkbox" aria-label={t("Tümünü seç", "Select all")} checked={all} onChange={() => onToggle(null)} />
+        <span className="tabular-nums">{t(`${checked.size} / ${urls.length} seçili`, `${checked.size} / ${urls.length} selected`)}</span>
+        {unsupported.length > 0 && <span className="ml-auto">{t(`${unsupported.length} bağlantı eklenemez`, `${unsupported.length} ${plural(unsupported.length, "", "link", "links")} can't be added`)}</span>}
       </div>
       <ul className="max-h-56 overflow-y-auto py-1">
         {urls.slice(0, MAX_ROWS).map((u) => {
@@ -49,10 +51,10 @@ function LinkRows({ urls, unsupported, checked, onToggle }: { urls: string[]; un
             </li>
           );
         })}
-        {urls.length > MAX_ROWS && <li className="px-3 py-1 text-xs text-muted-foreground">+{urls.length - MAX_ROWS} bağlantı daha</li>}
+        {urls.length > MAX_ROWS && <li className="px-3 py-1 text-xs text-muted-foreground">{t(`+${urls.length - MAX_ROWS} bağlantı daha`, `+${urls.length - MAX_ROWS} more ${plural(urls.length - MAX_ROWS, "", "link", "links")}`)}</li>}
         {unsupported.slice(0, 50).map((u) => (
           <li key={u.link} className="flex items-center gap-2.5 px-3 py-1 opacity-60" title={u.link}>
-            <input type="checkbox" disabled aria-label="Eklenemez" />
+            <input type="checkbox" disabled aria-label={t("Eklenemez", "Can't be added")} />
             <span className="min-w-0 truncate font-mono text-12">{u.link}</span>
             <span className="ml-auto shrink-0 text-11 text-muted-foreground">{u.reason}</span>
           </li>
@@ -107,7 +109,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
 
   // Metin değişince bağlantılar ayıklanır; yeni bulunanlar seçili gelir.
   useEffect(() => {
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       engine.extractLinks(text).then((x) => {
         const prev = seen.current;
         seen.current = x.links;
@@ -115,19 +117,19 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
         setFound(x);
       });
     }, 120);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [text]);
 
   const hasStar = template.includes("*");
   useEffect(() => {
     if (!template.trim()) return setExpanded({ urls: [], error: null });
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       engine
         .expandTemplate(template.trim(), hasStar ? wild : null)
         .then((urls) => setExpanded({ urls, error: null }))
         .catch((e) => setExpanded({ urls: [], error: errorText(e) }));
     }, 150);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [template, wild, hasStar]);
 
   const entries: ListEntry[] = useMemo(() => {
@@ -191,18 +193,18 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
   const preview = expanded.urls.length > 4 ? [...expanded.urls.slice(0, 3), "…", expanded.urls[expanded.urls.length - 1]] : expanded.urls;
 
   return (
-    <Dialog title="Bağlantı ekle" onClose={onClose} bare className="max-w-[40rem] p-0">
+    <Dialog title={t("Bağlantı ekle", "Add link")} onClose={onClose} bare className="max-w-[40rem] p-0">
       <form onSubmit={submit}>
         <div className="flex items-center gap-3 px-6 pt-5 pb-4">
-          <h2 className="text-17 font-semibold tracking-tight" aria-hidden>Ekle</h2>
+          <h2 className="text-17 font-semibold tracking-tight" aria-hidden>{t("Ekle", "Add")}</h2>
           <Segmented
-            label="Ekleme biçimi"
+            label={t("Ekleme biçimi", "Add method")}
             value={tab}
             onChange={setTab}
             options={[
-              { value: "links", label: <><Link2 aria-hidden /> Bağlantılar</> },
-              { value: "template", label: <><Braces aria-hidden /> Şablon</> },
-              { value: "file", label: <><FileDown aria-hidden /> Liste dosyası</> },
+              { value: "links", label: <><Link2 aria-hidden /> {t("Bağlantılar", "Links")}</> },
+              { value: "template", label: <><Braces aria-hidden /> {t("Şablon", "Template")}</> },
+              { value: "file", label: <><FileDown aria-hidden /> {t("Liste dosyası", "List file")}</> },
             ]}
           />
         </div>
@@ -213,7 +215,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
               {tab === "links" && (
                 <>
                   <div className="relative">
-                    <label htmlFor={ids.text} className="sr-only">Bağlantılar</label>
+                    <label htmlFor={ids.text} className="sr-only">{t("Bağlantılar", "Links")}</label>
                     <textarea
                       id={ids.text}
                       ref={area}
@@ -222,18 +224,18 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                       onChange={(e) => (setText(e.target.value), setFromClipboard(false))}
                       spellCheck={false}
                       rows={5}
-                      placeholder={"Bağlantıları yapıştır ya da buraya bırak.\nDüz liste, forum iletisi, HTML — içindeki adresler bulunur."}
+                      placeholder={t("Bağlantıları yapıştır ya da buraya bırak.\nDüz liste, forum iletisi, HTML — içindeki adresler bulunur.", "Paste links or drop them here.\nPlain list, forum post, HTML — addresses inside are found.")}
                       className="block w-full resize-none rounded-xl border border-border bg-muted/30 px-4 py-3 font-mono text-12h leading-relaxed outline-none placeholder:font-sans placeholder:text-13 focus-visible:border-primary/50 focus-visible:bg-background focus-visible:ring-4 focus-visible:ring-ring/25"
                     />
                     {fromClipboard && (
                       <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 text-11 text-muted-foreground ring-1 ring-border">
-                        <ClipboardPaste className="size-3" aria-hidden /> Panodan
+                        <ClipboardPaste className="size-3" aria-hidden /> {t("Panodan", "From clipboard")}
                       </span>
                     )}
                   </div>
                   {!text.trim() && recentUrls.length > 0 && (
                     <div className="grid gap-1">
-                      <p className="flex items-center gap-1.5 text-11 font-medium tracking-wide text-muted-foreground uppercase"><History className="size-3" aria-hidden /> Son eklenenler</p>
+                      <p className="flex items-center gap-1.5 text-11 font-medium tracking-wide text-muted-foreground uppercase"><History className="size-3" aria-hidden /> {t("Son eklenenler", "Recently added")}</p>
                       <ul className="grid">
                         {recentUrls.slice(0, 5).map((u) => (
                           <li key={u}>
@@ -253,23 +255,27 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
               {tab === "template" && (
                 <>
                   <div>
-                    <label htmlFor={ids.tpl} className="mb-1.5 block text-13 text-muted-foreground">Adres şablonu</label>
+                    <label htmlFor={ids.tpl} className="mb-1.5 block text-13 text-muted-foreground">{t("Adres şablonu", "URL template")}</label>
                     <input id={ids.tpl} autoFocus spellCheck={false} className={cn(field, "h-10 rounded-xl font-mono text-12h")} value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="https://site.com/galeri/foto[001-120].jpg" />
                     <p className="mt-1.5 text-xs text-muted-foreground">
-                      <code className="font-mono">[1-10]</code> sayı, <code className="font-mono">[001-120]</code> sıfır dolgulu, <code className="font-mono">[a-z]</code> harf aralığı; <code className="font-mono">*</code> için aralığı aşağıda ver.
+                      {isEn() ? (
+                        <><code className="font-mono">[1-10]</code> number, <code className="font-mono">[001-120]</code> zero-padded, <code className="font-mono">[a-z]</code> letter range; for <code className="font-mono">*</code> give the range below.</>
+                      ) : (
+                        <><code className="font-mono">[1-10]</code> sayı, <code className="font-mono">[001-120]</code> sıfır dolgulu, <code className="font-mono">[a-z]</code> harf aralığı; <code className="font-mono">*</code> için aralığı aşağıda ver.</>
+                      )}
                     </p>
                   </div>
                   <AnimatePresence initial={false}>
                     {hasStar && (
                       <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="flex items-end gap-2 overflow-hidden">
-                        {([["from", "Başlangıç"], ["to", "Bitiş"]] as const).map(([k, l]) => (
+                        {([["from", t("Başlangıç", "From")], ["to", t("Bitiş", "To")]] as const).map(([k, l]) => (
                           <div key={k} className="w-28">
                             <label htmlFor={ids[k]} className="mb-1 block text-xs text-muted-foreground">{l}</label>
                             <input id={ids[k]} className={cn(field, "rounded-lg font-mono")} value={wild[k]} onChange={(e) => setWild({ ...wild, [k]: e.target.value })} />
                           </div>
                         ))}
                         <div className="w-28">
-                          <label htmlFor={ids.width} className="mb-1 block text-xs text-muted-foreground">Basamak</label>
+                          <label htmlFor={ids.width} className="mb-1 block text-xs text-muted-foreground">{t("Basamak", "Digits")}</label>
                           <input id={ids.width} type="number" min={0} max={12} className={cn(field, "rounded-lg")} value={wild.width} onChange={(e) => setWild({ ...wild, width: Math.max(0, Math.min(12, Number(e.target.value) || 0)) })} />
                         </div>
                       </motion.div>
@@ -279,8 +285,8 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                   {expanded.urls.length > 0 && (
                     <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
                       <p className="mb-1.5 text-13">
-                        <motion.span key={expanded.urls.length} initial={{ opacity: 0.4 }} animate={{ opacity: 1 }} className="text-22 font-semibold tracking-tight tabular-nums">{expanded.urls.length.toLocaleString("tr-TR")}</motion.span>
-                        <span className="ml-1.5 text-muted-foreground">adres</span>
+                        <motion.span key={expanded.urls.length} initial={{ opacity: 0.4 }} animate={{ opacity: 1 }} className="text-22 font-semibold tracking-tight tabular-nums">{expanded.urls.length.toLocaleString(locale())}</motion.span>
+                        <span className="ml-1.5 text-muted-foreground">{plural(expanded.urls.length, "adres", "address", "addresses")}</span>
                       </p>
                       <ul className="grid gap-0.5 font-mono text-11h text-muted-foreground">
                         {preview.map((u, i) => (
@@ -301,13 +307,13 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                       className="group grid place-items-center gap-2 rounded-xl border border-dashed border-border px-6 py-10 text-center transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     >
                       <span className="grid size-11 place-items-center rounded-2xl bg-muted text-muted-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary"><Upload className="size-5" aria-hidden /></span>
-                      <span className="text-sm font-medium">Liste dosyası seç</span>
-                      <span className="text-xs text-muted-foreground">IDM <code>.ef2</code> ya da her satırda bir adres olan <code>.txt</code> · pencereye de bırakabilirsin</span>
+                      <span className="text-sm font-medium">{t("Liste dosyası seç", "Choose a list file")}</span>
+                      <span className="text-xs text-muted-foreground">{isEn() ? <>IDM <code>.ef2</code> or a <code>.txt</code> with one address per line · you can also drop it on the window</> : <>IDM <code>.ef2</code> ya da her satırda bir adres olan <code>.txt</code> · pencereye de bırakabilirsin</>}</span>
                     </button>
                   ) : (
                     <>
                       <LinkRows urls={list.entries.map((e) => e.url)} unsupported={list.unsupported} checked={listChecked} onToggle={(u) => setListChecked((c) => toggle(c, list.entries.map((e) => e.url), u))} />
-                      <button type="button" onClick={importFile} className="w-fit text-xs text-muted-foreground hover:text-foreground">Başka dosya seç</button>
+                      <button type="button" onClick={importFile} className="w-fit text-xs text-muted-foreground hover:text-foreground">{t("Başka dosya seç", "Choose another file")}</button>
                     </>
                   )}
                 </>
@@ -319,23 +325,23 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
           {!single && count > 0 && (
             <div>
               {auth.saved ? (
-                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Check className="size-3.5 text-success" aria-hidden /> Giriş kaydedildi: {auth.saved}</p>
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Check className="size-3.5 text-success" aria-hidden /> {t("Giriş kaydedildi:", "Sign-in saved:")} {auth.saved}</p>
               ) : !auth.open ? (
                 <button type="button" onClick={() => setAuth({ ...auth, open: true })} className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
-                  <KeyRound className="size-3.5" aria-hidden /> Site giriş istiyor mu?
+                  <KeyRound className="size-3.5" aria-hidden /> {t("Site giriş istiyor mu?", "Does the site require sign-in?")}
                 </button>
               ) : (
                 <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
                   <div>
-                    <label htmlFor={ids.user} className="mb-1 block text-xs text-muted-foreground">Kullanıcı</label>
+                    <label htmlFor={ids.user} className="mb-1 block text-xs text-muted-foreground">{t("Kullanıcı", "Username")}</label>
                     <input id={ids.user} className={cn(field, "rounded-lg")} autoComplete="username" value={auth.user} onChange={(e) => setAuth({ ...auth, user: e.target.value })} />
                   </div>
                   <div>
-                    <label htmlFor={ids.pass} className="mb-1 block text-xs text-muted-foreground">Parola</label>
+                    <label htmlFor={ids.pass} className="mb-1 block text-xs text-muted-foreground">{t("Parola", "Password")}</label>
                     <input id={ids.pass} type="password" className={cn(field, "rounded-lg")} autoComplete="current-password" value={auth.pass} onChange={(e) => setAuth({ ...auth, pass: e.target.value })} />
                   </div>
-                  <Button type="button" variant="secondary" disabled={!auth.user.trim() || !auth.pass} onClick={saveAuth}>Kaydet</Button>
-                  <p className="col-span-3 text-11 text-muted-foreground">Anahtar Zinciri'nde saklanır; yalnızca {nameFromUrl(entries[0].url).host} sitesine HTTPS ile gönderilir.</p>
+                  <Button type="button" variant="secondary" disabled={!auth.user.trim() || !auth.pass} onClick={saveAuth}>{t("Kaydet", "Save")}</Button>
+                  <p className="col-span-3 text-11 text-muted-foreground">{t(`Anahtar Zinciri'nde saklanır; yalnızca ${nameFromUrl(entries[0].url).host} sitesine HTTPS ile gönderilir.`, `Stored in Keychain; sent only to ${nameFromUrl(entries[0].url).host} over HTTPS.`)}</p>
                 </div>
               )}
             </div>
@@ -347,13 +353,13 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
         <footer className="grid gap-3 rounded-b-2xl border-t border-border bg-muted/40 px-6 py-4">
           {!single && (
             <div className="grid grid-cols-[1fr_auto] items-center gap-2">
-              <label htmlFor={ids.dir} className="sr-only">Klasör</label>
+              <label htmlFor={ids.dir} className="sr-only">{t("Klasör", "Folder")}</label>
               <FolderField id={ids.dir} value={dir} recent={recentDirs} onChange={setDir} />
-              <label htmlFor={ids.when} className="sr-only">Ne zaman</label>
+              <label htmlFor={ids.when} className="sr-only">{t("Ne zaman", "When")}</label>
               <select id={ids.when} value={when} onChange={(e) => setWhen(e.target.value)} className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <option value="now">Hemen başlat</option>
+                <option value="now">{t("Hemen başlat", "Start now")}</option>
                 {userQueues.map((q) => (
-                  <option key={q.id} value={q.id}>Sonra: {q.name}</option>
+                  <option key={q.id} value={q.id}>{t("Sonra:", "Later:")} {queueName(q)}</option>
                 ))}
               </select>
             </div>
@@ -362,13 +368,13 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
             {!single && count > 1 && (
               <label htmlFor={ids.dup} className="flex items-center gap-2 text-xs text-muted-foreground">
                 <input id={ids.dup} type="checkbox" checked={keepDup} onChange={(e) => setKeepDup(e.target.checked)} />
-                Listede olanları da ekle
+                {t("Listede olanları da ekle", "Add ones already in the list")}
               </label>
             )}
-            <Button type="button" variant="ghost" className="ml-auto" onClick={onClose}>Vazgeç</Button>
+            <Button type="button" variant="ghost" className="ml-auto" onClick={onClose}>{t("Vazgeç", "Cancel")}</Button>
             <Button type="submit" disabled={!count || busy} className="min-w-32">
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />}
-              {single ? "Devam" : count > 1 ? `${count.toLocaleString("tr-TR")} indirme ekle` : "Ekle"}
+              {single ? t("Devam", "Continue") : count > 1 ? t(`${count.toLocaleString(locale())} indirme ekle`, `Add ${count.toLocaleString(locale())} downloads`) : t("Ekle", "Add")}
             </Button>
           </div>
         </footer>

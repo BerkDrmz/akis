@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { engine, type UpdateStatus } from "@/lib/engine";
+import { locale, t } from "@/lib/i18n";
 
 /** Güncelleme durumunu izler (P06): ilk değer komuttan, sonrası olaylardan. */
 export function useUpdateStatus(): UpdateStatus | null {
@@ -27,7 +28,7 @@ function Progress({ done, total }: { done: number; total: number | null }) {
     <div className="grid gap-1">
       <div
         role="progressbar"
-        aria-label="Güncelleme indiriliyor"
+        aria-label={t("Güncelleme indiriliyor", "Downloading update")}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct === null ? undefined : Math.round(pct)}
@@ -49,7 +50,7 @@ function Progress({ done, total }: { done: number; total: number | null }) {
 }
 
 function when(sec: number) {
-  return new Date(sec * 1000).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" });
+  return new Date(sec * 1000).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" });
 }
 
 /** Genel penceresindeki "Güncellemeler" satırı: durum, denetle, güncelle. */
@@ -67,27 +68,27 @@ export function UpdateSection() {
       text = status.reason;
       break;
     case "idle":
-      text = "Henüz denetlenmedi.";
+      text = t("Henüz denetlenmedi.", "Not checked yet.");
       break;
     case "checking":
-      text = "Denetleniyor…";
+      text = t("Denetleniyor…", "Checking…");
       break;
     case "current":
-      text = `Akış güncel (${status.version}). Son denetim: ${when(status.checked_at)}.`;
+      text = t(`Akış güncel (${status.version}). Son denetim: ${when(status.checked_at)}.`, `Akış is up to date (${status.version}). Last checked: ${when(status.checked_at)}.`);
       break;
     case "available":
       text = (
         <>
-          <span className="font-medium text-foreground">Akış {status.version} hazır</span> (şu an {status.current}).
+          <span className="font-medium text-foreground">{t(`Akış ${status.version} hazır`, `Akış ${status.version} is ready`)}</span> {t(`(şu an ${status.current}).`, `(currently ${status.current}).`)}
           {status.install.mode === "manual" && <span className="mt-1 block">{status.install.reason}</span>}
         </>
       );
       break;
     case "downloading":
-      text = `Akış ${status.version} indiriliyor; imzası doğrulanınca kurulacak.`;
+      text = t(`Akış ${status.version} indiriliyor; imzası doğrulanınca kurulacak.`, `Downloading Akış ${status.version}; it will be installed once its signature is verified.`);
       break;
     case "restarting":
-      text = `Akış ${status.version} kuruldu; yeniden başlatılıyor…`;
+      text = t(`Akış ${status.version} kuruldu; yeniden başlatılıyor…`, `Akış ${status.version} installed; restarting…`);
       break;
     case "failed":
       text = status.message;
@@ -111,10 +112,10 @@ export function UpdateSection() {
       {status.state !== "unavailable" && (
         <div className="flex gap-2">
           {status.state === "available" && status.install.mode === "auto" && (
-            <Button size="sm" disabled={busy} onClick={install}>Şimdi güncelle</Button>
+            <Button size="sm" disabled={busy} onClick={install}>{t("Şimdi güncelle", "Update now")}</Button>
           )}
           <Button size="sm" variant="secondary" disabled={busy} onClick={check}>
-            {status.state === "checking" ? "Denetleniyor…" : "Şimdi denetle"}
+            {status.state === "checking" ? t("Denetleniyor…", "Checking…") : t("Şimdi denetle", "Check now")}
           </Button>
         </div>
       )}
@@ -147,24 +148,24 @@ export function UpdateBanner() {
             <span className="min-w-0 flex-1">
               {status.state === "available" && (
                 <>
-                  <span className="font-medium">Akış {status.version}</span> hazır.
+                  <span className="font-medium">Akış {status.version}</span> {t("hazır.", "is ready.")}
                   {status.install.mode === "manual" && <span className="text-muted-foreground"> {status.install.reason}</span>}
                 </>
               )}
-              {status.state === "downloading" && <>Akış {status.version} indiriliyor…</>}
-              {status.state === "restarting" && <>Akış {status.version} kuruldu; yeniden başlatılıyor…</>}
+              {status.state === "downloading" && <>{t(`Akış ${status.version} indiriliyor…`, `Downloading Akış ${status.version}…`)}</>}
+              {status.state === "restarting" && <>{t(`Akış ${status.version} kuruldu; yeniden başlatılıyor…`, `Akış ${status.version} installed; restarting…`)}</>}
               {status.state === "failed" && <span className="text-destructive">{status.message}</span>}
             </span>
             {status.state === "available" && status.install.mode === "auto" && (
               <Button size="sm" className="h-7" onClick={() => (setError(null), engine.installUpdate().catch((e) => setError(String(e))))}>
-                Şimdi güncelle
+                {t("Şimdi güncelle", "Update now")}
               </Button>
             )}
             {status.state === "available" && (
-              <Button size="sm" variant="ghost" className="h-7" onClick={() => setHidden(status.version)}>Sonra</Button>
+              <Button size="sm" variant="ghost" className="h-7" onClick={() => setHidden(status.version)}>{t("Sonra", "Later")}</Button>
             )}
             {status.state === "failed" && (
-              <button type="button" onClick={() => (setHidden("failed"), setError(null))} aria-label="Kapat">
+              <button type="button" onClick={() => (setHidden("failed"), setError(null))} aria-label={t("Kapat", "Close")}>
                 <X className="size-4" />
               </button>
             )}

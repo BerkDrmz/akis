@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { engine, type RenderInfo } from "@/lib/engine";
+import { t } from "@/lib/i18n";
 
 /**
  * Çizim (P08). Yazılımsal çizimde saydamlık bulanıklığı ve canlandırmalar her karede işlemciye
@@ -52,13 +53,13 @@ export function setRenderInfo(next: RenderInfo) {
 function probe(): { name: string; software: boolean } {
   try {
     const gl = document.createElement("canvas").getContext("webgl", { failIfMajorPerformanceCaveat: false });
-    if (!gl) return { name: "WebGL yok", software: true };
+    if (!gl) return { name: t("WebGL yok", "No WebGL"), software: true };
     const ext = gl.getExtension("WEBGL_debug_renderer_info");
     const name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "");
     gl.getExtension("WEBGL_lose_context")?.loseContext();
     return { name, software: SOFTWARE.test(name) };
   } catch {
-    return { name: "WebGL yok", software: true };
+    return { name: t("WebGL yok", "No WebGL"), software: true };
   }
 }
 

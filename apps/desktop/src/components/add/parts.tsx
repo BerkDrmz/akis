@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, BookOpen, ChevronDown, Disc3, File, FileArchive, FileText, Film, FolderOpen, Image, Music, type LucideIcon } from "lucide-react";
 import { engine } from "@/lib/engine";
 import { cn, formatBytes } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 
 export const ICONS: Record<string, LucideIcon> = {
   compressed: FileArchive,
@@ -122,12 +123,12 @@ export function FolderField({ value, recent, onChange, id }: { value: string; re
       >
         <FolderOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="truncate">{shortPath(value, 3)}</span>
-        <span className="ml-auto shrink-0 text-xs text-muted-foreground">Değiştir</span>
+        <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("Değiştir", "Change")}</span>
       </button>
       {others.length > 0 && (
         <button
           type="button"
-          aria-label="Son kullanılan klasörler"
+          aria-label={t("Son kullanılan klasörler", "Recent folders")}
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
           className="grid h-9 w-8 shrink-0 place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -145,7 +146,7 @@ export function FolderField({ value, recent, onChange, id }: { value: string; re
             transition={{ duration: 0.12 }}
             className="absolute top-10 right-0 left-0 z-20 max-h-64 overflow-y-auto rounded-xl border border-border bg-background p-1 shadow-xl"
           >
-            <li className="px-2.5 pt-1.5 pb-1 text-11 font-medium tracking-wide text-muted-foreground uppercase">Son klasörler</li>
+            <li className="px-2.5 pt-1.5 pb-1 text-11 font-medium tracking-wide text-muted-foreground uppercase">{t("Son klasörler", "Recent folders")}</li>
             {others.map((d) => (
               <li key={d} role="none">
                 <button
@@ -182,8 +183,8 @@ export function DiskMeter({ size, free, enough }: { size: number | null; free: n
         />
       </div>
       <p className={cn("text-xs tabular-nums", enough ? "text-muted-foreground" : "text-destructive")}>
-        {size !== null ? `${formatBytes(size)} gerekli · ` : ""}
-        {formatBytes(free)} boş{!enough && " — yer yetmiyor"}
+        {size !== null ? t(`${formatBytes(size)} gerekli · `, `${formatBytes(size)} needed · `) : ""}
+        {formatBytes(free)} {t("boş", "free")}{!enough && t(" — yer yetmiyor", " — not enough space")}
       </p>
     </div>
   );

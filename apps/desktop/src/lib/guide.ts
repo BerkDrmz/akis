@@ -7,6 +7,8 @@
  * satır düğme sırası olur. HTML yorumlanmaz; metin React ile metin olarak çizilir.
  */
 
+import { locale } from "@/lib/i18n";
+
 export type Inline = { t: "text" | "bold" | "code"; v: string } | { t: "action"; v: string; action: string } | { t: "topic"; v: string; topic: string };
 export type Block =
   | { t: "p"; inl: Inline[] }
@@ -103,13 +105,13 @@ export function parseGuide(md: string): Guide {
     }
   }
   flush();
-  for (const t of guide.topics) t.text = [t.title, ...t.blocks.map(plain)].join(" ").toLocaleLowerCase("tr");
+  for (const t of guide.topics) t.text = [t.title, ...t.blocks.map(plain)].join(" ").toLocaleLowerCase(locale());
   return guide;
 }
 
 /** Arama: her sözcük konunun başlığında ya da metninde geçmeli (Türkçe küçük harfle). */
 export function searchTopics(topics: Topic[], q: string): Topic[] {
-  const words = q.toLocaleLowerCase("tr").split(/\s+/).filter(Boolean);
+  const words = q.toLocaleLowerCase(locale()).split(/\s+/).filter(Boolean);
   if (!words.length) return topics;
   return topics.filter((t) => words.every((w) => t.text.includes(w)));
 }

@@ -227,7 +227,7 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 ## İlk açılış penceresi (0.8.0-dev, M2)
 
 - Tek pencere (`SetupDialog`), ilk açılışta bir kez; Genel ayarlardan yeniden açılır. Durum veri klasöründe `kurulum.json` (`src-tauri/src/setup.rs`): görüldü mü, izin verilen araçlar, uzantısı önerilecek tarayıcılar. Makineye özgü olduğu için ayar aktarımına girmez.
-- Dil: sistem dili gösterilir; arayüz şimdilik yalnızca Türkçe (O05, M6).
+- Dil: `LanguagePicker` ile Türkçe / İngilizce seçimi (`Preferences.language`, varsayılan sistem diline göre).
 - Video yardımcı araçları (yt-dlp, FFmpeg, gallery-dl, JavaScript çalışma zamanı: deno, node, bun, qjs): `PATH` ve paket yöneticilerinin bilinen klasörlerinde (Homebrew, MacPorts, `~/.local/bin`, `~/.deno/bin`, `~/.bun/bin`, `~/.volta/bin`, nvm'nin Node sürümleri yeniden eskiye, Scoop, WinGet, snap) aranır; göreli `PATH` girdileri atlanır. Hiçbiri çalıştırılmaz ya da indirilmez; her biri ayrı onay kutusudur, video indirme (M6) yalnızca izin verilenleri kullanacak.
 - Tarayıcılar bilinen kurulum yollarından bulunur (macOS `/Applications` ve `~/Applications`, Windows Program Files ve `%LOCALAPPDATA%`, Linux program adları). Uzantı (M3) gelene kadar her tarayıcı için "hazır olunca öner" saklanır; şimdilik pano izleme (isteğe bağlı) önerilir.
 - "Başla" seçimleri kaydeder; pencereyi kapatmak yalnızca görüldü sayar, izin vermez.
@@ -270,4 +270,11 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Bütçeler, yöntem ve son sonuçlar `docs/PERF.md`'de; ölçüm `scripts/perf.py`, sahte veritabanı `crates/akis-core/examples/seed.rs`.
 - `AKIS_PERF` tanımlıyken masaüstü işaretleri stderr'e yazar (`src-tauri/src/perf.rs`, `src/lib/perf.ts`); tanımsızken ölçüm kodu çalışmaz.
 - Liste arayüze 1.000'erlik sayfalarla gelir: `list_downloads { after: [created_at, id], limit }` → `Manager::list_page` → `Store::list_page` (`ORDER BY created_at DESC, id DESC`, satır değeri karşılaştırmasıyla). `limit` verilmezse eski tek parça yanıt.
+
+## Arayüz dili (0.8.0-dev, O05)
+
+- Kullanıcı kararıyla şimdilik yalnızca Türkçe ve İngilizce desteklenir. Çekirdek `Preferences::language` (`Language`: `system`, `tr`, `en`; varsayılan `system`) ayar tablosunda saklanır; sistem dili `tr*` ise Türkçe, değilse İngilizce seçilir.
+- Arayüz (`src/lib/i18n.ts`): metinler yerinde `t(tr, en)` ile çift yazılır; modül yüklenirken dilin bilinmesi için son seçim `localStorage` (`akis-dil`) içinde önbelleklenir, açılışta tercih okununca fark varsa yeniden yüklenir. Dil değişince `akis://language` olayı ana pencere, menü çubuğu paneli ve "İndirme tamamlandı" penceresini aynı dile geçirir.
+- Yerleşik kuyruk ve kategori adları veritabanında Türkçe kalır; arayüzde görünen ad `src/lib/names.ts` ile çevrilir. Yardım ve gizlilik belgelerinin İngilizcesi `src/help/en/` altındadır.
+- 2. aşamada Rust tarafındaki metinler (macOS menü çubuğu, tepsi menüsü, bildirimler, hata açıklamaları) de bu tercihe bağlanacak.
 

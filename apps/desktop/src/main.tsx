@@ -4,6 +4,8 @@ import { MotionConfig } from "motion/react";
 import App from "./App";
 import { startRender, useLightEffects } from "@/lib/render";
 import { startAppearance, useAppearance } from "@/lib/appearance";
+import { engine } from "@/lib/engine";
+import { startLanguage } from "@/lib/i18n";
 import "./index.css";
 
 /** Hafif çizim kipinde (P08) Motion canlandırmaları azaltılmış harekete geçer. */
@@ -21,6 +23,7 @@ function Root() {
 }
 
 // Yazı tipi ve boyutu ilk çizimden önce gelsin (O01); en çok 800 ms beklenir.
+await startLanguage(engine.getPreferences);
 await startAppearance();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

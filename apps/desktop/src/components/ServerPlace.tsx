@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { engine, errorText, type ServerLocation } from "@/lib/engine";
+import { locale, t } from "@/lib/i18n";
 
 /** Aynı indirme için 5 dakika içinde yeniden ölçülmez (seçim değiştikçe sunucu yoklanmasın). */
 const cache = new Map<string, { at: number; loc: ServerLocation }>();
@@ -9,7 +10,7 @@ let names: Intl.DisplayNames | null = null;
 /** "DE" → "Almanya". */
 export function countryName(code: string): string {
   try {
-    names ??= new Intl.DisplayNames(["tr"], { type: "region" });
+    names ??= new Intl.DisplayNames([locale()], { type: "region" });
     return names.of(code) ?? code;
   } catch {
     return code;
@@ -19,21 +20,21 @@ export function countryName(code: string): string {
 /** "DE" → bayrak (bölge gösterge harfleri). */
 export const flagOf = (code: string) => String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
 
-const DISTANCE = { local: "yerel ağ", near: "yakın", medium: "orta", far: "uzak" } as const;
+const DISTANCE = { local: t("yerel ağ", "local network"), near: t("yakın", "near"), medium: t("orta", "medium"), far: t("uzak", "far") } as const;
 
 function distanceText(l: ServerLocation): string {
   const d = l.distance ? DISTANCE[l.distance] : null;
-  if (l.rtt_ms === null) return d ? `${d}, süre ölçülemedi` : "süre ölçülemedi";
+  if (l.rtt_ms === null) return d ? `${d}, ${t("süre ölçülemedi", "latency unavailable")}` : t("süre ölçülemedi", "latency unavailable");
   return `${d ?? "?"} (${l.rtt_ms} ms)`;
 }
 
 /** Tek satırlık özet ve bayrak. CDN'de ülke şirketin kayıt yeri olduğundan gösterilmez. */
 export function describe(l: ServerLocation): { flag: string | null; text: string } {
   const place = l.country ? countryName(l.country) : null;
-  if (l.proxy) return { flag: l.country, text: ["Proxy üzerinden", place, distanceText(l)].filter(Boolean).join(" · ") };
-  if (l.distance === "local") return { flag: null, text: l.rtt_ms === null ? "Yerel ağ" : `Yerel ağ (${l.rtt_ms} ms)` };
+  if (l.proxy) return { flag: l.country, text: [t("Proxy üzerinden", "Via proxy"), place, distanceText(l)].filter(Boolean).join(" · ") };
+  if (l.distance === "local") return { flag: null, text: l.rtt_ms === null ? t("Yerel ağ", "Local network") : `${t("Yerel ağ", "Local network")} (${l.rtt_ms} ms)` };
   if (l.cdn) return { flag: null, text: `${l.cdn} CDN · ${distanceText(l)}` };
-  return { flag: l.country, text: `${place ?? "Bilinmiyor"} · ${distanceText(l)}` };
+  return { flag: l.country, text: `${place ?? t("Bilinmiyor", "Unknown")} · ${distanceText(l)}` };
 }
 
 type State = { loc: ServerLocation } | { error: string } | null;
@@ -65,15 +66,15 @@ export function ServerPlace({ id, url }: { id: number; url: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  if (!state) return <span className="text-muted-foreground">Ölçülüyor…</span>;
-  if ("error" in state) return <span className="text-muted-foreground" title={state.error}>Bulunamadı</span>;
+  if (!state) return <span className="text-muted-foreground">{t("Ölçülüyor…", "Measuring…")}</span>;
+  if ("error" in state) return <span className="text-muted-foreground" title={state.error}>{t("Bulunamadı", "Not found")}</span>;
   const { loc } = state;
   const { flag, text } = describe(loc);
   const detail = [
-    loc.proxy ? `Proxy: ${loc.proxy}` : null,
-    loc.ip ? `Adres: ${loc.ip}` : null,
-    loc.cdn && loc.country ? `Adres bloğunun kayıtlı olduğu ülke: ${countryName(loc.country)}` : null,
-    "Konum verisi: IP Geolocation by DB-IP",
+    loc.proxy ? `${t("Proxy", "Proxy")}: ${loc.proxy}` : null,
+    loc.ip ? `${t("Adres", "Address")}: ${loc.ip}` : null,
+    loc.cdn && loc.country ? t(`Adres bloğunun kayıtlı olduğu ülke: ${countryName(loc.country)}`, `Country the address block is registered in: ${countryName(loc.country)}`) : null,
+    t("Konum verisi: IP Geolocation by DB-IP", "Location data: IP Geolocation by DB-IP"),
   ].filter(Boolean);
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1" title={detail.join("\n")}>

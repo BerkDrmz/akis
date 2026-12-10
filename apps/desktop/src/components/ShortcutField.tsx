@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Keyboard, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 import { display, fromEvent, hasStrongModifier } from "@/lib/shortcut";
 
 /** Kısayol kaydedici: düğmeye basınca bir sonraki tuş bileşimini yakalar; Esc vazgeçer. */
@@ -35,7 +36,7 @@ export function ShortcutField({
       if (!s) return setPending(null);
       if (!hasStrongModifier(s)) {
         setPending(s);
-        setError(`Kısayolda ${navigator.platform.includes("Mac") ? "⌘, ⌥ ya da ⌃" : "Ctrl, Alt ya da Win"} olmalı; yalnızca ⇧ yazmayı bozar.`);
+        setError(navigator.platform.includes("Mac") ? t("Kısayolda ⌘, ⌥ ya da ⌃ olmalı; yalnızca ⇧ yazmayı bozar.", "The shortcut needs ⌘, ⌥ or ⌃; ⇧ alone would interfere with typing.") : t("Kısayolda Ctrl, Alt ya da Win olmalı; yalnızca ⇧ yazmayı bozar.", "The shortcut needs Ctrl, Alt or Win; Shift alone would interfere with typing."));
         return;
       }
       setRecording(false);
@@ -53,7 +54,7 @@ export function ShortcutField({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [recording, onChange]);
 
-  const shown = recording ? (pending ? display(pending) : "Tuşlara basın…") : value ? display(value) : "Kısayol yok";
+  const shown = recording ? (pending ? display(pending) : t("Tuşlara basın…", "Press keys…")) : value ? display(value) : t("Kısayol yok", "No shortcut");
   return (
     <div className="grid gap-1.5">
       <div className="flex items-center gap-2">
@@ -83,7 +84,7 @@ export function ShortcutField({
             size="icon"
             variant="ghost"
             className="size-8 text-muted-foreground"
-            aria-label="Kısayolu kaldır"
+            aria-label={t("Kısayolu kaldır", "Remove shortcut")}
             onClick={async () => {
               try {
                 await onChange(null);
@@ -97,7 +98,7 @@ export function ShortcutField({
           </Button>
         )}
       </div>
-      {recording && <p className="text-xs text-muted-foreground">Esc vazgeçer.</p>}
+      {recording && <p className="text-xs text-muted-foreground">{t("Esc vazgeçer.", "Esc cancels.")}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </div>
   );

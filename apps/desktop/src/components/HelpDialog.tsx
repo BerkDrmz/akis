@@ -7,9 +7,12 @@ import { parseGuide, searchTopics, type Block, type Guide, type Inline } from "@
 import { cn } from "@/lib/utils";
 import sorun from "@/help/sorun-giderme.md?raw";
 import kilavuz from "@/help/kilavuz.md?raw";
+import sorunEn from "@/help/en/sorun-giderme.md?raw";
+import kilavuzEn from "@/help/en/kilavuz.md?raw";
 import type { HelpDoc } from "@/lib/help";
+import { isEn, t } from "@/lib/i18n";
 
-const SOURCES: Record<HelpDoc, string> = { sorun, kilavuz };
+const SOURCES: Record<HelpDoc, string> = isEn() ? { sorun: sorunEn, kilavuz: kilavuzEn } : { sorun, kilavuz };
 // Açılışı yavaşlatmasın: ilk açılışta ayrıştırılır.
 const parsed: Partial<Record<HelpDoc, Guide>> = {};
 const getGuide = (doc: HelpDoc) => (parsed[doc] ??= parseGuide(SOURCES[doc]));
@@ -83,10 +86,10 @@ export function Blocks({ blocks, onAction }: { blocks: Block[]; onAction: (a: st
 export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; topic: string | null; onClose: () => void; onAction: (a: HelpAction) => void }) {
   const guide = getGuide(doc);
   const [query, setQuery] = useState("");
-  const [current, setCurrent] = useState(() => guide.topics.find((t) => t.id === topic)?.id ?? guide.topics[0].id);
+  const [current, setCurrent] = useState(() => guide.topics.find((x) => x.id === topic)?.id ?? guide.topics[0].id);
   const article = useRef<HTMLDivElement>(null);
   const found = useMemo(() => searchTopics(guide.topics, query), [guide, query]);
-  const shown = guide.topics.find((t) => t.id === current) ?? guide.topics[0];
+  const shown = guide.topics.find((x) => x.id === current) ?? guide.topics[0];
 
   const select = (id: string) => {
     setCurrent(id);
@@ -95,42 +98,42 @@ export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; to
   const act = (a: string) => (a.startsWith("#") ? select(a.slice(1)) : onAction(a as HelpAction));
 
   return (
-    <Dialog title={guide.title || "Sorun giderme"} onClose={onClose} className="max-w-3xl p-0" bare>
+    <Dialog title={guide.title || t("Sorun giderme", "Troubleshooting")} onClose={onClose} className="max-w-3xl p-0" bare>
       <div className="grid h-[min(640px,calc(100vh-3rem))] grid-cols-[13.5rem_1fr] overflow-hidden rounded-2xl">
-        <nav aria-label="Konular" className="flex min-h-0 flex-col gap-2 border-r border-border bg-muted/40 p-3">
-          <h2 className="px-1.5 pt-1 text-sm font-semibold">{guide.title || "Sorun giderme"}</h2>
+        <nav aria-label={t("Konular", "Topics")} className="flex min-h-0 flex-col gap-2 border-r border-border bg-muted/40 p-3">
+          <h2 className="px-1.5 pt-1 text-sm font-semibold">{guide.title || t("Sorun giderme", "Troubleshooting")}</h2>
           <label className="relative block">
-            <span className="sr-only">Rehberde ara</span>
+            <span className="sr-only">{t("Rehberde ara", "Search the guide")}</span>
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && found[0] && select(found[0].id)}
-              placeholder="Ara"
+              placeholder={t("Ara", "Search")}
               className="h-8 w-full rounded-md border border-border bg-background pr-2 pl-8 text-13 outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </label>
           <ul className="-mx-1 grid min-h-0 content-start gap-px overflow-y-auto px-1">
-            {found.map((t) => (
-              <li key={t.id}>
+            {found.map((x) => (
+              <li key={x.id}>
                 <button
                   type="button"
-                  aria-current={t.id === shown.id ? "page" : undefined}
-                  onClick={() => select(t.id)}
+                  aria-current={x.id === shown.id ? "page" : undefined}
+                  onClick={() => select(x.id)}
                   className={cn(
                     "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-13 leading-snug outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                    t.id === shown.id
+                    x.id === shown.id
                       ? "bg-background font-medium text-foreground shadow-sm ring-1 ring-border"
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                   )}
                 >
-                  <span className="flex-1">{t.title}</span>
-                  <ChevronRight className={cn("size-3 shrink-0", t.id === shown.id ? "opacity-60" : "opacity-0")} aria-hidden />
+                  <span className="flex-1">{x.title}</span>
+                  <ChevronRight className={cn("size-3 shrink-0", x.id === shown.id ? "opacity-60" : "opacity-0")} aria-hidden />
                 </button>
               </li>
             ))}
-            {found.length === 0 && <li className="px-2 py-1.5 text-xs text-muted-foreground">Eşleşen konu yok.</li>}
+            {found.length === 0 && <li className="px-2 py-1.5 text-xs text-muted-foreground">{t("Eşleşen konu yok.", "No matching topics.")}</li>}
           </ul>
         </nav>
         <div ref={article} className="min-h-0 overflow-y-auto">

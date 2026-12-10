@@ -139,6 +139,18 @@ pub struct Preferences {
     /// Masaüstü: açılışta ve çalışırken günde bir güncelleme denetimi (P06). Yalnızca derlemede
     /// güncelleme adresi ve imza anahtarı varsa ağa çıkar.
     pub check_updates: bool,
+    /// Arayüz dili; `system`: sistem dili Türkçeyse Türkçe, değilse İngilizce.
+    pub language: Language,
+}
+
+/// Arayüz dili. Yalnızca Türkçe ve İngilizce.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    System,
+    Tr,
+    En,
 }
 
 /// Silme onayı (P02).
@@ -213,6 +225,7 @@ impl Default for Preferences {
             check_updates: true,
             mark_origin: true,
             server_time: false,
+            language: Language::System,
         }
     }
 }

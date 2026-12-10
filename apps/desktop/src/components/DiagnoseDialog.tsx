@@ -5,16 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import { engine, errorText, type DiagnoseStep, type FixKind, type StepState } from "@/lib/engine";
 import { cn } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 
 const ORDER: { id: DiagnoseStep["id"]; label: string }[] = [
-  { id: "route", label: "İnternet bağlantısı" },
-  { id: "proxy", label: "Proxy" },
-  { id: "dns", label: "Ad çözümleme (DNS)" },
-  { id: "connect", label: "Sunucuya bağlantı" },
-  { id: "tls", label: "Güvenli bağlantı" },
-  { id: "inspect", label: "HTTPS incelemesi" },
-  { id: "clock", label: "Saat" },
-  { id: "http", label: "Sunucu yanıtı" },
+  { id: "route", label: t("İnternet bağlantısı", "Internet connection") },
+  { id: "proxy", label: t("Proxy", "Proxy") },
+  { id: "dns", label: t("Ad çözümleme (DNS)", "Name resolution (DNS)") },
+  { id: "connect", label: t("Sunucuya bağlantı", "Server connection") },
+  { id: "tls", label: t("Güvenli bağlantı", "Secure connection") },
+  { id: "inspect", label: t("HTTPS incelemesi", "HTTPS inspection") },
+  { id: "clock", label: t("Saat", "Clock") },
+  { id: "http", label: t("Sunucu yanıtı", "Server response") },
 ];
 
 function StateIcon({ state }: { state: StepState | "pending" }) {
@@ -33,7 +34,7 @@ function StateIcon({ state }: { state: StepState | "pending" }) {
   }
 }
 
-const SR: { [k in StepState | "pending"]: string } = { running: "sınanıyor", ok: "sorunsuz", warn: "dikkat", fail: "sorun", skip: "atlandı", pending: "bekliyor" };
+const SR: { [k in StepState | "pending"]: string } = { running: t("sınanıyor", "testing"), ok: t("sorunsuz", "no problem"), warn: t("dikkat", "warning"), fail: t("sorun", "problem"), skip: t("atlandı", "skipped"), pending: t("bekliyor", "waiting") };
 
 /**
  * "Neden indiremiyorum?" (§13 madde 10): adresi indirmeyle aynı ayarlarla adım adım sınar.
@@ -80,13 +81,13 @@ export function DiagnoseDialog({ url: initial, onFix, onClose }: { url: string; 
     phase !== "done"
       ? null
       : failed
-        ? { tone: "fail" as const, title: `Takıldığı adım: ${failed.label}`, text: null, fix: failed.fix, step: failed.id }
+        ? { tone: "fail" as const, title: t(`Takıldığı adım: ${failed.label}`, `Stuck at: ${failed.label}`), text: null, fix: failed.fix, step: failed.id }
         : warned.length
-          ? { tone: "warn" as const, title: `Bağlantı çalışıyor; ${warned[0].label} adımına bakın`, text: null, fix: warned[0].fix, step: warned[0].id }
-          : { tone: "ok" as const, title: "Bağlantıda sorun görünmüyor", text: "Ağ, DNS, sertifika ve sunucu yanıtı sorunsuz. İndirme yine olmuyorsa yeniden deneyin.", fix: null, step: null };
+          ? { tone: "warn" as const, title: t(`Bağlantı çalışıyor; ${warned[0].label} adımına bakın`, `The connection works; check the step: ${warned[0].label}`), text: null, fix: warned[0].fix, step: warned[0].id }
+          : { tone: "ok" as const, title: t("Bağlantıda sorun görünmüyor", "No problem found with the connection"), text: t("Ağ, DNS, sertifika ve sunucu yanıtı sorunsuz. İndirme yine olmuyorsa yeniden deneyin.", "Network, DNS, certificate and server response are fine. If the download still fails, try again."), fix: null, step: null };
 
   return (
-    <Dialog title="Neden indiremiyorum?" onClose={onClose} className="max-w-xl">
+    <Dialog title={t("Neden indiremiyorum?", "Why can't I download?")} onClose={onClose} className="max-w-xl">
       <form
         className="-mt-1 mb-4 flex gap-2"
         onSubmit={(e) => {
@@ -94,10 +95,10 @@ export function DiagnoseDialog({ url: initial, onFix, onClose }: { url: string; 
           run();
         }}
       >
-        <label htmlFor={inputId} className="sr-only">Sınanacak adres</label>
+        <label htmlFor={inputId} className="sr-only">{t("Sınanacak adres", "Address to test")}</label>
         <input id={inputId} className={cn(field, "font-mono text-xs")} value={url} spellCheck={false} placeholder="https://…" autoFocus={!initial} onChange={(e) => setUrl(e.target.value)} />
         <Button type="submit" disabled={!url.trim() || phase === "running"}>
-          <Stethoscope aria-hidden /> {phase === "done" ? "Yeniden sına" : "Sına"}
+          <Stethoscope aria-hidden /> {phase === "done" ? t("Yeniden sına", "Test again") : t("Sına", "Test")}
         </Button>
       </form>
 
@@ -130,7 +131,7 @@ export function DiagnoseDialog({ url: initial, onFix, onClose }: { url: string; 
         )}
       </AnimatePresence>
 
-      <ol className="relative grid" aria-label="Adımlar" aria-busy={phase === "running"}>
+      <ol className="relative grid" aria-label={t("Adımlar", "Steps")} aria-busy={phase === "running"}>
         {ORDER.map((o, i) => {
           const s = steps.get(o.id);
           const state: StepState | "pending" = s?.state ?? "pending";
@@ -171,7 +172,7 @@ export function DiagnoseDialog({ url: initial, onFix, onClose }: { url: string; 
 
       {error && <p role="alert" className="mt-3 text-xs text-destructive">{error}</p>}
       <p className="mt-4 border-t border-border pt-3 text-11 leading-relaxed text-muted-foreground">
-        İndirmeyle aynı ayarlarla (proxy, DNS, site kuralı) tek bir küçük istek gönderilir; dosyaya bir şey yazılmaz. Sistem DNS'i adı çözemezse engel mi diye ad Cloudflare'in şifreli DNS'ine de sorulur.
+        {t("İndirmeyle aynı ayarlarla (proxy, DNS, site kuralı) tek bir küçük istek gönderilir; dosyaya bir şey yazılmaz. Sistem DNS'i adı çözemezse engel mi diye ad Cloudflare'in şifreli DNS'ine de sorulur.", "A single small request is sent with the same settings as the download (proxy, DNS, site rule); nothing is written to a file. If the system DNS cannot resolve the name, the name is also looked up through Cloudflare's encrypted DNS to check whether it is being blocked.")}
       </p>
     </Dialog>
   );

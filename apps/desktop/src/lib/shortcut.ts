@@ -1,6 +1,8 @@
 // Genel kısayol metni (P01). Biçim çekirdekteki gibi: "Alt+Shift+KeyD" (global-hotkey sözdizimi,
 // tuş adı KeyboardEvent.code). Görünüm macOS'ta simgelerle: ⌥⇧D.
 
+import { t } from "@/lib/i18n";
+
 const isMac = typeof navigator !== "undefined" && navigator.platform.includes("Mac");
 
 const MODS = ["Control", "Alt", "Shift", "Super"] as const;
@@ -8,7 +10,7 @@ const MAC_SYMBOL: Record<(typeof MODS)[number], string> = { Control: "⌃", Alt:
 const PC_NAME: Record<(typeof MODS)[number], string> = { Control: "Ctrl", Alt: "Alt", Shift: "Shift", Super: "Win" };
 
 const KEY_NAME: Record<string, string> = {
-  Space: "Boşluk",
+  Space: t("Boşluk", "Space"),
   Enter: "↩",
   Tab: "⇥",
   Backquote: "`",

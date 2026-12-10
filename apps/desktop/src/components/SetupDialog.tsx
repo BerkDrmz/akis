@@ -2,28 +2,18 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { ArrowDownToLine, Clapperboard, Globe, Languages } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type SetupInfo, type SetupTool } from "@/lib/engine";
+import { LanguagePicker } from "@/components/LanguagePicker";
+import { engine, type Language, type SetupInfo, type SetupTool } from "@/lib/engine";
+import { t } from "@/lib/i18n";
 
 const mac = navigator.platform.includes("Mac");
 
 const PURPOSE: Record<SetupTool["id"], string> = {
-  "yt-dlp": "Video sitelerinden indirme",
-  ffmpeg: "Ayrı gelen ses ve görüntüyü birleştirme, dönüştürme",
-  "gallery-dl": "Görsel galerilerini indirme",
-  js: "Bazı sitelerde yt-dlp'nin ihtiyaç duyduğu",
+  "yt-dlp": t("Video sitelerinden indirme", "Downloading from video sites"),
+  ffmpeg: t("Ayrı gelen ses ve görüntüyü birleştirme, dönüştürme", "Merging separate audio and video, converting"),
+  "gallery-dl": t("Görsel galerilerini indirme", "Downloading image galleries"),
+  js: t("Bazı sitelerde yt-dlp'nin ihtiyaç duyduğu", "Needed by yt-dlp on some sites"),
 };
-
-/** Sistem dilinin Türkçe adı ("İngilizce"); Türkçeyse `null`. */
-function systemLanguage(): string | null {
-  const code = (navigator.language || "tr").split("-")[0].toLowerCase();
-  if (code === "tr") return null;
-  try {
-    const name = new Intl.DisplayNames(["tr"], { type: "language" }).of(code) ?? code;
-    return name.charAt(0).toLocaleUpperCase("tr") + name.slice(1);
-  } catch {
-    return code;
-  }
-}
 
 function Section({ icon, title, hint, children }: { icon: ReactNode; title: string; hint?: ReactNode; children?: ReactNode }) {
   return (
@@ -73,16 +63,26 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
   const [clip, setClip] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const other = systemLanguage();
+  const [language, setLanguage] = useState<Language | null>(null);
 
   useEffect(() => {
     engine.setupInfo().then((i) => {
       setInfo(i);
-      setTools(new Set(i.tools.filter((t) => t.allowed).map((t) => t.id)));
+      setTools(new Set(i.tools.filter((x) => x.allowed).map((x) => x.id)));
       setBrowsers(new Set(i.browsers.filter((b) => b.remind).map((b) => b.id)));
     }, (e) => setError(String(e)));
-    engine.getPreferences().then((p) => setClip(p.watch_clipboard), () => {});
+    engine.getPreferences().then((p) => {
+      setClip(p.watch_clipboard);
+      setLanguage(p.language);
+    }, () => {});
   }, []);
+
+  // Seçilince kaydedilir; pencere yeni dille yeniden yüklenir, bu pencere yine açılır.
+  const chooseLanguage = async (l: "tr" | "en") => {
+    setLanguage(l);
+    const p = await engine.getPreferences();
+    await engine.setPreferences({ ...p, language: l });
+  };
 
   const dismiss = () => {
     if (saving) return;
@@ -106,52 +106,48 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Akış'a hoş geldiniz" onClose={dismiss} className="flex max-h-[calc(100vh-3rem)] max-w-xl flex-col p-0" bare>
+    <Dialog title={t("Akış'a hoş geldiniz", "Welcome to Akış")} onClose={dismiss} className="flex max-h-[calc(100vh-3rem)] max-w-xl flex-col p-0" bare>
       {/* Alçak pencerede içerik kayar, "Başla" hep görünür. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <header className="px-6 pt-6 pb-5">
           <ArrowDownToLine className="mb-3 size-6 text-primary" aria-hidden />
-          <p className="text-lg font-semibold tracking-tight">Akış'a hoş geldiniz</p>
-          <p className="mt-1 text-sm text-muted-foreground">Birkaç seçim; hepsi sonradan Genel ayarlardan değişir.</p>
+          <p className="text-lg font-semibold tracking-tight">{t("Akış'a hoş geldiniz", "Welcome to Akış")}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{t("Birkaç seçim; hepsi sonradan Genel ayarlardan değişir.", "A few choices; you can change all of them later in General settings.")}</p>
         </header>
 
-        <Section
-          icon={<Languages />}
-          title="Dil"
-          hint={other ? `Sistem diliniz ${other}. Akış şimdilik yalnızca Türkçe; başka diller eklenince burada seçilecek.` : "Sistem dilinizle aynı."}
-        >
-          <p className="text-sm">Türkçe</p>
+        <Section icon={<Languages />} title={t("Dil", "Language")} hint={t("Sonradan Genel ayarlardan da değişir.", "You can change this later in General settings.")}>
+          {language !== null && <LanguagePicker value={language} onChange={chooseLanguage} />}
         </Section>
 
         <Section
           icon={<Clapperboard />}
-          title="Video yardımcı araçları"
-          hint="Video indirme henüz yok; gelince yalnızca izin verdikleriniz kullanılır. Akış bunları şimdi çalıştırmaz ve kendiliğinden indirmez."
+          title={t("Video yardımcı araçları", "Video helper tools")}
+          hint={t("Video indirme henüz yok; gelince yalnızca izin verdikleriniz kullanılır. Akış bunları şimdi çalıştırmaz ve kendiliğinden indirmez.", "Video downloading isn't available yet; when it is, only the tools you allow will be used. Akış doesn't run them now and doesn't download them on its own.")}
         >
           {info ? (
-            info.tools.map((t) => (
+            info.tools.map((tool) => (
               <Check
-                key={t.id}
-                checked={tools.has(t.id)}
-                disabled={!t.path && !tools.has(t.id)}
-                onChange={(v) => setTools((s) => toggled(s, t.id, v))}
+                key={tool.id}
+                checked={tools.has(tool.id)}
+                disabled={!tool.path && !tools.has(tool.id)}
+                onChange={(v) => setTools((s) => toggled(s, tool.id, v))}
                 label={
                   <>
-                    <span className="font-medium">{t.name}</span> <span className="text-muted-foreground">· {PURPOSE[t.id]}</span>
+                    <span className="font-medium">{tool.name}</span> <span className="text-muted-foreground">· {PURPOSE[tool.id]}</span>
                   </>
                 }
-                detail={t.path ? <span className="font-mono" title={t.path}>{t.path}</span> : "Bu bilgisayarda bulunamadı"}
+                detail={tool.path ? <span className="font-mono" title={tool.path}>{tool.path}</span> : t("Bu bilgisayarda bulunamadı", "Not found on this computer")}
               />
             ))
           ) : (
-            <p className="text-xs text-muted-foreground">Aranıyor…</p>
+            <p className="text-xs text-muted-foreground">{t("Aranıyor…", "Searching…")}</p>
           )}
         </Section>
 
         <Section
           icon={<Globe />}
-          title="Tarayıcılar"
-          hint="Tarayıcı uzantısı henüz hazır değil. Hazır olunca hangilerine kurmayı önerelim?"
+          title={t("Tarayıcılar", "Browsers")}
+          hint={t("Tarayıcı uzantısı henüz hazır değil. Hazır olunca hangilerine kurmayı önerelim?", "The browser extension isn't ready yet. When it is, which browsers should we suggest installing it in?")}
         >
           {info &&
             (info.browsers.length ? (
@@ -161,18 +157,18 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">Bilinen bir tarayıcı bulunamadı.</p>
+              <p className="text-xs text-muted-foreground">{t("Bilinen bir tarayıcı bulunamadı.", "No known browser was found.")}</p>
             ))}
           {clip !== null && (
             <div className="mt-1 rounded-lg bg-muted/50 p-3">
               <Check
                 checked={clip}
                 onChange={setClip}
-                label="Şimdilik: panoyu izle"
-                detail={<span className="whitespace-normal">Bir dosya bağlantısı kopyalayınca eklemeyi önerir. Pano hiçbir yere gönderilmez.</span>}
+                label={t("Şimdilik: panoyu izle", "For now: watch the clipboard")}
+                detail={<span className="whitespace-normal">{t("Bir dosya bağlantısı kopyalayınca eklemeyi önerir. Pano hiçbir yere gönderilmez.", "Suggests adding a file link when you copy one. The clipboard is never sent anywhere.")}</span>}
               />
               <p className="mt-2 pl-6 text-xs text-muted-foreground">
-                Bağlantıyı pencereye sürükleyebilir ya da {mac ? "⌘L" : "Ctrl+L"} ile kutuya yapıştırabilirsiniz.
+                {t("Bağlantıyı pencereye sürükleyebilir ya da ", "You can drag a link into the window or paste it into the box with ")}{mac ? "⌘L" : "Ctrl+L"}{t(" ile kutuya yapıştırabilirsiniz.", ".")}
               </p>
             </div>
           )}
@@ -182,9 +178,9 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
 
       <footer className="flex items-center gap-3 border-t border-border px-6 py-4">
         <p role={error ? "alert" : undefined} className={"flex-1 text-xs " + (error ? "text-destructive" : "text-muted-foreground")}>
-          {error ?? "Genel ayarlardan yeniden açılır."}
+          {error ?? t("Genel ayarlardan yeniden açılır.", "You can reopen this from General settings.")}
         </p>
-        <Button onClick={start} disabled={saving || !info}>Başla</Button>
+        <Button onClick={start} disabled={saving || !info}>{t("Başla", "Start")}</Button>
       </footer>
     </Dialog>
   );

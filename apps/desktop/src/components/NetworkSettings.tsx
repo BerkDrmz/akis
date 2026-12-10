@@ -5,11 +5,12 @@ import { Button } from "@/components/ui/button";
 import { engine, type NetworkConfig, type TestReport } from "@/lib/engine";
 import { useUiBusy } from "@/lib/busy";
 import { cn } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 
 type ProxyMode = NetworkConfig["proxy"]["mode"];
 
 const DNS_CHOICES: { value: string; label: string }[] = [
-  { value: "system", label: "Sistem" },
+  { value: "system", label: t("Sistem", "System") },
   { value: "doh:cloudflare", label: "Cloudflare (DNS over HTTPS)" },
   { value: "doh:google", label: "Google (DNS over HTTPS)" },
   { value: "doh:quad9", label: "Quad9 (DNS over HTTPS)" },
@@ -33,8 +34,8 @@ function dnsFrom(v: string): NetworkConfig["dns"] {
 function summarize(r: TestReport): string {
   const kv = Object.fromEntries(r.body.split("\n").map((l) => l.split("=") as [string, string]));
   const parts = [`HTTP ${r.status}`, `${r.millis} ms`];
-  if (kv.ip) parts.push(`çıkış IP'si ${kv.ip}`);
-  if (kv.loc) parts.push(`konum ${kv.loc}`);
+  if (kv.ip) parts.push(t(`çıkış IP'si ${kv.ip}`, `exit IP ${kv.ip}`));
+  if (kv.loc) parts.push(t(`konum ${kv.loc}`, `location ${kv.loc}`));
   return parts.join(" · ");
 }
 
@@ -96,9 +97,9 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
   }
 
   const modes: { mode: ProxyMode; label: string }[] = [
-    { mode: "system", label: "Sistem" },
-    { mode: "none", label: "Yok" },
-    { mode: "manual", label: "Elle" },
+    { mode: "system", label: t("Sistem", "System") },
+    { mode: "none", label: t("Yok", "None") },
+    { mode: "manual", label: t("Elle", "Manual") },
   ];
 
   return (
@@ -119,8 +120,8 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
         transition={{ duration: 0.18 }}
       >
         <div className="mb-4 flex items-center">
-          <h2 id="net-title" className="text-base font-semibold">Ağ ayarları</h2>
-          <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label="Kapat"><X /></Button>
+          <h2 id="net-title" className="text-base font-semibold">{t("Ağ ayarları", "Network settings")}</h2>
+          <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
         </div>
 
         <fieldset className="mb-4">
@@ -139,16 +140,16 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
             ))}
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            {cfg.proxy.mode === "system" && "İşletim sisteminin proxy ayarı kullanılır (PAC betikleri henüz desteklenmiyor)."}
-            {cfg.proxy.mode === "none" && "Hiçbir proxy kullanılmaz; ortam değişkenleri de yok sayılır."}
-            {cfg.proxy.mode === "manual" && "socks5h:// adı proxy'de çözer; DNS sızıntısını önler."}
+            {cfg.proxy.mode === "system" && t("İşletim sisteminin proxy ayarı kullanılır (PAC betikleri henüz desteklenmiyor).", "The operating system's proxy setting is used (PAC scripts are not supported yet).")}
+            {cfg.proxy.mode === "none" && t("Hiçbir proxy kullanılmaz; ortam değişkenleri de yok sayılır.", "No proxy is used; environment variables are ignored too.")}
+            {cfg.proxy.mode === "manual" && t("socks5h:// adı proxy'de çözer; DNS sızıntısını önler.", "socks5h:// resolves names on the proxy; this prevents DNS leaks.")}
           </p>
           {cfg.proxy.mode === "manual" && (
             <div className="mt-2 grid gap-2">
-              <label htmlFor={ids.url} className="sr-only">Proxy adresi</label>
-              <input id={ids.url} className={field} value={manualUrl} spellCheck={false} placeholder="socks5h://127.0.0.1:1080 veya http://proxy:3128" onChange={(e) => setManualUrl(e.target.value)} />
-              <label htmlFor={ids.bypass} className="text-xs text-muted-foreground">Proxy'siz gidilecek adresler (virgülle)</label>
-              <input id={ids.bypass} className={field} value={cfg.no_proxy} spellCheck={false} placeholder="localhost,.sirket.local" onChange={(e) => setCfg({ ...cfg, no_proxy: e.target.value })} />
+              <label htmlFor={ids.url} className="sr-only">{t("Proxy adresi", "Proxy address")}</label>
+              <input id={ids.url} className={field} value={manualUrl} spellCheck={false} placeholder={t("socks5h://127.0.0.1:1080 veya http://proxy:3128", "socks5h://127.0.0.1:1080 or http://proxy:3128")} onChange={(e) => setManualUrl(e.target.value)} />
+              <label htmlFor={ids.bypass} className="text-xs text-muted-foreground">{t("Proxy'siz gidilecek adresler (virgülle)", "Addresses that bypass the proxy (comma-separated)")}</label>
+              <input id={ids.bypass} className={field} value={cfg.no_proxy} spellCheck={false} placeholder={t("localhost,.sirket.local", "localhost,.company.local")} onChange={(e) => setCfg({ ...cfg, no_proxy: e.target.value })} />
             </div>
           )}
         </fieldset>
@@ -159,21 +160,21 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
             {DNS_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           {cfg.proxy.mode === "manual" && cfg.dns.mode !== "system" && (
-            <p className="mt-1.5 text-xs text-muted-foreground">Proxy kullanılırken adları çoğunlukla proxy çözer; bu seçim proxy'siz adreslerde etkilidir.</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">{t("Proxy kullanılırken adları çoğunlukla proxy çözer; bu seçim proxy'siz adreslerde etkilidir.", "When a proxy is used, it usually resolves names; this choice only affects addresses that bypass the proxy.")}</p>
           )}
         </div>
 
         <div className="mb-5">
-          <label htmlFor={ids.iface} className="mb-1.5 block text-sm font-medium">Ağ bağdaştırıcısı</label>
+          <label htmlFor={ids.iface} className="mb-1.5 block text-sm font-medium">{t("Ağ bağdaştırıcısı", "Network adapter")}</label>
           <select id={ids.iface} className={field} value={cfg.interface ?? ""} onChange={(e) => setCfg({ ...cfg, interface: e.target.value || null })}>
-            <option value="">Hepsi (sistem seçer)</option>
+            <option value="">{t("Hepsi (sistem seçer)", "All (system chooses)")}</option>
             {interfaces.map((i) => <option key={i} value={i}>{i}</option>)}
           </select>
-          <p className="mt-1.5 text-xs text-muted-foreground">Seçilirse indirmeler yalnızca bu bağdaştırıcıdan çıkar; o bağdaştırıcı düşerse başka yoldan veri gönderilmez (VPN için).</p>
+          <p className="mt-1.5 text-xs text-muted-foreground">{t("Seçilirse indirmeler yalnızca bu bağdaştırıcıdan çıkar; o bağdaştırıcı düşerse başka yoldan veri gönderilmez (VPN için).", "If selected, downloads go out only through this adapter; if it goes down, no data is sent any other way (for VPNs).")}</p>
         </div>
 
         <div aria-live="polite" className="mb-4 min-h-5 text-sm">
-          {test.state === "running" && <span className="inline-flex items-center gap-2 text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden /> Deneniyor…</span>}
+          {test.state === "running" && <span className="inline-flex items-center gap-2 text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden /> {t("Deneniyor…", "Testing…")}</span>}
           {test.state === "ok" && <span className="inline-flex items-center gap-2 text-success"><CheckCircle2 className="size-4" aria-hidden /> {test.text}</span>}
           {test.state === "error" && <span className="inline-flex items-start gap-2 text-destructive"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {test.text}</span>}
           {error && <span role="alert" className="text-destructive">{error}</span>}
@@ -181,11 +182,11 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
 
         <div className="flex gap-2">
           <Button variant="secondary" onClick={runTest} disabled={test.state === "running"}>Test</Button>
-          {onDiagnose && <Button variant="ghost" onClick={onDiagnose}>Bir adresi sına…</Button>}
-          <Button className="ml-auto" variant="ghost" onClick={onClose}>Vazgeç</Button>
-          <Button onClick={save}>Kaydet</Button>
+          {onDiagnose && <Button variant="ghost" onClick={onDiagnose}>{t("Bir adresi sına…", "Test an address…")}</Button>}
+          <Button className="ml-auto" variant="ghost" onClick={onClose}>{t("Vazgeç", "Cancel")}</Button>
+          <Button onClick={save}>{t("Kaydet", "Save")}</Button>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">Yeni ayar sonradan başlayan veya sürdürülen indirmelere uygulanır.</p>
+        <p className="mt-3 text-xs text-muted-foreground">{t("Yeni ayar sonradan başlayan veya sürdürülen indirmelere uygulanır.", "The new setting applies to downloads that start or resume afterwards.")}</p>
       </motion.section>
     </motion.div>
   );

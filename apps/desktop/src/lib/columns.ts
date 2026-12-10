@@ -1,6 +1,8 @@
 import type { Category, ColumnPref, Queue } from "@/lib/engine";
 import { displayName, etaText, formatDate, hostOf, remaining, statusText, type Item } from "@/lib/view";
 import { formatBytes, formatEta } from "@/lib/utils";
+import { t } from "@/lib/i18n";
+import { queueName as shownQueue, categoryName as shownCategory } from "@/lib/names";
 
 /** Liste sütunları (B01). Torrent sütunları (gönderme hızı, eş, oran) M5'te. */
 export type ColumnId = "name" | "size" | "status" | "eta" | "speed" | "queue" | "category" | "site" | "added" | "last" | "duration" | "note" | "folder";
@@ -22,19 +24,19 @@ export type ColumnDef = {
 };
 
 export const COLUMN_DEFS: ColumnDef[] = [
-  { id: "name", label: "Ad", long: "Dosya adı", width: 240, min: 120, filter: "text", fixed: true },
-  { id: "size", label: "Boyut", width: 84, min: 56, align: "right", filter: "range" },
-  { id: "status", label: "Durum", width: 190, min: 96, filter: "set" },
-  { id: "eta", label: "Kalan", long: "Kalan süre", width: 76, min: 52, align: "right" },
-  { id: "speed", label: "Hız", long: "Aktarım hızı", width: 84, min: 56, align: "right" },
-  { id: "queue", label: "Kuyruk", width: 110, min: 64, filter: "set" },
-  { id: "category", label: "Kategori", width: 110, min: 64, filter: "set" },
-  { id: "site", label: "Site", long: "Kaynak site", width: 140, min: 64, filter: "set" },
-  { id: "added", label: "Eklendi", long: "Eklenme tarihi", width: 84, min: 56, align: "right", filter: "date" },
-  { id: "last", label: "Son deneme", width: 112, min: 56, align: "right", filter: "date" },
-  { id: "duration", label: "Süre", long: "İndirme süresi", width: 84, min: 52, align: "right" },
-  { id: "note", label: "Açıklama", width: 180, min: 64, filter: "text" },
-  { id: "folder", label: "Klasör", long: "Kaydedildiği klasör", width: 200, min: 64, filter: "set" },
+  { id: "name", label: t("Ad", "Name"), long: t("Dosya adı", "File name"), width: 240, min: 120, filter: "text", fixed: true },
+  { id: "size", label: t("Boyut", "Size"), width: 84, min: 56, align: "right", filter: "range" },
+  { id: "status", label: t("Durum", "Status"), width: 190, min: 96, filter: "set" },
+  { id: "eta", label: t("Kalan", "Left"), long: t("Kalan süre", "Time left"), width: 76, min: 52, align: "right" },
+  { id: "speed", label: t("Hız", "Speed"), long: t("Aktarım hızı", "Transfer speed"), width: 84, min: 56, align: "right" },
+  { id: "queue", label: t("Kuyruk", "Queue"), width: 110, min: 64, filter: "set" },
+  { id: "category", label: t("Kategori", "Category"), width: 110, min: 64, filter: "set" },
+  { id: "site", label: t("Site", "Site"), long: t("Kaynak site", "Source site"), width: 140, min: 64, filter: "set" },
+  { id: "added", label: t("Eklendi", "Added"), long: t("Eklenme tarihi", "Date added"), width: 84, min: 56, align: "right", filter: "date" },
+  { id: "last", label: t("Son deneme", "Last try"), width: 112, min: 56, align: "right", filter: "date" },
+  { id: "duration", label: t("Süre", "Duration"), long: t("İndirme süresi", "Download duration"), width: 84, min: 52, align: "right" },
+  { id: "note", label: t("Açıklama", "Note"), width: 180, min: 64, filter: "text" },
+  { id: "folder", label: t("Klasör", "Folder"), long: t("Kaydedildiği klasör", "Saved to folder"), width: 200, min: 64, filter: "set" },
 ];
 
 export const DEF: { [k in ColumnId]: ColumnDef } = Object.fromEntries(COLUMN_DEFS.map((c) => [c.id, c])) as { [k in ColumnId]: ColumnDef };
@@ -76,8 +78,14 @@ export function shortDir(dir: string) {
 
 export type Ctx = { queues: Queue[]; categories: Category[] };
 
-export const queueName = (id: number | null, ctx: Ctx) => (id === null ? "" : (ctx.queues.find((q) => q.id === id)?.name ?? ""));
-export const categoryName = (id: string | null, ctx: Ctx) => ctx.categories.find((c) => c.id === (id ?? "general"))?.name ?? id ?? "";
+export const queueName = (id: number | null, ctx: Ctx) => {
+  const q = id === null ? undefined : ctx.queues.find((x) => x.id === id);
+  return q ? shownQueue(q) : "";
+};
+export const categoryName = (id: string | null, ctx: Ctx) => {
+  const c = ctx.categories.find((x) => x.id === (id ?? "general"));
+  return c ? shownCategory(c) : (id ?? "");
+};
 
 /** Hücrenin düz metni (sığdırma, kopyalama, süzgeç için). */
 export function cellText(id: ColumnId, it: Item, ctx: Ctx): string {

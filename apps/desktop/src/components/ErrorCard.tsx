@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { ErrorCode, Explanation, FixKind } from "@/lib/engine";
 import { cn } from "@/lib/utils";
 import { openHelp, topicFor } from "@/lib/help";
+import { t } from "@/lib/i18n";
 
 const ICON: { [k in ErrorCode]: LucideIcon } = {
   bad_url: Link2Off,
@@ -54,7 +55,7 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: [0.2, 0.9, 0.3, 1] }}
-      aria-label="Ne oldu"
+      aria-label={t("Ne oldu", "What happened")}
       className={cn("grid gap-2.5 rounded-xl p-3 ring-1 ring-inset", soft ? "bg-amber-500/8 ring-amber-500/20" : "bg-destructive/6 ring-destructive/15")}
     >
       <div className="flex items-start gap-2.5">
@@ -83,7 +84,7 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
               onClick={() => setOpen((o) => !o)}
               className="flex items-center gap-1 rounded text-11 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden /> Ayrıntı
+              <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden /> {t("Ayrıntı", "Details")}
             </button>
           )}
           <button
@@ -91,7 +92,7 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
             onClick={() => openHelp(topicFor(x.code))}
             className="ml-auto flex items-center gap-1 rounded text-11 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <LifeBuoy className="size-3" aria-hidden /> Sorun giderme
+            <LifeBuoy className="size-3" aria-hidden /> {t("Sorun giderme", "Troubleshooting")}
           </button>
         </div>
         {raw && (

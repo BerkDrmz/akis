@@ -5,6 +5,7 @@ import { DEF, type ColumnId, type Ctx } from "@/lib/columns";
 import { DATE_CHOICES, setOptions, type Filter } from "@/lib/filters";
 import type { Item } from "@/lib/view";
 import { cn } from "@/lib/utils";
+import { locale, t } from "@/lib/i18n";
 
 const MB = 1_000_000;
 const SIZE_PRESETS: { label: string; min: number | null; max: number | null }[] = [
@@ -67,9 +68,9 @@ export function FilterPopover({ id, x, y, value, items, ctx, onChange, onClose }
       className="fixed z-[60] w-64 rounded-xl border border-border/80 bg-background/90 p-2.5 text-13 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
     >
       <div className="mb-2 flex items-center justify-between px-0.5">
-        <h3 id={titleId} className="text-xs font-semibold">{def.long ?? def.label} süzgeci</h3>
+        <h3 id={titleId} className="text-xs font-semibold">{t(`${def.long ?? def.label} süzgeci`, `${def.long ?? def.label} filter`)}</h3>
         <button type="button" disabled={!value} onClick={() => onChange(undefined)} className="rounded-md px-1.5 py-0.5 text-xs text-primary hover:bg-primary/10 disabled:text-muted-foreground disabled:opacity-50">
-          Temizle
+          {t("Temizle", "Clear")}
         </button>
       </div>
       {def.filter === "text" && <TextFilter value={value?.kind === "text" ? value.value : ""} label={def.label} onChange={(v) => onChange(v ? { kind: "text", value: v } : undefined)} />}
@@ -84,7 +85,7 @@ function TextFilter({ value, label, onChange }: { value: string; label: string; 
   return (
     <div className="relative">
       <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-      <input className={cn(inputCls, "pl-8")} value={value} placeholder="İçinde geçen…" aria-label={`${label} içinde ara`} spellCheck={false} onChange={(e) => onChange(e.target.value)} />
+      <input className={cn(inputCls, "pl-8")} value={value} placeholder={t("İçinde geçen…", "Contains…")} aria-label={t(`${label} içinde ara`, `Search in ${label}`)} spellCheck={false} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }
@@ -111,7 +112,7 @@ function CheckRow({ on, label, count, onToggle, role = "checkbox" }: { on: boole
 function SetFilter({ id, value, items, ctx, onChange }: { id: ColumnId; value: string[] | null; items: Item[]; ctx: Ctx; onChange: (v: string[] | null) => void }) {
   const options = useMemo(() => setOptions(id, items, ctx), [id, items, ctx]);
   const [q, setQ] = useState("");
-  const shown = q ? options.filter((o) => o.label.toLocaleLowerCase("tr-TR").includes(q.toLocaleLowerCase("tr-TR"))) : options;
+  const shown = q ? options.filter((o) => o.label.toLocaleLowerCase(locale()).includes(q.toLocaleLowerCase(locale()))) : options;
   const all = options.map((o) => o.value);
   const on = (v: string) => value === null || value.includes(v);
   function toggle(v: string) {
@@ -124,16 +125,16 @@ function SetFilter({ id, value, items, ctx, onChange }: { id: ColumnId; value: s
       {options.length > 8 && (
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input className={cn(inputCls, "pl-8")} value={q} placeholder="Seçeneklerde ara…" aria-label="Seçeneklerde ara" onChange={(e) => setQ(e.target.value)} />
+          <input className={cn(inputCls, "pl-8")} value={q} placeholder={t("Seçeneklerde ara…", "Search options…")} aria-label={t("Seçeneklerde ara", "Search options")} onChange={(e) => setQ(e.target.value)} />
         </div>
       )}
-      <div className="max-h-64 overflow-y-auto" role="group" aria-label="Seçenekler">
-        <CheckRow on={value === null} label="Tümü" onToggle={() => onChange(value === null ? [] : null)} />
+      <div className="max-h-64 overflow-y-auto" role="group" aria-label={t("Seçenekler", "Options")}>
+        <CheckRow on={value === null} label={t("Tümü", "All")} onToggle={() => onChange(value === null ? [] : null)} />
         <div className="mx-2 my-1 h-px bg-border/80" />
         {shown.map((o) => (
           <CheckRow key={o.value} on={on(o.value)} label={o.label} count={o.count} onToggle={() => toggle(o.value)} />
         ))}
-        {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">Uyan seçenek yok.</p>}
+        {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("Uyan seçenek yok.", "No matching options.")}</p>}
       </div>
     </div>
   );
@@ -171,9 +172,9 @@ function RangeFilter({ value, onChange }: { value: { min: number | null; max: nu
         })}
       </div>
       <div className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-1.5 text-xs text-muted-foreground">
-        <input className={inputCls} inputMode="decimal" value={min} placeholder="en az" aria-label="En az (MB)" onChange={(e) => (setMin(e.target.value), apply(e.target.value, max))} />
+        <input className={inputCls} inputMode="decimal" value={min} placeholder={t("en az", "min")} aria-label={t("En az (MB)", "Minimum (MB)")} onChange={(e) => (setMin(e.target.value), apply(e.target.value, max))} />
         <span>–</span>
-        <input className={inputCls} inputMode="decimal" value={max} placeholder="en çok" aria-label="En çok (MB)" onChange={(e) => (setMax(e.target.value), apply(min, e.target.value))} />
+        <input className={inputCls} inputMode="decimal" value={max} placeholder={t("en çok", "max")} aria-label={t("En çok (MB)", "Maximum (MB)")} onChange={(e) => (setMax(e.target.value), apply(min, e.target.value))} />
         <span>MB</span>
       </div>
     </div>
@@ -182,8 +183,8 @@ function RangeFilter({ value, onChange }: { value: { min: number | null; max: nu
 
 function DateFilter({ value, allowNever, onChange }: { value: string | null; allowNever: boolean; onChange: (v: (typeof DATE_CHOICES)[number]["value"] | null) => void }) {
   return (
-    <div role="radiogroup" aria-label="Zaman">
-      <CheckRow role="radio" on={value === null} label="Tümü" onToggle={() => onChange(null)} />
+    <div role="radiogroup" aria-label={t("Zaman", "Time")}>
+      <CheckRow role="radio" on={value === null} label={t("Tümü", "All")} onToggle={() => onChange(null)} />
       {DATE_CHOICES.filter((c) => allowNever || c.value !== "never").map((c) => (
         <CheckRow key={c.value} role="radio" on={value === c.value} label={c.label} onToggle={() => onChange(c.value)} />
       ))}

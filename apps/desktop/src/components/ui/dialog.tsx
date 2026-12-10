@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useUiBusy } from "@/lib/busy";
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /** Ortak pencere: karartılmış arka plan, Escape ve dışarı tıklama kapatır. `AnimatePresence` içinde kullanın. */
@@ -35,12 +36,12 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
         {bare ? (
           <>
             <h2 id={titleId} className="sr-only">{title}</h2>
-            <Button variant="ghost" size="icon" className="absolute top-3 right-3 z-10 text-muted-foreground" onClick={onClose} aria-label="Kapat"><X /></Button>
+            <Button variant="ghost" size="icon" className="absolute top-3 right-3 z-10 text-muted-foreground" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
           </>
         ) : (
           <div className="mb-4 flex items-center">
             <h2 id={titleId} className="text-base font-semibold">{title}</h2>
-            <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label="Kapat"><X /></Button>
+            <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
           </div>
         )}
         {children}

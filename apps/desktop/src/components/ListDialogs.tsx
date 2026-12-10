@@ -15,20 +15,22 @@ import { CrashSection } from "@/components/CrashReports";
 import { RenderSection } from "@/components/RenderSettings";
 import { openSetup } from "@/lib/setup";
 import { AppearanceSection } from "@/components/AppearanceSection";
+import { LanguagePicker } from "@/components/LanguagePicker";
+import { isEn, t } from "@/lib/i18n";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
     policy: "reuse",
     icon: <FileCheck2 aria-hidden />,
-    title: (done) => (done ? "Var olanı aç" : "Yarım kalanı sürdür"),
-    text: (done) => (done ? "Yeniden indirmez; bitmiş dosyayı açar." : "Yeni kayıt açmaz; var olan indirme kaldığı yerden sürer."),
+    title: (done) => t(done ? "Var olanı aç" : "Yarım kalanı sürdür", done ? "Open the existing file" : "Resume the unfinished one"),
+    text: (done) => t(done ? "Yeniden indirmez; bitmiş dosyayı açar." : "Yeni kayıt açmaz; var olan indirme kaldığı yerden sürer.", done ? "Doesn't download again; opens the finished file." : "Doesn't add a new entry; the existing download continues where it left off."),
   },
-  { policy: "number", icon: <Copy aria-hidden />, title: () => "Yeni kopya indir", text: () => "Dosya numaralı adla kaydedilir, ör. dosya (1).zip." },
+  { policy: "number", icon: <Copy aria-hidden />, title: () => t("Yeni kopya indir", "Download a new copy"), text: () => t("Dosya numaralı adla kaydedilir, ör. dosya (1).zip.", "The file is saved with a numbered name, e.g. file (1).zip.") },
   {
     policy: "replace",
     icon: <Replace aria-hidden />,
-    title: () => "Eskisinin yerine indir",
-    text: (done) => (done ? "Eski dosya çöpe gider (oradan geri alınabilir), aynı adla yeniden iner." : "Yarım kalan silinir, baştan iner."),
+    title: () => t("Eskisinin yerine indir", "Replace the old one"),
+    text: (done) => t(done ? "Eski dosya çöpe gider (oradan geri alınabilir), aynı adla yeniden iner." : "Yarım kalan silinir, baştan iner.", done ? "The old file goes to the Trash (you can restore it there) and downloads again with the same name." : "The unfinished file is deleted and the download starts over."),
   },
 ];
 
@@ -38,7 +40,7 @@ export function DuplicateDialog({ existing, onChoose, onClose }: { existing: Rec
   const done = existing.status === "done";
   const rememberId = useId();
   return (
-    <Dialog title="Bu bağlantı listede zaten var" onClose={onClose} className="max-w-md">
+    <Dialog title={t("Bu bağlantı listede zaten var", "This link is already in the list")} onClose={onClose} className="max-w-md">
       <p className="mb-3 truncate text-sm text-muted-foreground" title={existing.url}>{displayName(existing)}</p>
       <div className="grid gap-2">
         {CHOICES.map((c, i) => (
@@ -59,7 +61,7 @@ export function DuplicateDialog({ existing, onChoose, onClose }: { existing: Rec
       </div>
       <label htmlFor={rememberId} className="mt-3 flex items-center gap-2 text-xs">
         <input id={rememberId} type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-        Bir daha sorma, hep böyle yap (Bağlantılar penceresinden değişir)
+        {t("Bir daha sorma, hep böyle yap (Bağlantılar penceresinden değişir)", "Don't ask again, always do this (change it in Connection settings)")}
       </label>
     </Dialog>
   );
@@ -70,27 +72,33 @@ export function DeleteDialog({ names, withFile, onConfirm, onClose }: { names: s
   const [remember, setRemember] = useState(false);
   const rememberId = useId();
   const n = names.length;
-  const title = withFile ? (n === 1 ? "Dosya çöpe atılsın mı?" : `${n} dosya çöpe atılsın mı?`) : n === 1 ? "Listeden kaldırılsın mı?" : `${n} indirme listeden kaldırılsın mı?`;
+  const title = withFile
+    ? n === 1
+      ? t("Dosya çöpe atılsın mı?", "Move the file to the Trash?")
+      : t(`${n} dosya çöpe atılsın mı?`, `Move ${n} files to the Trash?`)
+    : n === 1
+      ? t("Listeden kaldırılsın mı?", "Remove from the list?")
+      : t(`${n} indirme listeden kaldırılsın mı?`, `Remove ${n} downloads from the list?`);
   return (
     <Dialog title={title} onClose={onClose} className="max-w-sm">
       <ul className="mb-3 max-h-28 overflow-y-auto text-sm text-muted-foreground">
         {names.slice(0, 5).map((name, i) => (
           <li key={i} className="truncate" title={name}>{name}</li>
         ))}
-        {n > 5 && <li>ve {n - 5} tane daha</li>}
+        {n > 5 && <li>{t(`ve ${n - 5} tane daha`, `and ${n - 5} more`)}</li>}
       </ul>
       <p className="mb-4 text-xs text-muted-foreground">
-        {withFile ? "İndirme listeden kalkar, dosya sistem çöpüne gider. " : "Dosya diskte kalır. "}10 saniye içinde geri alabilirsiniz.
+        {withFile ? t("İndirme listeden kalkar, dosya sistem çöpüne gider. ", "The download is removed from the list and the file goes to the Trash. ") : t("Dosya diskte kalır. ", "The file stays on disk. ")}{t("10 saniye içinde geri alabilirsiniz.", "You can undo this within 10 seconds.")}
       </p>
       <label htmlFor={rememberId} className="mb-4 flex items-center gap-2 text-xs">
         <input id={rememberId} type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-        Bir daha sorma (Genel penceresinden değişir)
+        {t("Bir daha sorma (Genel penceresinden değişir)", "Don't ask again (change it in General settings)")}
       </label>
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>Vazgeç</Button>
+        <Button variant="ghost" onClick={onClose}>{t("Vazgeç", "Cancel")}</Button>
         <Button autoFocus variant={withFile ? "destructive" : "default"} onClick={() => onConfirm(remember)}>
           <Trash2 aria-hidden />
-          {withFile ? "Çöpe at" : "Kaldır"}
+          {withFile ? t("Çöpe at", "Move to Trash") : t("Kaldır", "Remove")}
         </Button>
       </div>
     </Dialog>
@@ -109,38 +117,38 @@ export function UndoToast({ text, onUndo, onClose }: { text: string; onUndo: () 
       className="fixed bottom-10 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-background px-4 py-2 text-sm shadow-xl"
     >
       <span>{text}</span>
-      <Button size="sm" variant="secondary" onClick={onUndo}><Undo2 aria-hidden /> Geri al</Button>
-      <Button size="sm" variant="ghost" onClick={onClose} aria-label="Kapat">✕</Button>
+      <Button size="sm" variant="secondary" onClick={onUndo}><Undo2 aria-hidden /> {t("Geri al", "Undo")}</Button>
+      <Button size="sm" variant="ghost" onClick={onClose} aria-label={t("Kapat", "Close")}>✕</Button>
     </motion.div>
   );
 }
 
 const AFTER_TEXT: { [kind: string]: string } = {
-  quit: "Akış kapatılacak",
-  sleep: "Bilgisayar uyutulacak",
-  hibernate: "Bilgisayar hazırda bekletilecek",
-  shutdown: "Bilgisayar kapatılacak",
+  quit: t("Akış kapatılacak", "Akış will quit"),
+  sleep: t("Bilgisayar uyutulacak", "The computer will go to sleep"),
+  hibernate: t("Bilgisayar hazırda bekletilecek", "The computer will hibernate"),
+  shutdown: t("Bilgisayar kapatılacak", "The computer will shut down"),
 };
 
 /** Kuyruk bitince geri sayım (E05): vazgeç ya da hemen yap. */
 export function AfterQueueDialog({ pending }: { pending: AfterPending }) {
   const [left, setLeft] = useState(() => Math.max(0, Math.ceil((pending.deadline_ms - Date.now()) / 1000)));
   useEffect(() => {
-    const t = setInterval(() => setLeft(Math.max(0, Math.ceil((pending.deadline_ms - Date.now()) / 1000))), 250);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setLeft(Math.max(0, Math.ceil((pending.deadline_ms - Date.now()) / 1000))), 250);
+    return () => clearInterval(timer);
   }, [pending.deadline_ms]);
-  const what = AFTER_TEXT[pending.action.kind] ?? "İş yapılacak";
+  const what = AFTER_TEXT[pending.action.kind] ?? t("İş yapılacak", "An action will run");
   return (
-    <Dialog title={`"${pending.queue}" kuyruğu bitti`} onClose={() => engine.cancelAfterQueue()} className="max-w-sm">
+    <Dialog title={t(`"${pending.queue}" kuyruğu bitti`, `Queue "${pending.queue}" finished`)} onClose={() => engine.cancelAfterQueue()} className="max-w-sm">
       <div className="flex items-center gap-3">
         <Power className="size-8 shrink-0 text-muted-foreground" aria-hidden />
         <p className="text-sm" role="timer" aria-live="polite">
-          {what}: <span className="font-semibold tabular-nums">{left} sn</span> sonra.
+          {what}: <span className="font-semibold tabular-nums">{t(`${left} sn`, `${left} s`)}</span> {t("sonra.", "from now.")}
         </p>
       </div>
       <div className="mt-5 flex gap-2">
-        <Button variant="ghost" className="ml-auto" autoFocus onClick={() => engine.cancelAfterQueue()}>Vazgeç</Button>
-        <Button variant="secondary" onClick={() => engine.runAfterQueueNow()}>Şimdi yap</Button>
+        <Button variant="ghost" className="ml-auto" autoFocus onClick={() => engine.cancelAfterQueue()}>{t("Vazgeç", "Cancel")}</Button>
+        <Button variant="secondary" onClick={() => engine.runAfterQueueNow()}>{t("Şimdi yap", "Do it now")}</Button>
       </div>
     </Dialog>
   );
@@ -204,23 +212,29 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
       </label>
     );
   return (
-    <Dialog title="Genel" onClose={onClose} className="max-w-md">
+    <Dialog title={t("Genel", "General")} onClose={onClose} className="max-w-md">
       <div className="grid gap-3">
         {portable?.dir && (
           <div role="status" className="grid gap-0.5 rounded-md border border-border px-3 py-2 text-xs">
-            <span className="text-sm font-medium">Taşınabilir kip</span>
+            <span className="text-sm font-medium">{t("Taşınabilir kip", "Portable mode")}</span>
             <span className="text-muted-foreground">
-              Veriler ve indirmeler programın yanındaki <span className="font-mono text-foreground" title={portable.dir}>akis-data</span> klasöründe. Site parolaları bu bilgisayara kaydedilmez; Akış kapanana kadar hatırlanır.
+              {isEn() ? (<>Data and downloads are in the <span className="font-mono text-foreground" title={portable.dir}>akis-data</span> folder next to the app. Site passwords aren't saved on this computer; they're remembered until Akış quits.</>) : (<>Veriler ve indirmeler programın yanındaki <span className="font-mono text-foreground" title={portable.dir}>akis-data</span> klasöründe. Site parolaları bu bilgisayara kaydedilmez; Akış kapanana kadar hatırlanır.</>)}
             </span>
           </div>
         )}
         {portable?.translocated && !portable.dir && (
           <p role="status" className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">
-            macOS Akış'ı geçici bir yoldan çalıştırıyor; yanındaki <span className="font-mono">akis-data</span> klasörü görülemez. Taşınabilir kip için Akış'ı Finder'da başka bir klasöre taşıyıp oradan açın.
+            {isEn() ? (<>macOS is running Akış from a temporary location, so the <span className="font-mono">akis-data</span> folder next to it can't be seen. For portable mode, move Akış to another folder in Finder and open it from there.</>) : (<>macOS Akış'ı geçici bir yoldan çalıştırıyor; yanındaki <span className="font-mono">akis-data</span> klasörü görülemez. Taşınabilir kip için Akış'ı Finder'da başka bir klasöre taşıyıp oradan açın.</>)}
           </p>
         )}
+        {prefs && (
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm">{t("Dil", "Language")}</span>
+            <LanguagePicker value={prefs.language} onChange={(l) => save({ ...prefs, language: l })} />
+          </div>
+        )}
         <AppearanceSection />
-        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Başlangıç ve pencere</h3>
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Başlangıç ve pencere", "Startup and window")}</h3>
         {login && prefs && (
           <div className="grid gap-2">
             <label htmlFor={ids.login} className="flex items-start gap-2 text-sm">
@@ -233,33 +247,33 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
                 onChange={(e) => setLoginItem(e.target.checked)}
               />
               <span>
-                Oturum açılınca başlat
+                {t("Oturum açılınca başlat", "Open at login")}
                 <span className="block text-xs text-muted-foreground">
                   {login.state === "unavailable"
                     ? login.reason
                     : prefs.close_to_tray
-                      ? `Pencere açılmaz; Akış ${mac ? "menü çubuğunda" : "bildirim alanında"} bekler, kuyruklar ve zamanlayıcı çalışır.`
-                      : `Pencere ${mac ? "Dock'ta" : "görev çubuğunda"} simge durumunda açılır; kuyruklar ve zamanlayıcı çalışır.`}
+                      ? t(`Pencere açılmaz; Akış ${mac ? "menü çubuğunda" : "bildirim alanında"} bekler, kuyruklar ve zamanlayıcı çalışır.`, `No window opens; Akış waits in the ${mac ? "menu bar" : "notification area"}, and queues and the scheduler run.`)
+                      : t(`Pencere ${mac ? "Dock'ta" : "görev çubuğunda"} simge durumunda açılır; kuyruklar ve zamanlayıcı çalışır.`, `The window opens minimized ${mac ? "in the Dock" : "on the taskbar"}, and queues and the scheduler run.`)}
                 </span>
               </span>
             </label>
             {login.state === "needs_approval" && (
               <div role="status" className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs">
-                <span className="flex-1">macOS, Akış'ın oturum açılışında başlamasına henüz izin vermedi. Sistem Ayarları'nda Akış'ı açın.</span>
-                <Button size="sm" variant="secondary" onClick={() => engine.openLoginItemsSettings()}>Sistem Ayarları</Button>
+                <span className="flex-1">{t("macOS, Akış'ın oturum açılışında başlamasına henüz izin vermedi. Sistem Ayarları'nda Akış'ı açın.", "macOS hasn't allowed Akış to open at login yet. Turn Akış on in System Settings.")}</span>
+                <Button size="sm" variant="secondary" onClick={() => engine.openLoginItemsSettings()}>{t("Sistem Ayarları", "System Settings")}</Button>
               </div>
             )}
             {loginError && <p role="alert" className="text-xs text-destructive">{loginError}</p>}
           </div>
         )}
-        {row(ids.tray, "close_to_tray", "Pencere kapatılınca menü çubuğunda sürsün", "İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.")}
+        {row(ids.tray, "close_to_tray", t("Pencere kapatılınca menü çubuğunda sürsün", "Keep running in the menu bar when the window is closed"), t("İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.", "Downloads, queues and the scheduler keep running. To quit, choose \"Quit Akış\" from the menu bar icon or press ⌘Q."))}
         {row(
           ids.mini,
           "minimize_to_tray",
-          mac ? "Simge durumuna küçültünce menü çubuğuna gizle" : "Simge durumuna küçültünce bildirim alanına gizle",
+          mac ? t("Simge durumuna küçültünce menü çubuğuna gizle", "Hide in the menu bar when minimized") : t("Simge durumuna küçültünce bildirim alanına gizle", "Hide in the notification area when minimized"),
           mac
-            ? "Sarı düğme ve ⌘M pencereyi Dock yerine menü çubuğuna gönderir. Geri getirmek için menü çubuğundaki simgeyi ya da kısayolu kullanın."
-            : "Pencere görev çubuğunda kalmaz. Geri getirmek için bildirim alanındaki simgeyi ya da kısayolu kullanın.",
+            ? t("Sarı düğme ve ⌘M pencereyi Dock yerine menü çubuğuna gönderir. Geri getirmek için menü çubuğundaki simgeyi ya da kısayolu kullanın.", "The yellow button and ⌘M send the window to the menu bar instead of the Dock. To bring it back, use the menu bar icon or the shortcut.")
+            : t("Pencere görev çubuğunda kalmaz. Geri getirmek için bildirim alanındaki simgeyi ya da kısayolu kullanın.", "The window doesn't stay on the taskbar. To bring it back, use the notification area icon or the shortcut."),
         )}
         {mac && prefs && (
           <label htmlFor={ids.dock} className={cn("flex items-start gap-2 text-sm", !(prefs.close_to_tray || prefs.minimize_to_tray) && "opacity-50")}>
@@ -272,40 +286,40 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
               onChange={(e) => toggle("hide_dock", e.target.checked)}
             />
             <span>
-              Pencere gizliyken Dock simgesini gizle
+              {t("Pencere gizliyken Dock simgesini gizle", "Hide the Dock icon while the window is hidden")}
               <span className="block text-xs text-muted-foreground">
-                Akış yalnızca menü çubuğunda görünür ve ⌘Tab listesinden çıkar. Pencere açılınca simge geri gelir.
+                {t("Akış yalnızca menü çubuğunda görünür ve ⌘Tab listesinden çıkar. Pencere açılınca simge geri gelir.", "Akış appears only in the menu bar and leaves the ⌘Tab list. The icon returns when the window opens.")}
               </span>
             </span>
           </label>
         )}
         {prefs && (
           <div className="grid gap-1.5">
-            <label htmlFor={ids.hotkey} className="text-sm">Pencereyi göster / gizle kısayolu</label>
+            <label htmlFor={ids.hotkey} className="text-sm">{t("Pencereyi göster / gizle kısayolu", "Show / hide window shortcut")}</label>
             <ShortcutField
               id={ids.hotkey}
               value={prefs.toggle_shortcut}
               onChange={async (v) => setPrefs(await engine.setToggleShortcut(v))}
             />
-            <p className="text-xs text-muted-foreground">Her uygulamadan çalışır: Akış öndeyse gizler, değilse öne getirir.</p>
+            <p className="text-xs text-muted-foreground">{t("Her uygulamadan çalışır: Akış öndeyse gizler, değilse öne getirir.", "Works from any app: hides Akış if it's in front, otherwise brings it to the front.")}</p>
             {hotkeyLost && (
-              <p role="status" className="text-xs text-amber-600 dark:text-amber-400">Bu kısayol şu an etkin değil; başka bir uygulama almış olabilir. Başka bir bileşim seçin.</p>
+              <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t("Bu kısayol şu an etkin değil; başka bir uygulama almış olabilir. Başka bir bileşim seçin.", "This shortcut isn't active right now; another app may have taken it. Choose a different combination.")}</p>
             )}
           </div>
         )}
-        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Bildirimler</h3>
-        <p className="-mt-1 text-xs text-muted-foreground">Akış penceresi öndeyken bildirim gösterilmez.</p>
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Bildirimler", "Notifications")}</h3>
+        <p className="-mt-1 text-xs text-muted-foreground">{t("Akış penceresi öndeyken bildirim gösterilmez.", "Notifications aren't shown while the Akış window is in front.")}</p>
         {permission === "unsigned" && (
           <p role="status" className="rounded-md border border-border px-3 py-2 text-xs">
-            Bu Akış derlemesi bir geliştirici sertifikasıyla imzalı olmadığı için macOS bildirim göstermesine izin vermiyor. Sertifikayla imzalı sürümde bildirimler kendiliğinden çalışır.
+            {t("Bu Akış derlemesi bir geliştirici sertifikasıyla imzalı olmadığı için macOS bildirim göstermesine izin vermiyor. Sertifikayla imzalı sürümde bildirimler kendiliğinden çalışır.", "This Akış build isn't signed with a developer certificate, so macOS doesn't allow it to show notifications. In a certificate-signed build, notifications work automatically.")}
           </p>
         )}
         {(permission === "denied" || permission === "unknown") && (
           <div role="status" className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs">
             <span className="flex-1">
-              {permission === "denied" ? "macOS, Akış'ın bildirim göstermesine izin vermiyor." : "Bildirim izni henüz verilmedi."}
+              {permission === "denied" ? t("macOS, Akış'ın bildirim göstermesine izin vermiyor.", "macOS doesn't allow Akış to show notifications.") : t("Bildirim izni henüz verilmedi.", "Notification permission hasn't been granted yet.")}
             </span>
-            <Button size="sm" variant="secondary" onClick={() => engine.openNotificationSettings()}>Sistem Ayarları</Button>
+            <Button size="sm" variant="secondary" onClick={() => engine.openNotificationSettings()}>{t("Sistem Ayarları", "System Settings")}</Button>
           </div>
         )}
         {doneWindow !== null && (
@@ -322,56 +336,56 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
               }}
             />
             <span>
-              İndirme bitince pencere göster
-              <span className="block text-xs text-muted-foreground">Ekranın sağ altında açılır: Aç, Birlikte aç, Klasörde göster ve dosyayı sürükleme kutusu. Birlikte eklenenler tek özette gelir. Pencere gösterilince "İndirme bitti" bildirimi gitmez.</span>
+              {t("İndirme bitince pencere göster", "Show a window when a download finishes")}
+              <span className="block text-xs text-muted-foreground">{t("Ekranın sağ altında açılır: Aç, Birlikte aç, Klasörde göster ve dosyayı sürükleme kutusu. Birlikte eklenenler tek özette gelir. Pencere gösterilince \"İndirme bitti\" bildirimi gitmez.", "Opens at the bottom right of the screen: Open, Open with, Show in Finder and a box for dragging the file. Downloads added together arrive in a single summary. When the window is shown, no \"Download finished\" notification is sent.")}</span>
             </span>
           </label>
         )}
-        {row(ids.done, "notify_done", "İndirme bitince")}
-        {row(ids.failed, "notify_failed", "İndirme başarısız olunca")}
-        {row(ids.queue, "notify_queue", "Kuyruk bitince")}
+        {row(ids.done, "notify_done", t("İndirme bitince", "When a download finishes"))}
+        {row(ids.failed, "notify_failed", t("İndirme başarısız olunca", "When a download fails"))}
+        {row(ids.queue, "notify_queue", t("Kuyruk bitince", "When a queue finishes"))}
 
-        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Liste</h3>
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Liste", "List")}</h3>
         {prefs && (
           <div className="grid gap-1.5">
-            <label htmlFor={ids.dbl} className="text-sm">Listede çift tıklayınca</label>
+            <label htmlFor={ids.dbl} className="text-sm">{t("Listede çift tıklayınca", "When double-clicking in the list")}</label>
             <select
               id={ids.dbl}
               className="h-8 rounded-md border border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
               value={prefs.double_click}
               onChange={(e) => save({ ...prefs, double_click: e.target.value as DoubleClick })}
             >
-              <option value="open">Bitmiş dosyayı aç</option>
-              <option value="folder">Klasöründe göster</option>
-              <option value="properties">Özellikleri aç</option>
+              <option value="open">{t("Bitmiş dosyayı aç", "Open the finished file")}</option>
+              <option value="folder">{t("Klasöründe göster", "Show in folder")}</option>
+              <option value="properties">{t("Özellikleri aç", "Open properties")}</option>
             </select>
-            <p className="text-xs text-muted-foreground">Enter dosyayı açar, {navigator.platform.includes("Mac") ? "⌥" : "Alt+"}Enter özellikleri, F2 yeniden adlandırır. Bitmemiş indirmede çift tıklama sürdürür ya da özellikleri açar.</p>
+            <p className="text-xs text-muted-foreground">{t("Enter dosyayı açar, ", "Enter opens the file, ")}{navigator.platform.includes("Mac") ? "⌥" : "Alt+"}{t("Enter özellikleri, F2 yeniden adlandırır. Bitmemiş indirmede çift tıklama sürdürür ya da özellikleri açar.", "Enter opens properties, and F2 renames. On an unfinished download, double-click resumes it or opens its properties.")}</p>
           </div>
         )}
 
         {prefs && (
           <div className="grid gap-1.5">
-            <label htmlFor={ids.del} className="text-sm">Silmeden önce sor</label>
+            <label htmlFor={ids.del} className="text-sm">{t("Silmeden önce sor", "Ask before deleting")}</label>
             <select
               id={ids.del}
               className="h-8 rounded-md border border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
               value={prefs.confirm_delete}
               onChange={(e) => save({ ...prefs, confirm_delete: e.target.value as ConfirmDelete })}
             >
-              <option value="files">Dosyalar çöpe atılırken</option>
-              <option value="always">Her zaman</option>
-              <option value="never">Hiçbir zaman</option>
+              <option value="files">{t("Dosyalar çöpe atılırken", "When files are moved to the Trash")}</option>
+              <option value="always">{t("Her zaman", "Always")}</option>
+              <option value="never">{t("Hiçbir zaman", "Never")}</option>
             </select>
-            <p className="text-xs text-muted-foreground">Sorulmasa da silinen 10 saniye içinde geri alınabilir.</p>
+            <p className="text-xs text-muted-foreground">{t("Sorulmasa da silinen 10 saniye içinde geri alınabilir.", "Even if you aren't asked, a deletion can be undone within 10 seconds.")}</p>
           </div>
         )}
 
-        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Ekleme</h3>
-        {row(ids.info, "file_info", "Eklerken dosya bilgisi penceresini göster", "Ad, boyut, kategori ve klasör seçilir. Kapalıysa indirme doğrudan başlar ya da kuyruğa girer.")}
-        {row(ids.clip, "watch_clipboard", "Panoyu izle", "Panoya bir dosya bağlantısı kopyalayınca eklemeyi önerir. Açık olduğu sürece pano saniyede bir okunur; hiçbir yere gönderilmez.")}
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Ekleme", "Adding")}</h3>
+        {row(ids.info, "file_info", t("Eklerken dosya bilgisi penceresini göster", "Show the file info window when adding"), t("Ad, boyut, kategori ve klasör seçilir. Kapalıysa indirme doğrudan başlar ya da kuyruğa girer.", "You choose the name, size, category and folder. When off, the download starts right away or joins the queue."))}
+        {row(ids.clip, "watch_clipboard", t("Panoyu izle", "Watch the clipboard"), t("Panoya bir dosya bağlantısı kopyalayınca eklemeyi önerir. Açık olduğu sürece pano saniyede bir okunur; hiçbir yere gönderilmez.", "Suggests adding a file link when you copy one to the clipboard. While on, the clipboard is read once a second; nothing is sent anywhere."))}
         {prefs && (
           <div className="grid gap-1.5">
-            <label htmlFor={ids.ua} className="text-sm">Sitelere kendini nasıl tanıtsın</label>
+            <label htmlFor={ids.ua} className="text-sm">{t("Sitelere kendini nasıl tanıtsın", "How to identify itself to sites")}</label>
             <select
               id={ids.ua}
               className="h-8 rounded-md border border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -381,9 +395,9 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
                 save({ ...prefs, user_agent: mode === "custom" ? { mode, value: "" } : ({ mode } as UaMode) });
               }}
             >
-              <option value="browser">Varsayılan tarayıcı gibi</option>
-              <option value="akis">Akış olarak</option>
-              <option value="custom">Kendi yazdığım</option>
+              <option value="browser">{t("Varsayılan tarayıcı gibi", "Like the default browser")}</option>
+              <option value="akis">{t("Akış olarak", "As Akış")}</option>
+              <option value="custom">{t("Kendi yazdığım", "Custom")}</option>
             </select>
             {prefs.user_agent.mode === "custom" ? (
               <>
@@ -400,47 +414,47 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
               </>
             ) : (
               <p className="truncate font-mono text-11 text-muted-foreground" title={prefs.user_agent.mode === "browser" ? browserUa : undefined}>
-                {prefs.user_agent.mode === "browser" ? browserUa : "Akis/<sürüm>"}
+                {prefs.user_agent.mode === "browser" ? browserUa : t("Akis/<sürüm>", "Akis/<version>")}
               </p>
             )}
-            <p className="text-xs text-muted-foreground">Site kuralındaki ya da indirmenin kendi User-Agent'ı her zaman önce gelir.</p>
+            <p className="text-xs text-muted-foreground">{t("Site kuralındaki ya da indirmenin kendi User-Agent'ı her zaman önce gelir.", "A site rule's or the download's own User-Agent always takes priority.")}</p>
           </div>
         )}
         {logins.length > 0 && (
           <div className="grid gap-1">
-            <p className="text-sm">Kayıtlı site girişleri</p>
+            <p className="text-sm">{t("Kayıtlı site girişleri", "Saved site sign-ins")}</p>
             <ul className="grid gap-1">
               {logins.map((l) => (
                 <li key={l.origin} className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs">
                   <span className="min-w-0 flex-1 truncate">{l.user} · {l.origin.replace(/^https:\/\//, "")}</span>
-                  <Button size="sm" variant="ghost" className="h-6 px-2 text-destructive" onClick={() => engine.forgetLogin(l.origin).then(() => setLogins((x) => x.filter((y) => y.origin !== l.origin)))}>Unut</Button>
+                  <Button size="sm" variant="ghost" className="h-6 px-2 text-destructive" onClick={() => engine.forgetLogin(l.origin).then(() => setLogins((x) => x.filter((y) => y.origin !== l.origin)))}>{t("Unut", "Forget")}</Button>
                 </li>
               ))}
             </ul>
-            <p className="text-xs text-muted-foreground">{portable?.dir ? "Taşınabilir kip: parolalar kaydedilmez, Akış kapanınca unutulur." : mac ? "Parolalar Anahtar Zinciri'nde durur." : "Parolalar sistemin parola deposunda durur."}</p>
+            <p className="text-xs text-muted-foreground">{portable?.dir ? t("Taşınabilir kip: parolalar kaydedilmez, Akış kapanınca unutulur.", "Portable mode: passwords aren't saved and are forgotten when Akış quits.") : mac ? t("Parolalar Anahtar Zinciri'nde durur.", "Passwords are kept in Keychain.") : t("Parolalar sistemin parola deposunda durur.", "Passwords are kept in the system password store.")}</p>
           </div>
         )}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="flex-1">Son eklenen adresler ve klasörler listesi</span>
-          <Button size="sm" variant="secondary" disabled={cleared} onClick={() => engine.clearRecent().then(() => setCleared(true))}>{cleared ? "Temizlendi" : "Temizle"}</Button>
+          <span className="flex-1">{t("Son eklenen adresler ve klasörler listesi", "Recently added addresses and folders list")}</span>
+          <Button size="sm" variant="secondary" disabled={cleared} onClick={() => engine.clearRecent().then(() => setCleared(true))}>{cleared ? t("Temizlendi", "Cleared") : t("Temizle", "Clear")}</Button>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="flex-1">İlk açılış penceresi: dil, video araçları, tarayıcılar</span>
-          <Button size="sm" variant="secondary" onClick={() => (onClose(), openSetup())}>Aç</Button>
+          <span className="flex-1">{t("İlk açılış penceresi: dil, video araçları, tarayıcılar", "Welcome window: language, video tools, browsers")}</span>
+          <Button size="sm" variant="secondary" onClick={() => (onClose(), openSetup())}>{t("Aç", "Open")}</Button>
         </div>
         <RenderSection />
-        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">İnen dosyalar</h3>
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("İnen dosyalar", "Downloaded files")}</h3>
         {row(
           ids.origin,
           "mark_origin",
-          "İnternetten geldiğini işaretle",
+          t("İnternetten geldiğini işaretle", "Mark as downloaded from the internet"),
           mac
-            ? "macOS ilk açılışta sorar ve Finder'da \"Nereden\" satırı görünür. Kapatırsan bu koruma olmaz."
-            : "Sistem dosyayı açmadan önce denetler. Kapatırsan bu koruma olmaz.",
+            ? t("macOS ilk açılışta sorar ve Finder'da \"Nereden\" satırı görünür. Kapatırsan bu koruma olmaz.", "macOS asks on first open and Finder shows a \"Where from\" line. If you turn this off, you lose this protection.")
+            : t("Sistem dosyayı açmadan önce denetler. Kapatırsan bu koruma olmaz.", "The system checks the file before opening it. If you turn this off, you lose this protection."),
         )}
-        {row(ids.mtime, "server_time", "Dosya tarihi sunucunun tarihi olsun", "Kapalıysa dosyanın tarihi indirildiği an olur.")}
-        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Güncellemeler</h3>
-        {row(ids.upd, "check_updates", "Güncellemeleri denetle", "Açılışta ve çalışırken günde bir kez. İmzası doğrulanmayan sürüm kurulmaz.")}
+        {row(ids.mtime, "server_time", t("Dosya tarihi sunucunun tarihi olsun", "Use the server's date as the file date"), t("Kapalıysa dosyanın tarihi indirildiği an olur.", "When off, the file date is the moment it was downloaded."))}
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Güncellemeler", "Updates")}</h3>
+        {row(ids.upd, "check_updates", t("Güncellemeleri denetle", "Check for updates"), t("Açılışta ve çalışırken günde bir kez. İmzası doğrulanmayan sürüm kurulmaz.", "At launch and once a day while running. A version whose signature can't be verified isn't installed."))}
         <UpdateSection />
         <CrashSection />
         <SettingsTransfer />

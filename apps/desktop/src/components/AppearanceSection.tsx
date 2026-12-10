@@ -3,21 +3,22 @@ import { Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
 import { TEXT_SIZES, ZOOM, fontStack, updateAppearance, useAppearance, zoomStep } from "@/lib/appearance";
 import type { Appearance, ColorScheme, FontChoice } from "@/lib/engine";
 import { cn } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 
 const mac = navigator.platform.includes("Mac");
 const mod = mac ? "⌘" : "Ctrl+";
 
 const SCHEMES: { id: ColorScheme; label: string; icon: typeof Sun }[] = [
-  { id: "system", label: "Sisteme uy", icon: Monitor },
-  { id: "light", label: "Açık", icon: Sun },
-  { id: "dark", label: "Koyu", icon: Moon },
+  { id: "system", label: t("Sisteme uy", "Match system"), icon: Monitor },
+  { id: "light", label: t("Açık", "Light"), icon: Sun },
+  { id: "dark", label: t("Koyu", "Dark"), icon: Moon },
 ];
 const FONTS: { id: FontChoice; label: string }[] = [
-  { id: "system", label: "Sistem yazı tipi" },
-  { id: "rounded", label: "Yuvarlak" },
-  { id: "serif", label: "Tırnaklı" },
-  { id: "mono", label: "Eş aralıklı" },
-  { id: "custom", label: "Başka…" },
+  { id: "system", label: t("Sistem yazı tipi", "System font") },
+  { id: "rounded", label: t("Yuvarlak", "Rounded") },
+  { id: "serif", label: t("Tırnaklı", "Serif") },
+  { id: "mono", label: t("Eş aralıklı", "Monospaced") },
+  { id: "custom", label: t("Başka…", "Other…") },
 ];
 
 /** Tek seçimli düğme grubu (radyo düğmeleri gibi okunur). */
@@ -82,30 +83,30 @@ export function AppearanceSection() {
   return (
     <section className="grid gap-3" aria-labelledby={ids.font + "-h"}>
       <h3 id={ids.font + "-h"} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        Görünüm
+        {t("Görünüm", "Appearance")}
       </h3>
-      <Row label="Renk kipi">
-        <Segmented label="Renk kipi" value={a.scheme} options={SCHEMES} onChange={(scheme) => set({ scheme })} />
+      <Row label={t("Renk kipi", "Color mode")}>
+        <Segmented label={t("Renk kipi", "Color mode")} value={a.scheme} options={SCHEMES} onChange={(scheme) => set({ scheme })} />
       </Row>
-      <Row label="Arayüz boyutu" hint={`${mod}+ büyütür, ${mod}− küçültür, ${mod}0 gerçek boyuta döner.`}>
-        <div className="inline-flex w-fit items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Arayüz boyutu">
-          <button type="button" className={stepBtn} aria-label="Küçült" disabled={a.zoom <= ZOOM.min} onClick={() => zoomStep(-1)}>
+      <Row label={t("Arayüz boyutu", "Interface size")} hint={t(`${mod}+ büyütür, ${mod}− küçültür, ${mod}0 gerçek boyuta döner.`, `${mod}+ zooms in, ${mod}− zooms out, ${mod}0 returns to actual size.`)}>
+        <div className="inline-flex w-fit items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label={t("Arayüz boyutu", "Interface size")}>
+          <button type="button" className={stepBtn} aria-label={t("Küçült", "Zoom out")} disabled={a.zoom <= ZOOM.min} onClick={() => zoomStep(-1)}>
             <Minus className="size-3.5" />
           </button>
           <output aria-live="polite" className="min-w-12 text-center text-xs font-medium tabular-nums">
-            %{a.zoom}
+            {t(`%${a.zoom}`, `${a.zoom}%`)}
           </output>
-          <button type="button" className={stepBtn} aria-label="Büyüt" disabled={a.zoom >= ZOOM.max} onClick={() => zoomStep(1)}>
+          <button type="button" className={stepBtn} aria-label={t("Büyüt", "Zoom in")} disabled={a.zoom >= ZOOM.max} onClick={() => zoomStep(1)}>
             <Plus className="size-3.5" />
           </button>
           {a.zoom !== 100 && (
             <button type="button" className="ml-1 rounded-md px-2 py-1 text-xs text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => zoomStep(0)}>
-              Gerçek boyut
+              {t("Gerçek boyut", "Actual size")}
             </button>
           )}
         </div>
       </Row>
-      <Row label="Yazı tipi" htmlFor={ids.font}>
+      <Row label={t("Yazı tipi", "Font")} htmlFor={ids.font}>
         <div className="flex flex-wrap items-center gap-2">
           <select
             id={ids.font}
@@ -133,8 +134,8 @@ export function AppearanceSection() {
           {picking && (
           <input
             id={ids.name}
-            aria-label="Yazı tipinin adı"
-            placeholder="Yüklü bir yazı tipinin adı, örneğin Inter"
+            aria-label={t("Yazı tipinin adı", "Font name")}
+            placeholder={t("Yüklü bir yazı tipinin adı, örneğin Inter", "Name of an installed font, for example Inter")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => {
@@ -148,23 +149,23 @@ export function AppearanceSection() {
           )}
         </div>
       </Row>
-      <Row label="Yazı boyutu">
-        <Segmented label="Yazı boyutu" value={a.text} options={TEXT_SIZES.map((t) => ({ id: t.value as number, label: t.label }))} onChange={(text) => set({ text })} />
+      <Row label={t("Yazı boyutu", "Text size")}>
+        <Segmented label={t("Yazı boyutu", "Text size")} value={a.text} options={TEXT_SIZES.map((s) => ({ id: s.value as number, label: s.label }))} onChange={(text) => set({ text })} />
       </Row>
       {mac && (
         <label htmlFor={ids.smooth} className="flex items-start gap-2 text-sm">
           <input id={ids.smooth} type="checkbox" className="mt-1" checked={a.system_smoothing} onChange={(e) => set({ system_smoothing: e.target.checked })} />
           <span>
-            Sistemin kenar yumuşatması
-            <span className="block text-xs text-muted-foreground">Kapalıyken yazılar ince, gri tonlu yumuşatılır. Açıkken macOS'un kendi yumuşatması kullanılır; yazılar biraz daha kalın görünür.</span>
+            {t("Sistemin kenar yumuşatması", "System font smoothing")}
+            <span className="block text-xs text-muted-foreground">{t("Kapalıyken yazılar ince, gri tonlu yumuşatılır. Açıkken macOS'un kendi yumuşatması kullanılır; yazılar biraz daha kalın görünür.", "When off, text is smoothed thin and in grayscale. When on, macOS's own smoothing is used and text looks slightly bolder.")}</span>
           </span>
         </label>
       )}
       <label htmlFor={ids.motion} className="flex items-start gap-2 text-sm">
         <input id={ids.motion} type="checkbox" className="mt-1" checked={a.reduce_motion} onChange={(e) => set({ reduce_motion: e.target.checked })} />
         <span>
-          Hareketi azalt
-          <span className="block text-xs text-muted-foreground">Pencere ve menü geçişleri canlandırılmaz. Kapalıyken sistemin hareket ayarına uyulur.</span>
+          {t("Hareketi azalt", "Reduce motion")}
+          <span className="block text-xs text-muted-foreground">{t("Pencere ve menü geçişleri canlandırılmaz. Kapalıyken sistemin hareket ayarına uyulur.", "Window and menu transitions are not animated. When off, the system motion setting is followed.")}</span>
         </span>
       </label>
       {error && (

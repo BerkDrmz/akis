@@ -5,6 +5,8 @@ import type { Category, Queue } from "@/lib/engine";
 import { inView, sameView, type Item, type View } from "@/lib/view";
 import { cn } from "@/lib/utils";
 import { whenText } from "@/components/QueueDialog";
+import { t } from "@/lib/i18n";
+import { categoryName, queueName } from "@/lib/names";
 
 type Props = {
   /** Piksel; kullanıcı sürükleyerek değiştirir (P11). */
@@ -58,16 +60,16 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
   );
 
   return (
-    <nav aria-label="Görünümler" style={{ width }} className="flex shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-3">
+    <nav aria-label={t("Görünümler", "Views")} style={{ width }} className="flex shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-3">
       <ul className="grid gap-0.5">
-        {node({ kind: "all" }, <Layers />, "Tümü")}
-        {node({ kind: "unfinished" }, <CircleDashed />, "Bitmemiş")}
-        {node({ kind: "finished" }, <CheckCircle2 />, "Bitmiş")}
+        {node({ kind: "all" }, <Layers />, t("Tümü", "All"))}
+        {node({ kind: "unfinished" }, <CircleDashed />, t("Bitmemiş", "Unfinished"))}
+        {node({ kind: "finished" }, <CheckCircle2 />, t("Bitmiş", "Finished"))}
       </ul>
 
       {heading(
-        "Kuyruklar",
-        <Button variant="ghost" size="icon" className="size-6" onClick={() => onEditQueue(null)} aria-label="Yeni kuyruk" title="Yeni kuyruk">
+        t("Kuyruklar", "Queues"),
+        <Button variant="ghost" size="icon" className="size-6" onClick={() => onEditQueue(null)} aria-label={t("Yeni kuyruk", "New queue")} title={t("Yeni kuyruk", "New queue")}>
           <Plus />
         </Button>,
       )}
@@ -76,13 +78,13 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
           node(
             { kind: "queue", id: q.id },
             q.kind === "sync" ? <RefreshCw /> : <ListOrdered />,
-            q.name,
+            queueName(q),
             <span className="flex items-center">
               {(q.schedule.on_launch || q.next_start !== null) && (
                 <span
                   className="mr-0.5 text-muted-foreground"
-                  title={q.next_start !== null ? `Zamanlandı: ${whenText(q.next_start)}` : "Akış açılınca başlar"}
-                  aria-label={q.next_start !== null ? `Zamanlandı: ${whenText(q.next_start)}` : "Akış açılınca başlar"}
+                  title={q.next_start !== null ? t(`Zamanlandı: ${whenText(q.next_start)}`, `Scheduled: ${whenText(q.next_start)}`) : t("Akış açılınca başlar", "Starts when Akış opens")}
+                  aria-label={q.next_start !== null ? t(`Zamanlandı: ${whenText(q.next_start)}`, `Scheduled: ${whenText(q.next_start)}`) : t("Akış açılınca başlar", "Starts when Akış opens")}
                 >
                   <Clock className="size-3.5" aria-hidden />
                 </span>
@@ -92,8 +94,8 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
                 size="icon"
                 className="size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 onClick={() => onEditQueue(q)}
-                aria-label={`${q.name} kuyruğunu düzenle`}
-                title="Düzenle"
+                aria-label={t(`${queueName(q)} kuyruğunu düzenle`, `Edit queue ${queueName(q)}`)}
+                title={t("Düzenle", "Edit")}
               >
                 <Pencil />
               </Button>
@@ -102,8 +104,8 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
                 size="icon"
                 className={cn("size-6", q.running && "text-primary")}
                 onClick={() => (q.running ? onStopQueue(q) : onStartQueue(q))}
-                aria-label={q.running ? `${q.name} kuyruğunu durdur` : `${q.name} kuyruğunu başlat`}
-                title={q.running ? `Durdur (aynı anda ${q.max_active})` : `Başlat (aynı anda ${q.max_active})`}
+                aria-label={q.running ? t(`${queueName(q)} kuyruğunu durdur`, `Pause queue ${queueName(q)}`) : t(`${queueName(q)} kuyruğunu başlat`, `Start queue ${queueName(q)}`)}
+                title={q.running ? t(`Durdur (aynı anda ${q.max_active})`, `Pause (${q.max_active} at a time)`) : t(`Başlat (aynı anda ${q.max_active})`, `Start (${q.max_active} at a time)`)}
               >
                 {q.running ? <Square /> : <Play />}
               </Button>
@@ -114,13 +116,13 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
       </ul>
 
       {heading(
-        "Kategoriler",
-        <Button variant="ghost" size="icon" className="size-6" onClick={onEditCategories} aria-label="Kategorileri düzenle" title="Kategorileri düzenle">
+        t("Kategoriler", "Categories"),
+        <Button variant="ghost" size="icon" className="size-6" onClick={onEditCategories} aria-label={t("Kategorileri düzenle", "Edit categories")} title={t("Kategorileri düzenle", "Edit categories")}>
           <Tags />
         </Button>,
       )}
       <ul className="grid gap-0.5">
-        {categories.map((c) => node({ kind: "category", id: c.id }, <Folder />, c.name))}
+        {categories.map((c) => node({ kind: "category", id: c.id }, <Folder />, categoryName(c)))}
       </ul>
     </nav>
   );

@@ -5,11 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { engine, type CrashReport, type CrashReports } from "@/lib/engine";
 import { cn } from "@/lib/utils";
+import { plural, t } from "@/lib/i18n";
 
 const KIND: Record<CrashReport["kind"], { label: string; Icon: typeof Bug }> = {
-  crash: { label: "Çökme", Icon: Zap },
-  panic: { label: "Hata", Icon: Bug },
-  hang: { label: "Donma", Icon: Hourglass },
+  crash: { label: t("Çökme", "Crash"), Icon: Zap },
+  panic: { label: t("Hata", "Error"), Icon: Bug },
+  hang: { label: t("Donma", "Freeze"), Icon: Hourglass },
 };
 
 const kb = (n: number) => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -59,7 +60,7 @@ function ReportView({ report, canSend, onDeleted }: { report: CrashReport; canSe
     <div className="grid gap-3">
       <pre
         tabIndex={0}
-        aria-label="Rapor içeriği"
+        aria-label={t("Rapor içeriği", "Report contents")}
         className="max-h-72 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-11 leading-relaxed whitespace-pre-wrap text-foreground/90 outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {text ?? "…"}
@@ -68,7 +69,7 @@ function ReportView({ report, canSend, onDeleted }: { report: CrashReport; canSe
         <label htmlFor={dumpId} className="flex items-start gap-2 text-xs text-muted-foreground">
           <input id={dumpId} type="checkbox" className="mt-0.5" checked={dump} onChange={(e) => setDump(e.target.checked)} />
           <span>
-            Bellek dökümünü de ekle ({kb(report.dump_bytes)}). Çökme anındaki bellekten parçalar, örneğin adresler içerebilir.
+            {t("Bellek dökümünü de ekle", "Also include the memory dump")} ({kb(report.dump_bytes)}). {t("Çökme anındaki bellekten parçalar, örneğin adresler içerebilir.", "It contains pieces of memory from the time of the crash, such as addresses.")}
           </span>
         </label>
       )}
@@ -76,22 +77,22 @@ function ReportView({ report, canSend, onDeleted }: { report: CrashReport; canSe
         <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => run(async () => {
           await engine.deleteCrashReport(report.id);
           onDeleted();
-        }, "Silindi.")}>
-          <Trash2 aria-hidden />Sil
+        }, t("Silindi.", "Deleted."))}>
+          <Trash2 aria-hidden />{t("Sil", "Delete")}
         </Button>
         <span className="flex-1" />
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(() => engine.revealCrashReport(report.id), "")}>
-          <FolderOpen aria-hidden />Klasörde göster
+          <FolderOpen aria-hidden />{t("Klasörde göster", "Show in Finder")}
         </Button>
-        <Button size="sm" variant="secondary" disabled={busy || !text} onClick={() => run(() => engine.copyCrashReport(report.id), "Rapor panoya kopyalandı.")}>
-          <ClipboardCopy aria-hidden />Kopyala
+        <Button size="sm" variant="secondary" disabled={busy || !text} onClick={() => run(() => engine.copyCrashReport(report.id), t("Rapor panoya kopyalandı.", "Report copied to the clipboard."))}>
+          <ClipboardCopy aria-hidden />{t("Kopyala", "Copy")}
         </Button>
         {canSend && (
           <Button size="sm" disabled={busy || !text} onClick={() => run(async () => {
             await engine.sendCrashReport(report.id, dump);
             setText(await engine.crashReport(report.id));
-          }, "Rapor gönderildi. Teşekkürler.")}>
-            <Send aria-hidden />{sent ? "Yeniden gönder" : "Gönder"}
+          }, t("Rapor gönderildi. Teşekkürler.", "Report sent. Thank you."))}>
+            <Send aria-hidden />{sent ? t("Yeniden gönder", "Send again") : t("Gönder", "Send")}
           </Button>
         )}
       </div>
@@ -104,7 +105,7 @@ function ReportView({ report, canSend, onDeleted }: { report: CrashReport; canSe
 
 function ReportPicker({ reports, selected, onSelect }: { reports: CrashReport[]; selected: string | null; onSelect: (id: string) => void }) {
   return (
-    <div role="listbox" aria-label="Raporlar" className="flex gap-1.5 overflow-x-auto pb-1">
+    <div role="listbox" aria-label={t("Raporlar", "Reports")} className="flex gap-1.5 overflow-x-auto pb-1">
       {reports.map((r) => {
         const { label, Icon } = KIND[r.kind];
         const on = r.id === selected;
@@ -124,7 +125,7 @@ function ReportPicker({ reports, selected, onSelect }: { reports: CrashReport[];
               <span className="font-medium text-foreground">{label}</span>
               <span className="tabular-nums">{r.time.slice(5, 16).replace("-", ".")}</span>
             </span>
-            {r.new && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-primary" aria-label="yeni" />}
+            {r.new && <span className="absolute -top-1 -right-1 size-2 rounded-full bg-primary" aria-label={t("yeni", "new")} />}
           </button>
         );
       })}
@@ -132,7 +133,7 @@ function ReportPicker({ reports, selected, onSelect }: { reports: CrashReport[];
   );
 }
 
-const PRIVACY = "Raporlar yalnızca bu bilgisayarda durur; siz göndermedikçe hiçbir yere gitmez.";
+const PRIVACY = t("Raporlar yalnızca bu bilgisayarda durur; siz göndermedikçe hiçbir yere gitmez.", "Reports stay on this computer only; they go nowhere unless you send them.");
 
 /** Açılışta yeni rapor varsa gösterilir (P07). Kapanınca raporlar görülmüş sayılır. */
 export function CrashReportsDialog({ onClose }: { onClose: () => void }) {
@@ -151,21 +152,21 @@ export function CrashReportsDialog({ onClose }: { onClose: () => void }) {
 
   const fresh = reports.filter((r) => r.new).length;
   return (
-    <Dialog title="Akış bir sorunla karşılaştı" onClose={close} className="max-w-2xl">
+    <Dialog title={t("Akış bir sorunla karşılaştı", "Akış ran into a problem")} onClose={close} className="max-w-2xl">
       <div className="grid gap-4">
         <p className="text-sm text-muted-foreground">
-          {fresh > 1 ? `Son oturumlarda ${fresh} sorun kaydedildi.` : current?.kind === "hang" ? "Akış bir süre yanıt vermedi." : "Akış geçen sefer beklenmedik biçimde kapandı."}{" "}
-          Raporu inceleyip göndermek size kalmış.
+          {fresh > 1 ? t(`Son oturumlarda ${fresh} sorun kaydedildi.`, `${fresh} problems were recorded in recent sessions.`) : current?.kind === "hang" ? t("Akış bir süre yanıt vermedi.", "Akış stopped responding for a while.") : t("Akış geçen sefer beklenmedik biçimde kapandı.", "Akış quit unexpectedly last time.")}{" "}
+          {t("Raporu inceleyip göndermek size kalmış.", "It is up to you to review the report and send it.")}
         </p>
         {reports.length > 1 && <ReportPicker reports={reports} selected={current?.id ?? null} onSelect={setSelected} />}
         {current && <ReportView key={current.id} report={current} canSend={!!data?.can_send} onDeleted={() => { setSelected(null); reload(); }} />}
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
           {PRIVACY}
-          {data && !data.can_send && " Bu derlemede gönderim adresi yok; raporu kopyalayıp sorun bildirimine ekleyebilirsiniz."}
+          {data && !data.can_send && t(" Bu derlemede gönderim adresi yok; raporu kopyalayıp sorun bildirimine ekleyebilirsiniz.", " This build has no send address; you can copy the report and attach it to a bug report.")}
         </p>
         <div className="flex justify-end">
-          <Button onClick={close}>Tamam</Button>
+          <Button onClick={close}>{t("Tamam", "OK")}</Button>
         </div>
       </div>
     </Dialog>
@@ -182,16 +183,16 @@ export function CrashSection() {
 
   return (
     <div className="grid gap-2">
-      <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Günlük ve sorun raporları</h3>
+      <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Günlük ve sorun raporları", "Log and problem reports")}</h3>
       <p className="-mt-1 text-xs text-muted-foreground">
-        Günlükte adreslerin yalnızca sunucu adı, indirmelerin numarası yazılır; parola ve dosya adı yazılmaz. {PRIVACY}
+        {t("Günlükte adreslerin yalnızca sunucu adı, indirmelerin numarası yazılır; parola ve dosya adı yazılmaz.", "The log records only the server name of addresses and the number of downloads; passwords and file names are not recorded.")} {PRIVACY}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="secondary" disabled={!data?.logs} onClick={() => engine.revealLogs().catch((e) => setError(String(e)))}>
-          <FolderOpen aria-hidden />Günlüğü göster
+          <FolderOpen aria-hidden />{t("Günlüğü göster", "Show log")}
         </Button>
         <span className="text-xs text-muted-foreground">
-          {reports.length === 0 ? "Kayıtlı sorun raporu yok." : `${reports.length} rapor`}
+          {reports.length === 0 ? t("Kayıtlı sorun raporu yok.", "No saved problem reports.") : t(`${reports.length} rapor`, `${reports.length} ${plural(reports.length, "", "report", "reports")}`)}
         </span>
       </div>
       {error && <p role="status" className="text-xs text-destructive">{error}</p>}

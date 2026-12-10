@@ -9,6 +9,7 @@ import { algoLabel, ALGOS, engine, errorText, type Check, type LogEntry, type Su
 import { canKeep, displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { ServerPlace } from "@/components/ServerPlace";
+import { locale, t } from "@/lib/i18n";
 
 export type PropTab = "general" | "connection" | "checksum" | "history";
 
@@ -23,37 +24,37 @@ type Props = {
 };
 
 const TABS: { value: PropTab; label: string }[] = [
-  { value: "general", label: "Genel" },
-  { value: "connection", label: "Bağlantı" },
-  { value: "checksum", label: "Sağlama" },
-  { value: "history", label: "Geçmiş" },
+  { value: "general", label: t("Genel", "General") },
+  { value: "connection", label: t("Bağlantı", "Connection") },
+  { value: "checksum", label: t("Sağlama", "Checksum") },
+  { value: "history", label: t("Geçmiş", "History") },
 ];
 
 /** Olay günlüğündeki türlerin okunur adları. */
 const KINDS: Record<string, string> = {
-  added: "Eklendi",
-  running: "Başladı",
-  paused: "Durdu",
-  queued: "Sıraya girdi",
-  done: "Bitti",
-  failed: "Başarısız oldu",
-  restart: "Baştan başlatıldı",
-  needs_link: "Bağlantının süresi doldu",
-  link: "Yeni bağlantı verildi",
-  settings: "Bağlantı ayarları değişti",
-  mirror: "Ayna",
-  server_limit: "Sunucu sınırı öğrenildi",
-  reopened: "Bağlantılar yenilendi",
-  moved: "Taşındı",
-  rename_pending: "Yeni ad bitince uygulanacak",
-  rename_failed: "Yeni ad uygulanamadı",
-  checksum: "Özet doğrulandı",
-  checksum_mismatch: "Özet uyuşmuyor",
-  redownload: "Yeniden indirme başladı",
-  replace_failed: "Eski dosya değiştirilemedi",
+  added: t("Eklendi", "Added"),
+  running: t("Başladı", "Started"),
+  paused: t("Durdu", "Paused"),
+  queued: t("Sıraya girdi", "Queued"),
+  done: t("Bitti", "Finished"),
+  failed: t("Başarısız oldu", "Failed"),
+  restart: t("Baştan başlatıldı", "Restarted from the beginning"),
+  needs_link: t("Bağlantının süresi doldu", "Link expired"),
+  link: t("Yeni bağlantı verildi", "New link provided"),
+  settings: t("Bağlantı ayarları değişti", "Connection settings changed"),
+  mirror: t("Ayna", "Mirror"),
+  server_limit: t("Sunucu sınırı öğrenildi", "Server limit detected"),
+  reopened: t("Bağlantılar yenilendi", "Connections renewed"),
+  moved: t("Taşındı", "Moved"),
+  rename_pending: t("Yeni ad bitince uygulanacak", "New name will be applied when finished"),
+  rename_failed: t("Yeni ad uygulanamadı", "Could not apply the new name"),
+  checksum: t("Özet doğrulandı", "Checksum verified"),
+  checksum_mismatch: t("Özet uyuşmuyor", "Checksum mismatch"),
+  redownload: t("Yeniden indirme başladı", "Download started again"),
+  replace_failed: t("Eski dosya değiştirilemedi", "Could not replace the old file"),
 };
 
-const time = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const time = new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 /** Son deneme: son "Başladı" (hemen başlatılan için "Eklendi") ve ondan sonraki sonuç. */
 function lastAttempt(log: LogEntry[]): { at: number; result: string; tone: "good" | "warn" | "muted" } | null {
@@ -61,7 +62,7 @@ function lastAttempt(log: LogEntry[]): { at: number; result: string; tone: "good
   const start = Math.max(kinds.lastIndexOf("running"), kinds.lastIndexOf("added"));
   if (start < 0) return null;
   const end = log.slice(start + 1).find((e) => ["done", "failed", "paused", "queued", "needs_link"].includes(e.kind));
-  if (!end) return log[start].kind === "added" ? null : { at: log[start].at, result: "Sürüyor", tone: "muted" };
+  if (!end) return log[start].kind === "added" ? null : { at: log[start].at, result: t("Sürüyor", "In progress"), tone: "muted" };
   const tone = end.kind === "done" ? "good" : end.kind === "failed" || end.kind === "needs_link" ? "warn" : "muted";
   return { at: log[start].at, result: end.detail && end.kind !== "done" ? `${KINDS[end.kind]}: ${end.detail}` : KINDS[end.kind], tone };
 }
@@ -100,7 +101,7 @@ export function PropertiesDialog({ item, tab: initial = "general", focusName, fo
   const mismatch = item.checks.some((c) => !c.ok);
 
   return (
-    <Dialog title={`${name} — özellikler`} onClose={onClose} bare className="max-w-2xl p-0">
+    <Dialog title={t(`${name} — özellikler`, `${name} — properties`)} onClose={onClose} bare className="max-w-2xl p-0">
       <header className="flex items-start gap-4 border-b border-border px-6 pt-6 pb-5">
         <FileGlyph category={item.category} />
         <div className="min-w-0 flex-1 pr-8">
@@ -109,12 +110,12 @@ export function PropertiesDialog({ item, tab: initial = "general", focusName, fo
           <div className="mt-2 flex flex-wrap gap-1.5">
             {item.size !== null && <Pill>{formatBytes(item.size)}</Pill>}
             {kind && <Pill>{kind}</Pill>}
-            {item.checks.length > 0 && (mismatch ? <Pill tone="warn">Özet uyuşmuyor</Pill> : <Pill tone="good">Özet doğrulandı</Pill>)}
-            {item.pending_name && <Pill tone="warn" title={item.pending_name}>Bitince yeni ad</Pill>}
-            {item.replaces && <Pill>Eski dosyanın yerine geçecek</Pill>}
+            {item.checks.length > 0 && (mismatch ? <Pill tone="warn">{t("Özet uyuşmuyor", "Checksum mismatch")}</Pill> : <Pill tone="good">{t("Özet doğrulandı", "Checksum verified")}</Pill>)}
+            {item.pending_name && <Pill tone="warn" title={item.pending_name}>{t("Bitince yeni ad", "Renamed when finished")}</Pill>}
+            {item.replaces && <Pill>{t("Eski dosyanın yerine geçecek", "Will replace the old file")}</Pill>}
           </div>
           {pct !== null && item.status !== "done" && (
-            <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="İlerleme" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+            <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={t("İlerleme", "Progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
               <motion.div className={cn("h-full rounded-full", item.status === "running" ? "bg-primary" : "bg-muted-foreground")} animate={{ width: `${pct}%` }} transition={{ type: "spring", stiffness: 120, damping: 24 }} />
             </div>
           )}
@@ -122,7 +123,7 @@ export function PropertiesDialog({ item, tab: initial = "general", focusName, fo
       </header>
 
       <div className="px-6 pt-4">
-        <Segmented label="Bölüm" value={tab} options={TABS} onChange={setTab} />
+        <Segmented label={t("Bölüm", "Section")} value={tab} options={TABS} onChange={setTab} />
       </div>
 
       <div className="min-h-[19rem] px-6 pt-4 pb-6">
@@ -180,7 +181,7 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
     setInfo(null);
     try {
       const r = await engine.relocate(item.id, dirChanged ? dir : null, nameChanged ? name.trim() : null);
-      if (r.pending_name) setInfo("İndirme sürüyor; yeni ad bitince uygulanacak.");
+      if (r.pending_name) setInfo(t("İndirme sürüyor; yeni ad bitince uygulanacak.", "The download is in progress; the new name will be applied when it finishes."));
       else onClose();
     } catch (err) {
       setError(errorText(err));
@@ -204,57 +205,57 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
   }
 
   const facts: [string, React.ReactNode][] = [
-    ["Site", hostOf(item.url)],
-    ["Sunucu", <ServerPlace id={item.id} url={item.url} />],
-    ["Eklendi", formatDate(item.created_at)],
-    ...(item.finished_at ? ([["Bitti", formatDate(item.finished_at)]] as [string, string][]) : []),
+    [t("Site", "Site"), hostOf(item.url)],
+    [t("Sunucu", "Server"), <ServerPlace id={item.id} url={item.url} />],
+    [t("Eklendi", "Added"), formatDate(item.created_at)],
+    ...(item.finished_at ? ([[t("Bitti", "Finished"), formatDate(item.finished_at)]] as [string, string][]) : []),
   ];
 
   return (
     <div className="grid gap-4">
       <form onSubmit={save} className="grid gap-3">
-        <Row label="Ad" htmlFor={ids.name}>
+        <Row label={t("Ad", "Name")} htmlFor={ids.name}>
           <input ref={nameRef} id={ids.name} className={field} value={name} spellCheck={false} onChange={(e) => setName(e.target.value)} />
         </Row>
-        <Row label="Klasör" htmlFor={ids.dir}>
+        <Row label={t("Klasör", "Folder")} htmlFor={ids.dir}>
           {running ? (
             <p className="truncate rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground" title={item.dir}>
-              {item.dir} <span className="block text-xs">Sürerken klasör değişmez; durdurup taşıyabilirsiniz.</span>
+              {item.dir} <span className="block text-xs">{t("Sürerken klasör değişmez; durdurup taşıyabilirsiniz.", "The folder can't change while downloading; pause it to move it.")}</span>
             </p>
           ) : (
             <FolderField id={ids.dir} value={dir} recent={recent} onChange={setDir} />
           )}
         </Row>
-        {running && nameChanged && <p className="text-xs text-muted-foreground">Yeni ad indirme bitince uygulanır.</p>}
+        {running && nameChanged && <p className="text-xs text-muted-foreground">{t("Yeni ad indirme bitince uygulanır.", "The new name is applied when the download finishes.")}</p>}
         <div aria-live="polite" className="min-h-4 text-xs">
           {error && <span role="alert" className="text-destructive">{error}</span>}
           {info && <span className="text-muted-foreground">{info}</span>}
         </div>
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Kapat</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{t("Kapat", "Close")}</Button>
           <Button type="submit" disabled={busy || (!nameChanged && !dirChanged)}>
             {busy && <Loader2 className="animate-spin" aria-hidden />}
-            {dirChanged ? "Taşı" : "Kaydet"}
+            {dirChanged ? t("Taşı", "Move") : t("Kaydet", "Save")}
           </Button>
         </div>
       </form>
 
       <div className="grid gap-2 border-t border-border pt-4">
-        <Row label="Adres" htmlFor={ids.url}>
+        <Row label={t("Adres", "Address")} htmlFor={ids.url}>
           <div className="flex items-center gap-1">
             <input id={ids.url} readOnly className={cn(field, "font-mono text-xs text-muted-foreground")} value={item.url} />
-            <CopyButton text={item.url} label="Adresi kopyala" />
+            <CopyButton text={item.url} label={t("Adresi kopyala", "Copy address")} />
           </div>
         </Row>
         {stopped && (
           <form onSubmit={submitLink}>
-            <Row label="Yenile" htmlFor={ids.link}>
+            <Row label={t("Yenile", "Renew")} htmlFor={ids.link}>
               <div className="flex gap-2">
-                <input ref={linkRef} id={ids.link} className={cn(field, "text-xs")} value={link} spellCheck={false} placeholder="Sayfadan yeniden alınan bağlantı" onChange={(e) => setLink(e.target.value)} />
-                <Button type="submit" variant="secondary" disabled={!link.trim() || linkBusy}>{linkBusy ? "Denetleniyor…" : "Doğrula"}</Button>
+                <input ref={linkRef} id={ids.link} className={cn(field, "text-xs")} value={link} spellCheck={false} placeholder={t("Sayfadan yeniden alınan bağlantı", "Link copied again from the page")} onChange={(e) => setLink(e.target.value)} />
+                <Button type="submit" variant="secondary" disabled={!link.trim() || linkBusy}>{linkBusy ? t("Denetleniyor…", "Checking…") : t("Doğrula", "Verify")}</Button>
               </div>
             </Row>
-            <p className="mt-1 pl-[6.25rem] text-xs text-muted-foreground">Aynı dosya olduğu denetlenir, sonra kaldığı yerden sürer.</p>
+            <p className="mt-1 pl-[6.25rem] text-xs text-muted-foreground">{t("Aynı dosya olduğu denetlenir, sonra kaldığı yerden sürer.", "It's checked to be the same file, then resumes where it left off.")}</p>
             {linkError && <p role="alert" className="mt-1 pl-[6.25rem] text-xs text-destructive">{linkError}</p>}
           </form>
         )}
@@ -267,7 +268,7 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
             <dd className="min-w-0 truncate select-text">{v}</dd>
           </div>
         ))}
-        <dt className="text-muted-foreground">Son deneme</dt>
+        <dt className="text-muted-foreground">{t("Son deneme", "Last attempt")}</dt>
         <dd className="min-w-0">
           {last ? (
             <span className="flex items-center gap-2">
@@ -275,7 +276,7 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
               <Pill tone={last.tone}>{last.result.length > 60 ? `${last.result.slice(0, 60)}…` : last.result}</Pill>
             </span>
           ) : (
-            <span className="text-muted-foreground">Henüz başlatılmadı</span>
+            <span className="text-muted-foreground">{t("Henüz başlatılmadı", "Not started yet")}</span>
           )}
         </dd>
       </dl>
@@ -284,14 +285,14 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
 }
 
 function Connection({ item }: { item: Item }) {
-  if (item.status === "done") return <Note tone="info">İndirme tamamlandı. Bağlantı ayarları yeniden indirirken de kullanılır; değiştirmek için önce yeniden indirmeyi başlatıp durdurun.</Note>;
+  if (item.status === "done") return <Note tone="info">{t("İndirme tamamlandı. Bağlantı ayarları yeniden indirirken de kullanılır; değiştirmek için önce yeniden indirmeyi başlatıp durdurun.", "Download completed. Connection settings are also used when downloading again; to change them, first start a redownload and pause it.")}</Note>;
   if (item.status === "running")
     return (
       <div className="grid justify-items-start gap-3">
-        <Note tone="info">Ayarlar indirme dururken değiştirilebilir. Durdurduğunuzda kaldığı yerden sürdürülür.</Note>
+        <Note tone="info">{t("Ayarlar indirme dururken değiştirilebilir. Durdurduğunuzda kaldığı yerden sürdürülür.", "Settings can be changed while the download is paused. When you pause it, it resumes where it left off.")}</Note>
         <div className="flex gap-1.5">
-          <Button variant="secondary" size="sm" onClick={() => engine.pause(item.id)}><Pause aria-hidden /> Durdur</Button>
-          {canKeep(item) && <Button variant="secondary" size="sm" onClick={() => engine.stopAndKeep(item.id)} title="Sonu olmayan akış: şimdiye kadar ineni dosya olarak saklar"><Save aria-hidden /> Durdur ve sakla</Button>}
+          <Button variant="secondary" size="sm" onClick={() => engine.pause(item.id)}><Pause aria-hidden /> {t("Durdur", "Pause")}</Button>
+          {canKeep(item) && <Button variant="secondary" size="sm" onClick={() => engine.stopAndKeep(item.id)} title={t("Sonu olmayan akış: şimdiye kadar ineni dosya olarak saklar", "Endless stream: keeps what has been downloaded so far as a file")}><Save aria-hidden /> {t("Durdur ve sakla", "Stop and keep")}</Button>}
         </div>
       </div>
     );
@@ -304,11 +305,11 @@ function ChecksumRow({ c }: { c: Check }) {
       {c.ok ? <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden /> : <ShieldX className="size-4 shrink-0 text-amber-500" aria-hidden />}
       <div className="min-w-0 flex-1">
         <p className="text-13">
-          {algoLabel(c.algo)} <span className="text-muted-foreground">· {c.source === "server" ? "sunucunun bildirdiği" : "sizin verdiğiniz"}</span>
+          {algoLabel(c.algo)} <span className="text-muted-foreground">· {c.source === "server" ? t("sunucunun bildirdiği", "reported by the server") : t("sizin verdiğiniz", "provided by you")}</span>
         </p>
         <p className="truncate font-mono text-11 text-muted-foreground" title={c.expected}>{c.expected}</p>
       </div>
-      <Pill tone={c.ok ? "good" : "warn"}>{c.ok ? "Aynı" : "Uyuşmuyor"}</Pill>
+      <Pill tone={c.ok ? "good" : "warn"}>{c.ok ? t("Aynı", "Match") : t("Uyuşmuyor", "Mismatch")}</Pill>
     </li>
   );
 }
@@ -349,7 +350,7 @@ function Checksums({ item }: { item: Item }) {
     }
   }
 
-  if (!ready) return <Note tone="info">{item.status === "done" ? "Dosya diskte yok; özet hesaplanamaz." : "Özetler indirme bitince hesaplanır. Sunucu MD5, SHA-256 gibi bir özet bildirirse bitince kendiliğinden karşılaştırılır."}</Note>;
+  if (!ready) return <Note tone="info">{item.status === "done" ? t("Dosya diskte yok; özet hesaplanamaz.", "The file is not on disk; the checksum can't be calculated.") : t("Özetler indirme bitince hesaplanır. Sunucu MD5, SHA-256 gibi bir özet bildirirse bitince kendiliğinden karşılaştırılır.", "Checksums are calculated when the download finishes. If the server reports a checksum such as MD5 or SHA-256, it is compared automatically when finished.")}</Note>;
 
   return (
     <div className="grid gap-4">
@@ -358,31 +359,31 @@ function Checksums({ item }: { item: Item }) {
           {item.checks.map((c) => <ChecksumRow key={`${c.algo}-${c.source}`} c={c} />)}
         </ul>
       ) : (
-        <p className="text-xs text-muted-foreground">Sunucu bu dosya için özet bildirmedi. Sitede yayımlanan değeri aşağıya yapıştırarak doğrulayabilirsiniz.</p>
+        <p className="text-xs text-muted-foreground">{t("Sunucu bu dosya için özet bildirmedi. Sitede yayımlanan değeri aşağıya yapıştırarak doğrulayabilirsiniz.", "The server did not report a checksum for this file. You can verify it by pasting the value published on the site below.")}</p>
       )}
-      {item.checks.some((c) => !c.ok && c.source === "server") && <Note>Dosyanın özeti sunucunun bildirdiğiyle uyuşmuyor; dosya bozuk inmiş ya da sunucudaki değer eski olabilir. Sağ tıkta "Yeniden indir" ile eski dosya korunarak yeniden indirilir.</Note>}
+      {item.checks.some((c) => !c.ok && c.source === "server") && <Note>{t('Dosyanın özeti sunucunun bildirdiğiyle uyuşmuyor; dosya bozuk inmiş ya da sunucudaki değer eski olabilir. Sağ tıkta "Yeniden indir" ile eski dosya korunarak yeniden indirilir.', 'The file\'s checksum doesn\'t match the one reported by the server; the file may have downloaded corrupted, or the value on the server may be outdated. Use "Download again" in the right-click menu to download it again while keeping the old file.')}</Note>}
 
       <form onSubmit={verify} className="grid gap-1.5">
-        <label htmlFor={pasteId} className="text-13 font-medium">Yayımlanan özeti doğrula</label>
+        <label htmlFor={pasteId} className="text-13 font-medium">{t("Yayımlanan özeti doğrula", "Verify a published checksum")}</label>
         <div className="flex gap-2">
-          <input id={pasteId} className={cn(field, "font-mono text-xs")} value={value} spellCheck={false} placeholder="MD5, SHA-1, SHA-256, SHA-512 ya da CRC32 değeri" onChange={(e) => { setValue(e.target.value); setResult(null); }} />
+          <input id={pasteId} className={cn(field, "font-mono text-xs")} value={value} spellCheck={false} placeholder={t("MD5, SHA-1, SHA-256, SHA-512 ya da CRC32 değeri", "MD5, SHA-1, SHA-256, SHA-512 or CRC32 value")} onChange={(e) => { setValue(e.target.value); setResult(null); }} />
           <Button type="submit" variant="secondary" disabled={!value.trim() || verifying}>
             {verifying && <Loader2 className="animate-spin" aria-hidden />}
-            Doğrula
+            {t("Doğrula", "Verify")}
           </Button>
         </div>
         <div aria-live="polite">
-          {result && (result.ok ? <Note tone="info">{algoLabel(result.algo)} aynı: dosya yayımlanan değerle birebir uyuşuyor.</Note> : <Note tone="error">{algoLabel(result.algo)} uyuşmuyor: dosya yayımlanandan farklı.</Note>)}
+          {result && (result.ok ? <Note tone="info">{t(`${algoLabel(result.algo)} aynı: dosya yayımlanan değerle birebir uyuşuyor.`, `${algoLabel(result.algo)} matches: the file is identical to the published value.`)}</Note> : <Note tone="error">{t(`${algoLabel(result.algo)} uyuşmuyor: dosya yayımlanandan farklı.`, `${algoLabel(result.algo)} doesn't match: the file differs from the published value.`)}</Note>)}
           {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         </div>
       </form>
 
       <div className="grid gap-2 border-t border-border pt-4">
         <div className="flex items-center">
-          <p className="text-13 font-medium">Dosyanın özetleri</p>
+          <p className="text-13 font-medium">{t("Dosyanın özetleri", "File checksums")}</p>
           <Button className="ml-auto" size="sm" variant="ghost" onClick={compute} disabled={busy}>
             {busy && <Loader2 className="animate-spin" aria-hidden />}
-            {sums ? "Yeniden hesapla" : "Hesapla"}
+            {sums ? t("Yeniden hesapla", "Recalculate") : t("Hesapla", "Calculate")}
           </Button>
         </div>
         {sums && (
@@ -391,7 +392,7 @@ function Checksums({ item }: { item: Item }) {
               <li key={s.algo} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-2">
                 <span className="text-xs text-muted-foreground">{s.label}</span>
                 <code className="truncate font-mono text-11 select-text" title={s.value}>{s.value}</code>
-                <CopyButton text={s.value} label={`${s.label} değerini kopyala`} />
+                <CopyButton text={s.value} label={t(`${s.label} değerini kopyala`, `Copy ${s.label} value`)} />
               </li>
             ))}
           </ul>
@@ -402,7 +403,7 @@ function Checksums({ item }: { item: Item }) {
 }
 
 function History({ log }: { log: LogEntry[] }) {
-  if (!log.length) return <p className="text-xs text-muted-foreground">Kayıt yok.</p>;
+  if (!log.length) return <p className="text-xs text-muted-foreground">{t("Kayıt yok.", "No entries.")}</p>;
   const list = [...log].reverse();
   return (
     <ol className="relative grid max-h-80 gap-0 overflow-y-auto pr-1">

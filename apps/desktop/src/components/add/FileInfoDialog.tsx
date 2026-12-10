@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import { engine, errorText, isAddError, isFtp, isInspectError, isZip, type AddRequest, type Category, type Inspection, type Queue, type Record, type TargetCheck } from "@/lib/engine";
 import { cn, formatBytes } from "@/lib/utils";
+import { t } from "@/lib/i18n";
+import { categoryName, queueName } from "@/lib/names";
 import { DiskMeter, FileGlyph, FolderField, nameFromUrl, Note, Pill, Row, typeLabel } from "./parts";
 
 type Stage = { kind: "loading" } | { kind: "login"; user: string; error: string | null } | { kind: "failed"; error: string } | { kind: "ready"; ins: Inspection };
@@ -69,8 +71,8 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   // Ad veya klasör değişince hedef yeniden denetlenir (aynı ad, yer, yol uzunluğu).
   useEffect(() => {
     if (stage.kind !== "ready" || !dir) return;
-    const t = setTimeout(() => engine.checkTarget(dir, name.trim(), size).then(setTarget), 180);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => engine.checkTarget(dir, name.trim(), size).then(setTarget), 180);
+    return () => clearTimeout(timer);
   }, [dir, name, size, stage.kind]);
 
   // Kategori değişince, kullanıcı klasörü elle seçmediyse kategorinin klasörüne geçilir.
@@ -152,7 +154,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   const userQueues = queues.filter((q) => q.kind !== "sync");
 
   return (
-    <Dialog title="Dosya bilgisi" onClose={onClose} bare className="max-w-[34rem] p-0">
+    <Dialog title={t("Dosya bilgisi", "File info")} onClose={onClose} bare className="max-w-[34rem] p-0">
       {/* Kahraman: simge, düzenlenebilir ad, bilgi hapları */}
       <div className="flex gap-4 px-6 pt-6 pb-5">
         <AnimatePresence mode="wait" initial={false}>
@@ -169,13 +171,13 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
         <div className="min-w-0 flex-1 pr-8">
           {stage.kind === "loading" ? (
             <div className="grid gap-2 pt-1" aria-live="polite">
-              <span className="sr-only">Dosya bilgisi alınıyor</span>
+              <span className="sr-only">{t("Dosya bilgisi alınıyor", "Getting file info")}</span>
               <span className="h-5 w-3/4 animate-pulse rounded-md bg-muted" />
               <span className="h-3.5 w-1/2 animate-pulse rounded-md bg-muted" />
             </div>
           ) : (
             <>
-              <label htmlFor={ids.name} className="sr-only">Dosya adı</label>
+              <label htmlFor={ids.name} className="sr-only">{t("Dosya adı", "File name")}</label>
               <input
                 id={ids.name}
                 value={name}
@@ -185,17 +187,17 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
                 className="-mx-2 w-[calc(100%+1rem)] truncate rounded-lg bg-transparent px-2 py-0.5 text-17 font-semibold tracking-tight outline-none hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
               />
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                {ins && <span className="font-medium text-foreground tabular-nums">{ins.info.size !== null ? formatBytes(ins.info.size) : "Boyut bilinmiyor"}</span>}
+                {ins && <span className="font-medium text-foreground tabular-nums">{ins.info.size !== null ? formatBytes(ins.info.size) : t("Boyut bilinmiyor", "Size unknown")}</span>}
                 {kind && <Pill>{kind}</Pill>}
-                {ins && (ins.info.resumable ? <Pill tone="good" title="Durdurulup kaldığı yerden sürdürülebilir; birden çok bağlantı açılır">Sürdürülebilir</Pill> : <Pill tone="warn" title="Sunucu parça isteğini kabul etmiyor: tek bağlantı, durdurulursa baştan">Sürdürülemez</Pill>)}
+                {ins && (ins.info.resumable ? <Pill tone="good" title={t("Durdurulup kaldığı yerden sürdürülebilir; birden çok bağlantı açılır", "Can be paused and resumed where it left off; multiple connections are used")}>{t("Sürdürülebilir", "Resumable")}</Pill> : <Pill tone="warn" title={t("Sunucu parça isteğini kabul etmiyor: tek bağlantı, durdurulursa baştan", "The server doesn't accept range requests: single connection, restarts from the beginning if paused")}>{t("Sürdürülemez", "Not resumable")}</Pill>)}
                 {ins && onPeek && ins.info.resumable && !isFtp(ins.info.url) && isZip(name || ins.info.name, ins.info.content_type) && (
                   <button
                     type="button"
                     onClick={() => onPeek(name || ins.info.name)}
-                    title="Arşivin tamamını indirmeden içindekileri gör, yalnızca seçtiklerini indir"
+                    title={t("Arşivin tamamını indirmeden içindekileri gör, yalnızca seçtiklerini indir", "See what's inside without downloading the whole archive, and download only what you select")}
                     className="inline-flex h-5 items-center gap-1 rounded-full bg-primary/10 px-2 text-11 font-medium text-primary transition-colors hover:bg-primary/16 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
-                    <FileArchive className="size-3" aria-hidden /> İçine bak
+                    <FileArchive className="size-3" aria-hidden /> {t("İçine bak", "Peek inside")}
                   </button>
                 )}
                 <span className="truncate" title={url}>{host}</span>
@@ -211,56 +213,56 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
             <div className="flex items-start gap-3">
               <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-secondary text-secondary-foreground"><KeyRound className="size-4" aria-hidden /></span>
               <p className="text-sm">
-                <span className="font-medium">{host}</span> giriş istiyor.
-                <span className="block text-xs text-muted-foreground">Parola Anahtar Zinciri'nde saklanır ve yalnızca bu siteye, şifreli bağlantıyla gönderilir.</span>
+                <span className="font-medium">{host}</span> {t("giriş istiyor.", "requires sign-in.")}
+                <span className="block text-xs text-muted-foreground">{t("Parola Anahtar Zinciri'nde saklanır ve yalnızca bu siteye, şifreli bağlantıyla gönderilir.", "The password is stored in Keychain and sent only to this site over an encrypted connection.")}</span>
               </p>
             </div>
-            <Row label="Kullanıcı" htmlFor={ids.user}>
+            <Row label={t("Kullanıcı", "Username")} htmlFor={ids.user}>
               <input id={ids.user} className={field} autoFocus autoComplete="username" value={stage.user} onChange={(e) => setStage({ ...stage, user: e.target.value })} />
             </Row>
-            <Row label="Parola" htmlFor={ids.pass}>
+            <Row label={t("Parola", "Password")} htmlFor={ids.pass}>
               <input id={ids.pass} className={field} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
             </Row>
             {stage.error && <Note tone="error">{stage.error}</Note>}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>Vazgeç</Button>
-              <Button type="submit" disabled={!stage.user.trim() || !password}>Giriş yap ve devam et</Button>
+              <Button type="button" variant="ghost" onClick={onClose}>{t("Vazgeç", "Cancel")}</Button>
+              <Button type="submit" disabled={!stage.user.trim() || !password}>{t("Giriş yap ve devam et", "Sign in and continue")}</Button>
             </div>
           </form>
         )}
 
         {stage.kind === "failed" && (
           <div className="grid gap-3">
-            <Note tone="error">Dosya bilgisi alınamadı: {stage.error}</Note>
-            <p className="text-xs text-muted-foreground">Yine de ekleyebilirsin; indirme başlarken yeniden denenir.</p>
+            <Note tone="error">{t("Dosya bilgisi alınamadı:", "Couldn't get file info:")} {stage.error}</Note>
+            <p className="text-xs text-muted-foreground">{t("Yine de ekleyebilirsin; indirme başlarken yeniden denenir.", "You can still add it; it will be retried when the download starts.")}</p>
           </div>
         )}
 
         {(stage.kind === "ready" || stage.kind === "failed") && (
           <>
-            {ins?.info.html && <Note>Sunucu dosya yerine bir web sayfası gönderiyor. Bağlantının süresi dolmuş ya da giriş gerekiyor olabilir.</Note>}
-            {ins?.duplicate && <Note tone="info">Bu bağlantı listede zaten var; eklerken ne yapılacağı sorulur.</Note>}
+            {ins?.info.html && <Note>{t("Sunucu dosya yerine bir web sayfası gönderiyor. Bağlantının süresi dolmuş ya da giriş gerekiyor olabilir.", "The server is sending a web page instead of a file. The link may have expired or may require sign-in.")}</Note>}
+            {ins?.duplicate && <Note tone="info">{t("Bu bağlantı listede zaten var; eklerken ne yapılacağı sorulur.", "This link is already in the list; you'll be asked what to do when adding it.")}</Note>}
 
-            <Row label="Kategori" htmlFor={ids.cat}>
+            <Row label={t("Kategori", "Category")} htmlFor={ids.cat}>
               {newCat === null ? (
                 <div className="flex gap-1">
                   <select id={ids.cat} className={cn(field, "h-9 rounded-lg")} value={category} onChange={(e) => changeCategory(e.target.value)}>
-                    <option value="">Kategorisiz</option>
+                    <option value="">{t("Kategorisiz", "No category")}</option>
                     {categories.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
+                      <option key={c.id} value={c.id}>{categoryName(c)}</option>
                     ))}
                   </select>
-                  <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0" aria-label="Yeni kategori" title="Yeni kategori" onClick={() => setNewCat("")}><Plus /></Button>
+                  <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0" aria-label={t("Yeni kategori", "New category")} title={t("Yeni kategori", "New category")} onClick={() => setNewCat("")}><Plus /></Button>
                 </div>
               ) : (
                 <div className="flex gap-1">
-                  <input id={ids.cat} className={cn(field, "h-9 rounded-lg")} autoFocus placeholder="Yeni kategori adı" value={newCat} onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNewCat(null))} />
-                  <Button type="button" variant="ghost" size="sm" className="h-9" onClick={() => setNewCat(null)}>Vazgeç</Button>
+                  <input id={ids.cat} className={cn(field, "h-9 rounded-lg")} autoFocus placeholder={t("Yeni kategori adı", "New category name")} value={newCat} onChange={(e) => setNewCat(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNewCat(null))} />
+                  <Button type="button" variant="ghost" size="sm" className="h-9" onClick={() => setNewCat(null)}>{t("Vazgeç", "Cancel")}</Button>
                 </div>
               )}
             </Row>
 
-            <Row label="Klasör" htmlFor={ids.dir}>
+            <Row label={t("Klasör", "Folder")} htmlFor={ids.dir}>
               <FolderField
                 id={ids.dir}
                 value={dir}
@@ -276,21 +278,21 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
             {target && (
               <div className="grid gap-2 pl-[6.25rem]">
                 <DiskMeter size={size} free={target.free} enough={target.enough} />
-                {target.exists && <p className="text-xs text-muted-foreground">Bu klasörde aynı adda dosya var; yenisi numaralı adla kaydedilir.</p>}
+                {target.exists && <p className="text-xs text-muted-foreground">{t("Bu klasörde aynı adda dosya var; yenisi numaralı adla kaydedilir.", "A file with the same name exists in this folder; the new one will be saved with a numbered name.")}</p>}
                 {target.problem && <Note tone="error">{target.problem}</Note>}
-                {confirmMkdir && <Note>Bu klasör henüz yok; başlatınca oluşturulacak. Onaylamak için yeniden bas.</Note>}
+                {confirmMkdir && <Note>{t("Bu klasör henüz yok; başlatınca oluşturulacak. Onaylamak için yeniden bas.", "This folder doesn't exist yet; it will be created when you start. Press again to confirm.")}</Note>}
               </div>
             )}
 
             <AnimatePresence initial={false}>
               {note === null ? (
                 <motion.button key="b" type="button" exit={{ opacity: 0 }} onClick={() => setNote("")} className="flex w-fit items-center gap-1.5 pl-[6.25rem] text-xs text-muted-foreground hover:text-foreground">
-                  <StickyNote className="size-3.5" aria-hidden /> Not ekle
+                  <StickyNote className="size-3.5" aria-hidden /> {t("Not ekle", "Add note")}
                 </motion.button>
               ) : (
                 <motion.div key="n" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} className="overflow-hidden">
-                  <Row label="Not" htmlFor={ids.note}>
-                    <textarea id={ids.note} autoFocus rows={2} className="w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Bu dosya ne için?" />
+                  <Row label={t("Not", "Note")} htmlFor={ids.note}>
+                    <textarea id={ids.note} autoFocus rows={2} className="w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Bu dosya ne için?", "What is this file for?")} />
                   </Row>
                 </motion.div>
               )}
@@ -303,22 +305,22 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
         <footer className="flex flex-wrap items-center gap-2 rounded-b-2xl border-t border-border bg-muted/40 px-6 py-3.5">
           <label htmlFor={ids.skip} className="mr-auto flex items-center gap-2 text-xs text-muted-foreground">
             <input id={ids.skip} type="checkbox" checked={skipNext} onChange={(e) => setSkipNext(e.target.checked)} />
-            Bir daha gösterme
+            {t("Bir daha gösterme", "Don't show again")}
           </label>
           {error && <span role="alert" className="w-full text-xs text-destructive">{error}</span>}
           <div className="flex items-center rounded-lg border border-border bg-background">
-            <Button type="button" variant="ghost" size="sm" className="rounded-r-none" disabled={stage.kind === "loading" || busy || !!target?.problem} onClick={() => submit(true)} title="Seçilen kuyruğa ekle, şimdi başlatma">
-              <Clock3 aria-hidden /> Sonra
+            <Button type="button" variant="ghost" size="sm" className="rounded-r-none" disabled={stage.kind === "loading" || busy || !!target?.problem} onClick={() => submit(true)} title={t("Seçilen kuyruğa ekle, şimdi başlatma", "Add to the selected queue, don't start now")}>
+              <Clock3 aria-hidden /> {t("Sonra", "Later")}
             </Button>
-            <label htmlFor={ids.later} className="sr-only">Kuyruk</label>
+            <label htmlFor={ids.later} className="sr-only">{t("Kuyruk", "Queue")}</label>
             <select id={ids.later} value={later} onChange={(e) => setLater(Number(e.target.value))} className="h-8 max-w-32 rounded-r-lg border-l border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {userQueues.map((q) => (
-                <option key={q.id} value={q.id}>{q.name}</option>
+                <option key={q.id} value={q.id}>{queueName(q)}</option>
               ))}
             </select>
           </div>
-          <Button ref={startRef} type="button" size="sm" className="px-4" disabled={stage.kind === "loading" || busy || !!target?.problem} onClick={() => submit(false)} title="Hemen başlat (⌘↵)">
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />} Başlat
+          <Button ref={startRef} type="button" size="sm" className="px-4" disabled={stage.kind === "loading" || busy || !!target?.problem} onClick={() => submit(false)} title={t("Hemen başlat (⌘↵)", "Start now (⌘↵)")}>
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />} {t("Başlat", "Start")}
           </Button>
         </footer>
       )}

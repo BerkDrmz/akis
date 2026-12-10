@@ -7,6 +7,7 @@ import { engine, errorText, MIN_PREVIEW, type FileView } from "@/lib/engine";
 import { dragOut } from "@/lib/drag";
 import { type Item } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
@@ -44,8 +45,8 @@ function Finished({ it, act }: { it: Item; act: (p: Promise<unknown>) => void })
       }}
       onClick={open}
       className={cn(frame, "group cursor-grab outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing")}
-      aria-label={`${it.name ?? "Dosya"}: önizle ya da sürükleyip bırak`}
-      title={isMac ? "Tıklayın: Hızlı Bakış · Sürükleyin: Finder'a, masaüstüne, e-postaya" : "Tıklayın: aç · Sürükleyin: klasöre, masaüstüne, e-postaya"}
+      aria-label={t(`${it.name ?? "Dosya"}: önizle ya da sürükleyip bırak`, `${it.name ?? "File"}: preview or drag and drop`)}
+      title={isMac ? t("Tıklayın: Hızlı Bakış · Sürükleyin: Finder'a, masaüstüne, e-postaya", "Click: Quick Look · Drag: to Finder, the desktop, email") : t("Tıklayın: aç · Sürükleyin: klasöre, masaüstüne, e-postaya", "Click: open · Drag: to a folder, the desktop, email")}
     >
       <AnimatePresence mode="wait" initial={false}>
         {view?.thumbnail ? (
@@ -66,9 +67,9 @@ function Finished({ it, act }: { it: Item; act: (p: Promise<unknown>) => void })
         )}
       </AnimatePresence>
       <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-lg bg-background/80 px-2 py-1 text-11 text-muted-foreground opacity-0 shadow-sm backdrop-blur transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-        <Eye className="size-3" aria-hidden /> {isMac ? "Hızlı Bakış" : "Aç"}
+        <Eye className="size-3" aria-hidden /> {isMac ? t("Hızlı Bakış", "Quick Look") : t("Aç", "Open")}
         <span aria-hidden>·</span>
-        <Hand className="size-3" aria-hidden /> Sürükleyin
+        <Hand className="size-3" aria-hidden /> {t("Sürükleyin", "Drag")}
       </span>
     </button>
   );
@@ -85,11 +86,11 @@ function Missing({ it, act }: { it: Item; act: (p: Promise<unknown>) => void }) 
         <FileQuestion className="size-5" strokeWidth={1.6} />
       </span>
       <div>
-        <p className="text-xs font-medium">Dosya diskte yok</p>
-        <p className="text-11 text-muted-foreground">Taşınmış ya da silinmiş olabilir.</p>
+        <p className="text-xs font-medium">{t("Dosya diskte yok", "File is not on disk")}</p>
+        <p className="text-11 text-muted-foreground">{t("Taşınmış ya da silinmiş olabilir.", "It may have been moved or deleted.")}</p>
       </div>
       <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => act(engine.redownload(it.id))}>
-        <RotateCcw aria-hidden /> Yeniden indir
+        <RotateCcw aria-hidden /> {t("Yeniden indir", "Download again")}
       </Button>
     </div>
   );
@@ -117,7 +118,11 @@ function Unfinished({ it }: { it: Item }) {
     setNote(null);
     try {
       const p = await engine.preview(it.id);
-      setNote({ text: p.total ? `İlk ${formatBytes(p.bytes)} açıldı (${Math.floor((p.bytes / p.total) * 100)}%).` : `İlk ${formatBytes(p.bytes)} açıldı.` });
+      setNote({
+        text: p.total
+          ? t(`İlk ${formatBytes(p.bytes)} açıldı (${Math.floor((p.bytes / p.total) * 100)}%).`, `Opened the first ${formatBytes(p.bytes)} (${Math.floor((p.bytes / p.total) * 100)}%).`)
+          : t(`İlk ${formatBytes(p.bytes)} açıldı.`, `Opened the first ${formatBytes(p.bytes)}.`),
+      });
     } catch (e) {
       setNote({ text: errorText(e), bad: true });
     } finally {
@@ -131,16 +136,16 @@ function Unfinished({ it }: { it: Item }) {
         <FileGlyph category={it.category} className="size-10 rounded-xl" />
         <div className="grid min-w-0 flex-1 gap-0.5">
           <label htmlFor={seqId} className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium">
-            Sırayla indir
+            {t("Sırayla indir", "Download in order")}
             <Toggle id={seqId} on={on} onChange={toggle} />
           </label>
           <p className="text-11 leading-snug text-muted-foreground">
-            {on ? "Bağlantılar dosyayı baştan sona alır; inen kısım oynatılabilir." : "Açarsanız dosya baştan sona alınır ve inerken açılabilir."}
+            {on ? t("Bağlantılar dosyayı baştan sona alır; inen kısım oynatılabilir.", "Connections fetch the file from start to end; the downloaded part is playable.") : t("Açarsanız dosya baştan sona alınır ve inerken açılabilir.", "If you turn this on, the file is fetched from start to end and can be opened while downloading.")}
           </p>
         </div>
       </div>
-      <Button size="sm" variant="secondary" className="h-7 text-xs" disabled={!ready || busy} onClick={preview} title={ready ? "Yarım dosyanın inen başı varsayılan oynatıcıda açılır" : "Biraz daha inmesi gerekiyor"}>
-        <Eye aria-hidden /> {busy ? "Hazırlanıyor…" : "İndirilirken önizle"}
+      <Button size="sm" variant="secondary" className="h-7 text-xs" disabled={!ready || busy} onClick={preview} title={ready ? t("Yarım dosyanın inen başı varsayılan oynatıcıda açılır", "The downloaded beginning of the partial file opens in the default player") : t("Biraz daha inmesi gerekiyor", "It needs to download a bit more")}>
+        <Eye aria-hidden /> {busy ? t("Hazırlanıyor…", "Preparing…") : t("İndirilirken önizle", "Preview while downloading")}
       </Button>
       <AnimatePresence initial={false}>
         {note && (
@@ -156,7 +161,7 @@ function Unfinished({ it }: { it: Item }) {
           </motion.p>
         )}
       </AnimatePresence>
-      {on && !note && <p className="text-11 leading-snug text-muted-foreground">Bazı MP4'ler dizinini sonda taşır; onlar bitmeden açılmayabilir. MKV, WebM ve MP3 genelde açılır.</p>}
+      {on && !note && <p className="text-11 leading-snug text-muted-foreground">{t("Bazı MP4'ler dizinini sonda taşır; onlar bitmeden açılmayabilir. MKV, WebM ve MP3 genelde açılır.", "Some MP4s keep their index at the end and may not open until finished. MKV, WebM and MP3 usually do.")}</p>}
     </div>
   );
 }

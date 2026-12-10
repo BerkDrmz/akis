@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { engine } from "@/lib/engine";
 import { display } from "@/lib/shortcut";
+import { t } from "@/lib/i18n";
 
 const mac = navigator.platform.includes("Mac");
 
@@ -13,7 +14,7 @@ const KEY: Record<string, [mac: string, pc: string]> = {
   enter: ["↵", "Enter"],
   del: ["⌫", "Delete"],
   esc: ["Esc", "Esc"],
-  space: ["Boşluk", "Boşluk"],
+  space: [t("Boşluk", "Space"), t("Boşluk", "Space")],
   up: ["↑", "↑"],
   down: ["↓", "↓"],
   home: ["Home", "Home"],
@@ -27,41 +28,41 @@ const keyName = (k: string) => KEY[k]?.[mac ? 0 : 1] ?? k;
 type Row = { keys: string[][]; what: string; only?: "mac" };
 const GROUPS: { title: string; rows: Row[] }[] = [
   {
-    title: "Genel",
+    title: t("Genel", "General"),
     rows: [
-      { keys: [["mod", "L"]], what: "Bağlantı kutusuna git" },
-      { keys: [["mod", "N"]], what: "Bağlantı ekle penceresi" },
-      { keys: [["mod", "F"]], what: "Listede ara" },
-      { keys: [["alt", "mod", "S"]], what: "Kenar çubuğunu göster / gizle" },
-      { keys: [["mod", "+"], ["mod", "−"]], what: "Arayüzü büyüt / küçült" },
-      { keys: [["mod", "0"]], what: "Arayüzü gerçek boyuta döndür" },
-      { keys: [["mod", ","]], what: "Genel ayarlar" },
-      { keys: [["mod", "/"]], what: "Klavye kısayolları" },
-      { keys: [["mod", "W"]], what: "Pencereyi kapat", only: "mac" },
-      { keys: [["mod", "Q"]], what: "Akış'tan çık", only: "mac" },
-      { keys: [["esc"]], what: "Açık pencereyi kapat" },
+      { keys: [["mod", "L"]], what: t("Bağlantı kutusuna git", "Go to the link field") },
+      { keys: [["mod", "N"]], what: t("Bağlantı ekle penceresi", "Add link window") },
+      { keys: [["mod", "F"]], what: t("Listede ara", "Search the list") },
+      { keys: [["alt", "mod", "S"]], what: t("Kenar çubuğunu göster / gizle", "Show / hide sidebar") },
+      { keys: [["mod", "+"], ["mod", "−"]], what: t("Arayüzü büyüt / küçült", "Zoom in / out") },
+      { keys: [["mod", "0"]], what: t("Arayüzü gerçek boyuta döndür", "Reset zoom") },
+      { keys: [["mod", ","]], what: t("Genel ayarlar", "General settings") },
+      { keys: [["mod", "/"]], what: t("Klavye kısayolları", "Keyboard shortcuts") },
+      { keys: [["mod", "W"]], what: t("Pencereyi kapat", "Close window"), only: "mac" },
+      { keys: [["mod", "Q"]], what: t("Akış'tan çık", "Quit Akış"), only: "mac" },
+      { keys: [["esc"]], what: t("Açık pencereyi kapat", "Close the open window") },
     ],
   },
   {
-    title: "İndirme listesi",
+    title: t("İndirme listesi", "Download list"),
     rows: [
-      { keys: [["up"], ["down"]], what: "Satırlar arasında gezin (⇧ ile seçimi genişletir)" },
-      { keys: [["pgup"], ["pgdn"], ["home"], ["end"]], what: "Sayfa sayfa, başa, sona" },
-      { keys: [["mod", "A"]], what: "Tümünü seç" },
-      { keys: [["enter"]], what: "Çift tıklama eylemi (aç, klasörde göster ya da özellikler)" },
-      { keys: [["alt", "enter"]], what: "Özellikler" },
-      { keys: [["F2"]], what: "Yeniden adlandır" },
-      { keys: [["space"]], what: "Seçilileri durdur / sürdür" },
-      { keys: [["del"]], what: "Listeden kaldır" },
-      { keys: [["shift", "del"]], what: "Dosyasıyla birlikte sil" },
-      { keys: [["shift", "F10"]], what: "Sağ tık menüsü" },
-      { keys: [["esc"]], what: "Seçimi kaldır" },
-      { keys: [], what: "Harf yazmak, adı o harflerle başlayan indirmeye atlar" },
+      { keys: [["up"], ["down"]], what: t("Satırlar arasında gezin (⇧ ile seçimi genişletir)", "Move between rows (⇧ extends the selection)") },
+      { keys: [["pgup"], ["pgdn"], ["home"], ["end"]], what: t("Sayfa sayfa, başa, sona", "Page by page, to the start, to the end") },
+      { keys: [["mod", "A"]], what: t("Tümünü seç", "Select all") },
+      { keys: [["enter"]], what: t("Çift tıklama eylemi (aç, klasörde göster ya da özellikler)", "Double-click action (open, show in folder or properties)") },
+      { keys: [["alt", "enter"]], what: t("Özellikler", "Properties") },
+      { keys: [["F2"]], what: t("Yeniden adlandır", "Rename") },
+      { keys: [["space"]], what: t("Seçilileri durdur / sürdür", "Pause / resume selected") },
+      { keys: [["del"]], what: t("Listeden kaldır", "Remove from list") },
+      { keys: [["shift", "del"]], what: t("Dosyasıyla birlikte sil", "Delete along with the file") },
+      { keys: [["shift", "F10"]], what: t("Sağ tık menüsü", "Context menu") },
+      { keys: [["esc"]], what: t("Seçimi kaldır", "Clear selection") },
+      { keys: [], what: t("Harf yazmak, adı o harflerle başlayan indirmeye atlar", "Typing letters jumps to the download whose name starts with them") },
     ],
   },
   {
-    title: "Ekleme",
-    rows: [{ keys: [["mod", "enter"]], what: "Dosya bilgisi penceresinde hemen başlat" }],
+    title: t("Ekleme", "Adding"),
+    rows: [{ keys: [["mod", "enter"]], what: t("Dosya bilgisi penceresinde hemen başlat", "Start right away in the file info window") }],
   },
 ];
 
@@ -85,10 +86,10 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   return (
-    <Dialog title="Klavye kısayolları" onClose={onClose} className="max-w-xl">
+    <Dialog title={t("Klavye kısayolları", "Keyboard shortcuts")} onClose={onClose} className="max-w-xl">
       <div className="grid max-h-[min(560px,calc(100vh-9rem))] gap-5 overflow-y-auto pr-1">
-        {GROUPS.map((g) => (
-          <section key={g.title}>
+        {GROUPS.map((g, gi) => (
+          <section key={gi}>
             <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{g.title}</h3>
             <dl className="grid grid-cols-[12rem_1fr] items-center gap-x-4 gap-y-1.5 text-sm">
               {g.rows
@@ -98,7 +99,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
                     <dt className="flex flex-wrap items-center gap-1">
                       {r.keys.length === 0 ? <span className="text-xs text-muted-foreground">—</span> : r.keys.map((seq, i) => (
                         <Fragment key={i}>
-                          {i > 0 && <span className="text-xs text-muted-foreground">ya da</span>}
+                          {i > 0 && <span className="text-xs text-muted-foreground">{t("ya da", "or")}</span>}
                           <Keys seq={seq} />
                         </Fragment>
                       ))}
@@ -106,10 +107,10 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
                     <dd className="text-muted-foreground">{r.what}</dd>
                   </Fragment>
                 ))}
-              {g.title === "Genel" && (
+              {gi === 0 && (
                 <>
-                  <dt>{toggle ? <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-sans text-11h font-medium text-foreground">{display(toggle)}</kbd> : <span className="text-xs text-muted-foreground">tanımlı değil</span>}</dt>
-                  <dd className="text-muted-foreground">Pencereyi göster / gizle, her uygulamadayken (Genel ayarlarda değişir)</dd>
+                  <dt>{toggle ? <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-sans text-11h font-medium text-foreground">{display(toggle)}</kbd> : <span className="text-xs text-muted-foreground">{t("tanımlı değil", "not set")}</span>}</dt>
+                  <dd className="text-muted-foreground">{t("Pencereyi göster / gizle, her uygulamadayken (Genel ayarlarda değişir)", "Show / hide the window from any app (change it in General settings)")}</dd>
                 </>
               )}
             </dl>

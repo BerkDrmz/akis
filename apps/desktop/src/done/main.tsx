@@ -4,6 +4,8 @@ import { MotionConfig } from "motion/react";
 import { Done } from "./Done";
 import { followRender, useLightEffects } from "@/lib/render";
 import { startAppearance, useAppearance } from "@/lib/appearance";
+import { engine } from "@/lib/engine";
+import { startLanguage } from "@/lib/i18n";
 import "../index.css";
 
 function Root() {
@@ -18,6 +20,7 @@ function Root() {
   );
 }
 
+await startLanguage(engine.getPreferences);
 await startAppearance();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

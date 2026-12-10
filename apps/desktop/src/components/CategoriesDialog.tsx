@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, Pencil, Plus, RotateCcw, Trash2 } from "lucide-reac
 import { Button } from "@/components/ui/button";
 import { area, Dialog, field } from "@/components/ui/dialog";
 import { engine, errorText, type Category, type Preferences } from "@/lib/engine";
+import { plural, t } from "@/lib/i18n";
+import { categoryName } from "@/lib/names";
 
 type Draft = { index: number; name: string; extensions: string; sites: string; dir: string; base: Category | null };
 
@@ -58,7 +60,7 @@ export function CategoriesDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Kategoriler" onClose={onClose} className="max-w-xl">
+    <Dialog title={t("Kategoriler", "Categories")} onClose={onClose} className="max-w-xl">
       {prefs && (
         <label htmlFor={ids.folders} className="mb-4 flex items-start gap-2 text-sm">
           <input
@@ -73,30 +75,30 @@ export function CategoriesDialog({ onClose }: { onClose: () => void }) {
             }}
           />
           <span>
-            Kategorinin klasörü varsa oraya kaydet
-            <span className="block text-xs text-muted-foreground">Kapalıyken her şey genel indirme klasörüne gider.</span>
+            {t("Kategorinin klasörü varsa oraya kaydet", "Save to the category folder when it has one")}
+            <span className="block text-xs text-muted-foreground">{t("Kapalıyken her şey genel indirme klasörüne gider.", "When off, everything goes to the general download folder.")}</span>
           </span>
         </label>
       )}
-      <p className="mb-2 text-xs text-muted-foreground">Önce sitesi tutan, sonra uzantısı tutan ilk kategori seçilir; hiçbiri tutmazsa Genel. Sıra önemlidir.</p>
+      <p className="mb-2 text-xs text-muted-foreground">{t("Önce sitesi tutan, sonra uzantısı tutan ilk kategori seçilir; hiçbiri tutmazsa Genel. Sıra önemlidir.", "The first category whose site matches is chosen, then the first whose extension matches; if none match, General. Order matters.")}</p>
       <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
         {list.map((c, i) => (
           <li key={c.id} className="flex items-center gap-1 px-3 py-1.5">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm">{c.name}</p>
+              <p className="truncate text-sm">{categoryName(c)}</p>
               <p className="truncate text-xs text-muted-foreground">
-                {[c.sites.length ? `${c.sites.length} site` : null, c.extensions.slice(0, 8).join(" ") + (c.extensions.length > 8 ? " …" : ""), c.dir].filter(Boolean).join(" · ") || "her şey"}
+                {[c.sites.length ? `${c.sites.length} ${plural(c.sites.length, "site", "site", "sites")}` : null, c.extensions.slice(0, 8).join(" ") + (c.extensions.length > 8 ? " …" : ""), c.dir].filter(Boolean).join(" · ") || t("her şey", "everything")}
               </p>
             </div>
-            <Button variant="ghost" size="icon" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`${c.name} yukarı`}><ArrowUp /></Button>
-            <Button variant="ghost" size="icon" disabled={i === list.length - 1} onClick={() => move(i, 1)} aria-label={`${c.name} aşağı`}><ArrowDown /></Button>
-            <Button variant="ghost" size="icon" onClick={() => edit(i)} aria-label={`${c.name} düzenle`}><Pencil /></Button>
-            <Button variant="ghost" size="icon" onClick={() => save(list.filter((_, j) => j !== i))} aria-label={`${c.name} sil`}><Trash2 /></Button>
+            <Button variant="ghost" size="icon" disabled={i === 0} onClick={() => move(i, -1)} aria-label={t(`${categoryName(c)} yukarı`, `Move ${categoryName(c)} up`)}><ArrowUp /></Button>
+            <Button variant="ghost" size="icon" disabled={i === list.length - 1} onClick={() => move(i, 1)} aria-label={t(`${categoryName(c)} aşağı`, `Move ${categoryName(c)} down`)}><ArrowDown /></Button>
+            <Button variant="ghost" size="icon" onClick={() => edit(i)} aria-label={t(`${categoryName(c)} düzenle`, `Edit ${categoryName(c)}`)}><Pencil /></Button>
+            <Button variant="ghost" size="icon" onClick={() => save(list.filter((_, j) => j !== i))} aria-label={t(`${categoryName(c)} sil`, `Delete ${categoryName(c)}`)}><Trash2 /></Button>
           </li>
         ))}
       </ul>
       <div className="mt-2 flex gap-2">
-        <Button size="sm" variant="secondary" onClick={() => edit(list.length)}><Plus aria-hidden /> Yeni kategori</Button>
+        <Button size="sm" variant="secondary" onClick={() => edit(list.length)}><Plus aria-hidden /> {t("Yeni kategori", "New category")}</Button>
         <Button
           size="sm"
           variant="ghost"
@@ -109,31 +111,31 @@ export function CategoriesDialog({ onClose }: { onClose: () => void }) {
             }
           }}
         >
-          <RotateCcw aria-hidden /> Yerleşikleri geri getir
+          <RotateCcw aria-hidden /> {t("Yerleşikleri geri getir", "Restore built-in categories")}
         </Button>
       </div>
 
       {draft && (
         <form onSubmit={commit} className="mt-3 grid gap-3 rounded-md border border-border p-3">
           <div>
-            <label htmlFor={ids.name} className="mb-1 block text-xs font-medium">Ad</label>
+            <label htmlFor={ids.name} className="mb-1 block text-xs font-medium">{t("Ad", "Name")}</label>
             <input id={ids.name} className={field} autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
           </div>
           <div>
-            <label htmlFor={ids.ext} className="mb-1 block text-xs font-medium">Dosya türleri <span className="font-normal text-muted-foreground">(boşlukla: zip 7z tar.gz)</span></label>
+            <label htmlFor={ids.ext} className="mb-1 block text-xs font-medium">{t("Dosya türleri", "File types")} <span className="font-normal text-muted-foreground">{t("(boşlukla: zip 7z tar.gz)", "(separated by spaces: zip 7z tar.gz)")}</span></label>
             <textarea id={ids.ext} className={area} value={draft.extensions} spellCheck={false} onChange={(e) => setDraft({ ...draft, extensions: e.target.value })} />
           </div>
           <div>
-            <label htmlFor={ids.sites} className="mb-1 block text-xs font-medium">Siteler <span className="font-normal text-muted-foreground">(satır başına: ornek.com, *.ornek.com)</span></label>
+            <label htmlFor={ids.sites} className="mb-1 block text-xs font-medium">{t("Siteler", "Sites")} <span className="font-normal text-muted-foreground">{t("(satır başına: ornek.com, *.ornek.com)", "(one per line: example.com, *.example.com)")}</span></label>
             <textarea id={ids.sites} className={area} value={draft.sites} spellCheck={false} onChange={(e) => setDraft({ ...draft, sites: e.target.value })} />
           </div>
           <div>
-            <label htmlFor={ids.dir} className="mb-1 block text-xs font-medium">Klasör <span className="font-normal text-muted-foreground">(tam yol; boş: genel indirme klasörü)</span></label>
-            <input id={ids.dir} className={field} value={draft.dir} spellCheck={false} placeholder="/Users/…/Downloads/Arşivler" onChange={(e) => setDraft({ ...draft, dir: e.target.value })} />
+            <label htmlFor={ids.dir} className="mb-1 block text-xs font-medium">{t("Klasör", "Folder")} <span className="font-normal text-muted-foreground">{t("(tam yol; boş: genel indirme klasörü)", "(full path; empty: general download folder)")}</span></label>
+            <input id={ids.dir} className={field} value={draft.dir} spellCheck={false} placeholder={t("/Users/…/Downloads/Arşivler", "/Users/…/Downloads/Archives")} onChange={(e) => setDraft({ ...draft, dir: e.target.value })} />
           </div>
           <div className="flex gap-2">
-            <Button type="button" variant="ghost" className="ml-auto" onClick={() => setDraft(null)}>Vazgeç</Button>
-            <Button type="submit" disabled={!draft.name.trim()}>Kaydet</Button>
+            <Button type="button" variant="ghost" className="ml-auto" onClick={() => setDraft(null)}>{t("Vazgeç", "Cancel")}</Button>
+            <Button type="submit" disabled={!draft.name.trim()}>{t("Kaydet", "Save")}</Button>
           </div>
         </form>
       )}

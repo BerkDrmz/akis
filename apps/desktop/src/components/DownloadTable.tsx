@@ -8,6 +8,7 @@ import { dragOut } from "@/lib/drag";
 import { cn } from "@/lib/utils";
 import { useExplanations } from "@/lib/explain";
 import { useAppearance } from "@/lib/appearance";
+import { locale, t } from "@/lib/i18n";
 
 /** Satır yüksekliği %100 yazı boyutunda; büyük yazıda birlikte büyür (O01). */
 const ROW_BASE = 34;
@@ -54,7 +55,7 @@ type Props = {
 
 function StatusIcon({ it }: { it: Item }) {
   const c = "size-4 shrink-0";
-  if (it.status === "done" && !it.missing && it.checks.some((c) => !c.ok)) return <ShieldAlert className={cn(c, "text-amber-500")} aria-label="Özet uyuşmuyor" />;
+  if (it.status === "done" && !it.missing && it.checks.some((c) => !c.ok)) return <ShieldAlert className={cn(c, "text-amber-500")} aria-label={t("Özet uyuşmuyor", "Checksum mismatch")} />;
   if (it.status === "done") return it.missing ? <FileQuestion className={cn(c, "text-muted-foreground")} aria-hidden /> : <CheckCircle2 className={cn(c, "text-success")} aria-hidden />;
   if (it.status === "failed") return <TriangleAlert className={cn(c, "text-destructive")} aria-hidden />;
   if (it.needs_link) return <Link2 className={cn(c, "text-primary")} aria-hidden />;
@@ -244,11 +245,11 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
   function typeAhead(e: React.KeyboardEvent) {
     if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey) return;
     const now = Date.now();
-    const t = typed.current;
-    t.text = now - t.at > 800 ? e.key : t.text + e.key;
-    t.at = now;
-    const needle = t.text.toLocaleLowerCase("tr-TR");
-    const hit = items.find((x) => displayName(x).toLocaleLowerCase("tr-TR").startsWith(needle));
+    const buf = typed.current;
+    buf.text = now - buf.at > 800 ? e.key : buf.text + e.key;
+    buf.at = now;
+    const needle = buf.text.toLocaleLowerCase(locale());
+    const hit = items.find((x) => displayName(x).toLocaleLowerCase(locale()).startsWith(needle));
     if (hit) {
       anchor.current = hit.id;
       onSelect(new Set([hit.id]), hit.id);
@@ -332,7 +333,7 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
     <div
       ref={grid}
       role="grid"
-      aria-label="İndirmeler"
+      aria-label={t("İndirmeler", "Downloads")}
       aria-rowcount={items.length + 1}
       aria-colcount={cols.length}
       aria-multiselectable="true"
@@ -344,8 +345,8 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
       <button
         type="button"
         onClick={onColumnsDialog}
-        aria-label="Sütunlar"
-        title="Sütunlar: göster, gizle, sırala"
+        aria-label={t("Sütunlar", "Columns")}
+        title={t("Sütunlar: göster, gizle, sırala", "Columns: show, hide, reorder")}
         className="absolute top-1 right-1 z-20 grid size-6 place-items-center rounded-md bg-background/80 text-muted-foreground outline-none backdrop-blur hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Columns3 className="size-3.5" aria-hidden />
@@ -395,9 +396,9 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
                 {c.filter && (
                   <button
                     type="button"
-                    aria-label={`${c.long ?? c.label} sütununu süz${filtered ? " (etkin)" : ""}`}
+                    aria-label={t(`${c.long ?? c.label} sütununu süz${filtered ? " (etkin)" : ""}`, `Filter ${c.long ?? c.label} column${filtered ? " (active)" : ""}`)}
                     aria-pressed={filtered}
-                    title="Süz"
+                    title={t("Süz", "Filter")}
                     onClick={(e) => {
                       const r = e.currentTarget.closest("[data-col]")!.getBoundingClientRect();
                       onFilter(c.id, r.left, r.bottom + 4);
@@ -413,8 +414,8 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
                 <span
                   role="separator"
                   aria-orientation="vertical"
-                  aria-label={`${c.long ?? c.label} genişliği`}
-                  title="Sürükleyin; çift tıklayınca içeriğe sığar"
+                  aria-label={t(`${c.long ?? c.label} genişliği`, `${c.long ?? c.label} width`)}
+                  title={t("Sürükleyin; çift tıklayınca içeriğe sığar", "Drag to resize; double-click to fit the content")}
                   onPointerDown={(e) => startResize(e, c)}
                   onDoubleClick={() => fit(c)}
                   className="absolute -right-1.5 top-1.5 bottom-1.5 z-10 w-3 cursor-col-resize after:absolute after:inset-y-0 after:left-1/2 after:w-px after:bg-border after:opacity-0 after:transition-opacity group-hover/h:after:opacity-100 hover:after:w-0.5 hover:after:bg-primary"
@@ -532,7 +533,7 @@ function Cell({ c, it, ctx, pct, statusShown }: { c: Col; it: Item; ctx: Ctx; pc
           <span data-fit className="flex min-w-0 items-center gap-2">
             {statusShown ? <TypeIcon it={it} /> : <StatusIcon it={it} />}
             <span className="truncate">{displayName(it)}</span>
-            {it.pending_name && <span className="shrink-0 truncate text-xs text-muted-foreground" title="İndirme bitince bu ad verilecek">→ {it.pending_name}</span>}
+            {it.pending_name && <span className="shrink-0 truncate text-xs text-muted-foreground" title={t("İndirme bitince bu ad verilecek", "This name will be applied when the download finishes")}>→ {it.pending_name}</span>}
           </span>
         </div>
       );

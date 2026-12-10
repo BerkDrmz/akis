@@ -4,18 +4,19 @@ import { ConnectionFields, draftFrom, draftProxy, type ConnectionDraft } from "@
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import { engine, headersFromText, headersToText, type DuplicatePolicy, type HostProfile, type Preferences, type SiteRule } from "@/lib/engine";
+import { t } from "@/lib/i18n";
 
 const blankRule = (): SiteRule => ({ site: "", user_agent: null, headers: [], connections: null, proxy: null, trusted_certs: [] });
 
 function describe(r: SiteRule): string {
   const parts: string[] = [];
-  if (r.connections) parts.push(`${r.connections} bağlantı`);
+  if (r.connections) parts.push(t(`${r.connections} bağlantı`, `${r.connections} connections`));
   if (r.user_agent) parts.push(`UA ${r.user_agent}`);
-  if (r.headers.length) parts.push(`${r.headers.length} başlık`);
-  if (r.proxy?.mode === "direct") parts.push("proxy'siz");
+  if (r.headers.length) parts.push(t(`${r.headers.length} başlık`, `${r.headers.length} headers`));
+  if (r.proxy?.mode === "direct") parts.push(t("proxy'siz", "no proxy"));
   if (r.proxy?.mode === "manual") parts.push(`proxy ${r.proxy.url}`);
-  if (r.trusted_certs.length) parts.push(`${r.trusted_certs.length} onaylı sertifika`);
-  return parts.join(" · ") || "ayar yok";
+  if (r.trusted_certs.length) parts.push(t(`${r.trusted_certs.length} onaylı sertifika`, `${r.trusted_certs.length} trusted certificates`));
+  return parts.join(" · ") || t("ayar yok", "no settings");
 }
 
 /** Seçenekler → Bağlantı: genel bağlantı sayısı, site kuralları (C08, C06) ve öğrenilen sunucular. */
@@ -85,11 +86,11 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
   const max = prefs?.allow_more_connections ? 128 : 32;
 
   return (
-    <Dialog title="Bağlantılar" onClose={onClose} className="max-w-xl">
+    <Dialog title={t("Bağlantılar", "Connections")} onClose={onClose} className="max-w-xl">
       {prefs && (
         <section className="mb-5 grid gap-2">
           <div className="flex items-center gap-3">
-            <label htmlFor={ids.conns} className="text-sm font-medium">Varsayılan bağlantı sayısı</label>
+            <label htmlFor={ids.conns} className="text-sm font-medium">{t("Varsayılan bağlantı sayısı", "Default number of connections")}</label>
             <input
               id={ids.conns}
               type="number"
@@ -103,27 +104,27 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
           </div>
           <label htmlFor={ids.more} className="flex items-center gap-2 text-sm">
             <input id={ids.more} type="checkbox" checked={prefs.allow_more_connections} onChange={(e) => savePrefs({ ...prefs, allow_more_connections: e.target.checked })} />
-            32'den fazla bağlantıya izin ver (en çok 128)
+            {t("32'den fazla bağlantıya izin ver (en çok 128)", "Allow more than 32 connections (up to 128)")}
           </label>
           <label htmlFor={ids.mtime} className="flex items-start gap-2 text-sm">
             <input id={ids.mtime} type="checkbox" className="mt-1" checked={prefs.ignore_mtime} onChange={(e) => savePrefs({ ...prefs, ignore_mtime: e.target.checked })} />
             <span>
-              Sürdürürken yalnızca değişiklik tarihi farklıysa dosyayı aynı say
-              <span className="block text-xs text-muted-foreground">Boyut ve ETag yine denetlenir. Sunucu dosyaya dokunup içeriği değiştirmediğinde işe yarar.</span>
+              {t("Sürdürürken yalnızca değişiklik tarihi farklıysa dosyayı aynı say", "When resuming, treat the file as the same if only the modified date differs")}
+              <span className="block text-xs text-muted-foreground">{t("Boyut ve ETag yine denetlenir. Sunucu dosyaya dokunup içeriği değiştirmediğinde işe yarar.", "Size and ETag are still checked. Useful when the server touches the file without changing its content.")}</span>
             </span>
           </label>
           <div className="flex items-center gap-3">
-            <label htmlFor={ids.dup} className="text-sm">Aynı bağlantı yeniden eklenince</label>
+            <label htmlFor={ids.dup} className="text-sm">{t("Aynı bağlantı yeniden eklenince", "When the same link is added again")}</label>
             <select
               id={ids.dup}
               className={`${field} ml-auto w-48`}
               value={prefs.duplicates}
               onChange={(e) => savePrefs({ ...prefs, duplicates: e.target.value as DuplicatePolicy })}
             >
-              <option value="ask">Sor</option>
-              <option value="reuse">Var olanı aç / sürdür</option>
-              <option value="number">Yeni kopya (numaralı ad)</option>
-              <option value="replace">Eskisinin yerine indir</option>
+              <option value="ask">{t("Sor", "Ask")}</option>
+              <option value="reuse">{t("Var olanı aç / sürdür", "Open / resume the existing one")}</option>
+              <option value="number">{t("Yeni kopya (numaralı ad)", "New copy (numbered name)")}</option>
+              <option value="replace">{t("Eskisinin yerine indir", "Download and replace the old one")}</option>
             </select>
           </div>
         </section>
@@ -131,14 +132,14 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
 
       <section className="mb-5">
         <div className="mb-2 flex items-center">
-          <h3 className="text-sm font-semibold">Site kuralları</h3>
-          <Button size="sm" variant="secondary" className="ml-auto" onClick={() => edit(rules.length)}><Plus aria-hidden /> Yeni kural</Button>
+          <h3 className="text-sm font-semibold">{t("Site kuralları", "Site rules")}</h3>
+          <Button size="sm" variant="secondary" className="ml-auto" onClick={() => edit(rules.length)}><Plus aria-hidden /> {t("Yeni kural", "New rule")}</Button>
         </div>
         <p className="mb-2 text-xs text-muted-foreground">
-          Her ayar, siteyi tutan ilk kuraldan gelir; dar kuralı (dl.ornek.com) genişin (*.ornek.com) üstüne koyun. İndirmenin kendi ayarları kurallardan önce gelir.
+          {t("Her ayar, siteyi tutan ilk kuraldan gelir; dar kuralı (dl.ornek.com) genişin (*.ornek.com) üstüne koyun. İndirmenin kendi ayarları kurallardan önce gelir.", "Each setting comes from the first rule that matches the site; put the narrow rule (dl.example.com) above the broad one (*.example.com). A download's own settings take precedence over rules.")}
         </p>
         {rules.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-sm text-muted-foreground">Kural yok.</p>
+          <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-sm text-muted-foreground">{t("Kural yok.", "No rules.")}</p>
         ) : (
           <ul className="divide-y divide-border rounded-md border border-border">
             {rules.map((r, i) => (
@@ -150,10 +151,10 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
                     {describe(r)}
                   </p>
                 </div>
-                <Button variant="ghost" size="icon" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Yukarı taşı"><ArrowUp /></Button>
-                <Button variant="ghost" size="icon" disabled={i === rules.length - 1} onClick={() => move(i, 1)} aria-label="Aşağı taşı"><ArrowDown /></Button>
-                <Button variant="ghost" size="icon" onClick={() => edit(i)} aria-label={`${r.site} kuralını düzenle`}><Pencil /></Button>
-                <Button variant="ghost" size="icon" onClick={() => saveRules(rules.filter((_, j) => j !== i))} aria-label={`${r.site} kuralını sil`}><Trash2 /></Button>
+                <Button variant="ghost" size="icon" disabled={i === 0} onClick={() => move(i, -1)} aria-label={t("Yukarı taşı", "Move up")}><ArrowUp /></Button>
+                <Button variant="ghost" size="icon" disabled={i === rules.length - 1} onClick={() => move(i, 1)} aria-label={t("Aşağı taşı", "Move down")}><ArrowDown /></Button>
+                <Button variant="ghost" size="icon" onClick={() => edit(i)} aria-label={t(`${r.site} kuralını düzenle`, `Edit rule for ${r.site}`)}><Pencil /></Button>
+                <Button variant="ghost" size="icon" onClick={() => saveRules(rules.filter((_, j) => j !== i))} aria-label={t(`${r.site} kuralını sil`, `Delete rule for ${r.site}`)}><Trash2 /></Button>
               </li>
             ))}
           </ul>
@@ -169,45 +170,45 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
           >
             <div>
               <label htmlFor={ids.site} className="mb-1 block text-xs font-medium">Site</label>
-              <input id={ids.site} className={field} autoFocus value={editing.site} spellCheck={false} placeholder="ornek.com, *.ornek.com, files*.ornek.net" onChange={(e) => setEditing({ ...editing, site: e.target.value })} />
+              <input id={ids.site} className={field} autoFocus value={editing.site} spellCheck={false} placeholder={t("ornek.com, *.ornek.com, files*.ornek.net", "example.com, *.example.com, files*.example.net")} onChange={(e) => setEditing({ ...editing, site: e.target.value })} />
             </div>
-            <ConnectionFields draft={editing.draft} inheritLabel="Genel ayar" onChange={(draft) => setEditing({ ...editing, draft })} />
+            <ConnectionFields draft={editing.draft} inheritLabel={t("Genel ayar", "General setting")} onChange={(draft) => setEditing({ ...editing, draft })} />
             {editing.certs.length > 0 && (
               <div>
-                <p className="mb-1 text-xs font-medium">Onaylı sertifikalar (yalnızca bu parmak izleri ek olarak kabul edilir)</p>
+                <p className="mb-1 text-xs font-medium">{t("Onaylı sertifikalar (yalnızca bu parmak izleri ek olarak kabul edilir)", "Trusted certificates (only these fingerprints are additionally accepted)")}</p>
                 <ul className="grid gap-1">
                   {editing.certs.map((c) => (
                     <li key={c} className="flex items-center gap-2">
                       <code className="min-w-0 flex-1 truncate text-xs" title={c}>{c}</code>
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setEditing({ ...editing, certs: editing.certs.filter((x) => x !== c) })}>Kaldır</Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setEditing({ ...editing, certs: editing.certs.filter((x) => x !== c) })}>{t("Kaldır", "Remove")}</Button>
                     </li>
                   ))}
                 </ul>
               </div>
             )}
             <div className="flex gap-2">
-              <Button type="button" variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>Vazgeç</Button>
-              <Button type="submit" disabled={!editing.site.trim()}>Kaydet</Button>
+              <Button type="button" variant="ghost" className="ml-auto" onClick={() => setEditing(null)}>{t("Vazgeç", "Cancel")}</Button>
+              <Button type="submit" disabled={!editing.site.trim()}>{t("Kaydet", "Save")}</Button>
             </div>
           </form>
         )}
       </section>
 
       <section>
-        <h3 className="mb-2 text-sm font-semibold">Öğrenilen sunucular</h3>
+        <h3 className="mb-2 text-sm font-semibold">{t("Öğrenilen sunucular", "Learned servers")}</h3>
         {hosts.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Henüz yok. Bir sunucu fazla bağlantıyı reddedince Akış sınırını buraya yazar ve sonraki indirmelerde uyar.</p>
+          <p className="text-xs text-muted-foreground">{t("Henüz yok. Bir sunucu fazla bağlantıyı reddedince Akış sınırını buraya yazar ve sonraki indirmelerde uyar.", "None yet. When a server refuses too many connections, Akış records the limit here and respects it in later downloads.")}</p>
         ) : (
           <ul className="divide-y divide-border rounded-md border border-border">
             {hosts.map((h) => {
               const rest = h.backoff_until && h.backoff_until > now ? Math.ceil((h.backoff_until - now) / 1000) : 0;
               const parts = [
-                h.max_connections ? `en çok ${h.max_connections} bağlantı (otomatik)` : null,
+                h.max_connections ? t(`en çok ${h.max_connections} bağlantı (otomatik)`, `up to ${h.max_connections} connections (automatic)`) : null,
                 h.protocol,
-                h.ttfb_ms !== null ? `ilk yanıt ${h.ttfb_ms} ms` : null,
-                h.ranges === false ? "parça göndermiyor" : null,
+                h.ttfb_ms !== null ? t(`ilk yanıt ${h.ttfb_ms} ms`, `first response ${h.ttfb_ms} ms`) : null,
+                h.ranges === false ? t("parça göndermiyor", "no range support") : null,
                 h.cdn ? `${h.cdn} CDN` : null,
-                rest ? `${rest} sn dinleniyor` : null,
+                rest ? t(`${rest} sn dinleniyor`, `resting for ${rest} s`) : null,
               ].filter(Boolean);
               return (
                 <li key={h.host} className="flex items-center gap-2 px-3 py-2">
@@ -223,7 +224,7 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
                       setHosts((l) => l.filter((x) => x.host !== h.host));
                     }}
                   >
-                    Unut
+                    {t("Unut", "Forget")}
                   </Button>
                 </li>
               );

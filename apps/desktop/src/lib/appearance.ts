@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { engine, type Appearance, type FontChoice } from "@/lib/engine";
+import { t } from "@/lib/i18n";
 
 /**
  * Görünüm (O01). Renk kipi ve arayüz boyutu Rust'ta pencereye uygulanır; burada yazı tipi,
@@ -18,10 +19,10 @@ export const DEFAULT: Appearance = {
 };
 export const ZOOM = { min: 100, max: 200, step: 10 } as const;
 export const TEXT_SIZES = [
-  { value: 85, label: "Küçük" },
-  { value: 100, label: "Normal" },
-  { value: 115, label: "Büyük" },
-  { value: 130, label: "Daha büyük" },
+  { value: 85, label: t("Küçük", "Small") },
+  { value: 100, label: t("Normal", "Normal") },
+  { value: 115, label: t("Büyük", "Large") },
+  { value: 130, label: t("Daha büyük", "Larger") },
 ] as const;
 
 const SYSTEM = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;

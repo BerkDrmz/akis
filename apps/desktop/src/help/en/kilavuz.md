@@ -1,0 +1,110 @@
+# User guide
+
+Short guides to get to know Akış. If something goes wrong, see the **Troubleshooting** guide; the full list of shortcuts is on the **Keyboard shortcuts** page.
+
+## First download {#ilk}
+
+1. Copy the file's link in your browser.
+2. Paste it into the link box at the top of Akış. **⌘L** / **Ctrl+L** jumps to the box.
+3. Next to it, under **When**, choose **Start now** or a queue.
+4. Click **Add**.
+
+You can paste several links at once, separated by spaces. You can also drag and drop a link, or text that contains links, onto the window.
+
+The download appears in the list; select the row to see its details in the panel on the right.
+
+## File info window {#dosya-bilgisi}
+
+To see a file's name, size, and destination before adding it:
+
+1. Open [General settings](akis:general) and turn on **Show the file info window when adding**.
+2. Add a link. Akış asks the server and opens the window.
+3. If needed, change the **File name**, **Folder**, **Category**, **Queue**, and **Note**.
+4. **Start** (**⌘↵** / **Ctrl+Enter**) downloads right away; **Later** adds it to the selected queue without starting it.
+
+If the window says **Resumable**, the download can be stopped and will continue where it left off; if it says **Not resumable**, stopping it means starting over.
+
+## Adding in bulk {#toplu}
+
+Press **⌘N** / **Ctrl+N**, or open the [Add link](akis:add) window. There are three ways to add:
+
+- **Links**: paste a plain list, a forum post, or HTML; Akış finds the addresses in it. Check the ones you want to add.
+- **Pattern**: for numbered files. Example: `https://site.com/galeri/foto[001-120].jpg` produces 120 addresses, from 001 to 120. **Digits** sets the zero padding.
+- **List file**: an IDM `.ef2` file, or a `.txt` with one address per line. You can also drop the file onto the window.
+
+You can save the downloads in the list as `.ef2` or text with **Export** and add them again on another computer.
+
+## Managing downloads {#liste}
+
+- Select a row and use **Resume**, **Pause**, or **Remove** in the toolbar; the **Space** key pauses or resumes the selected items.
+- The right-click menu (or **Shift+F10**) has open, show in Finder, rename (**F2**), move to another folder, add to queue, and properties.
+- What a double-click does is set in [General settings](akis:general) under **When double-clicking in the list**.
+- Search with **⌘F** / **Ctrl+F**; filter with the funnel button, and sort by clicking a column header.
+- Choose columns with the column button at the top right, and drag their edges to resize them. Columns, sorting, the sidebar, and the window position stay the same the next time you open Akış.
+- To remove finished downloads from the list in one go, use **Remove finished**; the files stay on disk.
+
+## Queues and scheduling {#kuyruk}
+
+A queue downloads items one after another or at a set time.
+
+1. In the sidebar, click **+** next to **Queues** to create a queue, or click a queue's pencil button.
+2. Choose how many downloads run **at the same time**.
+3. Under **Schedule**, set the start and stop time for **Once**, **Every day**, or **Selected days**.
+4. Choose what happens **when the queue finishes**: do nothing, open a file, quit Akış, sleep, hibernate, or shut down the computer. Actions that affect the computer count down for 60 seconds; you can cancel.
+5. **Save**.
+
+You can move downloads onto a queue by dragging them from the list. To start a queue right away, use the ▶ button next to it.
+
+In the **Synchronization** queue, finished downloads stay in the list.
+
+The scheduler only works while Akış is open, and it does not wake a sleeping computer. For details, see [The scheduled queue didn't run](akis:help-zamanlayici).
+
+## Categories {#kategori}
+
+Akış puts each file into a category by its type (Compressed, Documents, Video…). Click a category in the sidebar to see only its downloads.
+
+In the [Edit categories](akis:categories) window, each category has:
+
+- **File types**: which extensions belong to this category.
+- **Sites**: files from these sites go into this category regardless of type.
+- **Folder**: if **Save to the category's folder, if it has one** at the top of the window is on, files are saved here. When it's off, everything goes to the general download folder.
+
+You can also add a new category from the file info window.
+
+## Speed and site rules {#site}
+
+In the [Connections and site rules](akis:connections) window:
+
+- **Default number of connections**: how many connections one download opens at the same time. Akış learns what works well on each server; they appear in the **Learned servers** list.
+- **Site rules**: the number of connections, browser identity, request headers, or proxy for a site. Order matters: put the narrow rule above the broad one.
+- **When the same link is added again**: ask, open / resume the existing one, download a new copy, or replace the old one.
+
+For proxy and DNS, see [Network settings](akis:network).
+
+## Sites that require sign-in {#giris}
+
+If a server asks for a username and password, Akış asks you; the file info window also has **User** and **Password** fields.
+
+- On macOS, the password is kept in Keychain; on Windows and Linux, in the system's password store. It is not written to Akış's database.
+- The password is sent only over an encrypted (HTTPS) connection, and only to the site it was saved for.
+- You can see saved sign-ins under [General settings](akis:general) and delete them with **Forget**.
+
+For sites that need cookies, you can add a `Cookie:` line under **Request headers** in the download's settings.
+
+## Running in the menu bar {#arka-plan}
+
+[General settings](akis:general) → **Startup and window**:
+
+- **Keep running in the menu bar when the window is closed**: when you close the window, downloads, queues, and the scheduler keep going. To quit, choose "Quit Akış" from the menu bar icon, or press **⌘Q**.
+- **Open at login**: Akış starts when the computer starts, without opening a window.
+- **Show / hide window shortcut**: a shortcut that works from any app.
+
+Clicking the menu bar icon opens a small panel showing the downloads in progress.
+
+## Moving your settings {#tasima}
+
+[General settings](akis:general) → **Move settings**: preferences, network settings, site rules, and categories are written to a file or to the clipboard. Import them from the same place on the other computer; before they are applied, you see what will change.
+
+Passwords, site sign-ins, approved certificates, and the shortcut are not moved.
+
+**Portable mode**: create a folder named `akis-data` next to the Akış program. When Akış sees it, it writes its database, downloads, and cache there and leaves no trace on the computer. In this mode, passwords are not saved; they are forgotten when Akış quits.

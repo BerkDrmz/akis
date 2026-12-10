@@ -2,6 +2,7 @@ import type { Queue, Record } from "@/lib/engine";
 import { formatBytes, formatEta } from "@/lib/utils";
 import { sortValue, type ColumnId, type Ctx } from "@/lib/columns";
 import { explanationOf } from "@/lib/explain";
+import { locale, t } from "@/lib/i18n";
 
 /** Depodaki kayıt + yalnızca canlıyken anlamlı alanlar. */
 export interface Item extends Record {
@@ -68,9 +69,9 @@ export function hostOf(url: string) {
 /** Arama (B12): ad, açıklama, site, bağlantı ve Referer içinde; büyük/küçük harf ve Türkçe harf duyarsız. */
 export function matchesSearch(it: Item, q: string) {
   if (!q) return true;
-  const needle = q.toLocaleLowerCase("tr-TR");
+  const needle = q.toLocaleLowerCase(locale());
   const referer = it.settings.headers.find(([k]) => k.toLowerCase() === "referer")?.[1] ?? "";
-  return [displayName(it), it.note ?? "", hostOf(it.url), it.url, referer].some((h) => h.toLocaleLowerCase("tr-TR").includes(needle));
+  return [displayName(it), it.note ?? "", hostOf(it.url), it.url, referer].some((h) => h.toLocaleLowerCase(locale()).includes(needle));
 }
 
 /** Üç durumlu sıralama (B02): artan → azalan → yok. */
@@ -80,7 +81,7 @@ export const nextSort = (s: Sort, key: ColumnId): Sort => (s?.key !== key ? { ke
 
 export const remaining = (it: Item) => (it.size && it.bps > 0 ? (it.size - it.downloaded) / it.bps : Infinity);
 
-const collator = new Intl.Collator("tr-TR", { numeric: true, sensitivity: "base" });
+const collator = new Intl.Collator(locale(), { numeric: true, sensitivity: "base" });
 
 export function sortItems(list: Item[], sort: Sort, view: View, ctx: Ctx): Item[] {
   const out = [...list];
@@ -105,11 +106,11 @@ export function sortItems(list: Item[], sort: Sort, view: View, ctx: Ctx): Item[
 export function statusText(it: Item): string {
   const total = it.size;
   const sizeText = `${formatBytes(it.downloaded)}${total ? ` / ${formatBytes(total)}` : ""}`;
-  if (it.status === "done") return it.missing ? "Dosya diskte yok" : "Tamamlandı";
-  if (it.needs_link) return "Yeni bağlantı bekliyor";
-  if (it.status === "queued") return it.error_code ? "Yeniden denenecek" : it.error ? "Site dinleniyor" : it.downloaded ? `Sırada · ${sizeText}` : "Sırada";
-  if (it.status === "paused") return `${it.error ? "Yarıda kaldı" : "Duraklatıldı"} · ${sizeText}`;
-  if (it.status === "failed") return explanationOf(it.error_code)?.title ?? it.error ?? "Hata";
+  if (it.status === "done") return it.missing ? t("Dosya diskte yok", "File missing from disk") : t("Tamamlandı", "Completed");
+  if (it.needs_link) return t("Yeni bağlantı bekliyor", "Waiting for a new link");
+  if (it.status === "queued") return it.error_code ? t("Yeniden denenecek", "Will retry") : it.error ? t("Site dinleniyor", "Site cooling down") : it.downloaded ? `${t("Sırada", "Queued")} · ${sizeText}` : t("Sırada", "Queued");
+  if (it.status === "paused") return `${it.error ? t("Yarıda kaldı", "Interrupted") : t("Duraklatıldı", "Paused")} · ${sizeText}`;
+  if (it.status === "failed") return explanationOf(it.error_code)?.title ?? it.error ?? t("Hata", "Error");
   return sizeText;
 }
 
@@ -120,8 +121,8 @@ export function formatDate(ms: number) {
   const today = new Date();
   const sameDay = d.toDateString() === today.toDateString();
   return sameDay
-    ? d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString("tr-TR", { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+    ? d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString(locale(), { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
 /** Site dinlendirilirken kayıt "sırada" görünür ama görevi sürer. */

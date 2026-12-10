@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { applyLanguage } from "@/lib/i18n";
 
 export type Status = "queued" | "running" | "paused" | "done" | "failed";
 
@@ -225,6 +226,8 @@ export interface SiteRule {
   trusted_certs: string[];
 }
 
+export type Language = "system" | "tr" | "en";
+
 export interface Preferences {
   connections: number;
   allow_more_connections: boolean;
@@ -257,6 +260,8 @@ export interface Preferences {
   mark_origin: boolean;
   /** Dosya tarihi sunucunun bildirdiği tarih (F03, varsayılan kapalı). */
   server_time: boolean;
+  /** Arayüz dili; "system": sistem dili Türkçeyse Türkçe, değilse İngilizce. */
+  language: Language;
 }
 
 /** Güncelleme durumu (P06). */
@@ -676,7 +681,8 @@ export const engine = {
   getRules: () => invoke<SiteRule[]>("get_site_rules"),
   setRules: (rules: SiteRule[]) => invoke<void>("set_site_rules", { rules }),
   getPreferences: () => invoke<Preferences>("get_preferences"),
-  setPreferences: (prefs: Preferences) => invoke<void>("set_preferences", { prefs }),
+  /** Kaydeder; dil değiştiyse tüm pencereler yeni dille yeniden yüklenir. */
+  setPreferences: (prefs: Preferences) => invoke<void>("set_preferences", { prefs }).then(() => applyLanguage(prefs.language)),
   /** Ayarları dosyaya yazar (P03); vazgeçilirse null. */
   exportSettingsFile: () => invoke<[string, SettingsSummary] | null>("export_settings_file"),
   copySettings: () => invoke<SettingsSummary>("copy_settings"),

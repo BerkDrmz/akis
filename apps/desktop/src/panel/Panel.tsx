@@ -6,21 +6,22 @@ import { FileGlyph } from "@/components/add/parts";
 import { displayName } from "@/lib/view";
 import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain";
 import { cn, formatBytes, formatEta } from "@/lib/utils";
+import { t, plural, locale } from "@/lib/i18n";
 
 /** Canlı ilerleme: kayıt saniyede bir değişmez, olaylardan gelir. */
 type Live = { downloaded: number; total: number | null; bps: number };
 
 const EMPTY: PanelSnapshot = { active: [], active_total: 0, recent: [] };
 
-const speed = (bps: number) => `${formatBytes(bps)}/sn`;
+const speed = (bps: number) => `${formatBytes(bps)}/${t("sn", "s")}`;
 
 function ago(ms: number) {
   const s = (Date.now() - ms) / 1000;
-  if (s < 60) return "az önce";
-  if (s < 3600) return `${Math.floor(s / 60)} dk önce`;
-  if (s < 86400) return `${Math.floor(s / 3600)} sa önce`;
-  if (s < 172800) return "dün";
-  return new Date(ms).toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+  if (s < 60) return t("az önce", "just now");
+  if (s < 3600) return t(`${Math.floor(s / 60)} dk önce`, `${Math.floor(s / 60)} min ago`);
+  if (s < 86400) return t(`${Math.floor(s / 3600)} sa önce`, `${Math.floor(s / 3600)} h ago`);
+  if (s < 172800) return t("dün", "yesterday");
+  return new Date(ms).toLocaleDateString(locale(), { day: "numeric", month: "short" });
 }
 
 const pctOf = (done: number, total: number | null) => (total && total > 0 ? Math.min(100, Math.floor((done * 100) / total)) : null);
@@ -108,11 +109,11 @@ export function Panel() {
     for (const r of running) {
       const l = live.get(r.id);
       const d = l?.downloaded ?? r.downloaded;
-      const t = l?.total ?? r.size;
+      const tot = l?.total ?? r.size;
       bps += l?.bps ?? 0;
-      if (t && t > 0) {
-        done += Math.min(d, t);
-        total += t;
+      if (tot && tot > 0) {
+        done += Math.min(d, tot);
+        total += tot;
         sized++;
       }
     }
@@ -129,11 +130,11 @@ export function Panel() {
         </span>
         <h1 className="flex-1 text-13 font-semibold tracking-tight">Akış</h1>
         {running.length > 0 && (
-          <IconButton label="Tümünü durdur" onClick={() => engine.pauseAll()}>
+          <IconButton label={t("Tümünü durdur", "Pause all")} onClick={() => engine.pauseAll()}>
             <Pause />
           </IconButton>
         )}
-        <IconButton label="Akış'ı aç" onClick={() => engine.panelOpenMain()}>
+        <IconButton label={t("Akış'ı aç", "Open Akış")} onClick={() => engine.panelOpenMain()}>
           <AppWindow />
         </IconButton>
       </header>
@@ -143,21 +144,21 @@ export function Panel() {
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]">
         {nothing && <Empty />}
         {running.length > 0 && (
-          <Section title="Sürüyor">
+          <Section title={t("Sürüyor", "Downloading")}>
             {running.map((r) => (
               <ActiveRow key={r.id} r={r} live={live.get(r.id)} />
             ))}
           </Section>
         )}
         {queued.length > 0 && (
-          <Section title="Sırada">
+          <Section title={t("Sırada", "Queued")}>
             {queued.map((r) => (
               <ActiveRow key={r.id} r={r} />
             ))}
           </Section>
         )}
         {snap.recent.length > 0 && (
-          <Section title="Son">
+          <Section title={t("Son", "Recent")}>
             {snap.recent.map((r) => (
               <RecentRow key={r.id} r={r} />
             ))}
@@ -172,7 +173,7 @@ export function Panel() {
             onClick={() => engine.panelOpenMain()}
             className="flex h-8 w-full items-center justify-center rounded-lg text-12 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {more > 0 ? `${more} indirme daha · Tümünü Akış'ta gör` : "Tümünü Akış'ta gör"}
+            {more > 0 ? t(`${more} indirme daha · Tümünü Akış'ta gör`, `${more} more ${plural(more, "", "download", "downloads")} · See all in Akış`) : t("Tümünü Akış'ta gör", "See all in Akış")}
           </button>
         </footer>
       )}
@@ -183,19 +184,19 @@ export function Panel() {
 function Summary({ running, queued, bps, pct, left, loaded }: { running: number; queued: number; bps: number; pct: number | null; left: number; loaded: boolean }) {
   if (!loaded) return <div className="h-[62px] shrink-0" />;
   const sub = [
-    running > 0 ? `${running} indirme sürüyor` : "Şu an inen yok",
-    queued > 0 ? `${queued} sırada` : null,
-    running > 0 && bps > 0 && left / bps >= 1 ? `${formatEta(left / bps)} kaldı` : null,
+    running > 0 ? t(`${running} indirme sürüyor`, `${running} ${plural(running, "", "download", "downloads")} in progress`) : t("Şu an inen yok", "Nothing downloading"),
+    queued > 0 ? t(`${queued} sırada`, `${queued} queued`) : null,
+    running > 0 && bps > 0 && left / bps >= 1 ? t(`${formatEta(left / bps)} kaldı`, `${formatEta(left / bps)} left`) : null,
   ]
     .filter(Boolean)
     .join(" · ");
   return (
     <div className="mx-4 mb-2 shrink-0" aria-live="polite">
       <div className={cn("text-26 leading-tight font-semibold tracking-tight tabular-nums", running === 0 && "text-muted-foreground/70")}>
-        {running > 0 ? speed(bps) : "Boşta"}
+        {running > 0 ? speed(bps) : t("Boşta", "Idle")}
       </div>
       <div className="mt-0.5 truncate text-11h text-muted-foreground tabular-nums">{sub}</div>
-      {running > 0 && <Bar pct={pct} busy={pct === null} className="mt-2.5 h-1" label="Toplam ilerleme" />}
+      {running > 0 && <Bar pct={pct} busy={pct === null} className="mt-2.5 h-1" label={t("Toplam ilerleme", "Overall progress")} />}
     </div>
   );
 }
@@ -267,8 +268,8 @@ function ActiveRow({ r, live }: { r: Record; live?: Live }) {
   const isQueued = r.status === "queued";
   const meta = isQueued
     ? total
-      ? `Sırada · ${formatBytes(total)}`
-      : "Sırada"
+      ? t(`Sırada · ${formatBytes(total)}`, `Queued · ${formatBytes(total)}`)
+      : t("Sırada", "Queued")
     : [
         total ? `${formatBytes(downloaded)} / ${formatBytes(total)}` : formatBytes(downloaded),
         live && live.bps > 0 ? speed(live.bps) : null,
@@ -285,18 +286,18 @@ function ActiveRow({ r, live }: { r: Record; live?: Live }) {
             <span className="truncate text-13 font-medium" title={name}>
               {name}
             </span>
-            {!isQueued && pct !== null && <span className="ml-auto shrink-0 text-11 text-muted-foreground tabular-nums">%{pct}</span>}
+            {!isQueued && pct !== null && <span className="ml-auto shrink-0 text-11 text-muted-foreground tabular-nums">{t(`%${pct}`, `${pct}%`)}</span>}
           </div>
-          {!isQueued && <Bar pct={pct} busy={pct === null} className="mt-1.5 h-[3px]" label={`${name} ilerlemesi`} />}
+          {!isQueued && <Bar pct={pct} busy={pct === null} className="mt-1.5 h-[3px]" label={t(`${name} ilerlemesi`, `${name} progress`)} />}
           <div className="mt-1 truncate text-11 text-muted-foreground tabular-nums">{meta}</div>
         </div>
       </div>
       {isQueued ? (
-        <RowAction label={`${name}: şimdi başlat`} onClick={() => engine.resume(r.id)}>
+        <RowAction label={t(`${name}: şimdi başlat`, `${name}: start now`)} onClick={() => engine.resume(r.id)}>
           <Play />
         </RowAction>
       ) : (
-        <RowAction label={`${name}: duraklat`} onClick={() => engine.pause(r.id)}>
+        <RowAction label={t(`${name}: duraklat`, `${name}: pause`)} onClick={() => engine.pause(r.id)}>
           <Pause />
         </RowAction>
       )}
@@ -316,18 +317,18 @@ function RecentRow({ r }: { r: Record }) {
           disabled={r.missing}
           onClick={() => engine.panelOpenFile(r.id)}
           className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pl-2.5 text-left focus-visible:outline-none disabled:cursor-default"
-          title={r.missing ? "Dosya diskte yok" : "Aç"}
+          title={r.missing ? t("Dosya diskte yok", "File is not on disk") : t("Aç", "Open")}
         >
           <Glyph r={r} badge={badge} />
           <div className="min-w-0 flex-1">
             <div className={cn("truncate text-13 font-medium", r.missing && "text-muted-foreground")}>{name}</div>
             <div className="mt-0.5 truncate text-11 text-muted-foreground tabular-nums">
-              {r.missing ? "Dosya taşınmış ya da silinmiş" : [r.size ? formatBytes(r.size) : null, when].filter(Boolean).join(" · ")}
+              {r.missing ? t("Dosya taşınmış ya da silinmiş", "File was moved or deleted") : [r.size ? formatBytes(r.size) : null, when].filter(Boolean).join(" · ")}
             </div>
           </div>
         </button>
         {!r.missing && (
-          <RowAction label={`${name}: klasörde göster`} onClick={() => engine.panelReveal(r.id)}>
+          <RowAction label={t(`${name}: klasörde göster`, `${name}: show in Finder`)} onClick={() => engine.panelReveal(r.id)}>
             <FolderOpen />
           </RowAction>
         )}
@@ -336,14 +337,14 @@ function RecentRow({ r }: { r: Record }) {
   }
   const failed = r.status === "failed";
   const pct = pctOf(r.downloaded, r.size);
-  const why = failed ? (explanationOf(r.error_code)?.title ?? r.error ?? "Başarısız") : pct !== null ? `Duraklatıldı · %${pct}` : "Duraklatıldı";
+  const why = failed ? (explanationOf(r.error_code)?.title ?? r.error ?? t("Başarısız", "Failed")) : pct !== null ? t(`Duraklatıldı · %${pct}`, `Paused · ${pct}%`) : t("Duraklatıldı", "Paused");
   return (
     <Row>
       <button
         type="button"
         onClick={() => engine.panelOpenMain()}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pl-2.5 text-left focus-visible:outline-none"
-        title="Akış'ta aç"
+        title={t("Akış'ta aç", "Open in Akış")}
       >
         <Glyph r={r} badge={failed ? <TriangleAlert className="size-3.5 text-destructive" aria-hidden /> : <Pause className="size-3 text-muted-foreground" aria-hidden />} />
         <div className="min-w-0 flex-1">
@@ -353,7 +354,7 @@ function RecentRow({ r }: { r: Record }) {
           </div>
         </div>
       </button>
-      <RowAction label={failed ? `${name}: yeniden dene` : `${name}: sürdür`} onClick={() => engine.resume(r.id)}>
+      <RowAction label={failed ? t(`${name}: yeniden dene`, `${name}: retry`) : t(`${name}: sürdür`, `${name}: resume`)} onClick={() => engine.resume(r.id)}>
         {failed ? <RotateCw /> : <Play />}
       </RowAction>
     </Row>
@@ -396,15 +397,15 @@ function Empty() {
         <ArrowDownToLine className="size-5" strokeWidth={1.8} />
       </span>
       <div>
-        <p className="text-13 font-medium">Henüz indirme yok</p>
-        <p className="mt-1 text-11h text-muted-foreground">Bağlantı eklemek için Akış'ı açın.</p>
+        <p className="text-13 font-medium">{t("Henüz indirme yok", "No downloads yet")}</p>
+        <p className="mt-1 text-11h text-muted-foreground">{t("Bağlantı eklemek için Akış'ı açın.", "Open Akış to add a link.")}</p>
       </div>
       <button
         type="button"
         onClick={() => engine.panelOpenMain()}
         className="h-8 rounded-lg bg-primary px-3.5 text-12 font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
-        Akış'ı aç
+        {t("Akış'ı aç", "Open Akış")}
       </button>
     </div>
   );

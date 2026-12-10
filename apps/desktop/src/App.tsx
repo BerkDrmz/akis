@@ -39,6 +39,8 @@ import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, t
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
+import { t, plural } from "@/lib/i18n";
+import { queueName } from "@/lib/names";
 import { DEF, resolveLayout, toPrefs, type Col, type ColumnId } from "@/lib/columns";
 import { activeCount, describe, isActive, matchesFilters, type Filter, type Filters } from "@/lib/filters";
 import { ColumnsDialog } from "@/components/ColumnsDialog";
@@ -251,7 +253,11 @@ export default function App() {
           setQueues(e.queues);
           return;
         case "queuedone":
-          setInfo(`"${e.name}" kuyruğu bitti.`);
+          engine.queues().then((qs) => {
+            const q = qs.find((x) => x.id === e.id);
+            const name = q ? queueName(q) : e.name;
+            setInfo(t(`"${name}" kuyruğu bitti.`, `Queue "${name}" finished.`));
+          });
           return;
         case "afterqueue":
           setAfter(e.pending);
@@ -406,9 +412,9 @@ export default function App() {
 
   function bulkDone(s: AddSummary) {
     setAdding(null);
-    const parts = [`${s.added.length} indirme eklendi`];
-    if (s.skipped.length) parts.push(`${s.skipped.length} tanesi listede zaten vardı`);
-    if (s.failed.length) parts.push(`${s.failed.length} tanesi eklenemedi`);
+    const parts = [t(`${s.added.length} indirme eklendi`, `${s.added.length} ${plural(s.added.length, "", "download", "downloads")} added`)];
+    if (s.skipped.length) parts.push(t(`${s.skipped.length} tanesi listede zaten vardı`, `${s.skipped.length} already in the list`));
+    if (s.failed.length) parts.push(t(`${s.failed.length} tanesi eklenemedi`, `${s.failed.length} could not be added`));
     setInfo(parts.join(" · "));
     if (s.failed.length) setError(s.failed.slice(0, 3).map((f) => `${f.link}: ${f.reason}`).join("\n"));
   }
@@ -462,7 +468,7 @@ export default function App() {
     if (!ids.length) return;
     try {
       const path = await engine.exportList(ids, true, false);
-      if (path) setInfo(`${ids.length} indirme dışa aktarıldı: ${path.split(/[\\/]/).pop()}`);
+      if (path) setInfo(t(`${ids.length} indirme dışa aktarıldı: ${path.split(/[\\/]/).pop()}`, `${ids.length} ${plural(ids.length, "", "download", "downloads")} exported: ${path.split(/[\\/]/).pop()}`));
     } catch (e) {
       setError(errorText(e));
     }
@@ -509,18 +515,18 @@ export default function App() {
     return [
       ...columns.map((c): MenuEntry => ({ label: c.long ?? c.label, toggle: true, checked: c.visible, disabled: c.fixed, onSelect: () => setColumns(columns.map((x) => (x.id === c.id ? { ...x, visible: !x.visible } : x))) })),
       "sep",
-      { label: `"${col.label}" sütununu sığdır`, onSelect: () => setColumns(columns.map((c) => (c.id === id ? { ...c, w: fitWidth(grid, id, c.min) } : c))) },
-      { label: "Tüm sütunları sığdır", onSelect: fitAll },
-      { label: "Sütunlar…", icon: Columns3, onSelect: () => setShowColumns(true) },
+      { label: t(`"${col.label}" sütununu sığdır`, `Fit "${col.label}" column`), onSelect: () => setColumns(columns.map((c) => (c.id === id ? { ...c, w: fitWidth(grid, id, c.min) } : c))) },
+      { label: t("Tüm sütunları sığdır", "Fit all columns"), onSelect: fitAll },
+      { label: t("Sütunlar…", "Columns…"), icon: Columns3, onSelect: () => setShowColumns(true) },
       ...(DEF[id].filter || filterCount
         ? (["sep"] as MenuEntry[]).concat(
             DEF[id].filter
-              ? [{ label: `"${col.label}" süz…`, icon: FilterIcon, onSelect: () => {
+              ? [{ label: t(`"${col.label}" süz…`, `Filter "${col.label}"…`), icon: FilterIcon, onSelect: () => {
                   const cell = document.querySelector(`[role=columnheader][data-col="${id}"]`)?.getBoundingClientRect();
                   if (cell) setFilterOpen({ id, x: cell.left, y: cell.bottom + 4 });
                 } }]
               : [],
-            filterCount ? [{ label: "Tüm süzgeçleri temizle", icon: FilterX, onSelect: () => setFilters({}) }] : [],
+            filterCount ? [{ label: t("Tüm süzgeçleri temizle", "Clear all filters"), icon: FilterX, onSelect: () => setFilters({}) }] : [],
           )
         : []),
     ];
@@ -564,7 +570,7 @@ export default function App() {
     try {
       const n = await engine.deleteDownloads(ids, withFile);
       setSelected(new Set());
-      setToast({ ids, text: withFile ? `${n} indirme kaldırıldı, dosyaları çöpe gidiyor` : `${n} indirme listeden kaldırıldı`, until: Date.now() + undoMs.current });
+      setToast({ ids, text: withFile ? t(`${n} indirme kaldırıldı, dosyaları çöpe gidiyor`, `${n} ${plural(n, "", "download", "downloads")} removed, files moved to the Trash`) : t(`${n} indirme listeden kaldırıldı`, `${n} ${plural(n, "", "download", "downloads")} removed from the list`), until: Date.now() + undoMs.current });
     } catch (e) {
       setError(errorText(e));
     }
@@ -572,11 +578,11 @@ export default function App() {
 
   async function undo() {
     if (!toast) return;
-    const t = toast;
+    const last = toast;
     setToast(null);
     try {
-      const back = await engine.undoDelete(t.ids);
-      if (back.length < t.ids.length) setError("Geri alma süresi geçtiği için bazıları geri getirilemedi.");
+      const back = await engine.undoDelete(last.ids);
+      if (back.length < last.ids.length) setError(t("Geri alma süresi geçtiği için bazıları geri getirilemedi.", "Some downloads could not be restored because the undo time ran out."));
       setSelected(new Set(back.map((r) => r.id)));
     } catch (e) {
       setError(errorText(e));
@@ -655,39 +661,39 @@ export default function App() {
     const queueOf = targets.every((x) => x.queue_id === targets[0].queue_id) ? targets[0].queue_id : undefined;
     const del = isMac ? "⌫" : "Del";
     const entries: (MenuEntry | false | null)[] = [
-      file && { label: "Aç", icon: ExternalLink, hint: "↵", onSelect: () => act(engine.openFile(file.path!)) },
-      file && { label: "Birlikte aç…", icon: AppWindow, onSelect: () => act(engine.openWith(file.id)) },
-      file && { label: "Önizle", icon: Eye, onSelect: () => act(engine.quickLook(file.id)) },
-      file && { label: "Klasörde göster", icon: FolderOpen, onSelect: () => act(engine.reveal(file.path!)) },
+      file && { label: t("Aç", "Open"), icon: ExternalLink, hint: "↵", onSelect: () => act(engine.openFile(file.path!)) },
+      file && { label: t("Birlikte aç…", "Open with…"), icon: AppWindow, onSelect: () => act(engine.openWith(file.id)) },
+      file && { label: t("Önizle", "Preview"), icon: Eye, onSelect: () => act(engine.quickLook(file.id)) },
+      file && { label: t("Klasörde göster", isMac ? "Show in Finder" : "Show in folder"), icon: FolderOpen, onSelect: () => act(engine.reveal(file.path!)) },
       file && "sep",
-      one && one.status !== "done" && { label: "İndirilirken önizle", icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
-      one && one.status !== "done" && { label: "Sırayla indir", icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
+      one && one.status !== "done" && { label: t("İndirilirken önizle", "Preview while downloading"), icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
+      one && one.status !== "done" && { label: t("Sırayla indir", "Download in order"), icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
       one && one.status !== "done" && "sep",
-      resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? "Başlat" : "Sürdür"}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
-      pausable.length > 0 && { label: `Durdur${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
-      one && canKeep(one) && { label: "Durdur ve sakla", icon: Save, onSelect: () => act(engine.stopAndKeep(one.id)) },
-      one && one.status !== "running" && { label: one.status === "done" ? "Yeniden indir" : "Baştan indir", icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
-      one && one.status !== "done" && one.status !== "running" && { label: "İndirme adresini yenile…", icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
-      one && one.status !== "done" && { label: "Bağlantıyı sına…", icon: Stethoscope, onSelect: () => setDiagnose({ url: one.url, id: one.id }) },
-      one && isZip(displayName(one)) && !isFtp(one.url) && { label: "Arşivin içine bak…", icon: FileArchive, onSelect: () => setZipFor({ url: one.url, name: displayName(one) }) },
+      resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? t("Başlat", "Start") : t("Sürdür", "Resume")}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
+      pausable.length > 0 && { label: `${t("Durdur", "Pause")}${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
+      one && canKeep(one) && { label: t("Durdur ve sakla", "Stop and keep"), icon: Save, onSelect: () => act(engine.stopAndKeep(one.id)) },
+      one && one.status !== "running" && { label: one.status === "done" ? t("Yeniden indir", "Download again") : t("Baştan indir", "Restart download"), icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
+      one && one.status !== "done" && one.status !== "running" && { label: t("İndirme adresini yenile…", "Refresh download address…"), icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
+      one && one.status !== "done" && { label: t("Bağlantıyı sına…", "Test link…"), icon: Stethoscope, onSelect: () => setDiagnose({ url: one.url, id: one.id }) },
+      one && isZip(displayName(one)) && !isFtp(one.url) && { label: t("Arşivin içine bak…", "Look inside archive…"), icon: FileArchive, onSelect: () => setZipFor({ url: one.url, name: displayName(one) }) },
       "sep",
-      one && { label: one.status === "running" ? "Bitince yeniden adlandır…" : "Yeniden adlandır…", icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
-      targets.some((x) => x.status !== "running") && { label: `Taşı…${count}`, icon: FolderInput, onSelect: () => moveTo(targets) },
-      file && { label: "Sağlamayı doğrula…", icon: ShieldCheck, onSelect: () => setPropsOpen({ id: file.id, tab: "checksum" }) },
+      one && { label: one.status === "running" ? t("Bitince yeniden adlandır…", "Rename when finished…") : t("Yeniden adlandır…", "Rename…"), icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
+      targets.some((x) => x.status !== "running") && { label: `${t("Taşı…", "Move…")}${count}`, icon: FolderInput, onSelect: () => moveTo(targets) },
+      file && { label: t("Sağlamayı doğrula…", "Verify checksum…"), icon: ShieldCheck, onSelect: () => setPropsOpen({ id: file.id, tab: "checksum" }) },
       {
-        label: "Kuyruğa ekle",
+        label: t("Kuyruğa ekle", "Add to queue"),
         icon: ListOrdered,
         submenu: [
-          { label: "Kuyruk yok", checked: queueOf === null, onSelect: () => act(engine.moveToQueue(ids, null)) },
+          { label: t("Kuyruk yok", "No queue"), checked: queueOf === null, onSelect: () => act(engine.moveToQueue(ids, null)) },
           "sep",
-          ...queues.map((q): MenuEntry => ({ label: q.name, checked: queueOf === q.id, onSelect: () => act(engine.moveToQueue(ids, q.id)) })),
+          ...queues.map((q): MenuEntry => ({ label: queueName(q), checked: queueOf === q.id, onSelect: () => act(engine.moveToQueue(ids, q.id)) })),
         ],
       },
-      { label: targets.length > 1 ? "Adresleri kopyala" : "Adresi kopyala", icon: Copy, onSelect: () => act(navigator.clipboard.writeText(targets.map((x) => x.url).join("\n"))) },
+      { label: targets.length > 1 ? t("Adresleri kopyala", "Copy addresses") : t("Adresi kopyala", "Copy address"), icon: Copy, onSelect: () => act(navigator.clipboard.writeText(targets.map((x) => x.url).join("\n"))) },
       "sep",
-      one && { label: "Özellikler", icon: Info, hint: isMac ? "⌥↵" : "Alt+↵", onSelect: () => setPropsOpen({ id: one.id }) },
-      { label: `Listeden kaldır${count}`, icon: Trash2, hint: del, onSelect: () => remove(ids, false) },
-      targets.some((x) => x.status === "done" && !x.missing) && { label: `Dosyayla çöpe at${count}`, icon: Trash2, hint: isMac ? "⇧⌫" : "⇧Del", danger: true, onSelect: () => remove(ids, true) },
+      one && { label: t("Özellikler", "Properties"), icon: Info, hint: isMac ? "⌥↵" : "Alt+↵", onSelect: () => setPropsOpen({ id: one.id }) },
+      { label: `${t("Listeden kaldır", "Remove from list")}${count}`, icon: Trash2, hint: del, onSelect: () => remove(ids, false) },
+      targets.some((x) => x.status === "done" && !x.missing) && { label: `${t("Dosyayla çöpe at", "Move to Trash with files")}${count}`, icon: Trash2, hint: isMac ? "⇧⌫" : "⇧Del", danger: true, onSelect: () => remove(ids, true) },
     ];
     // Boşları ve art arda / uçtaki ayırıcıları at.
     const out: MenuEntry[] = [];
@@ -766,46 +772,46 @@ export default function App() {
         <ArrowDownToLine className="size-5 shrink-0 text-primary" aria-hidden />
         <h1 className="text-base font-semibold">Akış</h1>
         <form onSubmit={add} className="ml-2 flex min-w-0 flex-1 gap-2">
-          <label htmlFor="url" className="sr-only">İndirme bağlantısı</label>
+          <label htmlFor="url" className="sr-only">{t("İndirme bağlantısı", "Download link")}</label>
           <input
             id="url"
             ref={addRef}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="Bağlantı yapıştırın (birden fazlası için boşlukla ayırın)  ⌘L"
+            placeholder={t("Bağlantı yapıştırın (birden fazlası için boşlukla ayırın)  ⌘L", "Paste a link (separate several with spaces)  ⌘L")}
             spellCheck={false}
             className="h-9 min-w-0 flex-1 rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
-          <label htmlFor="target" className="sr-only">Ne zaman</label>
+          <label htmlFor="target" className="sr-only">{t("Ne zaman", "When")}</label>
           <select id="target" value={target} onChange={(e) => setTarget(e.target.value)} className="h-9 rounded-md border border-border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <option value="now">Hemen başlat</option>
+            <option value="now">{t("Hemen başlat", "Start now")}</option>
             {queues.map((q) => (
-              <option key={q.id} value={q.id}>Sonra: {q.name}</option>
+              <option key={q.id} value={q.id}>{t("Sonra: ", "Later: ")}{queueName(q)}</option>
             ))}
           </select>
           <Button type="submit" disabled={!url.trim()}>
-            <Plus aria-hidden /> {target === "now" ? "Ekle" : "Sıraya ekle"}
+            <Plus aria-hidden /> {target === "now" ? t("Ekle", "Add") : t("Sıraya ekle", "Add to queue")}
           </Button>
         </form>
-        <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label="Toplu ekle, şablon, liste dosyası" title="Toplu ekle, şablon, liste dosyası (⌘N)">
+        <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t("Toplu ekle, şablon, liste dosyası (⌘N)", "Bulk add, pattern, list file (⌘N)")}>
           <ListPlus />
         </Button>
-        <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label="Bağlantılar ve site kuralları" title="Bağlantılar ve site kuralları">
+        <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label={t("Bağlantılar ve site kuralları", "Connections and site rules")} title={t("Bağlantılar ve site kuralları", "Connections and site rules")}>
           <SlidersHorizontal />
         </Button>
-        <Button variant="ghost" size="icon" onClick={() => setShowGeneral(true)} aria-label="Genel ayarlar" title="Genel: menü çubuğu, bildirimler">
+        <Button variant="ghost" size="icon" onClick={() => setShowGeneral(true)} aria-label={t("Genel ayarlar", "General settings")} title={t("Genel: menü çubuğu, bildirimler", "General: menu bar, notifications")}>
           <Settings2 />
         </Button>
-        <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label="Ağ ayarları" title="Ağ ayarları">
+        <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label={t("Ağ ayarları", "Network settings")} title={t("Ağ ayarları", "Network settings")}>
           <Network />
         </Button>
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Yardım"
+          aria-label={t("Yardım", "Help")}
           aria-haspopup="menu"
           aria-expanded={!!helpMenu}
-          title="Yardım: kılavuz, kısayollar, sorun giderme"
+          title={t("Yardım: kılavuz, kısayollar, sorun giderme", "Help: guide, shortcuts, troubleshooting")}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             setHelpMenu(helpMenu ? null : { x: r.right - 224, y: r.bottom + 4 });
@@ -818,9 +824,9 @@ export default function App() {
       {prefill && (
         <p className="mx-4 mt-2 flex items-center gap-2 rounded-md bg-secondary px-3 py-2 text-xs text-secondary-foreground">
           <span className="min-w-0 flex-1 truncate">
-            Başka bir programdan geldi{prefill.name ? ` · ad: ${prefill.name}` : ""}{prefill.dir ? ` · klasör: ${prefill.dir}` : ""}. Onaylamak için {target === "now" ? "Ekle" : "Sıraya ekle"}'ye basın.
+            {t("Başka bir programdan geldi", "Came from another app")}{prefill.name ? t(` · ad: ${prefill.name}`, ` · name: ${prefill.name}`) : ""}{prefill.dir ? t(` · klasör: ${prefill.dir}`, ` · folder: ${prefill.dir}`) : ""}. {target === "now" ? t("Onaylamak için Ekle'ye basın.", "Press Add to confirm.") : t("Onaylamak için Sıraya ekle'ye basın.", "Press Add to queue to confirm.")}
           </span>
-          <Button size="sm" variant="ghost" onClick={() => (setPrefill(null), setUrl(""))}>Vazgeç</Button>
+          <Button size="sm" variant="ghost" onClick={() => (setPrefill(null), setUrl(""))}>{t("Vazgeç", "Cancel")}</Button>
         </p>
       )}
       <AnimatePresence>
@@ -833,7 +839,7 @@ export default function App() {
           >
             <ClipboardPaste className="size-4 shrink-0 text-primary" aria-hidden />
             <span className="min-w-0 flex-1 truncate">
-              Panoda {clipboard.length > 1 ? `${clipboard.length} dosya bağlantısı` : <span className="font-medium">{decodeURIComponent(clipboard[0].split(/[?#]/)[0].split("/").pop() || clipboard[0])}</span>} var.
+              {t("Panoda ", "Clipboard has ")}{clipboard.length > 1 ? t(`${clipboard.length} dosya bağlantısı`, `${clipboard.length} file links`) : <span className="font-medium">{decodeURIComponent(clipboard[0].split(/[?#]/)[0].split("/").pop() || clipboard[0])}</span>}{t(" var.", ".")}
             </span>
             <Button
               size="sm"
@@ -845,9 +851,9 @@ export default function App() {
                 else setAdding({ text: links.join("\n") });
               }}
             >
-              Ekle
+              {t("Ekle", "Add")}
             </Button>
-            <Button size="sm" variant="ghost" className="h-7" onClick={() => setClipboard(null)}>Yok say</Button>
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => setClipboard(null)}>{t("Yok say", "Dismiss")}</Button>
           </motion.p>
         )}
       </AnimatePresence>
@@ -855,7 +861,7 @@ export default function App() {
       {error && (
         <p role="alert" className="mx-4 mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
           <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Kapat"><X className="size-4" /></button>
+          <button type="button" onClick={() => setError(null)} aria-label={t("Kapat", "Close")}><X className="size-4" /></button>
         </p>
       )}
 
@@ -880,74 +886,74 @@ export default function App() {
         )}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label="İndirme eylemleri">
+          <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")}>
             <Button
               variant="ghost"
               size="icon"
               className="-ml-1 shrink-0 text-muted-foreground"
-              aria-label={sidebar.hidden ? "Kenar çubuğunu göster" : "Kenar çubuğunu gizle"}
+              aria-label={sidebar.hidden ? t("Kenar çubuğunu göster", "Show sidebar") : t("Kenar çubuğunu gizle", "Hide sidebar")}
               aria-keyshortcuts={mac ? "Alt+Meta+S" : "Control+Alt+S"}
-              title={`${sidebar.hidden ? "Kenar çubuğunu göster" : "Kenar çubuğunu gizle"}  ${mac ? "⌥⌘S" : "Ctrl+Alt+S"}`}
+              title={`${sidebar.hidden ? t("Kenar çubuğunu göster", "Show sidebar") : t("Kenar çubuğunu gizle", "Hide sidebar")}  ${mac ? "⌥⌘S" : "Ctrl+Alt+S"}`}
               onClick={() => setSidebar((s) => ({ ...s, hidden: !s.hidden }))}
             >
               {sidebar.hidden ? <PanelLeftOpen /> : <PanelLeftClose />}
             </Button>
             <div className="relative mr-1 w-36 shrink @3xl:w-56">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <label htmlFor="search" className="sr-only">Ara</label>
+              <label htmlFor="search" className="sr-only">{t("Ara", "Search")}</label>
               <input
                 id="search"
                 ref={searchRef}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => e.key === "Escape" && setSearch("")}
-                placeholder="Ara  ⌘F"
+                placeholder={t("Ara  ⌘F", "Search  ⌘F")}
                 spellCheck={false}
                 className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
-            <Button variant="ghost" size="sm" disabled={!resumable.length} onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))} title="Seçilenleri sürdür (Boşluk)" aria-label="Sürdür">
-              <Play aria-hidden /> <span className="hidden @3xl:inline">Sürdür</span>
+            <Button variant="ghost" size="sm" disabled={!resumable.length} onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))} title={t("Seçilenleri sürdür (Boşluk)", "Resume selected (Space)")} aria-label={t("Sürdür", "Resume")}>
+              <Play aria-hidden /> <span className="hidden @3xl:inline">{t("Sürdür", "Resume")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={!pausable.length} onClick={() => pausable.forEach((x) => act(engine.pause(x.id)))} title="Seçilenleri durdur (Boşluk)" aria-label="Durdur">
-              <Pause aria-hidden /> <span className="hidden @3xl:inline">Durdur</span>
+            <Button variant="ghost" size="sm" disabled={!pausable.length} onClick={() => pausable.forEach((x) => act(engine.pause(x.id)))} title={t("Seçilenleri durdur (Boşluk)", "Pause selected (Space)")} aria-label={t("Durdur", "Pause")}>
+              <Pause aria-hidden /> <span className="hidden @3xl:inline">{t("Durdur", "Pause")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={totals.active === 0} onClick={() => act(engine.pauseAll())} title="Süren her şeyi durdur" aria-label="Tümünü durdur">
-              <CircleStop aria-hidden /> <span className="hidden @3xl:inline">Tümünü durdur</span>
+            <Button variant="ghost" size="sm" disabled={totals.active === 0} onClick={() => act(engine.pauseAll())} title={t("Süren her şeyi durdur", "Pause everything in progress")} aria-label={t("Tümünü durdur", "Pause all")}>
+              <CircleStop aria-hidden /> <span className="hidden @3xl:inline">{t("Tümünü durdur", "Pause all")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={() => remove(selectedItems.map((x) => x.id), false)} title="Listeden kaldır (Delete); dosyayla çöpe atmak için ⇧Delete" aria-label="Kaldır">
-              <Trash2 aria-hidden /> <span className="hidden @3xl:inline">Kaldır</span>
+            <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={() => remove(selectedItems.map((x) => x.id), false)} title={t("Listeden kaldır (Delete); dosyayla çöpe atmak için ⇧Delete", "Remove from list (Delete); move to Trash with files: ⇧Delete")} aria-label={t("Kaldır", "Remove")}>
+              <Trash2 aria-hidden /> <span className="hidden @3xl:inline">{t("Kaldır", "Remove")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={exportSelected} title="Seçilenleri .ef2 listesi olarak kaydet (çerezler yazılmaz)" aria-label="Dışa aktar">
-              <FileUp aria-hidden /> <span className="hidden @4xl:inline">Dışa aktar</span>
+            <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={exportSelected} title={t("Seçilenleri .ef2 listesi olarak kaydet (çerezler yazılmaz)", "Save selected as an .ef2 list (cookies are not written)")} aria-label={t("Dışa aktar", "Export")}>
+              <FileUp aria-hidden /> <span className="hidden @4xl:inline">{t("Dışa aktar", "Export")}</span>
             </Button>
             <Button
               variant="ghost"
               size="sm"
               disabled={!totals.done}
               onClick={() => remove(items.filter((x) => x.status === "done").map((x) => x.id), false)}
-              title="Bitmiş indirmeleri listeden kaldır (dosyalar kalır)" aria-label="Bitenleri kaldır"
+              title={t("Bitmiş indirmeleri listeden kaldır (dosyalar kalır)", "Remove finished downloads from the list (files are kept)")} aria-label={t("Bitenleri kaldır", "Remove finished")}
             >
-              <ListChecks aria-hidden /> <span className="hidden @3xl:inline">Bitenleri kaldır</span>
+              <ListChecks aria-hidden /> <span className="hidden @3xl:inline">{t("Bitenleri kaldır", "Remove finished")}</span>
             </Button>
             {currentQueue && (
               <span className="ml-auto flex shrink-0 items-center gap-1">
                 {sort === null && (
                   <>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("top")} aria-label="Sıranın başına" title="Sıranın başına"><ChevronsUp /></Button>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("up")} aria-label="Bir yukarı" title="Bir yukarı"><ArrowUpNarrowWide /></Button>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("down")} aria-label="Bir aşağı" title="Bir aşağı"><ArrowDownWideNarrow /></Button>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("bottom")} aria-label="Sıranın sonuna" title="Sıranın sonuna"><ChevronsDown /></Button>
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("top")} aria-label={t("Sıranın başına", "Move to top of queue")} title={t("Sıranın başına", "Move to top of queue")}><ChevronsUp /></Button>
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("up")} aria-label={t("Bir yukarı", "Move up")} title={t("Bir yukarı", "Move up")}><ArrowUpNarrowWide /></Button>
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("down")} aria-label={t("Bir aşağı", "Move down")} title={t("Bir aşağı", "Move down")}><ArrowDownWideNarrow /></Button>
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("bottom")} aria-label={t("Sıranın sonuna", "Move to bottom of queue")} title={t("Sıranın sonuna", "Move to bottom of queue")}><ChevronsDown /></Button>
                   </>
                 )}
                 <Button
                   size="sm"
                   variant={currentQueue.running ? "secondary" : "default"}
-                  aria-label={currentQueue.running ? "Kuyruğu durdur" : "Kuyruğu başlat"}
-                  title={`Aynı anda en çok ${currentQueue.max_active}`}
+                  aria-label={currentQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}
+                  title={t(`Aynı anda en çok ${currentQueue.max_active}`, `Up to ${currentQueue.max_active} at a time`)}
                   onClick={() => act(currentQueue.running ? engine.stopQueue(currentQueue.id) : engine.startQueue(currentQueue.id))}>
                   {currentQueue.running ? <Square aria-hidden /> : <Play aria-hidden />}
-                  <span className="hidden @xl:inline">{currentQueue.running ? "Kuyruğu durdur" : "Kuyruğu başlat"}</span>
+                  <span className="hidden @xl:inline">{currentQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
                 </Button>
               </span>
             )}
@@ -963,14 +969,14 @@ export default function App() {
                 transition={{ duration: 0.18, ease: [0.2, 0.9, 0.3, 1] }}
                 className="shrink-0 overflow-hidden border-b border-border"
               >
-                <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5" role="group" aria-label="Etkin süzgeçler">
+                <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5" role="group" aria-label={t("Etkin süzgeçler", "Active filters")}>
                   <FilterIcon className="size-3.5 text-primary" aria-hidden />
                   {(Object.entries(filters) as [ColumnId, Filter | undefined][]).filter((e): e is [ColumnId, Filter] => isActive(e[1])).map(([id, f]) => (
                     <span key={id} className="flex h-6 items-center gap-0.5 rounded-full bg-primary/10 pr-0.5 pl-2.5 text-xs text-primary ring-1 ring-primary/20 ring-inset">
                       <button
                         type="button"
                         className="max-w-56 truncate outline-none focus-visible:underline"
-                        title="Süzgeci düzenle"
+                        title={t("Süzgeci düzenle", "Edit filter")}
                         onClick={(e) => {
                           const r = e.currentTarget.getBoundingClientRect();
                           setFilterOpen({ id, x: r.left, y: r.bottom + 4 });
@@ -978,13 +984,13 @@ export default function App() {
                       >
                         {describe(id, f, ctx)}
                       </button>
-                      <button type="button" className="grid size-5 place-items-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${DEF[id].label} süzgecini kaldır`} onClick={() => setFilter(id, undefined)}>
+                      <button type="button" className="grid size-5 place-items-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring" aria-label={t(`${DEF[id].label} süzgecini kaldır`, `Remove ${DEF[id].label} filter`)} onClick={() => setFilter(id, undefined)}>
                         <X className="size-3" aria-hidden />
                       </button>
                     </span>
                   ))}
                   <button type="button" className="ml-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setFilters({})}>
-                    Tümünü temizle
+                    {t("Tümünü temizle", "Clear all")}
                   </button>
                   <span className="ml-auto text-xs tabular-nums text-muted-foreground">{visible.length} / {inScope.length}</span>
                 </div>
@@ -995,23 +1001,23 @@ export default function App() {
           {visible.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-muted-foreground">
               <ArrowDownToLine className="size-10 opacity-40" aria-hidden />
-              {emptyReason === "none" && <p className="text-sm">Henüz indirme yok. Yukarıya bir bağlantı yapıştırın.</p>}
+              {emptyReason === "none" && <p className="text-sm">{t("Henüz indirme yok. Yukarıya bir bağlantı yapıştırın.", "No downloads yet. Paste a link above.")}</p>}
               {emptyReason === "filter" && (
                 <>
-                  <p className="text-sm">Süzgeçlere uyan indirme yok.</p>
-                  <Button size="sm" variant="secondary" onClick={() => setFilters({})}>Süzgeçleri temizle</Button>
+                  <p className="text-sm">{t("Süzgeçlere uyan indirme yok.", "No downloads match the filters.")}</p>
+                  <Button size="sm" variant="secondary" onClick={() => setFilters({})}>{t("Süzgeçleri temizle", "Clear filters")}</Button>
                 </>
               )}
               {emptyReason === "search" && (
                 <>
-                  <p className="text-sm">"{search.trim()}" aramasına uyan indirme yok.</p>
-                  <Button size="sm" variant="secondary" onClick={() => setSearch("")}>Aramayı temizle</Button>
+                  <p className="text-sm">{t(`"${search.trim()}" aramasına uyan indirme yok.`, `No downloads match "${search.trim()}".`)}</p>
+                  <Button size="sm" variant="secondary" onClick={() => setSearch("")}>{t("Aramayı temizle", "Clear search")}</Button>
                 </>
               )}
               {emptyReason === "view" && (
                 <>
-                  <p className="text-sm">{currentQueue ? "Bu kuyrukta bekleyen indirme yok. Satırları kenardaki kuyruğa sürükleyebilir veya eklerken \"Sonra\" seçebilirsiniz." : "Bu görünümde indirme yok."}</p>
-                  <Button size="sm" variant="secondary" onClick={() => changeView({ kind: "all" })}>Tümünü göster</Button>
+                  <p className="text-sm">{currentQueue ? t("Bu kuyrukta bekleyen indirme yok. Satırları kenardaki kuyruğa sürükleyebilir veya eklerken \"Sonra\" seçebilirsiniz.", "No pending downloads in this queue. Drag rows to the queue in the sidebar, or choose \"Later\" when adding.") : t("Bu görünümde indirme yok.", "No downloads in this view.")}</p>
+                  <Button size="sm" variant="secondary" onClick={() => changeView({ kind: "all" })}>{t("Tümünü göster", "Show all")}</Button>
                 </>
               )}
             </div>
@@ -1046,16 +1052,16 @@ export default function App() {
 
           <footer className="flex items-center gap-3 border-t border-border px-4 py-1.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
             <span>
-              {visible.length} gösteriliyor{selectedItems.length ? ` · ${selectedItems.length} seçili` : ""}
-              {!sameView(view, { kind: "all" }) || search.trim() ? ` · toplam ${items.length}` : ""}
+              {t(`${visible.length} gösteriliyor`, `${visible.length} shown`)}{selectedItems.length ? t(` · ${selectedItems.length} seçili`, ` · ${selectedItems.length} selected`) : ""}
+              {!sameView(view, { kind: "all" }) || search.trim() ? t(` · toplam ${items.length}`, ` · ${items.length} total`) : ""}
             </span>
             {totals.missing > 0 && (
               <button type="button" className="underline-offset-2 hover:underline" onClick={() => act(engine.deleteMissing())}>
-                {totals.missing} dosya diskte yok · listeden temizle
+                {t(`${totals.missing} dosya diskte yok · listeden temizle`, `${totals.missing} ${plural(totals.missing, "", "file", "files")} missing from disk · remove from list`)}
               </button>
             )}
             {info && <span className="text-foreground">{info}</span>}
-            <span className={cn("ml-auto", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? `${totals.active} etkin · ${formatBytes(totals.bps)}/s` : "Boşta"}</span>
+            <span className={cn("ml-auto", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatBytes(totals.bps)}/s`, `${totals.active} active · ${formatBytes(totals.bps)}/s`) : t("Boşta", "Idle")}</span>
           </footer>
         </main>
 
@@ -1125,7 +1131,7 @@ export default function App() {
             onAdded={(r, dup) => {
               setFileInfo(null);
               if (dup) setDuplicates((d) => [...d, dup]);
-              else if (r && r.status === "queued") setInfo("Kuyruğa eklendi.");
+              else if (r && r.status === "queued") setInfo(t("Kuyruğa eklendi.", "Added to the queue."));
               engine.getPreferences().then(setPrefs);
             }}
           />
@@ -1141,8 +1147,8 @@ export default function App() {
           >
             <div className="grid place-items-center gap-2 text-center">
               <span className="grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary"><ArrowDownToLine className="size-7" aria-hidden /></span>
-              <p className="text-sm font-medium">Bağlantıları ya da liste dosyasını bırak</p>
-              <p className="text-xs text-muted-foreground">.ef2 · .txt · adresler</p>
+              <p className="text-sm font-medium">{t("Bağlantıları ya da liste dosyasını bırak", "Drop links or a list file")}</p>
+              <p className="text-xs text-muted-foreground">{t(".ef2 · .txt · adresler", ".ef2 · .txt · addresses")}</p>
             </div>
           </motion.div>
         )}
@@ -1156,17 +1162,17 @@ export default function App() {
         <ContextMenu
           x={helpMenu.x}
           y={helpMenu.y}
-          label="Yardım"
+          label={t("Yardım", "Help")}
           onClose={() => setHelpMenu(null)}
           entries={[
-            { label: "Kullanım kılavuzu", icon: BookOpen, onSelect: () => onMenu("guide") },
-            { label: "Klavye kısayolları", icon: Keyboard, hint: mac ? "⌘/" : "Ctrl+/", onSelect: () => onMenu("shortcuts") },
-            { label: "Sorun giderme", icon: LifeBuoy, onSelect: () => onMenu("troubleshoot") },
+            { label: t("Kullanım kılavuzu", "User guide"), icon: BookOpen, onSelect: () => onMenu("guide") },
+            { label: t("Klavye kısayolları", "Keyboard shortcuts"), icon: Keyboard, hint: mac ? "⌘/" : "Ctrl+/", onSelect: () => onMenu("shortcuts") },
+            { label: t("Sorun giderme", "Troubleshooting"), icon: LifeBuoy, onSelect: () => onMenu("troubleshoot") },
             "sep",
-            { label: "Sorun bildir…", icon: MessageSquareWarning, onSelect: () => onMenu("report") },
-            { label: "Güncellemeleri denetle…", icon: RefreshCw, onSelect: () => onMenu("updates") },
+            { label: t("Sorun bildir…", "Report a problem…"), icon: MessageSquareWarning, onSelect: () => onMenu("report") },
+            { label: t("Güncellemeleri denetle…", "Check for updates…"), icon: RefreshCw, onSelect: () => onMenu("updates") },
             "sep",
-            { label: "Akış hakkında", icon: Info, onSelect: () => onMenu("about") },
+            { label: t("Akış hakkında", "About Akış"), icon: Info, onSelect: () => onMenu("about") },
           ]}
         />
       )}
@@ -1208,7 +1214,7 @@ export default function App() {
       <AnimatePresence>{editQueue !== undefined && <QueueDialog queue={editQueue} onClose={() => setEditQueue(undefined)} />}</AnimatePresence>
       <AnimatePresence>{duplicates.length > 0 && <DuplicateDialog existing={duplicates[0].existing} onChoose={chooseDuplicate} onClose={() => setDuplicates((d) => d.slice(1))} />}</AnimatePresence>
       <AnimatePresence>
-        {headerMenu && <ContextMenu key={`h:${headerMenu.x}:${headerMenu.y}`} x={headerMenu.x} y={headerMenu.y} label="Sütunlar" entries={headerEntries(headerMenu.id)} onClose={() => setHeaderMenu(null)} />}
+        {headerMenu && <ContextMenu key={`h:${headerMenu.x}:${headerMenu.y}`} x={headerMenu.x} y={headerMenu.y} label={t("Sütunlar", "Columns")} entries={headerEntries(headerMenu.id)} onClose={() => setHeaderMenu(null)} />}
       </AnimatePresence>
       <AnimatePresence>
         {filterOpen && (
@@ -1229,7 +1235,7 @@ export default function App() {
       <AnimatePresence>
         {menu && (() => {
           const targets = items.filter((x) => menu.ids.includes(x.id));
-          return targets.length > 0 && <ContextMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} label="İndirme eylemleri" entries={menuEntries(targets)} onClose={closeMenu} />;
+          return targets.length > 0 && <ContextMenu key={`${menu.x}:${menu.y}`} x={menu.x} y={menu.y} label={t("İndirme eylemleri", "Download actions")} entries={menuEntries(targets)} onClose={closeMenu} />;
         })()}
       </AnimatePresence>
       <AnimatePresence>
@@ -1258,7 +1264,7 @@ export default function App() {
                 return applyFix(it, kind);
               }
               if (kind === "retry") return;
-              setError("Bu öneri bir indirmeye bağlı; indirmeyi seçip panelden uygulayın.");
+              setError(t("Bu öneri bir indirmeye bağlı; indirmeyi seçip panelden uygulayın.", "This suggestion is tied to a download; select the download and apply it from the panel."));
             }}
           />
         )}
@@ -1288,12 +1294,12 @@ function SidebarResizer({ width, onWidth }: { width: number; onWidth: (w: number
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Kenar çubuğu genişliği"
+      aria-label={t("Kenar çubuğu genişliği", "Sidebar width")}
       aria-valuemin={SIDEBAR.min}
       aria-valuemax={SIDEBAR.max}
       aria-valuenow={width}
       tabIndex={0}
-      title="Sürükleyin; çift tıklayınca varsayılan genişlik"
+      title={t("Sürükleyin; çift tıklayınca varsayılan genişlik", "Drag; double-click for the default width")}
       className="relative z-10 -ml-[3px] w-[5px] shrink-0 cursor-col-resize outline-none transition-colors hover:bg-primary/25 focus-visible:bg-primary/40 active:bg-primary/40"
       onPointerDown={(e) => {
         if (e.button !== 0) return;

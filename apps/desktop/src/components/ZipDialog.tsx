@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import { engine, errorText, type ZipEntry, type ZipExtracted, type ZipListing } from "@/lib/engine";
 import { cn, formatBytes } from "@/lib/utils";
+import { locale, plural, t } from "@/lib/i18n";
 
 /** Bu kadar satırdan fazlası çizilmez; arama daraltır. */
 const SHOWN = 1500;
@@ -57,8 +58,8 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
 
   const files = useMemo(() => listing?.entries.filter((e) => !e.dir) ?? [], [listing]);
   const shown = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase("tr");
-    const hit = q ? files.filter((e) => e.path.toLocaleLowerCase("tr").includes(q)) : files;
+    const q = query.trim().toLocaleLowerCase(locale());
+    const hit = q ? files.filter((e) => e.path.toLocaleLowerCase(locale()).includes(q)) : files;
     return { rows: hit.slice(0, SHOWN), total: hit.length };
   }, [files, query]);
   const choosable = shown.rows.filter((e) => e.supported);
@@ -91,7 +92,7 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
     } catch (e) {
       if (!alive.current) return;
       const text = errorText(e);
-      setError(text === "duraklatıldı" ? "Vazgeçildi. Yarımdaki dosya silindi; bitenler klasörde." : text);
+      setError(text === "duraklatıldı" ? t("Vazgeçildi. Yarımdaki dosya silindi; bitenler klasörde.", "Canceled. The partial file was deleted; finished files are in the folder.") : text);
       setPhase({ kind: "ready" });
     }
   }
@@ -101,10 +102,10 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
     onClose();
   }
 
-  const title = name ?? (listing ? baseName(new URL(listing.url).pathname) : "Arşiv");
+  const title = name ?? (listing ? baseName(new URL(listing.url).pathname) : t("Arşiv", "Archive"));
 
   return (
-    <Dialog title="Arşivin içine bak" onClose={close} className="max-w-2xl">
+    <Dialog title={t("Arşivin içine bak", "Peek inside archive")} onClose={close} className="max-w-2xl">
       <header className="-mt-1 mb-4 flex items-center gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
           <FileArchive className="size-5" aria-hidden />
@@ -112,13 +113,13 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
         <div className="min-w-0">
           <p className="truncate text-13 font-semibold" title={title}>{decodeURIComponent(title)}</p>
           <p className="text-xs text-muted-foreground">
-            {listing ? `${files.length} dosya · arşiv ${formatBytes(listing.size)} · yalnızca seçtikleriniz iner` : "İçindekiler okunuyor…"}
+            {listing ? t(`${files.length} dosya · arşiv ${formatBytes(listing.size)} · yalnızca seçtikleriniz iner`, `${files.length} ${plural(files.length, "", "file", "files")} · archive ${formatBytes(listing.size)} · only what you select is downloaded`) : t("İçindekiler okunuyor…", "Reading contents…")}
           </p>
         </div>
       </header>
 
       {phase.kind === "loading" && (
-        <div className="grid gap-2" aria-busy="true" aria-label="İçindekiler okunuyor">
+        <div className="grid gap-2" aria-busy="true" aria-label={t("İçindekiler okunuyor", "Reading contents")}>
           {[0.7, 0.5, 0.8, 0.6].map((w, i) => (
             <span key={i} className="h-8 animate-pulse rounded-lg bg-muted" style={{ width: `${w * 100}%` }} />
           ))}
@@ -127,7 +128,7 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
 
       {phase.kind === "error" && (
         <div role="alert" className="grid gap-1 rounded-xl bg-destructive/6 p-3 ring-1 ring-destructive/15 ring-inset">
-          <p className="text-13 font-semibold">Arşivin içi okunamadı</p>
+          <p className="text-13 font-semibold">{t("Arşivin içi okunamadı", "Couldn't read the archive")}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">{phase.text}</p>
         </div>
       )}
@@ -144,18 +145,18 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
                 }
                 return n;
               })} />
-              {query ? "Bulunanları seç" : "Tümünü seç"}
+              {query ? t("Bulunanları seç", "Select matches") : t("Tümünü seç", "Select all")}
             </label>
             {files.length > 8 && (
               <div className="relative ml-auto w-56">
-                <label htmlFor={searchId} className="sr-only">Arşivde ara</label>
+                <label htmlFor={searchId} className="sr-only">{t("Arşivde ara", "Search archive")}</label>
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                <input id={searchId} className={cn(field, "h-8 pl-8 text-xs")} placeholder="Arşivde ara" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+                <input id={searchId} className={cn(field, "h-8 pl-8 text-xs")} placeholder={t("Arşivde ara", "Search archive")} value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
               </div>
             )}
           </div>
 
-          <ul className="max-h-[min(40vh,22rem)] overflow-y-auto rounded-xl border border-border" aria-label="Arşivdeki dosyalar">
+          <ul className="max-h-[min(40vh,22rem)] overflow-y-auto rounded-xl border border-border" aria-label={t("Arşivdeki dosyalar", "Files in archive")}>
             {shown.rows.map((e) => {
               const on = picked.has(e.index);
               const part = got.get(e.index);
@@ -171,12 +172,12 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
                     </span>
                     <span id={`zip-${e.index}`} className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
                       {e.encrypted ? (
-                        <span className="flex items-center gap-1"><Lock className="size-3" aria-hidden /> şifreli</span>
+                        <span className="flex items-center gap-1"><Lock className="size-3" aria-hidden /> {t("şifreli", "encrypted")}</span>
                       ) : !e.supported ? (
-                        "açılamıyor"
+                        t("açılamıyor", "can't be opened")
                       ) : null}
                       {formatBytes(e.size)}
-                      {ok && <Check className="size-3.5 text-success" aria-label="açıldı" />}
+                      {ok && <Check className="size-3.5 text-success" aria-label={t("açıldı", "extracted")} />}
                     </span>
                     {busy && on && part !== undefined && (
                       <motion.span
@@ -191,10 +192,10 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
                 </li>
               );
             })}
-            {!shown.rows.length && <li className="px-3 py-6 text-center text-xs text-muted-foreground">{query ? "Aramaya uyan dosya yok" : "Arşiv boş"}</li>}
+            {!shown.rows.length && <li className="px-3 py-6 text-center text-xs text-muted-foreground">{query ? t("Aramaya uyan dosya yok", "No files match the search") : t("Arşiv boş", "Archive is empty")}</li>}
           </ul>
           {shown.total > shown.rows.length && (
-            <p className="mt-1.5 text-11 text-muted-foreground">İlk {SHOWN} dosya gösteriliyor ({shown.total} dosyadan); aramayla daraltın.</p>
+            <p className="mt-1.5 text-11 text-muted-foreground">{t(`İlk ${SHOWN} dosya gösteriliyor (${shown.total} dosyadan); aramayla daraltın.`, `Showing the first ${SHOWN} files (of ${shown.total}); narrow it with search.`)}</p>
           )}
 
           <div className="mt-4 flex items-center gap-3">
@@ -206,21 +207,21 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
                 const d = await engine.pickFolder(dir);
                 if (d) setDir(d);
               }}
-              title={dir ? `${dir}\nAçılacak klasörü değiştir` : "Açılacak klasörü değiştir"}
+              title={dir ? `${dir}\n${t("Açılacak klasörü değiştir", "Change extraction folder")}` : t("Açılacak klasörü değiştir", "Change extraction folder")}
             >
               <FolderOpen className="size-3.5 shrink-0" aria-hidden />
               <span className="truncate">{dir ? shortDir(dir) : "…"}</span>
             </button>
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums" aria-live="polite">
-              {chosen.length ? `${chosen.length} dosya · ${formatBytes(sum("size"))} · ${formatBytes(sum("compressed"))} inecek` : "Dosya seçin"}
+              {chosen.length ? t(`${chosen.length} dosya · ${formatBytes(sum("size"))} · ${formatBytes(sum("compressed"))} inecek`, `${chosen.length} ${plural(chosen.length, "", "file", "files")} · ${formatBytes(sum("size"))} · ${formatBytes(sum("compressed"))} to download`) : t("Dosya seçin", "Select files")}
             </span>
             {busy ? (
               <Button variant="secondary" onClick={() => engine.cancelZip()}>
-                <Loader2 className="animate-spin" aria-hidden /> Vazgeç
+                <Loader2 className="animate-spin" aria-hidden /> {t("Vazgeç", "Cancel")}
               </Button>
             ) : (
               <Button onClick={extract} disabled={!chosen.length}>
-                <FileArchive aria-hidden /> İndir ve aç
+                <FileArchive aria-hidden /> {t("İndir ve aç", "Download and extract")}
               </Button>
             )}
           </div>
@@ -232,11 +233,11 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
                   <div role="status" className="mt-3 flex items-center gap-3 rounded-xl bg-success/8 p-3 ring-1 ring-success/20 ring-inset">
                     <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden />
                     <p className="min-w-0 flex-1 text-xs leading-relaxed">
-                      <span className="font-semibold">{phase.files.length} dosya açıldı.</span> Her biri arşivdeki CRC-32 ile doğrulandı.
+                      <span className="font-semibold">{t(`${phase.files.length} dosya açıldı.`, `${phase.files.length} ${plural(phase.files.length, "", "file", "files")} extracted.`)}</span> {t("Her biri arşivdeki CRC-32 ile doğrulandı.", "Each was verified against the CRC-32 in the archive.")}
                     </p>
                     {phase.files[0] && (
                       <Button size="sm" variant="secondary" onClick={() => engine.reveal(phase.files[0].path)}>
-                        <FolderOpen aria-hidden /> Klasörde göster
+                        <FolderOpen aria-hidden /> {t("Klasörde göster", "Show in folder")}
                       </Button>
                     )}
                   </div>
@@ -250,7 +251,7 @@ export function ZipDialog({ url, name, onClose }: { url: string; name?: string; 
       )}
 
       <p className="mt-4 border-t border-border pt-3 text-11 leading-relaxed text-muted-foreground">
-        Arşivin tamamı indirilmez: sunucudan yalnızca içindekiler listesi ve seçilen dosyaların baytları istenir. Arşivdeki klasör yapısı korunmaz; dosyalar seçilen klasöre kendi adlarıyla yazılır.
+        {t("Arşivin tamamı indirilmez: sunucudan yalnızca içindekiler listesi ve seçilen dosyaların baytları istenir. Arşivdeki klasör yapısı korunmaz; dosyalar seçilen klasöre kendi adlarıyla yazılır.", "The whole archive isn't downloaded: only the contents list and the bytes of the selected files are requested from the server. The archive's folder structure isn't preserved; files are written to the chosen folder under their own names.")}
       </p>
     </Dialog>
   );
