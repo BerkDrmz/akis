@@ -375,6 +375,29 @@ export interface InspectError {
   login_required: boolean;
   user: string | null;
 }
+/** ZIP önizleme (A06): arşivdeki bir girdi. */
+export interface ZipEntry {
+  index: number;
+  path: string;
+  size: number;
+  compressed: number;
+  crc32: number;
+  dir: boolean;
+  encrypted: boolean;
+  supported: boolean;
+}
+/** Adı ya da türü ZIP arşivi gösteriyor mu. */
+export const isZip = (name?: string | null, type?: string | null) => /\.zip$/i.test(name ?? "") || /\b(x-)?zip(-compressed)?\b/i.test(type ?? "");
+export interface ZipListing {
+  url: string;
+  size: number;
+  entries: ZipEntry[];
+}
+export interface ZipExtracted {
+  index: number;
+  path: string;
+  size: number;
+}
 export const isInspectError = (e: unknown): e is InspectError => typeof e === "object" && e !== null && "login_required" in e;
 export interface Recent {
   urls: string[];
@@ -620,6 +643,15 @@ export const engine = {
     ch.onmessage = onStep;
     return invoke<void>("diagnose", { url, onStep: ch });
   },
+  /** ZIP'in içindekiler listesi (arşiv inmez). Hata: InspectError. */
+  zipList: (url: string) => invoke<ZipListing>("zip_list", { url }),
+  /** Seçilen girdileri indirip açar, CRC-32 ile doğrular. `onProgress(sıra, inen sıkıştırılmış bayt)`. */
+  zipExtract: (url: string, indices: number[], dir: string | null, onProgress: (index: number, bytes: number) => void) => {
+    const ch = new Channel<{ index: number; bytes: number }>();
+    ch.onmessage = (p) => onProgress(p.index, p.bytes);
+    return invoke<ZipExtracted[]>("zip_extract", { url, indices, dir, onProgress: ch });
+  },
+  cancelZip: () => invoke<void>("cancel_zip"),
   openClockSettings: () => invoke<void>("open_clock_settings"),
   refreshLink: (id: number, url: string) => invoke<Record>("refresh_link", { id, url }),
   updateSettings: (id: number, settings: DownloadSettings) => invoke<Record>("update_download_settings", { id, settings }),

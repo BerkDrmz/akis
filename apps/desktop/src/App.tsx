@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -14,6 +14,7 @@ import { AfterQueueDialog, DeleteDialog, DuplicateDialog, GeneralDialog, UndoToa
 import { QueueDialog } from "@/components/QueueDialog";
 import { NetworkSettings } from "@/components/NetworkSettings";
 import { DiagnoseDialog } from "@/components/DiagnoseDialog";
+import { ZipDialog } from "@/components/ZipDialog";
 import { SignInDialog } from "@/components/SignInDialog";
 import { afterFirstList } from "@/lib/perf";
 import { useUiBusy } from "@/lib/busy";
@@ -34,7 +35,7 @@ import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate
 
 const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
-import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -104,6 +105,8 @@ export default function App() {
   const [signInFor, setSignInFor] = useState<Record | null>(null);
   /** "Neden indiremiyorum?": sınanacak adres ve (varsa) ilgili indirme. */
   const [diagnose, setDiagnose] = useState<{ url: string; id: number | null } | null>(null);
+  /** ZIP önizleme (A06): arşivin adresi ve adı. */
+  const [zipFor, setZipFor] = useState<{ url: string; name?: string } | null>(null);
   /** Sorun giderme rehberi (P09): açık konu; `undefined` kapalı. */
   const [help, setHelp] = useState<HelpOpen | undefined>(undefined);
   useEffect(() => onOpenHelp(setHelp), []);
@@ -666,6 +669,7 @@ export default function App() {
       one && one.status !== "running" && { label: one.status === "done" ? "Yeniden indir" : "Baştan indir", icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
       one && one.status !== "done" && one.status !== "running" && { label: "İndirme adresini yenile…", icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
       one && one.status !== "done" && { label: "Bağlantıyı sına…", icon: Stethoscope, onSelect: () => setDiagnose({ url: one.url, id: one.id }) },
+      one && isZip(displayName(one)) && { label: "Arşivin içine bak…", icon: FileArchive, onSelect: () => setZipFor({ url: one.url, name: displayName(one) }) },
       "sep",
       one && { label: one.status === "running" ? "Bitince yeniden adlandır…" : "Yeniden adlandır…", icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
       targets.some((x) => x.status !== "running") && { label: `Taşı…${count}`, icon: FolderInput, onSelect: () => moveTo(targets) },
@@ -1114,6 +1118,10 @@ export default function App() {
             queueId={fileInfo.when === "now" ? null : Number(fileInfo.when)}
             onClose={() => setFileInfo(null)}
             onCategoriesChanged={reloadCategories}
+            onPeek={(name) => {
+              setZipFor({ url: fileInfo.url, name });
+              setFileInfo(null);
+            }}
             onAdded={(r, dup) => {
               setFileInfo(null);
               if (dup) setDuplicates((d) => [...d, dup]);
@@ -1231,6 +1239,7 @@ export default function App() {
         })()}
       </AnimatePresence>
       <AnimatePresence>{signInFor && <SignInDialog record={signInFor} onClose={() => setSignInFor(null)} />}</AnimatePresence>
+      <AnimatePresence>{zipFor && <ZipDialog key={zipFor.url} url={zipFor.url} name={zipFor.name} onClose={() => setZipFor(null)} />}</AnimatePresence>
       <AnimatePresence>
         {diagnose && (
           <DiagnoseDialog

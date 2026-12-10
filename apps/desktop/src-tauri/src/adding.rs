@@ -40,14 +40,20 @@ pub async fn inspect_link(
         name.filter(|n| !n.trim().is_empty()),
     )
     .await
-    .map_err(|e| InspectError {
-        message: e.to_string(),
-        login_required: matches!(e, ManagerError::LoginRequired(_)),
-        user: match e {
-            ManagerError::LoginRequired(u) => u,
-            _ => None,
-        },
-    })
+    .map_err(InspectError::from)
+}
+
+impl From<ManagerError> for InspectError {
+    fn from(e: ManagerError) -> Self {
+        InspectError {
+            message: e.to_string(),
+            login_required: matches!(e, ManagerError::LoginRequired(_)),
+            user: match e {
+                ManagerError::LoginRequired(u) => u,
+                _ => None,
+            },
+        }
+    }
 }
 
 #[tauri::command]

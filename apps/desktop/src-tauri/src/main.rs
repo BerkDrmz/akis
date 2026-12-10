@@ -5,6 +5,7 @@
 
 mod adding;
 mod appearance;
+mod archive;
 mod crash;
 mod done;
 mod explain;
@@ -749,6 +750,9 @@ fn main() {
             adding::add_many,
             adding::browser_user_agent,
             adding::pick_folder,
+            archive::zip_list,
+            archive::zip_extract,
+            archive::cancel_zip,
             adding::import_list,
             adding::read_list_file,
             adding::export_list,

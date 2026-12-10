@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, Clock3, KeyRound, Loader2, Plus, StickyNote } from "lucide-react";
+import { ArrowRight, Clock3, FileArchive, KeyRound, Loader2, Plus, StickyNote } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
-import { engine, errorText, isAddError, isInspectError, type AddRequest, type Category, type Inspection, type Queue, type Record, type TargetCheck } from "@/lib/engine";
+import { engine, errorText, isAddError, isInspectError, isZip, type AddRequest, type Category, type Inspection, type Queue, type Record, type TargetCheck } from "@/lib/engine";
 import { cn, formatBytes } from "@/lib/utils";
 import { DiskMeter, FileGlyph, FolderField, nameFromUrl, Note, Pill, Row, typeLabel } from "./parts";
 
@@ -22,10 +22,12 @@ export interface FileInfoProps {
   /** Eklendi; yinelenen bağlantıda kararı üst bileşen sorar. */
   onAdded: (r: Record | null, duplicate?: { existing: Record; req: AddRequest }) => void;
   onCategoriesChanged: () => void;
+  /** ZIP arşivinin içine bak (A06); verilmezse düğme çıkmaz. */
+  onPeek?: (name: string) => void;
 }
 
 /** Dosya bilgisi penceresi (A04, A05): ad, boyut, tür, kategori, klasör, boş alan, not. */
-export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, categories, queueId, onClose, onAdded, onCategoriesChanged }: FileInfoProps) {
+export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, categories, queueId, onClose, onAdded, onCategoriesChanged, onPeek }: FileInfoProps) {
   const [stage, setStage] = useState<Stage>({ kind: "loading" });
   const [name, setName] = useState(givenName ?? "");
   const [dir, setDir] = useState(givenDir ?? "");
@@ -186,6 +188,16 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
                 {ins && <span className="font-medium text-foreground tabular-nums">{ins.info.size !== null ? formatBytes(ins.info.size) : "Boyut bilinmiyor"}</span>}
                 {kind && <Pill>{kind}</Pill>}
                 {ins && (ins.info.resumable ? <Pill tone="good" title="Durdurulup kaldığı yerden sürdürülebilir; birden çok bağlantı açılır">Sürdürülebilir</Pill> : <Pill tone="warn" title="Sunucu parça isteğini kabul etmiyor: tek bağlantı, durdurulursa baştan">Sürdürülemez</Pill>)}
+                {ins && onPeek && ins.info.resumable && isZip(name || ins.info.name, ins.info.content_type) && (
+                  <button
+                    type="button"
+                    onClick={() => onPeek(name || ins.info.name)}
+                    title="Arşivin tamamını indirmeden içindekileri gör, yalnızca seçtiklerini indir"
+                    className="inline-flex h-5 items-center gap-1 rounded-full bg-primary/10 px-2 text-11 font-medium text-primary transition-colors hover:bg-primary/16 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    <FileArchive className="size-3" aria-hidden /> İçine bak
+                  </button>
+                )}
                 <span className="truncate" title={url}>{host}</span>
               </div>
             </>
