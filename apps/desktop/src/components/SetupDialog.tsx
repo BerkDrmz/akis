@@ -3,6 +3,7 @@ import { ArrowDownToLine, Clapperboard, Globe, Languages } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { LanguagePicker } from "@/components/LanguagePicker";
+import { BrowserLogo } from "@/components/BrowserLogo";
 import { engine, type Language, type SetupInfo, type SetupTool } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 
@@ -153,7 +154,17 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
             (info.browsers.length ? (
               <div className="flex flex-wrap gap-x-5 gap-y-2">
                 {info.browsers.map((b) => (
-                  <Check key={b.id} checked={browsers.has(b.id)} onChange={(v) => setBrowsers((s) => toggled(s, b.id, v))} label={b.name} />
+                  <Check
+                    key={b.id}
+                    checked={browsers.has(b.id)}
+                    onChange={(v) => setBrowsers((s) => toggled(s, b.id, v))}
+                    label={
+                      <span className="inline-flex items-center gap-1.5">
+                        <BrowserLogo id={b.id} />
+                        <span>{b.name}</span>
+                      </span>
+                    }
+                  />
                 ))}
               </div>
             ) : (

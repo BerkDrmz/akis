@@ -139,7 +139,10 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
           {t("Her ayar, siteyi tutan ilk kuraldan gelir; dar kuralı (dl.ornek.com) genişin (*.ornek.com) üstüne koyun. İndirmenin kendi ayarları kurallardan önce gelir.", "Each setting comes from the first rule that matches the site; put the narrow rule (dl.example.com) above the broad one (*.example.com). A download's own settings take precedence over rules.")}
         </p>
         {rules.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-sm text-muted-foreground">{t("Kural yok.", "No rules.")}</p>
+          <div className="grid justify-items-center gap-1 rounded-md border border-dashed border-border px-4 py-5 text-center text-muted-foreground">
+            <p className="text-sm font-medium text-foreground/80">{t("Site kuralı yok", "No site rules yet")}</p>
+            <p className="max-w-sm text-xs">{t("Belirli alan adları için bağlantı sayısı, proxy, User-Agent veya özel istek başlıkları tanımlayabilirsiniz.", "Define custom connection limits, proxy, User-Agent, or headers for specific hostnames.")}</p>
+          </div>
         ) : (
           <ul className="divide-y divide-border rounded-md border border-border">
             {rules.map((r, i) => (

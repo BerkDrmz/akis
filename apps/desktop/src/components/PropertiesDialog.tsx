@@ -403,7 +403,13 @@ function Checksums({ item }: { item: Item }) {
 }
 
 function History({ log }: { log: LogEntry[] }) {
-  if (!log.length) return <p className="text-xs text-muted-foreground">{t("Kayıt yok.", "No entries.")}</p>;
+  if (!log.length)
+    return (
+      <div className="grid justify-items-center gap-1 rounded-lg border border-dashed border-border px-4 py-6 text-center text-muted-foreground">
+        <p className="text-sm font-medium text-foreground/80">{t("Henüz geçmiş kaydı yok", "No history entries yet")}</p>
+        <p className="max-w-xs text-xs">{t("İndirme başladığında bağlantı denemeleri, yönlendirmeler ve durum değişiklikleri burada görünür.", "Connection attempts, redirects, and status changes appear here once the download starts.")}</p>
+      </div>
+    );
   const list = [...log].reverse();
   return (
     <ol className="relative grid max-h-80 gap-0 overflow-y-auto pr-1">

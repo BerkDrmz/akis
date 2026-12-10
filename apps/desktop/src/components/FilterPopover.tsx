@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { Check, Search } from "lucide-react";
+import { ArrowDownToLine, Calendar, Check, CheckCircle2, Clock, FileQuestion, Folder, FolderOpen, Globe, ListOrdered, MinusCircle, Pause, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { ICONS } from "@/components/add/parts";
 import { DEF, type ColumnId, type Ctx } from "@/lib/columns";
 import { DATE_CHOICES, setOptions, type Filter } from "@/lib/filters";
 import type { Item } from "@/lib/view";
@@ -90,7 +91,41 @@ function TextFilter({ value, label, onChange }: { value: string; label: string; 
   );
 }
 
-function CheckRow({ on, label, count, onToggle, role = "checkbox" }: { on: boolean; label: string; count?: number; onToggle: () => void; role?: "checkbox" | "radio" }) {
+function optionIcon(id: ColumnId, value: string, ctx: Ctx): ReactNode {
+  const cls = "size-3.5 shrink-0";
+  if (id === "status") {
+    switch (value) {
+      case "running":
+        return <ArrowDownToLine className={cn(cls, "text-primary")} aria-hidden />;
+      case "queued":
+        return <Clock className={cn(cls, "text-muted-foreground")} aria-hidden />;
+      case "paused":
+        return <Pause className={cn(cls, "text-muted-foreground")} aria-hidden />;
+      case "failed":
+        return <TriangleAlert className={cn(cls, "text-destructive")} aria-hidden />;
+      case "done":
+        return <CheckCircle2 className={cn(cls, "text-success")} aria-hidden />;
+      case "missing":
+        return <FileQuestion className={cn(cls, "text-muted-foreground")} aria-hidden />;
+      default:
+        return null;
+    }
+  }
+  if (id === "category") {
+    const Icon = ICONS[value] ?? Folder;
+    return <Icon className={cn(cls, "text-muted-foreground")} aria-hidden />;
+  }
+  if (id === "queue") {
+    if (value === "none") return <MinusCircle className={cn(cls, "text-muted-foreground")} aria-hidden />;
+    const q = ctx.queues.find((x) => String(x.id) === value);
+    return q?.kind === "sync" ? <RefreshCw className={cn(cls, "text-muted-foreground")} aria-hidden /> : <ListOrdered className={cn(cls, "text-muted-foreground")} aria-hidden />;
+  }
+  if (id === "site") return <Globe className={cn(cls, "text-muted-foreground")} aria-hidden />;
+  if (id === "folder") return <FolderOpen className={cn(cls, "text-muted-foreground")} aria-hidden />;
+  return null;
+}
+
+function CheckRow({ on, label, icon, count, onToggle, role = "checkbox" }: { on: boolean; label: string; icon?: ReactNode; count?: number; onToggle: () => void; role?: "checkbox" | "radio" }) {
   return (
     <button
       type="button"
@@ -102,6 +137,7 @@ function CheckRow({ on, label, count, onToggle, role = "checkbox" }: { on: boole
       <span className={cn("grid size-4 shrink-0 place-items-center border transition-colors", role === "radio" ? "rounded-full" : "rounded-[5px]", on ? "border-primary bg-primary text-primary-foreground" : "border-border")} aria-hidden>
         {on && (role === "radio" ? <span className="size-1.5 rounded-full bg-current" /> : <Check className="size-3" strokeWidth={3} />)}
       </span>
+      {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {count !== undefined && <span className="text-xs tabular-nums text-muted-foreground">{count}</span>}
     </button>
@@ -132,7 +168,7 @@ function SetFilter({ id, value, items, ctx, onChange }: { id: ColumnId; value: s
         <CheckRow on={value === null} label={t("Tümü", "All")} onToggle={() => onChange(value === null ? [] : null)} />
         <div className="mx-2 my-1 h-px bg-border/80" />
         {shown.map((o) => (
-          <CheckRow key={o.value} on={on(o.value)} label={o.label} count={o.count} onToggle={() => toggle(o.value)} />
+          <CheckRow key={o.value} on={on(o.value)} label={o.label} icon={optionIcon(id, o.value, ctx)} count={o.count} onToggle={() => toggle(o.value)} />
         ))}
         {shown.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("Uyan seçenek yok.", "No matching options.")}</p>}
       </div>
@@ -186,7 +222,7 @@ function DateFilter({ value, allowNever, onChange }: { value: string | null; all
     <div role="radiogroup" aria-label={t("Zaman", "Time")}>
       <CheckRow role="radio" on={value === null} label={t("Tümü", "All")} onToggle={() => onChange(null)} />
       {DATE_CHOICES.filter((c) => allowNever || c.value !== "never").map((c) => (
-        <CheckRow key={c.value} role="radio" on={value === c.value} label={c.label} onToggle={() => onChange(c.value)} />
+        <CheckRow key={c.value} role="radio" on={value === c.value} label={c.label} icon={<Calendar className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />} onToggle={() => onChange(c.value)} />
       ))}
     </div>
   );

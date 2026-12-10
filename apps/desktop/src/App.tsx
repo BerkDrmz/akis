@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -35,12 +35,14 @@ import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate
 
 const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
+import { IconSelect } from "@/components/ui/icon-select";
+import { ICONS } from "@/components/add/parts";
 import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
 import { t, plural } from "@/lib/i18n";
-import { queueName } from "@/lib/names";
+import { categoryName, queueName } from "@/lib/names";
 import { DEF, resolveLayout, toPrefs, type Col, type ColumnId } from "@/lib/columns";
 import { activeCount, describe, isActive, matchesFilters, type Filter, type Filters } from "@/lib/filters";
 import { ColumnsDialog } from "@/components/ColumnsDialog";
@@ -846,12 +848,20 @@ export default function App() {
             className="h-9 min-w-0 flex-1 rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <label htmlFor="target" className="sr-only">{t("Ne zaman", "When")}</label>
-          <select id="target" value={target} onChange={(e) => setTarget(e.target.value)} className="h-9 rounded-md border border-border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <option value="now">{t("Hemen başlat", "Start now")}</option>
-            {queues.map((q) => (
-              <option key={q.id} value={q.id}>{t("Sonra: ", "Later: ")}{queueName(q)}</option>
-            ))}
-          </select>
+          <IconSelect
+            id="target"
+            value={target}
+            onChange={setTarget}
+            label={t("Ne zaman", "When")}
+            options={[
+              { value: "now", label: t("Hemen başlat", "Start now"), icon: Play },
+              ...queues.map((q) => ({
+                value: String(q.id),
+                label: `${t("Sonra: ", "Later: ")}${queueName(q)}`,
+                icon: q.kind === "sync" ? RefreshCw : ListOrdered,
+              })),
+            ]}
+          />
           <Button type="submit" disabled={!url.trim()}>
             <Plus aria-hidden /> {target === "now" ? t("Ekle", "Add") : t("Sıraya ekle", "Add to queue")}
           </Button>
@@ -1069,24 +1079,79 @@ export default function App() {
           </AnimatePresence>
 
           {visible.length === 0 ? (
-            <div id="download-list" tabIndex={-1} className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-muted-foreground outline-none">
-              <ArrowDownToLine className="size-10 opacity-40" aria-hidden />
-              {emptyReason === "none" && <p className="text-sm">{t("Henüz indirme yok. Yukarıya bir bağlantı yapıştırın.", "No downloads yet. Paste a link above.")}</p>}
+            <div id="download-list" tabIndex={-1} className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center text-muted-foreground outline-none">
+              {(() => {
+                const activeCat = view.kind === "category" ? categories.find((c) => c.id === view.id) : undefined;
+                const EmptyIcon =
+                  emptyReason === "filter"
+                    ? FilterX
+                    : emptyReason === "search"
+                      ? SearchX
+                      : emptyReason === "none"
+                        ? ArrowDownToLine
+                        : view.kind === "unfinished"
+                          ? CheckCircle2
+                          : view.kind === "finished"
+                            ? FolderOpen
+                            : view.kind === "queue"
+                              ? currentQueue?.kind === "sync"
+                                ? RefreshCw
+                                : ListOrdered
+                              : activeCat
+                                ? (ICONS[activeCat.id] ?? Folder)
+                                : ArrowDownToLine;
+                return (
+                  <span className="grid size-12 place-items-center rounded-2xl bg-muted/70 text-muted-foreground" aria-hidden>
+                    <EmptyIcon className="size-6 opacity-75" />
+                  </span>
+                );
+              })()}
+              {emptyReason === "none" && (
+                <>
+                  <p className="text-sm font-medium text-foreground/85">{t("Henüz indirme yok", "No downloads yet")}</p>
+                  <p className="max-w-sm text-xs">{t(`Yukarıya bir bağlantı yapıştırın (${modKey}L), toplu ekleyin (${modKey}N) ya da pencereye bağlantı veya .ef2/.txt dosyası sürükleyin.`, `Paste a link above (${modKey}L), bulk add (${modKey}N), or drop links or an .ef2/.txt file into this window.`)}</p>
+                  <Button size="sm" variant="secondary" onClick={() => setAdding({})}>
+                    <ListPlus className="size-3.5" aria-hidden /> {t("Bağlantı ekle", "Add links")}
+                  </Button>
+                </>
+              )}
               {emptyReason === "filter" && (
                 <>
-                  <p className="text-sm">{t("Süzgeçlere uyan indirme yok.", "No downloads match the filters.")}</p>
+                  <p className="text-sm font-medium text-foreground/85">{t("Süzgeçlere uyan indirme yok", "No downloads match the filters")}</p>
+                  <p className="max-w-sm text-xs">{t("Etkin sütun süzgeçleri tüm indirmeleri gizliyor.", "Active column filters are hiding all downloads.")}</p>
                   <Button size="sm" variant="secondary" onClick={() => setFilters({})}>{t("Süzgeçleri temizle", "Clear filters")}</Button>
                 </>
               )}
               {emptyReason === "search" && (
                 <>
-                  <p className="text-sm">{t(`"${search.trim()}" aramasına uyan indirme yok.`, `No downloads match "${search.trim()}".`)}</p>
+                  <p className="text-sm font-medium text-foreground/85">{t(`"${search.trim()}" aramasına uyan indirme yok`, `No downloads match "${search.trim()}"`)}</p>
+                  <p className="max-w-sm text-xs">{t("Dosya adı, site, açıklama ve bağlantılar içinde arandı.", "Searched file names, hosts, notes, and links.")}</p>
                   <Button size="sm" variant="secondary" onClick={() => setSearch("")}>{t("Aramayı temizle", "Clear search")}</Button>
                 </>
               )}
               {emptyReason === "view" && (
                 <>
-                  <p className="text-sm">{currentQueue ? t("Bu kuyrukta bekleyen indirme yok. Satırları kenardaki kuyruğa sürükleyebilir veya eklerken \"Sonra\" seçebilirsiniz.", "No pending downloads in this queue. Drag rows to the queue in the sidebar, or choose \"Later\" when adding.") : t("Bu görünümde indirme yok.", "No downloads in this view.")}</p>
+                  <p className="text-sm font-medium text-foreground/85">
+                    {view.kind === "unfinished"
+                      ? t("Bekleyen ya da süren indirme yok", "No active or pending downloads")
+                      : view.kind === "finished"
+                        ? t("Henüz tamamlanan indirme yok", "No completed downloads yet")
+                        : view.kind === "queue" && currentQueue
+                          ? t(`"${queueName(currentQueue)}" kuyruğunda indirme yok`, `No downloads in "${queueName(currentQueue)}"`)
+                          : view.kind === "category"
+                            ? (() => {
+                                const c = categories.find((x) => x.id === view.id);
+                                return c ? t(`"${categoryName(c)}" kategorisinde indirme yok`, `No downloads in "${categoryName(c)}"`) : t("Bu kategoride indirme yok", "No downloads in this category");
+                              })()
+                            : t("Bu görünümde indirme yok", "No downloads in this view")}
+                  </p>
+                  <p className="max-w-sm text-xs">
+                    {view.kind === "queue"
+                      ? t("Satırları kenardaki kuyruğa sürükleyebilir veya eklerken \"Sonra\" seçebilirsiniz.", "Drag rows onto the queue in the sidebar, or choose \"Later\" when adding.")
+                      : view.kind === "unfinished"
+                        ? t("Tüm indirmeleriniz tamamlanmış durumda.", "All of your downloads are finished.")
+                        : t("Tüm indirmeleri görmek için görünümü değiştirebilirsiniz.", "Switch to All to see every download.")}
+                  </p>
                   <Button size="sm" variant="secondary" onClick={() => changeView({ kind: "all" })}>{t("Tümünü göster", "Show all")}</Button>
                 </>
               )}

@@ -311,6 +311,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `components/ContextMenu.tsx`: `aria-activedescendant` ile klavyeyle gezilen menü öğesi ekran okuyucuya bildirilir.
 - Tüm pencerelerde (`App`, `Panel`, `Done`, `Progress`) açılış içeriğini ilk okumada duyuran kibar canlı özetler, anlamlı `header`/`main`/`footer` bölgeleri ve ana pencerede indirme listesine atlama bağlantısı.
 
+## Simgeler, boş durumlar ve tarayıcı logoları (0.8.0-dev, O06)
+
+- `components/BrowserLogo.tsx`: dış görsel gerektirmeyen vektör tarayıcı logoları (Chrome, Chromium, Safari, Firefox, Edge, Brave, Opera, Vivaldi, Arc); `SetupDialog`'da bulunan tarayıcıların yanında gösterilir.
+- `components/ui/icon-select.tsx`: `ContextMenu` tabanlı, klavyeyle (`F4` / `Alt+↓` / oklar) yönetilen ikonlu açılır liste; ana pencere üst çubuğunda başlatma / kuyruk seçicisi olarak kullanılır. `FilterPopover` seçenekleri de durum, kategori, kuyruk, site, klasör ve tarih ikonlarıyla gösterilir.
+- 12 yerleşik kategorinin tümü `components/add/parts.tsx` `ICONS` haritasıyla kenar çubuğunda (`Sidebar.tsx`) ve süzgeçlerde kendi simgesini taşır. Ana liste, süzgeç, arama, görünüm/kuyruk/kategori boş durumları ile site kuralları ve geçmiş boş durumları simge ve açıklama sunar.
+
+
 
 
 

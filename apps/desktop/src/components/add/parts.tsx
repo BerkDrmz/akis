@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, BookOpen, ChevronDown, Disc3, File, FileArchive, FileText, Film, FolderOpen, Image, Music, type LucideIcon } from "lucide-react";
+import { AppWindow, BookOpen, Box, ChevronDown, Disc3, File, FileArchive, FileText, Film, Folder, FolderOpen, Image, Magnet, Music, Sparkles, type LucideIcon } from "lucide-react";
 import { engine } from "@/lib/engine";
 import { cn, formatBytes } from "@/lib/utils";
 import { t } from "@/lib/i18n";
@@ -14,6 +14,10 @@ export const ICONS: Record<string, LucideIcon> = {
   images: Image,
   programs: AppWindow,
   "disk-images": Disc3,
+  "ai-models": Sparkles,
+  "cad-3d": Box,
+  torrents: Magnet,
+  general: Folder,
 };
 
 /** Kategoriye göre dosya simgesi; büyük, yumuşak renkli kare. */

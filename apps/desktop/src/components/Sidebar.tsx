@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { CheckCircle2, CircleDashed, Clock, Folder, Layers, ListOrdered, Pencil, Play, Plus, RefreshCw, Square, Tags } from "lucide-react";
+import { ICONS } from "@/components/add/parts";
 import { Button } from "@/components/ui/button";
 import type { Category, Queue } from "@/lib/engine";
 import { inView, sameView, type Item, type View } from "@/lib/view";
@@ -140,7 +141,10 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
         </Button>,
       )}
       <ul className="grid gap-0.5">
-        {categories.map((c) => node({ kind: "category", id: c.id }, <Folder />, categoryName(c)))}
+        {categories.map((c) => {
+          const Icon = ICONS[c.id] ?? Folder;
+          return node({ kind: "category", id: c.id }, <Icon />, categoryName(c));
+        })}
       </ul>
     </nav>
   );
