@@ -53,6 +53,7 @@ pub const NETWORK_KEY: &str = "network";
 pub const RULES_KEY: &str = "site_rules";
 pub const PREFS_KEY: &str = "preferences";
 pub const CATEGORIES_KEY: &str = "categories";
+const SYNC_STAMPS_KEY: &str = "sync_stamps";
 
 /// Aynı adres yeniden eklenince ne yapılır (A13).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,6 +359,8 @@ pub struct Manager {
     retried: Mutex<HashMap<DownloadId, u32>>,
     /// Kuyruk başına bu çalıştırmada başlatılan indirme sayısı.
     launched: Mutex<HashMap<QueueId, usize>>,
+    /// Sunucu değişikliği denetimi süren senkronizasyon kuyrukları (E01).
+    sync_checking: Mutex<HashSet<QueueId>>,
     /// Uyanık tutmak isteyen bir kuyruk sürerken dolu (E04).
     awake: Mutex<Option<crate::power::KeepAwake>>,
     scheduler: AtomicBool,
@@ -436,6 +439,7 @@ impl Manager {
             trash_fn: RwLock::new(trash::system_trash()),
             retried: Mutex::default(),
             launched: Mutex::default(),
+            sync_checking: Mutex::default(),
             awake: Mutex::default(),
             scheduler: AtomicBool::new(false),
             // Bellekteki veritabanı (testler) gerçek anahtar deposuna dokunmaz.
@@ -961,11 +965,45 @@ impl Manager {
         active.len()
     }
 
-    /// Bu süreçte süren indirme kalmayana kadar bekler (en çok `limit`).
+    /// Bu süreçte süren indirme ve senkronizasyon denetimi kalmayana kadar bekler (en çok `limit`).
     pub async fn wait_idle(&self, limit: Duration) {
         let until = Instant::now() + limit;
-        while !self.active.lock().unwrap().is_empty() && Instant::now() < until {
+        while (!self.active.lock().unwrap().is_empty()
+            || !self.sync_checking.lock().unwrap().is_empty())
+            && Instant::now() < until
+        {
             tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    pub(super) fn save_sync_stamp(&self, id: DownloadId, stamp: download::SyncStamp) {
+        let mut map: HashMap<DownloadId, download::SyncStamp> = self
+            .store
+            .setting(SYNC_STAMPS_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        map.insert(id, stamp);
+        let _ = self.store.set_setting(SYNC_STAMPS_KEY, &map);
+    }
+
+    pub(super) fn sync_stamp(&self, id: DownloadId) -> Option<download::SyncStamp> {
+        let map: HashMap<DownloadId, download::SyncStamp> = self
+            .store
+            .setting(SYNC_STAMPS_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        map.get(&id).cloned()
+    }
+
+    pub(super) fn remove_sync_stamp(&self, id: DownloadId) {
+        if let Ok(Some(mut map)) = self
+            .store
+            .setting::<HashMap<DownloadId, download::SyncStamp>>(SYNC_STAMPS_KEY)
+            && map.remove(&id).is_some()
+        {
+            let _ = self.store.set_setting(SYNC_STAMPS_KEY, &map);
         }
     }
 
@@ -977,13 +1015,14 @@ impl Manager {
             self::delete_partial(&rec);
         }
         self.private_headers.lock().unwrap().remove(&id);
+        self.remove_sync_stamp(id);
         self.store.remove(id)?;
         self.emit(Event::Removed { id });
         Ok(())
     }
 
     /// Kayıttan motor seçenekleri: indirmenin kendi ayarı → site kuralı → genel ayar.
-    fn options(&self, rec: &Record) -> DownloadOptions {
+    pub(super) fn options(&self, rec: &Record) -> DownloadOptions {
         let mut opts = self.options_for(&rec.url, rec.dir.clone(), &rec.settings);
         if let Some(priv_hdrs) = self.private_headers.lock().unwrap().get(&rec.id).cloned() {
             for (k, v) in priv_hdrs {
@@ -1155,6 +1194,14 @@ impl Manager {
             let _ = match &result {
                 Ok(o) => {
                     let r = me.store.finish(id, &o.path, o.size, &o.sha256, &o.checks);
+                    me.save_sync_stamp(
+                        id,
+                        download::SyncStamp {
+                            etag: o.etag.clone(),
+                            last_modified: o.last_modified.clone(),
+                            size: Some(o.size),
+                        },
+                    );
                     me.reclassify(id, &o.path);
                     me.after_finish(id);
                     r

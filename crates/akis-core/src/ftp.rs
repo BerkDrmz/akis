@@ -1331,6 +1331,8 @@ pub(crate) async fn run(
         sha256: sha,
         checks: Vec::new(),
         received: received.load(Ordering::Relaxed),
+        etag: None,
+        last_modified: None,
     })
 }
 

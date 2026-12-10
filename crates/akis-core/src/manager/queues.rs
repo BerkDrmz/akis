@@ -15,9 +15,10 @@ use std::time::Duration;
 use jiff::ZonedDateTime as Zoned;
 
 use super::{Event, Manager, ManagerError};
+use crate::download::{self, RemoteChange, SyncStamp};
 use crate::power::KeepAwake;
 use crate::schedule::{self, Schedule};
-use crate::state::{DownloadId, Queue, QueueId, QueueKind, Status};
+use crate::state::{DownloadId, Queue, QueueId, QueueKind, Record, Status};
 
 /// Zamanlayıcı en çok bu aralıkla saate bakar.
 const TICK: Duration = Duration::from_secs(15);
@@ -196,10 +197,13 @@ impl Manager {
         Ok(())
     }
 
-    /// Kuyruğu başlatır: içindeki duraklatılmış indirmeler de sıraya girer. Bekleyen kayıt sayısı.
+    /// Kuyruğu başlatır: içindeki duraklatılmış indirmeler de sıraya girer. Senkronizasyon
+    /// kuyruğunda tamamlanmış dosyalar da sunucuda değişmiş mi diye hafif bir istekle yeniden
+    /// denetlenir (E01). Bekleyen / denetlenecek kayıt sayısı döner.
     pub fn start_queue(self: &Arc<Self>, id: QueueId) -> Result<usize, ManagerError> {
-        self.store.queue(id)?;
+        let q = self.store.queue(id)?;
         let mut waiting = 0;
+        let mut sync_done: Vec<Record> = Vec::new();
         for r in self.store.list()? {
             if r.queue_id != Some(id) || self.is_active(r.id) || r.needs_link {
                 continue;
@@ -210,6 +214,9 @@ impl Manager {
                     self.store.set_status(r.id, Status::Queued, None)?;
                     self.emit_record(r.id);
                     waiting += 1;
+                }
+                Status::Done if q.kind == QueueKind::Sync => {
+                    sync_done.push(r);
                 }
                 _ => {}
             }
@@ -222,16 +229,75 @@ impl Manager {
                 tried.remove(&r.id);
             }
         }
+        let checking = !sync_done.is_empty();
+        if checking {
+            self.sync_checking.lock().unwrap().insert(id);
+        }
         self.sync_keep_awake();
         self.emit_queues();
         self.pump(id);
+        if checking {
+            let me = self.clone();
+            tokio::spawn(async move {
+                me.check_sync_queue(id, sync_done).await;
+            });
+        }
         Ok(waiting)
+    }
+
+    /// Senkronizasyon kuyruğundaki bitmiş dosyaları sunucuya karşı denetler; değişen ya da
+    /// diskte olmayanları güvenli yeniden indirme için sıraya alır (E01).
+    async fn check_sync_queue(self: &Arc<Self>, id: QueueId, done: Vec<Record>) {
+        for rec in done {
+            if !self.store.queue(id).is_ok_and(|q| q.running) {
+                break;
+            }
+            let old = rec.path.as_deref().filter(|p| p.is_file());
+            let changed = if old.is_none() {
+                true
+            } else {
+                let prev = self.sync_stamp(rec.id).unwrap_or(SyncStamp {
+                    etag: None,
+                    last_modified: None,
+                    size: rec.size,
+                });
+                match download::check_remote_change(&self.options(&rec), &prev).await {
+                    Ok(RemoteChange::Changed) => true,
+                    Ok(RemoteChange::Unchanged) => {
+                        let _ = self
+                            .store
+                            .log(rec.id, "sync", Some("sunucuda değişiklik yok"));
+                        false
+                    }
+                    Err(e) => {
+                        let _ = self
+                            .store
+                            .log(rec.id, "sync", Some(&format!("denetlenemedi: {e}")));
+                        false
+                    }
+                }
+            };
+            if changed
+                && self.store.queue(id).is_ok_and(|q| q.running)
+                && self.store.prepare_redownload(rec.id, old).is_ok()
+                && self.store.set_status(rec.id, Status::Queued, None).is_ok()
+            {
+                let _ = self
+                    .store
+                    .log(rec.id, "sync", Some("sunucuda değişti; yeniden indiriliyor"));
+                self.emit_record(rec.id);
+                self.pump(id);
+            }
+        }
+        self.sync_checking.lock().unwrap().remove(&id);
+        self.pump(id);
     }
 
     /// Kuyruğu durdurur; sürenler duraklatılıp "sırada"ya döner. Durdurulan indirme sayısı.
     pub fn stop_queue(&self, id: QueueId) -> Result<usize, ManagerError> {
         self.store.queue(id)?;
         self.store.set_queue_running(id, false)?;
+        self.sync_checking.lock().unwrap().remove(&id);
         let mut stopped = 0;
         for r in self.store.list()? {
             if r.queue_id == Some(id) && self.is_active(r.id) {
@@ -298,6 +364,9 @@ impl Manager {
             Err(_) => return,
         };
         if running == 0 && waiting.is_empty() {
+            if self.sync_checking.lock().unwrap().contains(&id) {
+                return;
+            }
             let _ = self.store.set_queue_running(id, false);
             let launched = self.launched.lock().unwrap().remove(&id).unwrap_or(0);
             self.sync_keep_awake();

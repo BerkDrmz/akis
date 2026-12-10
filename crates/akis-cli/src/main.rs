@@ -284,6 +284,7 @@ fn settings_from(a: &Args) -> DownloadSettings {
         mirrors: a.mirrors.clone(),
         sequential: a.sequential,
         ftp_active: a.ftp_active,
+        ..Default::default()
     }
 }
 

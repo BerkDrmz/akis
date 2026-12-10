@@ -220,6 +220,25 @@ pub struct Outcome {
     pub checks: Vec<checksum::Check>,
     /// Ağdan alınan toplam bayt (fazla indirme ölçümü için).
     pub received: u64,
+    /// Sunucunun bildirdiği ETag (senkronizasyon kuyruğu yeniden denetimi, E01).
+    pub etag: Option<String>,
+    /// Sunucunun bildirdiği Last-Modified (E01).
+    pub last_modified: Option<String>,
+}
+
+/// Senkronizasyon kuyruğu için kaydedilen sunucu damgası (E01).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncStamp {
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub size: Option<u64>,
+}
+
+/// Senkronizasyon kuyruğu sunucu denetimi sonucu (E01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteChange {
+    Unchanged,
+    Changed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -509,6 +528,105 @@ pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> 
         ttfb_ms,
         html: p.is_html(),
     })
+}
+
+/// Senkronizasyon kuyruğunda (E01) sunucudaki dosyanın değişip değişmediğini hafif bir istekle
+/// denetler (`HEAD` + koşullu `If-None-Match` / `If-Modified-Since`; 405/501'de yoklamaya düşer).
+pub async fn check_remote_change(
+    opts: &DownloadOptions,
+    prev: &SyncStamp,
+) -> Result<RemoteChange, DownloadError> {
+    if url::Url::parse(&opts.url).is_ok_and(|u| crate::ftp::is_ftp(u.scheme())) {
+        let info = tokio::time::timeout(INSPECT_TIMEOUT, crate::ftp::inspect(opts))
+            .await
+            .map_err(|_| {
+                DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+            })??;
+        return Ok(match (prev.size, info.size) {
+            (Some(old), Some(new)) if old != new => RemoteChange::Changed,
+            _ => RemoteChange::Unchanged,
+        });
+    }
+    let url = check_scheme(&opts.url, opts.allow_insecure_http)?;
+    let http = opts
+        .network
+        .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
+        .map_err(net_error)?;
+    let mut req = http.head(url.clone());
+    for (k, v) in &opts.headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    if let Some(etag) = &prev.etag {
+        req = req.header(reqwest::header::IF_NONE_MATCH, etag.as_str());
+    }
+    if !opts.ignore_mtime
+        && let Some(lm) = &prev.last_modified
+    {
+        req = req.header(reqwest::header::IF_MODIFIED_SINCE, lm.as_str());
+    }
+    let resp = tokio::time::timeout(INSPECT_TIMEOUT, req.send())
+        .await
+        .map_err(|_| {
+            DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+        })??;
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_MODIFIED {
+        return Ok(RemoteChange::Unchanged);
+    }
+    let (etag, last_modified, size) = if status == reqwest::StatusCode::METHOD_NOT_ALLOWED
+        || status == reqwest::StatusCode::NOT_IMPLEMENTED
+    {
+        let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers, 0))
+            .await
+            .map_err(|_| {
+                DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+            })??;
+        (p.etag, p.last_modified, p.size)
+    } else if status.is_success() {
+        let h = resp.headers();
+        let etag = h
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let lm = h
+            .get(reqwest::header::LAST_MODIFIED)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let len = h
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        (etag, lm, len)
+    } else {
+        return Err(DownloadError::Status(status.as_u16()));
+    };
+
+    if let (Some(old), Some(new)) = (&prev.etag, &etag) {
+        return Ok(if old != new {
+            RemoteChange::Changed
+        } else {
+            RemoteChange::Unchanged
+        });
+    }
+    if !opts.ignore_mtime
+        && let (Some(old), Some(new)) = (&prev.last_modified, &last_modified)
+    {
+        return Ok(if old != new {
+            RemoteChange::Changed
+        } else {
+            RemoteChange::Unchanged
+        });
+    }
+    if let (Some(old), Some(new)) = (prev.size, size) {
+        return Ok(if old != new {
+            RemoteChange::Changed
+        } else {
+            RemoteChange::Unchanged
+        });
+    }
+    Ok(RemoteChange::Unchanged)
 }
 
 /// Yarım dosyanın başından kesintisiz inmiş bayt sayısı (devam bilgisinden). Bilgi yoksa `None`.
@@ -868,6 +986,8 @@ pub async fn run(
         sha256: sha,
         checks,
         received: received.load(Ordering::Relaxed),
+        etag: probe.etag.clone(),
+        last_modified: probe.last_modified.clone(),
     })
 }
 

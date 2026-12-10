@@ -1,8 +1,8 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use akis_core::{AddRequest, DownloadSettings, Manager, Preferences, Status, Store};
+use akis_core::{AddRequest, DownloadSettings, Manager, Preferences, SYNC_QUEUE, Status, Store};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -175,5 +175,121 @@ async fn private_download_uses_cookie_in_memory_without_persisting_to_db() {
         "gizli pencere çerezi SQLite dosyasına yazılmış!"
     );
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn sync_queue_rechecks_server_and_redownloads_only_when_changed() {
+    let root = fresh_dir("e01");
+    let db = root.join("akis.db");
+    let dl = root.join("dl");
+    std::fs::create_dir_all(&dl).unwrap();
+
+    let version = Arc::new(AtomicUsize::new(1));
+    let get_hits = Arc::new(AtomicUsize::new(0));
+    let head_hits = Arc::new(AtomicUsize::new(0));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let v_srv = version.clone();
+    let g_srv = get_hits.clone();
+    let h_srv = head_hits.clone();
+    let srv = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let v_srv = v_srv.clone();
+            let g_srv = g_srv.clone();
+            let h_srv = h_srv.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let cur = v_srv.load(Ordering::SeqCst);
+                let (etag, body): (&str, &[u8]) = if cur == 1 {
+                    ("\"v1\"", b"surum-bir")
+                } else {
+                    ("\"v2\"", b"surum-iki-guncellendi")
+                };
+                if first.starts_with("HEAD ") {
+                    h_srv.fetch_add(1, Ordering::SeqCst);
+                    let inm = req
+                        .lines()
+                        .find(|l| l.to_ascii_lowercase().starts_with("if-none-match:"))
+                        .and_then(|l| l.split_once(':'))
+                        .map(|(_, v)| v.trim());
+                    if inm == Some(etag) {
+                        let _ = sock
+                            .write_all(b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n")
+                            .await;
+                    } else {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nETag: {etag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    }
+                    return;
+                }
+                g_srv.fetch_add(1, Ordering::SeqCst);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nETag: {etag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.write_all(body).await;
+            });
+        }
+    });
+
+    let store = Arc::new(Store::open(&db).unwrap());
+    let mgr = Manager::new(store, dl.clone()).unwrap();
+    mgr.allow_insecure_http.store(true, Ordering::Relaxed);
+    // Testte gerçek sistem çöpüne dokunma: yerel silme kullan.
+    mgr.set_trash(Arc::new(|p| std::fs::remove_file(p)), Duration::ZERO);
+
+    // 1. tur: Senkronizasyon kuyruğuna ekle ve çalıştır.
+    let rec = mgr
+        .add(AddRequest {
+            url: format!("http://{addr}/feed.txt"),
+            connections: Some(1),
+            queue: true,
+            queue_id: Some(SYNC_QUEUE),
+            ..Default::default()
+        })
+        .unwrap();
+    mgr.start_queue(SYNC_QUEUE).unwrap();
+    mgr.wait_idle(Duration::from_secs(5)).await;
+
+    let r1 = mgr.list().unwrap().into_iter().find(|r| r.id == rec.id).unwrap();
+    assert_eq!(r1.status, Status::Done);
+    assert_eq!(r1.queue_id, Some(SYNC_QUEUE));
+    let file_path = r1.path.clone().unwrap();
+    assert_eq!(std::fs::read(&file_path).unwrap(), b"surum-bir");
+    let gets_after_first = get_hits.load(Ordering::SeqCst);
+
+    // 2. tur: Sunucu değişmedi -> HEAD 304 dönmeli, yeniden GET yapılmamalı.
+    mgr.start_queue(SYNC_QUEUE).unwrap();
+    mgr.wait_idle(Duration::from_secs(5)).await;
+    assert!(head_hits.load(Ordering::SeqCst) >= 1);
+    assert_eq!(get_hits.load(Ordering::SeqCst), gets_after_first);
+    assert_eq!(std::fs::read(&file_path).unwrap(), b"surum-bir");
+
+    // 3. tur: Sunucuda yeni sürüm -> HEAD değişimi yakalayıp yeniden indirmeli.
+    version.store(2, Ordering::SeqCst);
+    mgr.start_queue(SYNC_QUEUE).unwrap();
+    mgr.wait_idle(Duration::from_secs(5)).await;
+    let r3 = mgr.list().unwrap().into_iter().find(|r| r.id == rec.id).unwrap();
+    assert_eq!(r3.status, Status::Done);
+    assert_eq!(r3.queue_id, Some(SYNC_QUEUE));
+    assert!(get_hits.load(Ordering::SeqCst) > gets_after_first);
+    assert_eq!(
+        std::fs::read(r3.path.as_ref().unwrap()).unwrap(),
+        b"surum-iki-guncellendi"
+    );
+
+    srv.abort();
     let _ = std::fs::remove_dir_all(&root);
 }

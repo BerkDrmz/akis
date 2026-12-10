@@ -116,6 +116,7 @@ impl Manager {
     /// Dosyayı (istenmişse çöpe) ve kaydı siler. Çöpe atılamayan bitmiş dosyaya dokunulmaz.
     pub(super) fn finish_delete(&self, rec: &Record, with_file: bool) {
         self.private_headers.lock().unwrap().remove(&rec.id);
+        self.remove_sync_stamp(rec.id);
         if rec.status != Status::Done {
             delete_partial(rec);
         } else if with_file

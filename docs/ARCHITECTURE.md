@@ -332,6 +332,8 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 
 - **B16**: `rules::DownloadSettings::private` (`#[serde(default)]`) gizli pencereden gelen indirmeyi işaretler. `Manager::add` ve `Manager::update_settings` bu kayıtlardaki `Cookie`/`Set-Cookie` başlıklarını diske yazmadan önce söker (`strip_cookies`) ve yalnızca aktarım süresince bellekteki `Manager.private_headers` haritasında saklar; indirme bitince, silinince ya da süreç kapanınca silinir. `DownloadTable` satırında `HatGlasses` simgesi, `Inspector`'da bilgi rozeti görünür.
 - **F02**: `Preferences::remember_category_folder` (`CategoriesDialog`, CLI `--remember-category-folder`) açıkken bir kategori için açıkça seçilen yeni klasör o kategorinin klasörü olarak kaydedilir ve sonraki indirmelerde kendiliğinden kullanılır.
+- **E01**: Senkronizasyon kuyruğu (`QueueKind::Sync`) başlatılınca bitmiş kayıtların sunucu damgaları (`download::SyncStamp`, ayar tablosunda `sync_stamps`) üzerinden `download::check_remote_change` (`HEAD` + `If-None-Match` / `If-Modified-Since`, 405/501'de yoklama, FTP'de boyut) çalıştırılır; değişmeyenler atlanır, değişen ya da diskte olmayanlar `prepare_redownload` ile güvenle yeniden indirilir.
+
 
 
 
