@@ -10,6 +10,7 @@ mod crash;
 mod done;
 mod explain;
 mod files;
+mod fullscreen;
 mod hotkey;
 mod login;
 #[cfg(target_os = "macos")]

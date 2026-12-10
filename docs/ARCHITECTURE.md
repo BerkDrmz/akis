@@ -186,6 +186,14 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## Tam ekranda açılır pencereleri erteleme (0.8.0-dev, M2)
+
+- `src-tauri/src/fullscreen.rs`. Başka bir uygulama tam ekrandayken (oyun, sunum, film) Akış'ın kendiliğinden açtığı pencereler bekler; tam ekran bitince açılır. Kontrol 3 saniyede bir yinelenir.
+- macOS: öndeki uygulamanın (Akış değilse) normal katmandaki ya da ekranı ele geçiren kalkan katmanındaki bir penceresi bir ekranı tümden kaplıyor mu (`CGWindowListCopyWindowInfo`; pencere adı okunmaz, ekran kaydı izni gerekmez). Tam ekran pencere ekranı çentiğin altından en alta dek kaplar; büyütülmüş pencere menü çubuğunun ve Dock'un (gizli Dock'un kenarda bıraktığı payın) içinde kalır. `NSApplication.currentSystemPresentationOptions` denendi: başka bir uygulama tam ekrandayken 0 döndüğü için kullanılmadı.
+- Windows: `SHQueryUserNotificationState` (tam ekran Direct3D, sunum kipi, tam ekran meşgul uygulama). Linux'ta ortak bir ölçüt yok; ertelenmez.
+- "İndirme tamamlandı" penceresi süresiz bekler; bekleme sırasında bitenler aynı pencerede toplanır. Kuyruk bitince geri sayımı en çok 1 saat bekler; bu sürede ne pencere öne gelir ne de uyku / kapatma işi yapılır. Sistem bildirimleri işletim sisteminin odak kiplerine bırakılır.
+- Bekleme ve ardından pencereyi kurma `after_free` ile ayrı bir iş parçacığında yapılır (bekleme gerekmese de). Pencere eşzamansız bir görevin içinden kurulunca macOS'ta sessizce görünmüyordu.
+
 ## İndirme tamamlandı penceresi (0.8.0-dev, M2)
 
 - `src-tauri/src/done.rs`, arayüz `src/done/` (ayrı giriş noktası `done.html`). İndirme bitince ekranın sağ altında (ana pencerenin ekranı, iş alanı içinde) küçük bir pencere açılır; odağı çalmaz, her zaman üstte, görev çubuğunda yok. Kapatılınca yok edilir.

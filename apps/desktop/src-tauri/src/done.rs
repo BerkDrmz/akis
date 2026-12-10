@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use akis_core::{DownloadId, Manager, Record, Status};
@@ -66,6 +67,8 @@ pub struct DoneState {
     waiting: Mutex<HashMap<i64, Vec<DownloadId>>>,
     /// Pencerede gösterilenler.
     shown: Mutex<Vec<DownloadId>>,
+    /// Pencere açılmayı bekliyor (O08: başka bir uygulama tam ekranda).
+    deferred: AtomicBool,
 }
 
 fn file() -> Option<PathBuf> {
@@ -178,9 +181,10 @@ pub fn stopped(app: &AppHandle, m: &Manager, rec: &Record) {
 
 fn show(app: &AppHandle, st: &DoneState, ids: Vec<DownloadId>) {
     let existing = app.get_webview_window(LABEL);
+    let deferred = st.deferred.load(Ordering::SeqCst);
     {
         let mut shown = st.shown.lock().unwrap();
-        if existing.is_none() {
+        if existing.is_none() && !deferred {
             shown.clear();
         }
         for id in ids {
@@ -194,6 +198,31 @@ fn show(app: &AppHandle, st: &DoneState, ids: Vec<DownloadId>) {
         }
     }
     if let Some(w) = existing {
+        let _ = app.emit_to(LABEL, CHANGED, ());
+        let _ = w.show();
+        return;
+    }
+    if deferred {
+        // Bekleyen pencere açılınca bunları da gösterir.
+        return;
+    }
+    // O08: başka bir uygulama tam ekrandayken (oyun, sunum, film) pencere açılmaz; tam ekran
+    // bitince biriken hepsi tek pencerede gösterilir.
+    st.deferred.store(true, Ordering::SeqCst);
+    crate::fullscreen::after_free(app, Duration::MAX, "tamamlandı penceresi", |app| {
+        let st = app.state::<DoneState>();
+        st.deferred.store(false, Ordering::SeqCst);
+        let enabled = st.saved.lock().unwrap().enabled;
+        if !enabled || st.muted() || st.shown.lock().unwrap().is_empty() {
+            st.shown.lock().unwrap().clear();
+            return;
+        }
+        open(app);
+    });
+}
+
+fn open(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(LABEL) {
         let _ = app.emit_to(LABEL, CHANGED, ());
         let _ = w.show();
         return;

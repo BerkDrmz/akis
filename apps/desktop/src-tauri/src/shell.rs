@@ -542,32 +542,45 @@ fn emit_after(app: &AppHandle) {
     );
 }
 
+/// Tam ekran (oyun, sunum) sürerken geri sayım en çok bu kadar ertelenir (O08).
+const COUNTDOWN_DEFER: Duration = Duration::from_secs(60 * 60);
+
 fn begin_countdown(app: &AppHandle, queue: &str, action: AfterQueue) {
-    let shell = app.state::<Shell>();
-    let token = shell.token.fetch_add(1, Ordering::SeqCst) + 1;
-    *shell.after.lock().unwrap() = Some(AfterPending {
-        queue: queue.to_string(),
-        action,
-        deadline_ms: now_ms() + COUNTDOWN_SECS as i64 * 1000,
-        token,
-    });
-    show_main(app);
-    emit_after(app);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(COUNTDOWN_SECS)).await;
-        let due = {
+    let token = app.state::<Shell>().token.fetch_add(1, Ordering::SeqCst) + 1;
+    let queue = queue.to_string();
+    // O08: başka bir uygulama tam ekrandayken pencere öne gelmez, iş de yapılmaz; geri sayım tam
+    // ekran bitince başlar.
+    crate::fullscreen::after_free(app, COUNTDOWN_DEFER, "kuyruk geri sayımı", move |app| {
+        {
             let shell = app.state::<Shell>();
-            let mut after = shell.after.lock().unwrap();
-            if after.as_ref().is_some_and(|p| p.token == token) {
-                after.take()
-            } else {
-                None
+            if shell.token.load(Ordering::SeqCst) != token {
+                return;
             }
-        };
-        if let Some(p) = due {
-            perform(&app, &p.action);
+            *shell.after.lock().unwrap() = Some(AfterPending {
+                queue,
+                action,
+                deadline_ms: now_ms() + COUNTDOWN_SECS as i64 * 1000,
+                token,
+            });
         }
+        show_main(app);
+        emit_after(app);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(COUNTDOWN_SECS)).await;
+            let due = {
+                let shell = app.state::<Shell>();
+                let mut after = shell.after.lock().unwrap();
+                if after.as_ref().is_some_and(|p| p.token == token) {
+                    after.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(p) = due {
+                perform(&app, &p.action);
+            }
+        });
     });
 }
 
