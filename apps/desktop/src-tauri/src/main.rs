@@ -7,6 +7,7 @@ mod adding;
 mod appearance;
 mod archive;
 mod browsers;
+mod cnl;
 mod crash;
 mod done;
 mod drop_target;
@@ -630,6 +631,7 @@ fn main() {
             drop_target::restore(app.handle());
             // Tarayıcı entegrasyonu ayarları (M3; hiçbir tarayıcıya sorulmadan yazılmaz).
             browsers::restore(app.handle());
+            cnl::restore(app.handle());
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -870,6 +872,11 @@ fn main() {
             browsers::browser_uninstall,
             browsers::browser_diagnose,
             browsers::browser_repair,
+            cnl::cnl_status,
+            cnl::cnl_set_enabled,
+            cnl::cnl_pending,
+            cnl::cnl_decide,
+            cnl::cnl_remove_site,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

@@ -4,7 +4,7 @@ import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, K
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
-import { LinkGrabberDialog } from "@/components/LinkGrabberDialog";
+import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
@@ -39,7 +39,7 @@ const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
 import { IconSelect } from "@/components/ui/icon-select";
 import { ICONS } from "@/components/add/parts";
-import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -104,7 +104,8 @@ export default function App() {
   const [showNetwork, setShowNetwork] = useState(false);
   const [showGeneral, setShowGeneral] = useState(false);
   const [showBrowsers, setShowBrowsers] = useState(false);
-  const [grabber, setGrabber] = useState<{ initial?: string } | null>(null);
+  const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
+  const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
   const [after, setAfter] = useState<AfterPending | null>(null);
   const [showConnections, setShowConnections] = useState(false);
@@ -265,6 +266,9 @@ export default function App() {
     const offBrowserBatch = engine.onBrowserBatch((urls) => {
       if (urls.length > 0) setGrabber({ initial: urls.join("\n") });
     });
+    engine.cnlPending().then((list) => list.length && setCnlQueue(list), () => {});
+    const offCnlReq = engine.onCnlRequest((sub) => setCnlQueue((q) => (q.some((x) => x.id === sub.id) ? q : [...q, sub])));
+    const offCnlOpen = engine.onCnlOpen((sub) => setGrabber({ cnl: sub }));
     const off = engine.onEvent((e: EngineEvent) => {
       switch (e.kind) {
         case "prefill":
@@ -327,6 +331,8 @@ export default function App() {
       offDrop.then((f) => f());
       offDropState.then((f) => f());
       offBrowserBatch.then((f) => f());
+      offCnlReq.then((f) => f());
+      offCnlOpen.then((f) => f());
     };
   }, [reloadCategories]);
 
@@ -1314,7 +1320,9 @@ export default function App() {
       <AnimatePresence>
         {grabber && (
           <LinkGrabberDialog
+            key={grabber.cnl ? `cnl-${grabber.cnl.id}` : "grab"}
             initialInput={grabber.initial}
+            initialCnl={grabber.cnl}
             defaultDir=""
             queues={queues}
             onClose={() => setGrabber(null)}
@@ -1324,6 +1332,18 @@ export default function App() {
                   ? t(`${added} indirme eklendi, ${skipped} yinelenen atlandı.`, `Added ${added} downloads, skipped ${skipped} duplicates.`)
                   : t(`${added} indirme eklendi.`, `Added ${added} downloads.`),
               );
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {cnlQueue[0] && (
+          <CnlApprovalDialog
+            submission={cnlQueue[0]}
+            onDecision={(decision) => {
+              const cur = cnlQueue[0];
+              setCnlQueue((q) => q.filter((x) => x.id !== cur.id));
+              void engine.cnlDecide(cur.id, decision);
             }}
           />
         )}

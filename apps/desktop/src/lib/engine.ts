@@ -369,6 +369,28 @@ export interface GrabAddSummary {
   errors: string[];
 }
 
+/** Click'n'Load yerel sunucusu (G09, port 9666). */
+export type CnlDecision = "allow" | "block" | "not_now";
+
+export interface CnlStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  error: string | null;
+  allowed: string[];
+  blocked: string[];
+}
+
+export interface CnlSubmission {
+  id: number;
+  site: string;
+  package: string;
+  urls: string[];
+  dropped_local: number;
+  truncated: boolean;
+  password: string | null;
+}
+
 /** Sesler (O07, `sounds.rs`). */
 export type SoundCue = "done" | "failed" | "queue_started" | "queue_stopped";
 export interface CueSetting {
@@ -968,6 +990,15 @@ export const engine = {
   browserUninstall: (id: string) => invoke<BrowserStatus>("browser_uninstall", { id }),
   browserDiagnose: () => invoke<BrowserDiagnostic>("browser_diagnose"),
   browserRepair: () => invoke<number>("browser_repair"),
+  cnlStatus: () => invoke<CnlStatus>("cnl_status"),
+  cnlSetEnabled: (enabled: boolean) => invoke<CnlStatus>("cnl_set_enabled", { enabled }),
+  cnlPending: () => invoke<CnlSubmission[]>("cnl_pending"),
+  cnlDecide: (id: number, decision: CnlDecision) => invoke<CnlSubmission | null>("cnl_decide", { id, decision }),
+  cnlRemoveSite: (site: string) => invoke<CnlStatus>("cnl_remove_site", { site }),
+  onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
+    listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
+  onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
+    listen<CnlSubmission>("akis://cnl-open", (m) => cb(m.payload)),
   onBrowserBatch: (cb: (urls: string[]) => void): Promise<UnlistenFn> => listen<string[]>("akis://browser-batch", (m) => cb(m.payload)),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),

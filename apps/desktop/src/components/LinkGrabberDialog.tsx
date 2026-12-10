@@ -26,6 +26,7 @@ import { area, Dialog, field } from "@/components/ui/dialog";
 import {
   engine,
   errorText,
+  type CnlSubmission,
   type GrabItem,
   type GrabPackage,
   type GrabPackageSubmit,
@@ -143,12 +144,14 @@ function toEditable(pkg: GrabPackage, defaultDir: string): EditablePackage {
  */
 export function LinkGrabberDialog({
   initialInput,
+  initialCnl,
   defaultDir,
   queues,
   onClose,
   onAdded,
 }: {
   initialInput?: string;
+  initialCnl?: CnlSubmission;
   defaultDir: string;
   queues: Queue[];
   onClose: () => void;
@@ -207,6 +210,61 @@ export function LinkGrabberDialog({
   );
 
   useEffect(() => {
+    if (initialCnl) {
+      // G09: Click'n'Load bağlantıları kendiliğinden denetlenmez; doğrudan paket olarak gelir.
+      const items: GrabItem[] = initialCnl.urls.map((u) => {
+        let fname = u.split("/").pop()?.split("?")[0] || "indirme";
+        try {
+          fname = decodeURIComponent(fname);
+        } catch {
+          // ham ad kalsın
+        }
+        return {
+          url: u,
+          name: fname,
+          size: null,
+          sha256: null,
+          status: "unchecked",
+          is_html: false,
+          checked: true,
+          package_hint: initialCnl.package,
+          package_kind: "click_n_load",
+        };
+      });
+      setPackages([
+        {
+          id: `cnl-${initialCnl.id}`,
+          name: initialCnl.package,
+          kind: "click_n_load",
+          note: initialCnl.site !== "unknown" ? initialCnl.site : null,
+          dir: defaultDir,
+          useCategoryFolders: false,
+          archivePassword: initialCnl.password ?? "",
+          extractAfter: Boolean(initialCnl.password),
+          trashArchives: false,
+          items,
+        },
+      ]);
+      const notes: string[] = [];
+      if (initialCnl.dropped_local > 0) {
+        notes.push(
+          t(
+            `${initialCnl.dropped_local} yerel/özel ağ bağlantısı güvenlik gereği atıldı.`,
+            `${initialCnl.dropped_local} local/private network links were dropped for security.`,
+          ),
+        );
+      }
+      if (initialCnl.truncated) {
+        notes.push(
+          t(
+            "Click'n'Load gönderisi en fazla 500 bağlantı ile sınırlandı.",
+            "Click'n'Load submission was capped at 500 links.",
+          ),
+        );
+      }
+      setNotices(notes);
+      return;
+    }
     if (initialInput && initialInput.trim()) {
       void runGrab(initialInput);
     }
@@ -706,6 +764,67 @@ export function LinkGrabberDialog({
           <Button size="sm" onClick={() => void submit(true)} disabled={submitting || stats.selected === 0}>
             {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
             {t("Başlat", "Start")} ({stats.selected})
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** G09: Bilinmeyen siteden gelen Click'n'Load gönderisi için site başına onay penceresi. */
+export function CnlApprovalDialog({
+  submission,
+  onDecision,
+}: {
+  submission: CnlSubmission;
+  onDecision: (decision: "allow" | "block" | "not_now") => void;
+}) {
+  return (
+    <Dialog
+      title={t("Click'n'Load isteği", "Click'n'Load request")}
+      onClose={() => onDecision("not_now")}
+      className="max-w-md"
+    >
+      <div className="space-y-3 text-sm">
+        <p>
+          {t(
+            `"${submission.site}" sitesi Akış'a ${submission.urls.length} bağlantı göndermek istiyor.`,
+            `The site "${submission.site}" wants to send ${submission.urls.length} links to Akış.`,
+          )}
+        </p>
+        <div className="rounded-md border border-border/70 bg-muted/30 p-2.5 text-xs space-y-1">
+          <div>
+            <span className="text-muted-foreground">{t("Paket:", "Package:")}</span>{" "}
+            <span className="font-medium">{submission.package}</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground">{t("Bağlantılar:", "Links:")}</span>{" "}
+            <span>{submission.urls.length}</span>
+          </div>
+          {submission.dropped_local > 0 && (
+            <div className="text-amber-700 dark:text-amber-300">
+              {t(
+                `${submission.dropped_local} yerel/özel ağ bağlantısı güvenlik gereği atıldı.`,
+                `${submission.dropped_local} local/private network links were dropped.`,
+              )}
+            </div>
+          )}
+          <div className="text-muted-foreground">
+            {t(
+              "Bağlantılar siz onaylamadan kendiliğinden denetlenmez veya indirilmez.",
+              "Links will not be probed or downloaded automatically without your approval.",
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <Button variant="ghost" size="sm" onClick={() => onDecision("not_now")}>
+            {t("Şimdilik değil", "Not now")}
+          </Button>
+          <Button variant="destructive" size="sm" onClick={() => onDecision("block")}>
+            {t("Engelle", "Block")}
+          </Button>
+          <Button size="sm" onClick={() => onDecision("allow")}>
+            {t("İzin ver", "Allow")}
           </Button>
         </div>
       </div>

@@ -9,6 +9,7 @@ import {
   type BrowserConfig,
   type BrowserDiagnostic,
   type BrowserStatus,
+  type CnlStatus,
   type VideoBtnSize,
 } from "@/lib/engine";
 import { t } from "@/lib/i18n";
@@ -31,6 +32,7 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("browsers");
   const [list, setList] = useState<BrowserStatus[]>([]);
   const [cfg, setCfg] = useState<BrowserConfig | null>(null);
+  const [cnl, setCnl] = useState<CnlStatus | null>(null);
   const [showOther, setShowOther] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [diag, setDiag] = useState<BrowserDiagnostic | null>(null);
@@ -57,9 +59,10 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
 
   const load = useCallback(async () => {
     try {
-      const [bs, c] = await Promise.all([engine.browserList(), engine.browserConfig()]);
+      const [bs, c, cnlSt] = await Promise.all([engine.browserList(), engine.browserConfig(), engine.cnlStatus()]);
       setList(bs);
       setCfg(c);
+      setCnl(cnlSt);
       setExtsText(c.extensions.join(" "));
       setExclText(c.excluded_sites.join("\n"));
       setVidRulesText(c.video_site_rules.join("\n"));
@@ -378,6 +381,75 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
                 className={cn(area, "min-h-12")}
               />
             </div>
+
+            {cnl && (
+              <div className="grid gap-2 border-t border-border pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    Click&apos;n&apos;Load (127.0.0.1:{cnl.port})
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {cnl.running ? t("Dinliyor", "Listening") : t("Kapalı", "Off")}
+                  </span>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={cnl.enabled}
+                    onChange={async (e) => {
+                      try {
+                        setCnl(await engine.cnlSetEnabled(e.target.checked));
+                      } catch (err) {
+                        setError(errorText(err));
+                      }
+                    }}
+                  />
+                  {t(
+                    "Click'n'Load yerel sunucusunu aç (varsayılan kapalı; her site için izin sorar)",
+                    "Enable Click'n'Load local server (off by default; asks per site)",
+                  )}
+                </label>
+                {cnl.error && <p className="text-xs text-destructive">{cnl.error}</p>}
+                {(cnl.allowed.length > 0 || cnl.blocked.length > 0) && (
+                  <div className="grid gap-1.5 rounded-md border border-border/70 bg-muted/20 p-2 text-xs">
+                    {cnl.allowed.map((site) => (
+                      <div key={`a-${site}`} className="flex items-center justify-between gap-2">
+                        <span>
+                          <span className="mr-1.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+                            {t("İzinli", "Allowed")}
+                          </span>
+                          {site}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => setCnl(await engine.cnlRemoveSite(site))}
+                          className="text-muted-foreground hover:text-destructive"
+                        >
+                          {t("Kaldır", "Remove")}
+                        </button>
+                      </div>
+                    ))}
+                    {cnl.blocked.map((site) => (
+                      <div key={`b-${site}`} className="flex items-center justify-between gap-2">
+                        <span>
+                          <span className="mr-1.5 rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] text-destructive">
+                            {t("Engelli", "Blocked")}
+                          </span>
+                          {site}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => setCnl(await engine.cnlRemoveSite(site))}
+                          className="text-muted-foreground hover:text-destructive"
+                        >
+                          {t("Kaldır", "Remove")}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
