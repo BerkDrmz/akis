@@ -299,4 +299,11 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - İçe aktarma (`parse_import`): Akış JSON, Base16 YAML/JSON ve pywal `colors.json` otomatik tanınır. Komutlar: `themes_list`, `theme_active`, `theme_import_file`, `theme_import_clipboard`, `theme_export_file`, `theme_copy`, `theme_delete`.
 - `appearance.rs` içindeki `Appearance.theme` seçili temayı `gorunum.json` içinde saklar; değişimde `akis://theme` olayı yayımlanır. Arayüz `src/lib/appearance.ts` tüm pencerelerde (`main`, `panel`, `done`, `progress`) `prefers-color-scheme` + `Appearance.scheme` birleşimine göre 14 `--color-*` değişkenini, `--theme-radius`/`--theme-border-w`/`--theme-ring-w` değerlerini ve `data-icons`/`data-controls`/`data-density`/`data-high-contrast` özniteliklerini anında uygular. Seçici ve paylaşma araçları `components/ThemeSection.tsx` (Genel → Görünüm).
 
+## Klavye ve metin bağlam menüsü (0.8.0-dev, O03)
+
+- `components/TextContextMenu.tsx`: dört pencere köküne de (`main`, `panel`, `done`, `progress`) bağlanır. Metin girdilerinde sağ tık, `ContextMenu` ve `Shift+F10` ile Kes / Kopyala / Yapıştır / Sil / Tümünü seç menüsünü kısayol ipuçlarıyla açar (`adding::clipboard_read` / `adding::clipboard_write`); React kontrollü değerleri yerel setter + `input` olayıyla günceller.
+- `components/ui/dialog.tsx`: küresel diyalog yığını (yalnızca en üstteki pencere `Esc` ile kapanır), `Tab`/`Shift+Tab` odak tuzağı, kapanışta önceki odağa dönüş, `Ctrl+Tab` ile `[role="tablist"]` sekmelerinde gezinme ve `tablist` ok tuşları.
+- Ana pencere ve liste: `⌘B`/`Ctrl+B`, `F1`, `F3`, `F10`, araç çubuğunda ok tuşları ve `F4`/`Alt+↓`, kenar çubuğunda ok tuşları, indirme tablosunda `Ctrl+Ok` (odak) + `Ctrl+Space` (seçimi çevir) + `Ctrl+M` / `⇧⌘M` (taşı).
+
+
 

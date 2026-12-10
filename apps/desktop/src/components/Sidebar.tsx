@@ -43,7 +43,7 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
             : undefined
         }
       >
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left" aria-current={active ? "page" : undefined} onClick={() => onView(v)}>
+        <button type="button" data-nav-item className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-current={active ? "page" : undefined} onClick={() => onView(v)}>
           <span className="shrink-0 text-muted-foreground [&_svg]:size-4" aria-hidden>{icon}</span>
           <span className="min-w-0 flex-1 truncate">{label}</span>
           <span className="text-xs tabular-nums text-muted-foreground">{count(v)}</span>
@@ -59,8 +59,26 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
     </div>
   );
 
+  const onNavKey = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    if (!(e.target instanceof HTMLElement) || !e.target.hasAttribute("data-nav-item")) return;
+    const navItems = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-nav-item]")];
+    const idx = navItems.indexOf(e.target);
+    if (idx < 0 || navItems.length === 0) return;
+    e.preventDefault();
+    const next =
+      e.key === "ArrowDown"
+        ? (idx + 1) % navItems.length
+        : e.key === "ArrowUp"
+          ? (idx - 1 + navItems.length) % navItems.length
+          : e.key === "Home"
+            ? 0
+            : navItems.length - 1;
+    navItems[next].focus();
+  };
+
   return (
-    <nav aria-label={t("Görünümler", "Views")} style={{ width }} className="flex shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-3">
+    <nav aria-label={t("Görünümler", "Views")} style={{ width }} onKeyDown={onNavKey} className="flex shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-3">
       <ul className="grid gap-0.5">
         {node({ kind: "all" }, <Layers />, t("Tümü", "All"))}
         {node({ kind: "unfinished" }, <CircleDashed />, t("Bitmemiş", "Unfinished"))}

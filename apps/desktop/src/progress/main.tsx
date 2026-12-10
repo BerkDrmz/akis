@@ -2,6 +2,7 @@ import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import { Progress } from "./Progress";
+import { TextContextMenu } from "@/components/TextContextMenu";
 import { followRender, useLightEffects } from "@/lib/render";
 import { startAppearance, useAppearance } from "@/lib/appearance";
 import { engine } from "@/lib/engine";
@@ -16,6 +17,7 @@ function Root() {
   return (
     <MotionConfig reducedMotion={light ? "always" : "user"}>
       <Progress />
+      <TextContextMenu />
     </MotionConfig>
   );
 }

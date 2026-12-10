@@ -241,6 +241,20 @@ pub fn clipboard_links() -> Extracted {
         .unwrap_or_default()
 }
 
+/// Metin kutusu bağlam menüsü (O03): yalnızca kullanıcının Yapıştır tıklamasıyla okunur.
+#[tauri::command]
+pub fn clipboard_read() -> Option<String> {
+    clipboard_text()
+}
+
+/// Metin kutusu bağlam menüsü (O03): Kes / Kopyala ile panoya yazar.
+#[tauri::command]
+pub fn clipboard_write(text: String) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.set_text(text))
+        .map_err(err)
+}
+
 /// "Panoyu izle" açıkken panoya yeni kopyalanan dosya bağlantılarını arayüze bildirir.
 pub fn watch_clipboard(app: AppHandle) {
     std::thread::Builder::new()

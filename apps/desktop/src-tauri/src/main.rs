@@ -788,6 +788,8 @@ fn main() {
             adding::read_list_file,
             adding::export_list,
             adding::clipboard_links,
+            adding::clipboard_read,
+            adding::clipboard_write,
             panel::panel_snapshot,
             panel::panel_hide,
             panel::panel_open_main,

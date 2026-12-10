@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -6,15 +6,125 @@ import { useUiBusy } from "@/lib/busy";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-/** Ortak pencere: karartılmış arka plan, Escape ve dışarı tıklama kapatır. `AnimatePresence` içinde kullanın. */
+/** Açık pencerelerin sırası: Esc yalnızca en üstteki pencereyi kapatır. */
+const dialogStack: string[] = [];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusablesIn(el: HTMLElement): HTMLElement[] {
+  return [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => n.offsetParent !== null || n === document.activeElement);
+}
+
+/**
+ * Ortak pencere (O03, O04): karartılmış arka plan, odak tuzağı, kapanınca eski odağa dönüş,
+ * en üstteki pencere için Escape, sekmeli pencerelerde Ctrl+Tab ve tablist ok tuşları.
+ * `AnimatePresence` içinde kullanın.
+ */
 export function Dialog({ title, onClose, children, className, bare }: { title: string; onClose: () => void; children: ReactNode; className?: string; /** Başlık yalnızca ekran okuyucuya; içerik kendi başlığını çizer. */ bare?: boolean }) {
   const titleId = useId();
+  const panelRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useUiBusy();
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogStack.push(titleId);
+    const raf = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (!panel.contains(document.activeElement)) {
+        const list = focusablesIn(panel);
+        // Kapat (X) düğmesinden önce gerçek içerik denetimine odaklan (varsa).
+        const first = list.find((el) => !el.hasAttribute("data-dialog-close")) ?? list[0] ?? panel;
+        first.focus();
+      }
+    });
+
+    const onKey = (e: KeyboardEvent) => {
+      if (dialogStack[dialogStack.length - 1] !== titleId) return;
+      const panel = panelRef.current;
+      if (!panel) return;
+
+      if (e.key === "Escape") {
+        // Açık bağlam menüsü varsa önce o kapansın.
+        if (document.querySelector("[data-akis-menu]")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
+        return;
+      }
+
+      // Sekmeli pencerelerde Ctrl+Tab / Ctrl+Shift+Tab sekme değiştirir (O03).
+      if (e.key === "Tab" && e.ctrlKey) {
+        const tabs = [...panel.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]:not([disabled])')];
+        if (tabs.length > 1) {
+          e.preventDefault();
+          const cur = Math.max(0, tabs.findIndex((x) => x.getAttribute("aria-selected") === "true"));
+          const next = tabs[(cur + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length];
+          next.click();
+          next.focus();
+          return;
+        }
+      }
+
+      // Tab odak tuzağı.
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const list = focusablesIn(panel);
+        if (list.length === 0) {
+          e.preventDefault();
+          panel.focus();
+          return;
+        }
+        const first = list[0];
+        const last = list[list.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !panel.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !panel.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+
+      // Sekme çubuğu (tablist) içinde sol/sağ/Home/End ok tuşları (O03/O04).
+      if (e.target instanceof HTMLElement && e.target.getAttribute("role") === "tab") {
+        const list = e.target.closest('[role="tablist"]');
+        if (list && panel.contains(list)) {
+          const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]:not([disabled])')];
+          const idx = tabs.indexOf(e.target);
+          if (idx >= 0 && tabs.length > 1) {
+            let next: number | null = null;
+            if (e.key === "ArrowRight") next = (idx + 1) % tabs.length;
+            else if (e.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+            else if (e.key === "Home") next = 0;
+            else if (e.key === "End") next = tabs.length - 1;
+            if (next !== null) {
+              e.preventDefault();
+              tabs[next].click();
+              tabs[next].focus();
+            }
+          }
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("keydown", onKey, true);
+      const idx = dialogStack.lastIndexOf(titleId);
+      if (idx >= 0) dialogStack.splice(idx, 1);
+      if (prevFocus && document.contains(prevFocus)) {
+        requestAnimationFrame(() => prevFocus.focus());
+      }
+    };
+  }, [titleId]);
 
   return (
     <motion.div
@@ -25,10 +135,12 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <motion.section
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={cn("relative w-full max-w-lg rounded-2xl border border-border bg-background p-5 shadow-[0_24px_64px_-16px_rgb(0_0_0/0.35)]", className)}
+        tabIndex={-1}
+        className={cn("relative w-full max-w-lg rounded-2xl border border-border bg-background p-5 shadow-[0_24px_64px_-16px_rgb(0_0_0/0.35)] outline-none", className)}
         initial={{ y: -10, scale: 0.985, opacity: 0 }}
         animate={{ y: 0, scale: 1, opacity: 1 }}
         transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.7 }}
@@ -36,12 +148,12 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
         {bare ? (
           <>
             <h2 id={titleId} className="sr-only">{title}</h2>
-            <Button variant="ghost" size="icon" className="absolute top-3 right-3 z-10 text-muted-foreground" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
+            <Button data-dialog-close variant="ghost" size="icon" className="absolute top-3 right-3 z-10 text-muted-foreground" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
           </>
         ) : (
           <div className="mb-4 flex items-center">
             <h2 id={titleId} className="text-base font-semibold">{title}</h2>
-            <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
+            <Button data-dialog-close variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
           </div>
         )}
         {children}

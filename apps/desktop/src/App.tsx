@@ -54,6 +54,7 @@ type MenuOpen = { x: number; y: number; ids: number[] };
 type PropsOpen = { id: number; tab?: PropTab; focusName?: boolean; focusLink?: boolean };
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+const modKey = isMac ? "⌘" : "Ctrl+";
 
 /** Bırakma olayının konumunu sayfa koordinatına çevirir. macOS mantıksal piksel verir ama başlık
  *  çubuğunu da sayar (Tauri bunun yüksekliğini bildirmez, pencereden okunur); diğerleri sayfaya
@@ -292,10 +293,31 @@ export default function App() {
     };
   }, [reloadCategories]);
 
-  // Kısayollar: ⌘F arama, ⌘L / ⌘N bağlantı ekle, ⌥⌘S kenar çubuğu.
+  // Kısayollar (O03): ⌘F / F3 arama, ⌘L / ⌘N ekle, ⌘B panodan toplu ekle, ⌥⌘S kenar çubuğu, F1 kılavuz, F10 araç çubuğu.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F1" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        setHelp({ doc: "kilavuz", topic: null });
+        return;
+      }
+      if (e.key === "F3" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        if (document.activeElement === searchRef.current) {
+          document.querySelector<HTMLElement>('[role="grid"]')?.focus();
+        } else {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        }
+        return;
+      }
+      if (e.key === "F10" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        document.querySelector<HTMLElement>('[role="toolbar"] button:not([disabled])')?.focus();
+        return;
+      }
       if (!(e.metaKey || e.ctrlKey)) return;
+      const k = e.key.toLowerCase();
       if (e.altKey && e.code === "KeyS") {
         e.preventDefault();
         setSidebar((s) => ({ ...s, hidden: !s.hidden }));
@@ -316,16 +338,19 @@ export default function App() {
       } else if (e.key === ",") {
         e.preventDefault();
         setShowGeneral(true);
-      } else if (e.key === "f") {
+      } else if (k === "f") {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
-      } else if (e.key === "l") {
+      } else if (k === "l") {
         e.preventDefault();
         addRef.current?.focus();
-      } else if (e.key === "n") {
+      } else if (k === "n") {
         e.preventDefault();
         setAdding({});
+      } else if (k === "b" && !e.altKey) {
+        e.preventDefault();
+        setAdding({ tab: "links" });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -670,8 +695,8 @@ export default function App() {
       one && one.status !== "done" && { label: t("İndirilirken önizle", "Preview while downloading"), icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
       one && one.status !== "done" && { label: t("Sırayla indir", "Download in order"), icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
       one && one.status !== "done" && "sep",
-      resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? t("Başlat", "Start") : t("Sürdür", "Resume")}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
-      pausable.length > 0 && { label: `${t("Durdur", "Pause")}${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
+      resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? t("Başlat", "Start") : t("Sürdür", "Resume")}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, hint: t("Boşluk", "Space"), onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
+      pausable.length > 0 && { label: `${t("Durdur", "Pause")}${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, hint: t("Boşluk", "Space"), onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
       one && canKeep(one) && { label: t("Durdur ve sakla", "Stop and keep"), icon: Save, onSelect: () => act(engine.stopAndKeep(one.id)) },
       one && one.status !== "running" && { label: one.status === "done" ? t("Yeniden indir", "Download again") : t("Baştan indir", "Restart download"), icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
       one && one.status !== "done" && one.status !== "running" && { label: t("İndirme adresini yenile…", "Refresh download address…"), icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
@@ -679,7 +704,7 @@ export default function App() {
       one && isZip(displayName(one)) && !isFtp(one.url) && { label: t("Arşivin içine bak…", "Look inside archive…"), icon: FileArchive, onSelect: () => setZipFor({ url: one.url, name: displayName(one) }) },
       "sep",
       one && { label: one.status === "running" ? t("Bitince yeniden adlandır…", "Rename when finished…") : t("Yeniden adlandır…", "Rename…"), icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
-      targets.some((x) => x.status !== "running") && { label: `${t("Taşı…", "Move…")}${count}`, icon: FolderInput, onSelect: () => moveTo(targets) },
+      targets.some((x) => x.status !== "running") && { label: `${t("Taşı…", "Move…")}${count}`, icon: FolderInput, hint: isMac ? "⇧⌘M" : "Ctrl+M", onSelect: () => moveTo(targets) },
       file && { label: t("Sağlamayı doğrula…", "Verify checksum…"), icon: ShieldCheck, onSelect: () => setPropsOpen({ id: file.id, tab: "checksum" }) },
       {
         label: t("Kuyruğa ekle", "Add to queue"),
@@ -707,15 +732,29 @@ export default function App() {
     return out;
   }
 
-  // Tarayıcının kendi sağ tık menüsü (Yenile, Öğeyi incele) yalnızca metin alanlarında kalsın.
-  useEffect(() => {
-    const off = (e: MouseEvent) => {
-      const t = e.target as HTMLElement;
-      if (!t.closest("input, textarea, [contenteditable=true]") && !window.getSelection()?.toString()) e.preventDefault();
-    };
-    window.addEventListener("contextmenu", off);
-    return () => window.removeEventListener("contextmenu", off);
-  }, []);
+  function onToolbarKey(e: React.KeyboardEvent<HTMLElement>) {
+    const target = e.target as HTMLElement;
+    if (target.tagName !== "BUTTON") return;
+    if (target.getAttribute("aria-haspopup") === "menu" && (e.key === "F4" || (e.altKey && e.key === "ArrowDown"))) {
+      e.preventDefault();
+      target.click();
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
+    const idx = buttons.indexOf(target as HTMLButtonElement);
+    if (idx < 0 || buttons.length === 0) return;
+    e.preventDefault();
+    const next =
+      e.key === "ArrowRight"
+        ? (idx + 1) % buttons.length
+        : e.key === "ArrowLeft"
+          ? (idx - 1 + buttons.length) % buttons.length
+          : e.key === "Home"
+            ? 0
+            : buttons.length - 1;
+    buttons[next].focus();
+  }
 
   function closeMenu() {
     setMenu(null);
@@ -779,7 +818,7 @@ export default function App() {
             ref={addRef}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder={t("Bağlantı yapıştırın (birden fazlası için boşlukla ayırın)  ⌘L", "Paste a link (separate several with spaces)  ⌘L")}
+            placeholder={t(`Bağlantı yapıştırın (birden fazlası için boşlukla ayırın)  ${modKey}L`, `Paste a link (separate several with spaces)  ${modKey}L`)}
             spellCheck={false}
             className="h-9 min-w-0 flex-1 rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
@@ -794,13 +833,13 @@ export default function App() {
             <Plus aria-hidden /> {target === "now" ? t("Ekle", "Add") : t("Sıraya ekle", "Add to queue")}
           </Button>
         </form>
-        <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t("Toplu ekle, şablon, liste dosyası (⌘N)", "Bulk add, pattern, list file (⌘N)")}>
+        <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t(`Toplu ekle, şablon, liste dosyası (${modKey}N / ${modKey}B)`, `Bulk add, pattern, list file (${modKey}N / ${modKey}B)`)}>
           <ListPlus />
         </Button>
         <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label={t("Bağlantılar ve site kuralları", "Connections and site rules")} title={t("Bağlantılar ve site kuralları", "Connections and site rules")}>
           <SlidersHorizontal />
         </Button>
-        <Button variant="ghost" size="icon" onClick={() => setShowGeneral(true)} aria-label={t("Genel ayarlar", "General settings")} title={t("Genel: menü çubuğu, bildirimler", "General: menu bar, notifications")}>
+        <Button variant="ghost" size="icon" onClick={() => setShowGeneral(true)} aria-label={t("Genel ayarlar", "General settings")} title={t(`Genel ayarlar (${modKey},)`, `General settings (${modKey},)`)}>
           <Settings2 />
         </Button>
         <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label={t("Ağ ayarları", "Network settings")} title={t("Ağ ayarları", "Network settings")}>
@@ -812,7 +851,14 @@ export default function App() {
           aria-label={t("Yardım", "Help")}
           aria-haspopup="menu"
           aria-expanded={!!helpMenu}
-          title={t("Yardım: kılavuz, kısayollar, sorun giderme", "Help: guide, shortcuts, troubleshooting")}
+          title={t("Yardım: kılavuz (F1), kısayollar, sorun giderme", "Help: guide (F1), shortcuts, troubleshooting")}
+          onKeyDown={(e) => {
+            if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              setHelpMenu({ x: r.right - 224, y: r.bottom + 4 });
+            }
+          }}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             setHelpMenu(helpMenu ? null : { x: r.right - 224, y: r.bottom + 4 });
@@ -887,7 +933,7 @@ export default function App() {
         )}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")}>
+          <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")} onKeyDown={onToolbarKey}>
             <Button
               variant="ghost"
               size="icon"
@@ -908,7 +954,7 @@ export default function App() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => e.key === "Escape" && setSearch("")}
-                placeholder={t("Ara  ⌘F", "Search  ⌘F")}
+                placeholder={t(`Ara  ${modKey}F`, `Search  ${modKey}F`)}
                 spellCheck={false}
                 className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
@@ -1044,6 +1090,7 @@ export default function App() {
               onDoubleClick={doubleClick}
               onProperties={(it) => setPropsOpen({ id: it.id })}
               onRename={(it) => setPropsOpen({ id: it.id, focusName: true })}
+              onMove={(it) => moveTo(selected.has(it.id) ? selectedItems : [it])}
               onMenu={(it, x, y) => setMenu({ x, y, ids: selected.has(it.id) ? [...selected] : [it.id] })}
               onDelete={(withFile) => remove(selectedItems.map((x) => x.id), withFile)}
               onTogglePause={togglePause}
@@ -1166,7 +1213,7 @@ export default function App() {
           label={t("Yardım", "Help")}
           onClose={() => setHelpMenu(null)}
           entries={[
-            { label: t("Kullanım kılavuzu", "User guide"), icon: BookOpen, onSelect: () => onMenu("guide") },
+            { label: t("Kullanım kılavuzu", "User guide"), icon: BookOpen, hint: "F1", onSelect: () => onMenu("guide") },
             { label: t("Klavye kısayolları", "Keyboard shortcuts"), icon: Keyboard, hint: mac ? "⌘/" : "Ctrl+/", onSelect: () => onMenu("shortcuts") },
             { label: t("Sorun giderme", "Troubleshooting"), icon: LifeBuoy, onSelect: () => onMenu("troubleshoot") },
             "sep",

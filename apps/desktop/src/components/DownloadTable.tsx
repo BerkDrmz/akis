@@ -44,6 +44,8 @@ type Props = {
   onProperties: (it: Item) => void;
   /** F2. */
   onRename: (it: Item) => void;
+  /** Ctrl+M (macOS ⇧⌘M): taşı. */
+  onMove?: (it: Item) => void;
   /** Sağ tık, menü tuşu veya Shift+F10; konum pencere koordinatında. */
   onMenu: (it: Item, x: number, y: number) => void;
   /** Delete (yalnızca listeden) veya Shift+Delete (dosyayla çöpe). */
@@ -103,7 +105,7 @@ export function fitWidth(root: HTMLElement | null, id: ColumnId, min: number): n
 }
 
 /** Sanallaştırılmış indirme listesi (B01, B02, B12): 10.000 satırda da yalnızca görünenler çizilir. */
-export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, onColumnsDialog, filters, onFilter, sort, onSort, selected, onSelect, focus, onActivate, onDoubleClick, onProperties, onRename, onMenu, onDelete, onTogglePause, onReorder }: Props) {
+export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, onColumnsDialog, filters, onFilter, sort, onSort, selected, onSelect, focus, onActivate, onDoubleClick, onProperties, onRename, onMove, onMenu, onDelete, onTogglePause, onReorder }: Props) {
   const ROW = Math.round(ROW_BASE * Math.max(1, useAppearance().text / 100));
   const scroller = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLDivElement>(null);
@@ -162,10 +164,14 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
     } else onSelect(new Set([it.id]), it.id);
   }
 
-  function move(to: number, extend: boolean) {
+  function move(to: number, extend: boolean, focusOnly = false) {
     if (items.length === 0) return;
     const i = Math.max(0, Math.min(items.length - 1, to));
     const id = items[i].id;
+    if (focusOnly) {
+      onSelect(new Set(selected), id);
+      return;
+    }
     if (extend && anchor.current !== null) {
       const a = indexOf(anchor.current);
       const [lo, hi] = a < i ? [a, i] : [i, a];
@@ -180,29 +186,39 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
     const i = indexOf(focus);
     const page = Math.max(1, Math.floor(height / ROW) - 1);
     const mod = e.metaKey || e.ctrlKey;
+    const mac = /Mac/.test(navigator.platform);
+    const focusOnly = e.ctrlKey && !e.shiftKey && !e.metaKey;
     switch (e.key) {
       case "ArrowDown":
-        move(i + 1, e.shiftKey);
+        move(i + 1, e.shiftKey, focusOnly);
         break;
       case "ArrowUp":
-        move(i < 0 ? 0 : i - 1, e.shiftKey);
+        move(i < 0 ? 0 : i - 1, e.shiftKey, focusOnly);
         break;
       case "PageDown":
-        move(i + page, e.shiftKey);
+        move(i + page, e.shiftKey, focusOnly);
         break;
       case "PageUp":
-        move(i - page, e.shiftKey);
+        move(i - page, e.shiftKey, focusOnly);
         break;
       case "Home":
-        move(0, e.shiftKey);
+        move(0, e.shiftKey, focusOnly);
         break;
       case "End":
-        move(items.length - 1, e.shiftKey);
+        move(items.length - 1, e.shiftKey, focusOnly);
         break;
       case "a":
+      case "A":
         if (!mod) return typeAhead(e);
         onSelect(new Set(items.map((x) => x.id)), focus);
         break;
+      case "m":
+      case "M":
+        if ((!mac && e.ctrlKey && !e.shiftKey && !e.altKey) || (mac && e.metaKey && e.shiftKey && !e.altKey)) {
+          if (i >= 0 && onMove) onMove(items[i]);
+          break;
+        }
+        return typeAhead(e);
       case "Delete":
       case "Backspace":
         if (selected.size === 0) return;
@@ -222,7 +238,18 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
         menuAtFocus(i);
         break;
       case " ":
-        onTogglePause();
+        if (e.ctrlKey || e.altKey) {
+          if (i >= 0) {
+            const id = items[i].id;
+            const next = new Set(selected);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            anchor.current = id;
+            onSelect(next, id);
+          }
+        } else {
+          onTogglePause();
+        }
         break;
       case "Escape":
         onSelect(new Set(), null);
