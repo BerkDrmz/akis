@@ -467,23 +467,31 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             }
             let prefs = m.preferences();
             match record.status {
-                Status::Done if prefs.notify_done => {
-                    notify(
-                        app,
-                        "İndirme bitti",
-                        &display_name(record),
-                        crate::notify::Kind::Done { id: record.id },
-                    );
+                Status::Done => {
+                    // "İndirme tamamlandı" penceresi (C05) gösterdiyse ya da grubunu
+                    // bekliyorsa aynı şey bildirimle bir daha söylenmez.
+                    if !crate::done::finished(app, m, record) && prefs.notify_done {
+                        notify(
+                            app,
+                            "İndirme bitti",
+                            &display_name(record),
+                            crate::notify::Kind::Done { id: record.id },
+                        );
+                    }
                 }
-                Status::Failed if prefs.notify_failed => {
-                    let why = record.error.as_deref().unwrap_or("bilinmeyen hata");
-                    notify(
-                        app,
-                        "İndirme başarısız",
-                        &format!("{}: {why}", display_name(record)),
-                        crate::notify::Kind::Failed { id: record.id },
-                    );
+                Status::Failed => {
+                    crate::done::stopped(app, m, record);
+                    if prefs.notify_failed {
+                        let why = record.error.as_deref().unwrap_or("bilinmeyen hata");
+                        notify(
+                            app,
+                            "İndirme başarısız",
+                            &format!("{}: {why}", display_name(record)),
+                            crate::notify::Kind::Failed { id: record.id },
+                        );
+                    }
                 }
+                Status::Paused => crate::done::stopped(app, m, record),
                 _ => {}
             }
         }

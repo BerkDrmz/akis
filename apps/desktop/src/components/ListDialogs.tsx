@@ -156,6 +156,9 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [login, setLogin] = useState<LoginItem | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [portable, setPortable] = useState<PortableInfo | null>(null);
+  // "İndirme tamamlandı" penceresi (C05); ayar masaüstü tarafında.
+  const [doneWindow, setDoneWindow] = useState<boolean | null>(null);
+  const doneId = useId();
   const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId(), upd: useId(), origin: useId(), mtime: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
@@ -163,6 +166,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
     engine.logins().then(setLogins);
     engine.browserUserAgent().then(setBrowserUa);
     engine.portableInfo().then(setPortable).catch(() => {});
+    engine.doneEnabled().then(setDoneWindow).catch(() => {});
     // Kullanıcı öğeyi Sistem Ayarları'nda değiştirip dönerse yeniden oku.
     const refresh = () => engine.loginItem().then(setLogin).catch(() => {});
     refresh();
@@ -303,6 +307,25 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
             </span>
             <Button size="sm" variant="secondary" onClick={() => engine.openNotificationSettings()}>Sistem Ayarları</Button>
           </div>
+        )}
+        {doneWindow !== null && (
+          <label htmlFor={doneId} className="flex items-start gap-2 text-sm">
+            <input
+              id={doneId}
+              type="checkbox"
+              className="mt-1"
+              checked={doneWindow}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setDoneWindow(on);
+                engine.setDoneEnabled(on).catch(() => setDoneWindow(!on));
+              }}
+            />
+            <span>
+              İndirme bitince pencere göster
+              <span className="block text-xs text-muted-foreground">Ekranın sağ altında açılır: Aç, Birlikte aç, Klasörde göster ve dosyayı sürükleme kutusu. Birlikte eklenenler tek özette gelir. Pencere gösterilince "İndirme bitti" bildirimi gitmez.</span>
+            </span>
+          </label>
         )}
         {row(ids.done, "notify_done", "İndirme bitince")}
         {row(ids.failed, "notify_failed", "İndirme başarısız olunca")}

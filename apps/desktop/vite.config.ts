@@ -13,7 +13,13 @@ export default defineConfig({
   build: {
     target: "safari16",
     outDir: "dist",
-    // Menü çubuğu paneli ayrı bir pencere ve giriş noktası (P01).
-    rollupOptions: { input: { main: path.resolve(import.meta.dirname, "index.html"), panel: path.resolve(import.meta.dirname, "panel.html") } },
+    // Menü çubuğu paneli (P01) ve "İndirme tamamlandı" penceresi (C05) ayrı giriş noktaları.
+    rollupOptions: {
+      input: {
+        main: path.resolve(import.meta.dirname, "index.html"),
+        panel: path.resolve(import.meta.dirname, "panel.html"),
+        done: path.resolve(import.meta.dirname, "done.html"),
+      },
+    },
   },
 });

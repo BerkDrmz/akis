@@ -305,6 +305,9 @@ export type Appearance = {
   reduce_motion: boolean;
 };
 
+/** "İndirme tamamlandı" penceresi (C05, `done.rs`). */
+export type DoneItem = { id: number; name: string; size: number | null; dir: string; exists: boolean; category: string | null };
+
 /** İlk açılış penceresi (P10). */
 export type SetupTool = { id: "yt-dlp" | "ffmpeg" | "gallery-dl" | "js"; name: string; path: string | null; allowed: boolean };
 export type SetupBrowser = { id: string; name: string; remind: boolean };
@@ -647,6 +650,14 @@ export const engine = {
   renderReady: (renderer?: string, software?: boolean) => invoke<RenderInfo>("render_ready", { renderer, software }),
   renderInfo: () => invoke<RenderInfo>("render_info"),
   /** Kenar çubuğu, seçili görünüm, sıralama (P11); biçimi `lib/uistate.ts` belirler. */
+  doneItems: () => invoke<DoneItem[]>("done_items"),
+  doneClose: () => invoke<void>("done_close"),
+  doneAct: (id: number, action: "open" | "reveal", keep: boolean) => invoke<void>("done_act", { id, action, keep }),
+  /** `minutes` yoksa Akış yeniden açılana kadar. */
+  doneMute: (minutes: number | null) => invoke<void>("done_mute", { minutes }),
+  doneEnabled: () => invoke<boolean>("done_enabled"),
+  setDoneEnabled: (enabled: boolean) => invoke<void>("set_done_enabled", { enabled }),
+  onDoneChanged: (cb: () => void): Promise<UnlistenFn> => listen("akis://done-changed", () => cb()),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
   onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),

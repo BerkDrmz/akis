@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Ana pencere ve menü çubuğu paneli: yalnızca olay dinleme ve Akış komutları.",
-  "windows": ["main", "panel"],
+  "description": "Ana pencere, menü çubuğu paneli ve İndirme tamamlandı penceresi: yalnızca olay dinleme ve Akış komutları.",
+  "windows": ["main", "panel", "done"],
   "permissions": ["core:default"]
 }

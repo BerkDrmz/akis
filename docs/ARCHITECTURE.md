@@ -186,6 +186,14 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## İndirme tamamlandı penceresi (0.8.0-dev, M2)
+
+- `src-tauri/src/done.rs`, arayüz `src/done/` (ayrı giriş noktası `done.html`). İndirme bitince ekranın sağ altında (ana pencerenin ekranı, iş alanı içinde) küçük bir pencere açılır; odağı çalmaz, her zaman üstte, görev çubuğunda yok. Kapatılınca yok edilir.
+- Tek indirme: Aç, Birlikte aç, Klasörde göster ve dışarı sürükleme kutusu (B08'in `drag_out` komutu çağıran pencereden sürükler). Birden çok: liste, toplam boyut, hepsini sürükleme.
+- Birlikte eklenenler: çekirdek grup tutmaz; eklenme anları zincirleme 2 saniyeden yakın indirmeler bir grup sayılır. Grupta süren indirme varken biten bekletilir; son biten (ya da sürenin başarısız olması / durdurulması) özeti açar. Pencere açıkken biten başka indirmeler aynı pencereye eklenir (en çok 50).
+- Pencere gösterildiyse ya da grup bekleniyorsa "İndirme bitti" sistem bildirimi gitmez. Susturma (30 dakika, 1 saat, 8 saat, Akış yeniden açılana kadar) bellekte tutulur ve bu bildirimi de susturur.
+- Ayar (varsayılan açık) veri klasöründe `tamamlandi.json`; Genel ayarlar → Bildirimler.
+
 ## Görünüm (0.8.0-dev, M2)
 
 - `src-tauri/src/appearance.rs`, veri klasöründe `gorunum.json` (ekrana ve kişiye özgü; ayar aktarımına girmez). Renk kipi (sisteme uy, açık, koyu) uygulamanın teması olarak verilir: pencere çerçevesi ve web görünümünün `prefers-color-scheme` değeri ondan gelir, CSS tek bir `@media` kuralıyla iki kipi çizer. Açılışta pencere görünmeden uygulanır; yanlış renkte kare görünmez. Menü çubuğu paneli de aynı kipte.

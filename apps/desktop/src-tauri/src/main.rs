@@ -6,6 +6,7 @@
 mod adding;
 mod appearance;
 mod crash;
+mod done;
 mod explain;
 mod files;
 mod hotkey;
@@ -582,6 +583,8 @@ fn main() {
             winstate::restore(app.handle());
             // Renk kipi ve arayüz boyutu pencere görünmeden uygulanır (O01).
             appearance::restore(app.handle());
+            // "İndirme tamamlandı" penceresinin ayarı (C05).
+            done::restore(app.handle());
             // Türkçe menü çubuğu ve Yardım menüsü (P12).
             #[cfg(target_os = "macos")]
             match menu::build(app.handle()) {
@@ -768,6 +771,12 @@ fn main() {
             crash::problem_report,
             appearance::appearance,
             appearance::set_appearance,
+            done::done_items,
+            done::done_close,
+            done::done_act,
+            done::done_mute,
+            done::done_enabled,
+            done::set_done_enabled,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,
