@@ -127,4 +127,6 @@ export function formatDate(ms: number) {
 /** Site dinlendirilirken kayıt "sırada" görünür ama görevi sürer. */
 export const isResting = (it: Item) => it.status === "queued" && !!it.error;
 export const canPause = (it: Item) => it.status === "running" || isResting(it);
+/** "Durdur ve sakla" (C02): boyutu bilinmeyen (sonu olmayan) süren akış; gelen kısım dosya olur. */
+export const canKeep = (it: Pick<Item, "status" | "size" | "downloaded">) => it.status === "running" && it.size == null && it.downloaded > 0;
 export const canResume = (it: Item) => !it.needs_link && (it.status === "paused" || it.status === "failed" || (it.status === "queued" && !isResting(it)));

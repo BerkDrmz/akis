@@ -559,6 +559,8 @@ export const engine = {
   },
   add: (req: AddRequest) => invoke<Record>("add_download", { req }),
   pause: (id: number) => invoke<boolean>("pause_download", { id }),
+  /** Sonu olmayan akış: durdur, gelen kısmı dosya olarak sakla (C02). Boyut biliniyorsa false. */
+  stopAndKeep: (id: number) => invoke<boolean>("stop_and_keep", { id }),
   resume: (id: number) => invoke<Record>("resume_download", { id }),
   remove: (id: number, deletePartial: boolean) => invoke<void>("remove_download", { id, deletePartial }),
   reveal: (path: string) => invoke<void>("reveal_in_folder", { path }),

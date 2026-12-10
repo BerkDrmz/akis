@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -35,7 +35,7 @@ import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate
 const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
 import { engine, errorText, isAddError, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
-import { canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
+import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
 import { DEF, resolveLayout, toPrefs, type Col, type ColumnId } from "@/lib/columns";
@@ -662,6 +662,7 @@ export default function App() {
       one && one.status !== "done" && "sep",
       resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? "Başlat" : "Sürdür"}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
       pausable.length > 0 && { label: `Durdur${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
+      one && canKeep(one) && { label: "Durdur ve sakla", icon: Save, onSelect: () => act(engine.stopAndKeep(one.id)) },
       one && one.status !== "running" && { label: one.status === "done" ? "Yeniden indir" : "Baştan indir", icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
       one && one.status !== "done" && one.status !== "running" && { label: "İndirme adresini yenile…", icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
       one && one.status !== "done" && { label: "Bağlantıyı sına…", icon: Stethoscope, onSelect: () => setDiagnose({ url: one.url, id: one.id }) },

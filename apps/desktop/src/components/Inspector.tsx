@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ExternalLink, FolderOpen, Info, Pause, Play, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { ExternalLink, FolderOpen, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import { ErrorCard } from "@/components/ErrorCard";
 import { PreviewCard } from "@/components/PreviewCard";
 import { Button } from "@/components/ui/button";
 import { field } from "@/components/ui/dialog";
 import { engine, errorText, type Category, type FixKind, type Queue } from "@/lib/engine";
 import { explanationOf, useExplanations } from "@/lib/explain";
-import { canPause, canResume, displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
+import { canKeep, canPause, canResume, displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 
 type Props = {
@@ -172,6 +172,7 @@ function Single({
 
       <div className="flex flex-wrap gap-1.5">
         {canPause(it) && <Button size="sm" variant="secondary" onClick={() => act(engine.pause(it.id))}><Pause aria-hidden /> Durdur</Button>}
+        {canKeep(it) && <Button size="sm" variant="secondary" onClick={() => act(engine.stopAndKeep(it.id))} title="Sonu olmayan akış: şimdiye kadar ineni dosya olarak saklar"><Save aria-hidden /> Durdur ve sakla</Button>}
         {canResume(it) && !(x && it.status === "failed" && x.fixes.some((f) => f.kind === "retry")) && <Button size="sm" onClick={() => act(engine.resume(it.id))}><Play aria-hidden /> {it.status === "queued" ? "Başlat" : "Sürdür"}</Button>}
         {it.status === "done" && it.path && !it.missing && (
           <>

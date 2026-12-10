@@ -309,6 +309,12 @@ fn pause_download(m: State<'_, Mgr>, id: DownloadId) -> bool {
     m.pause(id)
 }
 
+/// Sonu olmayan akışı durdurup gelen kısmı dosya olarak saklar (C02).
+#[tauri::command]
+fn stop_and_keep(m: State<'_, Mgr>, id: DownloadId) -> bool {
+    m.stop_and_keep(id)
+}
+
 #[tauri::command]
 fn remove_download(m: State<'_, Mgr>, id: DownloadId, delete_partial: bool) -> Result<(), String> {
     m.remove(id, delete_partial).map_err(err)
@@ -714,6 +720,7 @@ fn main() {
             refresh_link,
             update_download_settings,
             pause_download,
+            stop_and_keep,
             remove_download,
             reveal_in_folder,
             get_network,

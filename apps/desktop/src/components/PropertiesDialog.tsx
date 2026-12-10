@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check as CheckIcon, Copy, Loader2, Pause, ShieldCheck, ShieldX } from "lucide-react";
+import { Check as CheckIcon, Copy, Loader2, Pause, Save, ShieldCheck, ShieldX } from "lucide-react";
 import { DownloadSettingsForm } from "@/components/DownloadDialogs";
 import { FileGlyph, FolderField, Note, Pill, Row, Segmented, typeLabel } from "@/components/add/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import { algoLabel, ALGOS, engine, errorText, type Check, type LogEntry, type Sum } from "@/lib/engine";
-import { displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
+import { canKeep, displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 
 export type PropTab = "general" | "connection" | "checksum" | "history";
@@ -287,7 +287,10 @@ function Connection({ item }: { item: Item }) {
     return (
       <div className="grid justify-items-start gap-3">
         <Note tone="info">Ayarlar indirme dururken değiştirilebilir. Durdurduğunuzda kaldığı yerden sürdürülür.</Note>
-        <Button variant="secondary" size="sm" onClick={() => engine.pause(item.id)}><Pause aria-hidden /> Durdur</Button>
+        <div className="flex gap-1.5">
+          <Button variant="secondary" size="sm" onClick={() => engine.pause(item.id)}><Pause aria-hidden /> Durdur</Button>
+          {canKeep(item) && <Button variant="secondary" size="sm" onClick={() => engine.stopAndKeep(item.id)} title="Sonu olmayan akış: şimdiye kadar ineni dosya olarak saklar"><Save aria-hidden /> Durdur ve sakla</Button>}
+        </div>
       </div>
     );
   return <DownloadSettingsForm key={item.id} record={item} onSaved={() => {}} />;
