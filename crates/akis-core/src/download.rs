@@ -255,7 +255,7 @@ impl DownloadError {
 }
 
 /// İstemci kurulamadı: ayar hatası.
-fn net_error(e: crate::net::NetError) -> DownloadError {
+pub(crate) fn net_error(e: crate::net::NetError) -> DownloadError {
     use crate::net::NetError as N;
     let code = match &e {
         N::BadProxy(_) => Code::Proxy,
@@ -488,7 +488,7 @@ pub fn saved_prefix(dir: &Path, name: &str) -> Option<u64> {
 }
 
 /// `wanted` adının ya da boşta olan ilk numaralı adın (`ad (1).uzantı` …) geçici dosyası.
-fn claim_part(dir: &Path, wanted: &str) -> Result<(String, PartFile), DownloadError> {
+pub(crate) fn claim_part(dir: &Path, wanted: &str) -> Result<(String, PartFile), DownloadError> {
     for n in 0..1000 {
         let name = if n == 0 {
             wanted.to_string()
@@ -784,7 +784,10 @@ pub async fn run(
     })
 }
 
-fn check_scheme(raw: &str, allow_insecure_http: bool) -> Result<reqwest::Url, DownloadError> {
+pub(crate) fn check_scheme(
+    raw: &str,
+    allow_insecure_http: bool,
+) -> Result<reqwest::Url, DownloadError> {
     let url = reqwest::Url::parse(raw).map_err(|e| DownloadError::BadUrl(e.to_string()))?;
     match url.scheme() {
         "https" => Ok(url),
@@ -893,7 +896,7 @@ fn save_resume(path: &Path, s: &ResumeState) {
     }
 }
 
-fn apply_headers(
+pub(crate) fn apply_headers(
     mut rb: reqwest::RequestBuilder,
     headers: &[(String, String)],
 ) -> reqwest::RequestBuilder {
@@ -1057,7 +1060,10 @@ where
 }
 
 /// Yanıt beklenirken de duraklatma hemen işlesin: `None` = duraklatıldı.
-async fn or_cancel<F: std::future::Future>(cancel: &AtomicBool, f: F) -> Option<F::Output> {
+pub(crate) async fn or_cancel<F: std::future::Future>(
+    cancel: &AtomicBool,
+    f: F,
+) -> Option<F::Output> {
     tokio::pin!(f);
     loop {
         if cancel.load(Ordering::Relaxed) {

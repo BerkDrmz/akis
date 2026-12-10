@@ -5,6 +5,7 @@
 //! çağrılmalıdır (görev başlatırlar).
 
 mod adding;
+mod archive;
 mod diagnose;
 mod files;
 mod preview;
@@ -308,6 +309,8 @@ pub struct Manager {
     #[allow(clippy::type_complexity)]
     keeps: Mutex<HashMap<DownloadId, (Arc<AtomicBool>, Arc<Mutex<download::RunReport>>)>>,
     events: broadcast::Sender<Event>,
+    /// Süren ZIP açmanın durdurma bayrağı (A06).
+    zip_cancel: AtomicBool,
     /// Şifresiz HTTP'ye izin (varsayılan kapalı; ayarlardan açılır).
     pub allow_insecure_http: AtomicBool,
     /// Veritabanının sahibi olan süreç bu kilidi tutar (`<db>.lock`, özel kilit).
@@ -392,6 +395,7 @@ impl Manager {
             default_dir,
             active: Mutex::default(),
             keeps: Mutex::default(),
+            zip_cancel: AtomicBool::new(false),
             events,
             allow_insecure_http: AtomicBool::new(false),
             _owner: owner,

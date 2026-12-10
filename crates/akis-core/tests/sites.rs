@@ -1142,3 +1142,142 @@ async fn same_name_downloads_at_once_do_not_share_a_part_file() {
     assert_eq!(paths.len(), 3, "{paths:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Test için küçük ZIP: `(yol, içerik, deflate mi)`.
+fn make_zip(files: &[(&str, &[u8], bool)]) -> Vec<u8> {
+    use std::io::Write;
+    let (mut out, mut cd) = (Vec::new(), Vec::new());
+    for (path, data, deflate) in files {
+        let body = if *deflate {
+            let mut e =
+                flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            e.write_all(data).unwrap();
+            e.finish().unwrap()
+        } else {
+            data.to_vec()
+        };
+        let crc = crc32fast::hash(data);
+        let method: u16 = if *deflate { 8 } else { 0 };
+        let offset = out.len() as u32;
+        let common = |v: &mut Vec<u8>| {
+            v.extend(0u16.to_le_bytes()); // bayrak
+            v.extend(method.to_le_bytes());
+            v.extend([0u8; 4]); // saat, tarih
+            v.extend(crc.to_le_bytes());
+            v.extend((body.len() as u32).to_le_bytes());
+            v.extend((data.len() as u32).to_le_bytes());
+            v.extend((path.len() as u16).to_le_bytes());
+        };
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend(20u16.to_le_bytes());
+        common(&mut out);
+        out.extend(3u16.to_le_bytes()); // yerel ek alan, merkezdekinden farklı uzunlukta
+        out.extend(path.as_bytes());
+        out.extend([0u8; 3]);
+        out.extend(&body);
+        cd.extend(0x0201_4b50u32.to_le_bytes());
+        cd.extend([20u8, 0, 20, 0]);
+        common(&mut cd);
+        cd.extend([0u8; 12]); // ek alan, yorum, disk, öznitelikler
+        cd.extend(offset.to_le_bytes());
+        cd.extend(path.as_bytes());
+    }
+    let cd_off = out.len() as u32;
+    out.extend(&cd);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((cd.len() as u32).to_le_bytes());
+    out.extend(cd_off.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
+#[tokio::test]
+async fn zip_preview_lists_and_extracts_only_chosen_files() {
+    let big = content(3 * MB);
+    let text = b"merhaba arsiv ".repeat(5000);
+    let mut zip = make_zip(&[
+        ("belgeler/", b"", false),
+        ("belgeler/not.txt", &text, true),
+        ("veri/buyuk.bin", &big, false),
+        ("../kacak.txt", b"dikkat", true),
+    ]);
+    let lab = start(zip.clone(), Faults::default()).await;
+    let dir = tmp("zip");
+    let m = manager(&dir);
+    let url = lab.url("arsiv.zip");
+
+    let list = m.zip_list(&url).await.unwrap();
+    assert_eq!(list.size, zip.len() as u64);
+    let names: Vec<_> = list.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "belgeler/",
+            "belgeler/not.txt",
+            "veri/buyuk.bin",
+            "../kacak.txt"
+        ]
+    );
+    assert!(list.entries[0].dir && !list.entries[0].supported);
+    assert_eq!(list.entries[1].size, text.len() as u64);
+    assert!(list.entries[1].compressed < list.entries[1].size);
+    // Liste okunurken arşivin büyük kısmı istenmedi.
+    let asked: u64 = lab
+        .requests()
+        .iter()
+        .filter_map(|r| r.header("range"))
+        .filter_map(|v| {
+            let (a, b) = v.strip_prefix("bytes=")?.split_once('-')?;
+            Some(b.parse::<u64>().ok()? - a.parse::<u64>().ok()? + 1)
+        })
+        .sum();
+    assert!(asked < 200 << 10, "liste için {asked} bayt istendi");
+
+    let got = m
+        .zip_extract(&url, &[1, 3], None, &|_, _| {})
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 2);
+    assert_eq!(std::fs::read(dir.join("not.txt")).unwrap(), text);
+    // Arşivdeki `../` klasör dışına çıkamaz.
+    assert_eq!(got[1].path, dir.join("kacak.txt"));
+    assert_eq!(std::fs::read(&got[1].path).unwrap(), b"dikkat");
+    assert!(!dir.join("buyuk.bin").exists());
+
+    // Bozuk veri: CRC tutmaz, yarım dosya kalmaz.
+    let start_of_big = zip
+        .windows(14)
+        .position(|w| w == b"veri/buyuk.bin")
+        .unwrap()
+        + "veri/buyuk.bin".len()
+        + 3;
+    zip[start_of_big + 1000] ^= 0xFF;
+    let bad = start(zip, Faults::default()).await;
+    let err = m
+        .zip_extract(&bad.url("arsiv.zip"), &[2], None, &|_, _| {})
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("CRC-32"), "{err}");
+    assert!(!dir.join("buyuk.bin").exists());
+    assert!(std::fs::read_dir(&dir).unwrap().all(|e| {
+        !e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".akis.part")
+    }));
+    // Aralık desteklemeyen sunucu: açık bir hata, indirme yok.
+    let plain = start(
+        make_zip(&[("a.txt", b"a", false)]),
+        Faults {
+            ignore_ranges: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let err = m.zip_list(&plain.url("a.zip")).await.unwrap_err();
+    assert!(err.to_string().contains("aralık"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

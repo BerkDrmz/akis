@@ -18,6 +18,7 @@ pub mod schedule;
 pub mod secrets;
 pub mod state;
 pub mod storage;
+pub mod zip;
 
 pub use categories::Category;
 pub use download::{DownloadError, DownloadOptions, Outcome, Progress, run};

@@ -28,6 +28,8 @@ trash = "5"
 jiff = "1.1.0"
 md-5 = "0.10"
 crc32fast = "1"
+# ZIP önizlemede (A06) deflate açma; saf Rust (miniz_oxide).
+flate2 = "1"
 log = "0.4"
 
 [target.'cfg(unix)'.dependencies]

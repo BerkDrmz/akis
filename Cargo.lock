@@ -53,6 +53,7 @@ version = "0.8.0-dev"
 dependencies = [
  "akis-lab",
  "crc32fast",
+ "flate2",
  "futures-util",
  "hex",
  "hickory-resolver",

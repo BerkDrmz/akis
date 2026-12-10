@@ -39,6 +39,8 @@ const USAGE: &str = "kullanım:
   akis rules add SİTE [BAĞLANTI AYARI]     en üste ekler; SİTE: example.com, *.example.com
   akis rules rm SİTE
   akis hosts [forget SUNUCU]    öğrenilen sunucu profilleri (bağlantı sınırı, geri çekilme)
+  akis zip URL [SIRA…] [-o KLASÖR]   ZIP'in içindekiler (arşiv inmez); sıra numaraları
+           verilirse yalnızca o dosyaları indirip açar, CRC-32 ile doğrular
   akis cert URL [--trust]       sitenin sertifikası; --trust yalnızca bu parmak izine güvenir
   akis prefs [set] [--connections N] [--allow-more on|off] [--ignore-mtime on|off]
              [--duplicates ask|number|replace|reuse] [--category-folders on|off]
@@ -910,6 +912,67 @@ async fn main() {
                     0
                 }
                 Some(other) => die(&format!("bilinmeyen hosts komutu: {other}")),
+            }
+        }
+        Some("zip") => {
+            let url = a
+                .positional
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| die("bir ZIP adresi verin"));
+            let picks: Vec<usize> = a.positional[2..]
+                .iter()
+                .map(|v| {
+                    v.parse()
+                        .unwrap_or_else(|_| die(&format!("sıra numarası değil: {v}")))
+                })
+                .collect();
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            if picks.is_empty() {
+                match m.zip_list(&url).await {
+                    Err(e) => fail(e),
+                    Ok(l) if a.json => {
+                        print_json(&l);
+                        0
+                    }
+                    Ok(l) => {
+                        for e in &l.entries {
+                            let note = if e.dir {
+                                "klasör"
+                            } else if e.encrypted {
+                                "şifreli"
+                            } else if !e.supported {
+                                "açılamaz"
+                            } else {
+                                ""
+                            };
+                            println!(
+                                "{:>5}  {:>10}  {}  {note}",
+                                e.index,
+                                human(e.size as f64),
+                                e.path
+                            );
+                        }
+                        eprintln!("{} girdi, arşiv {}", l.entries.len(), human(l.size as f64));
+                        0
+                    }
+                }
+            } else {
+                match m.zip_extract(&url, &picks, a.out.clone(), &|_, _| {}).await {
+                    Err(e) => fail(e),
+                    Ok(done) if a.json => {
+                        print_json(&done);
+                        0
+                    }
+                    Ok(done) => {
+                        for d in &done {
+                            println!("{}", d.path.display());
+                        }
+                        eprintln!("{} dosya açıldı, CRC-32 doğrulandı", done.len());
+                        0
+                    }
+                }
             }
         }
         Some("cert") => {
