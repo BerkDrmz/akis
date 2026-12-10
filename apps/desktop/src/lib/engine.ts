@@ -172,9 +172,10 @@ export interface Schedule {
 }
 export const emptySchedule = (): Schedule => ({ on_launch: false, start: null, stop: null, retries: 0, keep_awake: false, when_done: { kind: "nothing" } });
 
-/** Kuyruk bitince geri sayımla bekleyen iş. */
+/** Kuyruk ya da tek indirme bitince geri sayımla bekleyen iş (E05, C04). */
 export interface AfterPending {
   queue: string;
+  is_download?: boolean;
   action: AfterQueue;
   deadline_ms: number;
 }
@@ -540,19 +541,24 @@ export interface LiveDetail {
   conns: LiveConn[];
 }
 
-/** İlerleme penceresi ayarları (`progress.rs`, C01). */
+/** Tek indirme bitince yapılacak iş (`progress.rs`, C04). */
+export type AfterDownload = "nothing" | "open_file" | "reveal_folder" | "quit" | "sleep" | "hibernate" | "shutdown";
+
+/** İlerleme penceresi ayarları (`progress.rs`, C01, C04). */
 export interface ProgressSettings {
   show_on_start: boolean;
   start_minimized: boolean;
+  show_tabs: boolean;
 }
 
-/** İlerleme penceresi ilk verisi (`progress.rs`, C01). */
+/** İlerleme penceresi ilk verisi (`progress.rs`, C01, C04). */
 export interface ProgressSnapshot {
   record: Record;
   detail: LiveDetail | null;
   bps: number;
   connections: number;
   settings: ProgressSettings;
+  after: AfterDownload;
 }
 
 export type EngineEvent =
@@ -769,6 +775,8 @@ export const engine = {
   progressOpen: (id: number) => invoke<void>("progress_open", { id }),
   progressClose: (id: number) => invoke<void>("progress_close", { id }),
   progressSnapshot: (id: number) => invoke<ProgressSnapshot>("progress_snapshot", { id }),
+  progressSetAfter: (id: number, action: AfterDownload) => invoke<AfterDownload>("progress_set_after", { id, action }),
+  progressSetTabs: (id: number, showTabs: boolean) => invoke<ProgressSettings>("progress_set_tabs", { id, showTabs }),
   progressSettings: () => invoke<ProgressSettings>("progress_settings_get"),
   setProgressSettings: (settings: ProgressSettings) => invoke<ProgressSettings>("progress_settings_set", { settings }),
   appearance: () => invoke<Appearance>("appearance"),

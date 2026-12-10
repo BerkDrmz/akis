@@ -825,6 +825,8 @@ fn main() {
             progress::progress_open,
             progress::progress_close,
             progress::progress_snapshot,
+            progress::progress_set_after,
+            progress::progress_set_tabs,
             progress::progress_settings_get,
             progress::progress_settings_set,
             crash::send_crash_report,

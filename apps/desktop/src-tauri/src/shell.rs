@@ -26,10 +26,12 @@ const TRAY_ID: &str = "akis";
 /// Geri sayım süresi (sn).
 pub const COUNTDOWN_SECS: u64 = 60;
 
-/// Bekleyen "kuyruk bitince" işi; arayüz geri sayımı gösterir.
+/// Bekleyen "kuyruk ya da indirme bitince" işi; arayüz geri sayımı gösterir.
 #[derive(Debug, Clone, Serialize)]
 pub struct AfterPending {
     pub queue: String,
+    #[serde(default)]
+    pub is_download: bool,
     pub action: AfterQueue,
     /// İşin yapılacağı an (Unix ms).
     pub deadline_ms: i64,
@@ -572,10 +574,14 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                         notice(app, &msg);
                     }
                 }
-                action => begin_countdown(app, qname, action.clone()),
+                action => begin_countdown(app, qname, false, action.clone()),
             }
         }
     }
+}
+
+pub fn notify_notice(app: &AppHandle, text: &str) {
+    notice(app, text);
 }
 
 fn notice(app: &AppHandle, text: &str) {
@@ -593,7 +599,12 @@ fn emit_after(app: &AppHandle) {
 /// Tam ekran (oyun, sunum) sürerken geri sayım en çok bu kadar ertelenir (O08).
 const COUNTDOWN_DEFER: Duration = Duration::from_secs(60 * 60);
 
-fn begin_countdown(app: &AppHandle, queue: &str, action: AfterQueue) {
+/// Kuyruk (E05) ya da tek indirme (C04) bitince 60 sn geri sayımlı sistem işi başlatır.
+pub fn start_countdown(app: &AppHandle, label: &str, is_download: bool, action: AfterQueue) {
+    begin_countdown(app, label, is_download, action);
+}
+
+fn begin_countdown(app: &AppHandle, queue: &str, is_download: bool, action: AfterQueue) {
     let token = app.state::<Shell>().token.fetch_add(1, Ordering::SeqCst) + 1;
     let queue = queue.to_string();
     // O08: başka bir uygulama tam ekrandayken pencere öne gelmez, iş de yapılmaz; geri sayım tam
@@ -606,6 +617,7 @@ fn begin_countdown(app: &AppHandle, queue: &str, action: AfterQueue) {
             }
             *shell.after.lock().unwrap() = Some(AfterPending {
                 queue,
+                is_download,
                 action,
                 deadline_ms: now_ms() + COUNTDOWN_SECS as i64 * 1000,
                 token,

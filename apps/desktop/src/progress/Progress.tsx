@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { CheckCircle2, EyeOff, Pause, Play, RefreshCw, Save, ShieldAlert, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, EyeOff, Pause, Play, RefreshCw, Save, ShieldAlert, X } from "lucide-react";
 import { FileGlyph } from "@/components/add/parts";
 import { SegmentMap } from "@/components/SegmentMap";
 import { ServerPlace } from "@/components/ServerPlace";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import {
   engine,
   errorText,
+  type AfterDownload,
   type LiveDetail,
   type ProgressSettings,
   type Record as DownloadRecord,
@@ -40,10 +41,24 @@ function formatSpeed(bps: number): string {
   return `${formatBytes(bps)}${t("/sn", "/s")}`;
 }
 
+const mac = navigator.platform.includes("Mac");
+
+const AFTER_OPTIONS: { value: AfterDownload; label: string; countdown?: boolean }[] = [
+  { value: "nothing", label: t("Hiçbir şey yapma", "Do nothing") },
+  { value: "open_file", label: t("Dosyayı aç", "Open file") },
+  { value: "reveal_folder", label: t("Klasörde göster", mac ? "Show in Finder" : "Show in folder") },
+  { value: "quit", label: t("Akış'tan çık", "Quit Akış"), countdown: true },
+  { value: "sleep", label: t("Bilgisayarı uyut", "Put computer to sleep"), countdown: true },
+  { value: "hibernate", label: t("Hazırda beklet", "Hibernate"), countdown: true },
+  { value: "shutdown", label: t("Bilgisayarı kapat", "Shut down computer"), countdown: true },
+];
+
+type TabId = "connections" | "after";
+
 /**
- * İlerleme penceresi (C01): indirme durumu, devam edilebilirlik, sunucu konumu (C03),
- * canlı bağlantı haritası çubuğu, bağlantı tablosu, Duraklat / Sürdür, İptal, simge durumunda
- * başlatma ve tepsiye gizleme.
+ * İlerleme penceresi (C01, C04): indirme durumu, devam edilebilirlik, sunucu konumu (C03),
+ * canlı bağlantı haritası çubuğu, Bağlantılar / Bitince sekmeleri (gizlenebilir), Duraklat /
+ * Sürdür, İptal, simge durumunda başlatma ve tepsiye gizleme.
  */
 export function Progress() {
   const id = Number(new URLSearchParams(window.location.search).get("id"));
@@ -51,10 +66,14 @@ export function Progress() {
   const [detail, setDetail] = useState<LiveDetail | null>(null);
   const [bps, setBps] = useState(0);
   const [connsCount, setConnsCount] = useState(0);
-  const [settings, setSettings] = useState<ProgressSettings>({ show_on_start: true, start_minimized: false });
+  const [settings, setSettings] = useState<ProgressSettings>({ show_on_start: true, start_minimized: false, show_tabs: true });
+  const [after, setAfter] = useState<AfterDownload>("nothing");
+  const [hibernate, setHibernate] = useState(false);
+  const [tab, setTab] = useState<TabId>("connections");
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const minId = useId();
+  const afterId = useId();
   useExplanations();
 
   const load = useCallback(() => {
@@ -67,12 +86,14 @@ export function Progress() {
         setBps(snap.bps);
         setConnsCount(snap.connections);
         setSettings(snap.settings);
+        setAfter(snap.after);
       })
       .catch((e) => setError(errorText(e)));
   }, [id]);
 
   useEffect(() => {
     void loadExplanations();
+    engine.canHibernate().then(setHibernate).catch(() => {});
     load();
     const off = engine.onEvent((e) => {
       if (e.kind === "progress" && e.id === id) {
@@ -165,6 +186,17 @@ export function Progress() {
     const next = { ...settings, start_minimized };
     setSettings(next);
     engine.setProgressSettings(next).then(setSettings, () => setSettings(settings));
+  };
+
+  const toggleTabs = () => {
+    const show = !settings.show_tabs;
+    setSettings((s) => ({ ...s, show_tabs: show }));
+    engine.progressSetTabs(id, show).then(setSettings, () => setSettings(settings));
+  };
+
+  const changeAfter = (action: AfterDownload) => {
+    setAfter(action);
+    engine.progressSetAfter(id, action).then(setAfter, (e) => setError(errorText(e)));
   };
 
   const cancelDownload = async () => {
@@ -286,76 +318,173 @@ export function Progress() {
           </p>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border">
-          <div className="grid grid-cols-[2.25rem_1fr_7.5rem_6.5rem_5.5rem] items-center gap-2 border-b border-border bg-muted/40 px-2.5 py-1.5 text-11 font-medium text-muted-foreground">
-            <span>#</span>
-            <span>{t("Durum", "Status")}</span>
-            <span>{t("Aralık", "Range")}</span>
-            <span>{t("İnen", "Downloaded")}</span>
-            <span className="text-right">{t("Hız", "Speed")}</span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border/60">
-            {conns.length > 0 ? (
-              conns.map((c, idx) => {
-                const segTotal = Math.max(0, c.end - c.start);
-                const segDone = Math.max(0, Math.min(segTotal, c.pos - c.start));
-                const segPct = segTotal > 0 ? Math.min(100, (segDone / segTotal) * 100) : 0;
-                const receiving = running && c.bps > 0;
-                return (
-                  <div
-                    key={c.id}
-                    className="grid grid-cols-[2.25rem_1fr_7.5rem_6.5rem_5.5rem] items-center gap-2 px-2.5 py-1.5 text-xs tabular-nums"
-                  >
-                    <span className="text-muted-foreground">{idx + 1}</span>
-                    <span className="flex items-center gap-1.5 truncate">
-                      <span
-                        className={cn(
-                          "size-1.5 shrink-0 rounded-full",
-                          receiving ? "bg-primary" : "bg-muted-foreground/50",
-                        )}
-                      />
-                      <span className="truncate">
-                        {receiving
-                          ? t("Veri alınıyor", "Receiving")
-                          : running
-                            ? t("Bağlanıyor…", "Connecting…")
-                            : t("Beklemede", "Idle")}
-                      </span>
-                    </span>
-                    <span className="truncate text-11 text-muted-foreground">
-                      {c.end > c.start
-                        ? `${formatBytes(c.start)} – ${formatBytes(c.end)}`
-                        : t("Tek akış", "Single stream")}
-                    </span>
-                    <span className="grid gap-0.5">
-                      <span className="truncate text-11">{formatBytes(segDone)}</span>
-                      {segTotal > 0 && (
-                        <span className="h-1 w-full overflow-hidden rounded-full bg-muted">
-                          <span className="block h-full bg-primary" style={{ width: `${segPct}%` }} />
-                        </span>
-                      )}
-                    </span>
-                    <span className="truncate text-right text-11 text-muted-foreground">
-                      {formatSpeed(c.bps)}
-                    </span>
-                  </div>
-                );
-              })
+        {/* Sekme çubuğu ve "Sekmeleri gizle" (C04) */}
+        <div className="flex items-center justify-between gap-2">
+          {settings.show_tabs ? (
+            <div role="tablist" aria-label={t("İlerleme ayrıntıları", "Progress details")} className="inline-flex rounded-lg bg-muted p-0.5">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "connections"}
+                onClick={() => setTab("connections")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  tab === "connections" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t("Bağlantılar", "Connections")}
+                {conns.length > 0 && (
+                  <span className="rounded-full bg-muted px-1.5 text-10 tabular-nums text-muted-foreground">
+                    {conns.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "after"}
+                onClick={() => setTab("after")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  tab === "after" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t("Bitince", "When done")}
+                {after !== "nothing" && <span className="size-1.5 rounded-full bg-primary" aria-hidden />}
+              </button>
+            </div>
+          ) : (
+            <span className="text-11 text-muted-foreground">
+              {after !== "nothing"
+                ? `${t("Bitince", "When done")}: ${AFTER_OPTIONS.find((o) => o.value === after)?.label ?? ""}`
+                : ""}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={toggleTabs}
+            aria-expanded={settings.show_tabs}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-11 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {settings.show_tabs ? (
+              <>
+                <ChevronUp className="size-3.5" aria-hidden />
+                {t("Sekmeleri gizle", "Hide tabs")}
+              </>
             ) : (
-              <div className="flex h-full items-center justify-center px-4 py-6 text-center text-xs text-muted-foreground">
-                {running
-                  ? t("Sunucuya bağlanılıyor…", "Connecting to server…")
-                  : record.status === "paused"
-                    ? t("İndirme duraklatıldı. Sürdür düğmesiyle kaldığı yerden devam eder.", "Download is paused. Click Resume to continue where it left off.")
-                    : record.status === "queued"
-                      ? t("Sırasını bekliyor.", "Waiting in queue.")
-                      : failed
-                        ? t("Etkin bağlantı yok.", "No active connections.")
-                        : t("Tamamlandı.", "Completed.")}
-              </div>
+              <>
+                <ChevronDown className="size-3.5" aria-hidden />
+                {t("Sekmeleri göster", "Show tabs")}
+              </>
             )}
-          </div>
+          </button>
         </div>
+
+        {settings.show_tabs && tab === "connections" && (
+          <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border">
+            <div className="grid grid-cols-[2.25rem_1fr_7.5rem_6.5rem_5.5rem] items-center gap-2 border-b border-border bg-muted/40 px-2.5 py-1.5 text-11 font-medium text-muted-foreground">
+              <span>#</span>
+              <span>{t("Durum", "Status")}</span>
+              <span>{t("Aralık", "Range")}</span>
+              <span>{t("İnen", "Downloaded")}</span>
+              <span className="text-right">{t("Hız", "Speed")}</span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-border/60">
+              {conns.length > 0 ? (
+                conns.map((c, idx) => {
+                  const segTotal = Math.max(0, c.end - c.start);
+                  const segDone = Math.max(0, Math.min(segTotal, c.pos - c.start));
+                  const segPct = segTotal > 0 ? Math.min(100, (segDone / segTotal) * 100) : 0;
+                  const receiving = running && c.bps > 0;
+                  return (
+                    <div
+                      key={c.id}
+                      className="grid grid-cols-[2.25rem_1fr_7.5rem_6.5rem_5.5rem] items-center gap-2 px-2.5 py-1.5 text-xs tabular-nums"
+                    >
+                      <span className="text-muted-foreground">{idx + 1}</span>
+                      <span className="flex items-center gap-1.5 truncate">
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            receiving ? "bg-primary" : "bg-muted-foreground/50",
+                          )}
+                        />
+                        <span className="truncate">
+                          {receiving
+                            ? t("Veri alınıyor", "Receiving")
+                            : running
+                              ? t("Bağlanıyor…", "Connecting…")
+                              : t("Beklemede", "Idle")}
+                        </span>
+                      </span>
+                      <span className="truncate text-11 text-muted-foreground">
+                        {c.end > c.start
+                          ? `${formatBytes(c.start)} – ${formatBytes(c.end)}`
+                          : t("Tek akış", "Single stream")}
+                      </span>
+                      <span className="grid gap-0.5">
+                        <span className="truncate text-11">{formatBytes(segDone)}</span>
+                        {segTotal > 0 && (
+                          <span className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                            <span className="block h-full bg-primary" style={{ width: `${segPct}%` }} />
+                          </span>
+                        )}
+                      </span>
+                      <span className="truncate text-right text-11 text-muted-foreground">
+                        {formatSpeed(c.bps)}
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="flex h-full items-center justify-center px-4 py-6 text-center text-xs text-muted-foreground">
+                  {running
+                    ? t("Sunucuya bağlanılıyor…", "Connecting to server…")
+                    : record.status === "paused"
+                      ? t("İndirme duraklatıldı. Sürdür düğmesiyle kaldığı yerden devam eder.", "Download is paused. Click Resume to continue where it left off.")
+                      : record.status === "queued"
+                        ? t("Sırasını bekliyor.", "Waiting in queue.")
+                        : failed
+                          ? t("Etkin bağlantı yok.", "No active connections.")
+                          : t("Tamamlandı.", "Completed.")}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {settings.show_tabs && tab === "after" && (
+          <div role="tabpanel" className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border p-3">
+            <div className="grid gap-1.5">
+              <label htmlFor={afterId} className="text-xs font-medium">
+                {t("Bu indirme bitince", "When this download finishes")}
+              </label>
+              <select
+                id={afterId}
+                className="h-8 rounded-md border border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                value={after}
+                onChange={(e) => changeAfter(e.target.value as AfterDownload)}
+              >
+                {AFTER_OPTIONS.filter((o) => o.value !== "hibernate" || hibernate || after === "hibernate").map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {AFTER_OPTIONS.find((o) => o.value === after)?.countdown
+                ? t(
+                    "İndirme bitince 60 saniyelik geri sayım başlar; vazgeçebilir ya da hemen yaptırabilirsiniz. Başka bir uygulama tam ekrandayken ertelenir. Bu pencereyi tepsiye gizleseniz de seçim geçerli kalır.",
+                    "A 60-second countdown starts when the download finishes; you can cancel or run it right away. Deferred while another app is full-screen. Applies even if you hide this window to the tray.",
+                  )
+                : t(
+                    "Seçim yalnızca bu indirme içindir ve pencere tepsiye gizlense de bitince uygulanır.",
+                    "Applies only to this download and still runs if you hide this window to the tray.",
+                  )}
+            </p>
+          </div>
+        )}
       </main>
 
       {/* Alt denetimler: simge durumunda başlat, tepsiye gizle, Duraklat/Sürdür, İptal */}

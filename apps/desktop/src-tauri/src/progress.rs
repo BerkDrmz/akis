@@ -13,10 +13,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use akis_core::download::LiveDetail;
-use akis_core::{DownloadId, Manager, Record, Status};
+use akis_core::{AfterQueue, DownloadId, Manager, Record, Status, power};
 use serde::{Deserialize, Serialize};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
-use tauri::{AppHandle, Manager as _, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, LogicalSize, Manager as _, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 use crate::lang::{self, t};
 use crate::{Mgr, err};
@@ -24,11 +26,38 @@ use crate::{Mgr, err};
 const FILE: &str = "ilerleme.json";
 const PREFIX: &str = "progress-";
 const WIDTH: f64 = 560.0;
-const HEIGHT: f64 = 430.0;
+const HEIGHT: f64 = 460.0;
+const COMPACT_HEIGHT: f64 = 258.0;
 const MIN_WIDTH: f64 = 460.0;
-const MIN_HEIGHT: f64 = 320.0;
+const MIN_HEIGHT: f64 = 230.0;
 /// Kendiliğinden aynı anda en çok bu kadar ilerleme penceresi açılır (toplu eklemede boğmasın).
 const MAX_AUTO: usize = 4;
+
+/// Tek indirme bitince yapılacak iş (C04; bellekte tutulur).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterDownload {
+    #[default]
+    Nothing,
+    OpenFile,
+    RevealFolder,
+    Quit,
+    Sleep,
+    Hibernate,
+    Shutdown,
+}
+
+impl AfterDownload {
+    fn system_action(self) -> Option<AfterQueue> {
+        match self {
+            AfterDownload::Quit => Some(AfterQueue::Quit),
+            AfterDownload::Sleep => Some(AfterQueue::Sleep),
+            AfterDownload::Hibernate => Some(AfterQueue::Hibernate),
+            AfterDownload::Shutdown => Some(AfterQueue::Shutdown),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,6 +66,8 @@ pub struct ProgressSettings {
     pub show_on_start: bool,
     /// Kendiliğinden açılan ilerleme penceresi simge durumunda başlasın.
     pub start_minimized: bool,
+    /// Bağlantılar / Bitince sekmeleri görünür mü (C04).
+    pub show_tabs: bool,
 }
 
 impl Default for ProgressSettings {
@@ -44,6 +75,7 @@ impl Default for ProgressSettings {
         Self {
             show_on_start: true,
             start_minimized: false,
+            show_tabs: true,
         }
     }
 }
@@ -53,6 +85,8 @@ pub struct ProgressState {
     saved: Mutex<ProgressSettings>,
     /// Son pencere başlığı / ilerleme yüzdesi (gereksiz OS çağrısını önler).
     last_bar: Mutex<HashMap<DownloadId, Option<u64>>>,
+    /// İndirme başına "bitince" eylemi (C04; pencere gizlense de bitince uygulanır).
+    after: Mutex<HashMap<DownloadId, AfterDownload>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +96,7 @@ pub struct ProgressSnapshot {
     pub bps: f64,
     pub connections: usize,
     pub settings: ProgressSettings,
+    pub after: AfterDownload,
 }
 
 pub fn label(id: DownloadId) -> String {
@@ -154,9 +189,13 @@ fn build_window(
 ) -> tauri::Result<WebviewWindow> {
     let lbl = label(id);
     let url = format!("progress.html?id={id}");
+    let show_tabs = app
+        .try_state::<ProgressState>()
+        .is_none_or(|st| st.saved.lock().unwrap().show_tabs);
+    let height = if show_tabs { HEIGHT } else { COMPACT_HEIGHT };
     let mut b = WebviewWindowBuilder::new(app, &lbl, WebviewUrl::App(url.into()))
         .title(title)
-        .inner_size(WIDTH, HEIGHT)
+        .inner_size(WIDTH, height)
         .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
         .resizable(true)
         .focused(!minimized)
@@ -181,7 +220,7 @@ fn build_window(
         let ah = f64::from(area.size.height) / scale;
         let step = (open_count(app).saturating_sub(1) % 6) as f64 * 28.0;
         let x = ox + ((aw - WIDTH) / 2.0 + step).max(16.0).min((aw - WIDTH - 16.0).max(16.0));
-        let y = oy + ((ah - HEIGHT) / 2.0 + step).max(16.0).min((ah - HEIGHT - 16.0).max(16.0));
+        let y = oy + ((ah - height) / 2.0 + step).max(16.0).min((ah - height - 16.0).max(16.0));
         let _ = w.set_position(tauri::LogicalPosition::new(x, y));
     }
     if minimized {
@@ -318,16 +357,51 @@ pub fn on_progress(app: &AppHandle, id: DownloadId, downloaded: u64, total: Opti
     let _ = w.set_title(&title_for(&display, pct, en));
 }
 
-/// İndirme bitti / duraklatıldı / başarısız oldu: bittiyse pencereyi kapat (C05 devralır);
-/// duraklatıldıysa görev çubuğu ilerlemesini duraklatılmış göster.
+fn run_after_download(app: &AppHandle, r: &Record, action: AfterDownload) {
+    let en = lang::is_en(app);
+    match action {
+        AfterDownload::Nothing => {}
+        AfterDownload::OpenFile => {
+            if let Some(p) = r.path.as_deref()
+                && let Err(e) = power::open_path(p)
+            {
+                let msg = if en {
+                    format!("Could not open {}: {e}", p.display())
+                } else {
+                    format!("{} açılamadı: {e}", p.display())
+                };
+                crate::shell::notify_notice(app, &msg);
+            }
+        }
+        AfterDownload::RevealFolder => {
+            if let Some(p) = r.path.as_deref() {
+                let _ = crate::reveal(p);
+            }
+        }
+        other => {
+            if let Some(sys) = other.system_action() {
+                crate::shell::start_countdown(app, &record_name(r), true, sys);
+            }
+        }
+    }
+}
+
+/// İndirme bitti / duraklatıldı / başarısız oldu: bittiyse "bitince" eylemini uygular (pencere
+/// gizlense de) ve pencereyi kapatır (C05 devralır); duraklatıldıysa görev çubuğu ilerlemesini
+/// duraklatılmış gösterir.
 pub fn on_status(app: &AppHandle, r: &Record) {
+    if let Some(st) = app.try_state::<ProgressState>() {
+        st.last_bar.lock().unwrap().remove(&r.id);
+        if r.status == Status::Done
+            && let Some(action) = st.after.lock().unwrap().remove(&r.id)
+        {
+            run_after_download(app, r, action);
+        }
+    }
     let lbl = label(r.id);
     let Some(w) = app.get_webview_window(&lbl) else {
         return;
     };
-    if let Some(st) = app.try_state::<ProgressState>() {
-        st.last_bar.lock().unwrap().remove(&r.id);
-    }
     match r.status {
         Status::Done => {
             let _ = w.destroy();
@@ -357,6 +431,7 @@ pub fn on_status(app: &AppHandle, r: &Record) {
 pub fn on_removed(app: &AppHandle, id: DownloadId) {
     if let Some(st) = app.try_state::<ProgressState>() {
         st.last_bar.lock().unwrap().remove(&id);
+        st.after.lock().unwrap().remove(&id);
     }
     if let Some(w) = app.get_webview_window(&label(id)) {
         let _ = w.destroy();
@@ -421,13 +496,59 @@ pub fn progress_snapshot(
         ),
         _ => (0.0, 0),
     };
+    let after = st
+        .after
+        .lock()
+        .unwrap()
+        .get(&id)
+        .copied()
+        .unwrap_or_default();
     Ok(ProgressSnapshot {
         record,
         detail,
         bps,
         connections,
         settings: *st.saved.lock().unwrap(),
+        after,
     })
+}
+
+#[tauri::command]
+pub fn progress_set_after(
+    st: State<'_, ProgressState>,
+    id: DownloadId,
+    action: AfterDownload,
+) -> AfterDownload {
+    let mut map = st.after.lock().unwrap();
+    if action == AfterDownload::Nothing {
+        map.remove(&id);
+    } else {
+        map.insert(id, action);
+    }
+    action
+}
+
+#[tauri::command]
+pub fn progress_set_tabs(
+    app: AppHandle,
+    st: State<'_, ProgressState>,
+    id: DownloadId,
+    show_tabs: bool,
+) -> Result<ProgressSettings, String> {
+    let mut next = *st.saved.lock().unwrap();
+    next.show_tabs = show_tabs;
+    save(&st, next)?;
+    if let Some(w) = app.get_webview_window(&label(id)) {
+        let width = w
+            .inner_size()
+            .ok()
+            .and_then(|s| w.scale_factor().ok().map(|f| f64::from(s.width) / f))
+            .unwrap_or(WIDTH)
+            .max(MIN_WIDTH);
+        let height = if show_tabs { HEIGHT } else { COMPACT_HEIGHT };
+        let _ = w.set_size(LogicalSize::new(width, height));
+    }
+    Ok(next)
 }
 
 #[tauri::command]
@@ -453,10 +574,31 @@ mod tests {
         let d = ProgressSettings::default();
         assert!(d.show_on_start);
         assert!(!d.start_minimized);
+        assert!(d.show_tabs);
         let parsed: ProgressSettings =
-            serde_json::from_str(r#"{"start_minimized":true}"#).unwrap();
+            serde_json::from_str(r#"{"start_minimized":true,"show_tabs":false}"#).unwrap();
         assert!(parsed.show_on_start);
         assert!(parsed.start_minimized);
+        assert!(!parsed.show_tabs);
+    }
+
+    #[test]
+    fn after_download_maps_system_actions_and_serializes() {
+        assert_eq!(AfterDownload::Nothing.system_action(), None);
+        assert_eq!(AfterDownload::OpenFile.system_action(), None);
+        assert_eq!(AfterDownload::RevealFolder.system_action(), None);
+        assert_eq!(AfterDownload::Quit.system_action(), Some(AfterQueue::Quit));
+        assert_eq!(AfterDownload::Sleep.system_action(), Some(AfterQueue::Sleep));
+        assert_eq!(
+            AfterDownload::Hibernate.system_action(),
+            Some(AfterQueue::Hibernate)
+        );
+        assert_eq!(
+            AfterDownload::Shutdown.system_action(),
+            Some(AfterQueue::Shutdown)
+        );
+        let s = serde_json::to_string(&AfterDownload::RevealFolder).unwrap();
+        assert_eq!(s, r#""reveal_folder""#);
     }
 
     #[test]

@@ -139,8 +139,11 @@ export function AfterQueueDialog({ pending }: { pending: AfterPending }) {
     return () => clearInterval(timer);
   }, [pending.deadline_ms]);
   const what = AFTER_TEXT[pending.action.kind] ?? t("İş yapılacak", "An action will run");
+  const title = pending.is_download
+    ? t(`"${pending.queue}" bitti`, `"${pending.queue}" finished`)
+    : t(`"${pending.queue}" kuyruğu bitti`, `Queue "${pending.queue}" finished`);
   return (
-    <Dialog title={t(`"${pending.queue}" kuyruğu bitti`, `Queue "${pending.queue}" finished`)} onClose={() => engine.cancelAfterQueue()} className="max-w-sm">
+    <Dialog title={title} onClose={() => engine.cancelAfterQueue()} className="max-w-sm">
       <div className="flex items-center gap-3">
         <Power className="size-8 shrink-0 text-muted-foreground" aria-hidden />
         <p className="text-sm" role="timer" aria-live="polite">

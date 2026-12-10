@@ -205,7 +205,8 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 ## İlerleme penceresi (0.8.0-dev, M2)
 
 - Çekirdek: `Planner::segments` etkin segmentlerin `[start, pos, end)` görünümünü verir; `download::{LiveConn, LiveDetail}` HTTP (çok bağlantı ve tek akış) ve FTP/FTPS ilerleme raporlarında saniyede en çok 4 kez `Event::Progress.detail` ile yayımlanır ve `Manager::live` önbelleğinde tutulur. `Manager::live_detail(id)` duraklatılmış indirmelerde `.akis.part.json`'daki kayıtlı aralıkları (`download::saved_ranges`) okuyarak harita çubuğunu sürdürür.
-- Masaüstü: `src-tauri/src/progress.rs`, ayrı giriş noktası `progress.html?id=<id>` → `src/progress/Progress.tsx` ve `components/SegmentMap.tsx` (`capabilities/default.json` içinde `progress-*`). Ayar veri klasöründe `ilerleme.json` (`0600`, varsayılan `show_on_start: true`, `start_minimized: false`).
+- Masaüstü: `src-tauri/src/progress.rs`, ayrı giriş noktası `progress.html?id=<id>` → `src/progress/Progress.tsx` ve `components/SegmentMap.tsx` (`capabilities/default.json` içinde `progress-*`). Ayar veri klasöründe `ilerleme.json` (`0600`, varsayılan `show_on_start: true`, `start_minimized: false`, `show_tabs: true`).
+- Sekmeler (C04): "Bağlantılar" ve "Bitince" (dosyayı aç, klasörde göster, Akış'tan çık, uyut, hazırda beklet, kapat; pencere gizlense de indirme bitince uygulanır, sistem eylemleri `shell::start_countdown` ile 60 sn geri sayımlı ve O08 tam ekran ertelemelidir); "Sekmeleri gizle / göster" pencereyi `460 ↔ 258` mantıksal piksel arasında daraltır.
 - Kendiliğinden açılma en çok 4 açık pencereyle sınırlıdır ve başka uygulama tam ekrandayken açılmaz (O08). Pencere her indirme için kendi başlık yüzdesini ve görev çubuğu ilerlemesini (B15) günceller; indirme bitince kapanır (C05 devralır); kapatıldığında ya da "Tepsiye gizle" seçildiğinde WebView yok edilir, indirme arka planda sürer.
 
 ## Sesler (0.8.0-dev, M2)
