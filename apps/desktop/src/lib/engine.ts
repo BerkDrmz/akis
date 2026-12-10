@@ -251,6 +251,10 @@ export interface Preferences {
   confirm_delete: ConfirmDelete;
   /** Açılışta ve günde bir güncelleme denetimi (P06). */
   check_updates: boolean;
+  /** İnen dosyaya internetten gelme işareti (F04, varsayılan açık). */
+  mark_origin: boolean;
+  /** Dosya tarihi sunucunun bildirdiği tarih (F03, varsayılan kapalı). */
+  server_time: boolean;
 }
 
 /** Güncelleme durumu (P06). */
