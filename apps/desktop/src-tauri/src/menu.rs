@@ -9,12 +9,14 @@
 //!
 //! Windows ve Linux'ta menü çubuğu yoktur; aynı öğeler araç çubuğundaki Yardım düğmesindedir.
 
+use akis_core::Queue;
 use tauri::menu::{
     HELP_SUBMENU_ID, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
 };
-use tauri::{AppHandle, Emitter as _, Wry};
+use tauri::{AppHandle, Emitter as _, Manager as _, Wry};
 
-use crate::lang::t;
+use crate::Mgr;
+use crate::lang::{self, t};
 
 pub const EVENT: &str = "akis://menu";
 const PREFIX: &str = "akis:";
@@ -47,7 +49,7 @@ fn zoom(app: &AppHandle, id: &str, text: &str, accel: &str) -> tauri::Result<Men
     MenuItem::with_id(app, format!("{PREFIX}{id}"), text, true, Some(accel))
 }
 
-pub fn build(app: &AppHandle, en: bool) -> tauri::Result<Menu<Wry>> {
+pub fn build(app: &AppHandle, queues: &[Queue], en: bool) -> tauri::Result<Menu<Wry>> {
     let sep = || PredefinedMenuItem::separator(app);
     let akis = Submenu::with_items(
         app,
@@ -122,6 +124,35 @@ pub fn build(app: &AppHandle, en: bool) -> tauri::Result<Menu<Wry>> {
             )?,
         ],
     )?;
+    let queue_sub = {
+        let sub = Submenu::new(app, t(en, "Kuyruklar", "Queues"), true)?;
+        for q in queues {
+            let qname = lang::queue_name(en, q.kind, &q.name);
+            let text = if q.running {
+                format!("{}: {qname}", t(en, "Durdur", "Stop"))
+            } else {
+                format!("{}: {qname}", t(en, "Başlat", "Start"))
+            };
+            sub.append(&MenuItem::with_id(
+                app,
+                format!("{PREFIX}queue:{}", q.id),
+                text,
+                true,
+                None::<&str>,
+            )?)?;
+        }
+        if !queues.is_empty() {
+            sub.append(&sep()?)?;
+        }
+        sub.append(&MenuItem::with_id(
+            app,
+            format!("{PREFIX}pause_all"),
+            t(en, "Tümünü Durdur", "Stop All"),
+            true,
+            None::<&str>,
+        )?)?;
+        sub
+    };
     let window = Submenu::with_id_and_items(
         app,
         WINDOW_SUBMENU_ID,
@@ -179,7 +210,17 @@ pub fn build(app: &AppHandle, en: bool) -> tauri::Result<Menu<Wry>> {
             )?,
         ],
     )?;
-    Menu::with_items(app, &[&akis, &edit, &view, &window, &help])
+    Menu::with_items(app, &[&akis, &edit, &view, &queue_sub, &window, &help])
+}
+
+/// Kuyruk durumu ya da dil değişince macOS menü çubuğunu yeniler (E02, O05).
+pub fn refresh(app: &AppHandle, queues: &[Queue], en: bool) {
+    match build(app, queues, en) {
+        Ok(m) => {
+            let _ = app.set_menu(m);
+        }
+        Err(e) => log::warn!(target: "akis", "menü yenilenemedi: {e}"),
+    }
 }
 
 /// Menü seçimi: Akış'a özgü öğeyse pencereyi öne getirip arayüze iletir.
@@ -190,6 +231,36 @@ pub fn on_event(app: &AppHandle, id: &str) {
         Some("zoom-reset") => return crate::appearance::zoom_step(app, 0),
         Some("drop_target") => {
             crate::drop_target::toggle(app);
+            return;
+        }
+        Some("pause_all") => {
+            if let Some(m) = app.try_state::<Mgr>() {
+                for q in m.queues().unwrap_or_default() {
+                    if q.running {
+                        let _ = m.stop_queue(q.id);
+                    }
+                }
+                m.pause_all();
+            }
+            return;
+        }
+        Some(rest) if rest.starts_with("queue:") => {
+            if let Some(qid) = rest.strip_prefix("queue:").and_then(|s| s.parse().ok())
+                && let Some(m) = app.try_state::<Mgr>()
+            {
+                let m = m.inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    match m.queue(qid) {
+                        Ok(q) if q.running => {
+                            let _ = m.stop_queue(qid);
+                        }
+                        Ok(_) => {
+                            let _ = m.start_queue(qid);
+                        }
+                        Err(_) => {}
+                    }
+                });
+            }
             return;
         }
         _ => {}

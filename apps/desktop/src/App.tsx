@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -122,6 +122,8 @@ export default function App() {
   const [showCrash, setShowCrash] = useState(false);
   const [about, setAbout] = useState<AboutTab | null>(null);
   const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
+  const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number } | null>(null);
+  const [queueMenu, setQueueMenu] = useState<{ x: number; y: number } | null>(null);
   const [dropTargetOpen, setDropTargetOpen] = useState(false);
   const onMenu = useCallback((a: MenuAction) => {
     switch (a) {
@@ -798,6 +800,7 @@ export default function App() {
   }
 
   const currentQueue = view.kind === "queue" ? queues.find((q) => q.id === view.id) : undefined;
+  const toolbarQueue = currentQueue ?? queues.find((q) => q.id === MAIN_QUEUE) ?? queues[0];
 
   /** Kuyruk sırası (E06): görünen sırada `ids`, `before`un önüne taşınır. */
   function reorder(ids: number[], before: number | null) {
@@ -908,7 +911,25 @@ export default function App() {
         <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label={t("Bağlantılar ve site kuralları", "Connections and site rules")} title={t("Bağlantılar ve site kuralları", "Connections and site rules")}>
           <SlidersHorizontal />
         </Button>
-        <Button variant="ghost" size="icon" onClick={() => setShowGeneral(true)} aria-label={t("Genel ayarlar", "General settings")} title={t(`Genel ayarlar (${modKey},)`, `General settings (${modKey},)`)}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t("Ayarlar menüsü", "Settings menu")}
+          aria-haspopup="menu"
+          aria-expanded={!!settingsMenu}
+          title={t(`Ayarlar ve araçlar (${modKey},)`, `Settings and tools (${modKey},)`)}
+          onKeyDown={(e) => {
+            if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              setSettingsMenu({ x: r.right - 236, y: r.bottom + 4 });
+            }
+          }}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setSettingsMenu(settingsMenu ? null : { x: r.right - 236, y: r.bottom + 4 });
+          }}
+        >
           <Settings2 />
         </Button>
         <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label={t("Ağ ayarları", "Network settings")} title={t("Ağ ayarları", "Network settings")}>
@@ -1052,27 +1073,46 @@ export default function App() {
             >
               <ListChecks aria-hidden /> <span className="hidden @3xl:inline">{t("Bitenleri kaldır", "Remove finished")}</span>
             </Button>
-            {currentQueue && (
-              <span className="ml-auto flex shrink-0 items-center gap-1">
-                {sort === null && (
-                  <>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("top")} aria-label={t("Sıranın başına", "Move to top of queue")} title={t("Sıranın başına", "Move to top of queue")}><ChevronsUp /></Button>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("up")} aria-label={t("Bir yukarı", "Move up")} title={t("Bir yukarı", "Move up")}><ArrowUpNarrowWide /></Button>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("down")} aria-label={t("Bir aşağı", "Move down")} title={t("Bir aşağı", "Move down")}><ArrowDownWideNarrow /></Button>
-                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("bottom")} aria-label={t("Sıranın sonuna", "Move to bottom of queue")} title={t("Sıranın sonuna", "Move to bottom of queue")}><ChevronsDown /></Button>
-                  </>
-                )}
-                <Button
-                  size="sm"
-                  variant={currentQueue.running ? "secondary" : "default"}
-                  aria-label={currentQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}
-                  title={t(`Aynı anda en çok ${currentQueue.max_active}`, `Up to ${currentQueue.max_active} at a time`)}
-                  onClick={() => act(currentQueue.running ? engine.stopQueue(currentQueue.id) : engine.startQueue(currentQueue.id))}>
-                  {currentQueue.running ? <Square aria-hidden /> : <Play aria-hidden />}
-                  <span className="hidden @xl:inline">{currentQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
-                </Button>
-              </span>
-            )}
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              {currentQueue && sort === null && (
+                <>
+                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("top")} aria-label={t("Sıranın başına", "Move to top of queue")} title={t("Sıranın başına", "Move to top of queue")}><ChevronsUp /></Button>
+                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("up")} aria-label={t("Bir yukarı", "Move up")} title={t("Bir yukarı", "Move up")}><ArrowUpNarrowWide /></Button>
+                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("down")} aria-label={t("Bir aşağı", "Move down")} title={t("Bir aşağı", "Move down")}><ArrowDownWideNarrow /></Button>
+                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("bottom")} aria-label={t("Sıranın sonuna", "Move to bottom of queue")} title={t("Sıranın sonuna", "Move to bottom of queue")}><ChevronsDown /></Button>
+                </>
+              )}
+              {toolbarQueue && (
+                <div className="inline-flex items-center">
+                  <Button
+                    size="sm"
+                    variant={toolbarQueue.running ? "secondary" : "default"}
+                    className="rounded-r-none"
+                    aria-label={toolbarQueue.running ? t(`${queueName(toolbarQueue)} kuyruğunu durdur`, `Pause ${queueName(toolbarQueue)}`) : t(`${queueName(toolbarQueue)} kuyruğunu başlat`, `Start ${queueName(toolbarQueue)}`)}
+                    title={t(`${queueName(toolbarQueue)} — aynı anda en çok ${toolbarQueue.max_active}`, `${queueName(toolbarQueue)} — up to ${toolbarQueue.max_active} at a time`)}
+                    onClick={() => act(toolbarQueue.running ? engine.stopQueue(toolbarQueue.id) : engine.startQueue(toolbarQueue.id))}
+                  >
+                    {toolbarQueue.running ? <Square aria-hidden /> : <Play aria-hidden />}
+                    <span className="hidden @xl:inline">{toolbarQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant={toolbarQueue.running ? "secondary" : "default"}
+                    className="h-8 w-7 rounded-l-none border-l border-current/15 px-0"
+                    aria-label={t("Tüm kuyruklar menüsü", "All queues menu")}
+                    aria-haspopup="menu"
+                    aria-expanded={!!queueMenu}
+                    title={t("Tüm kuyrukları başlat / durdur ve zamanlayıcı", "Start / stop any queue and scheduler")}
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setQueueMenu(queueMenu ? null : { x: r.right - 240, y: r.bottom + 4 });
+                    }}
+                  >
+                    <ChevronDown className="size-3.5" aria-hidden />
+                  </Button>
+                </div>
+              )}
+            </span>
           </div>
 
           <AnimatePresence initial={false}>
@@ -1330,6 +1370,54 @@ export default function App() {
       <AnimatePresence>{showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}</AnimatePresence>
       <AnimatePresence>{showReport && <ReportDialog onClose={() => setShowReport(false)} onCrashReports={() => (setShowReport(false), setShowCrash(true))} />}</AnimatePresence>
       <AnimatePresence>{about && <AboutDialog tab={about} onClose={() => setAbout(null)} />}</AnimatePresence>
+      {settingsMenu && (
+        <ContextMenu
+          x={settingsMenu.x}
+          y={settingsMenu.y}
+          label={t("Ayarlar", "Settings")}
+          onClose={() => setSettingsMenu(null)}
+          entries={[
+            { label: t("Genel ayarlar…", "General settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setShowGeneral(true) },
+            { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
+            { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },
+            { label: t("Kategoriler…", "Categories…"), icon: Tags, onSelect: () => setShowCategories(true) },
+            { label: t("Sütunlar…", "Columns…"), icon: Columns3, onSelect: () => setShowColumns(true) },
+            "sep",
+            { label: t("Zamanlayıcı…", "Scheduler…"), icon: Clock, onSelect: () => toolbarQueue && setEditQueue(toolbarQueue) },
+            { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
+          ]}
+        />
+      )}
+      {queueMenu && (
+        <ContextMenu
+          x={queueMenu.x}
+          y={queueMenu.y}
+          label={t("Kuyruklar", "Queues")}
+          onClose={() => setQueueMenu(null)}
+          entries={[
+            ...queues.map((q): MenuEntry => ({
+              label: q.running ? t(`Durdur: ${queueName(q)}`, `Stop: ${queueName(q)}`) : t(`Başlat: ${queueName(q)}`, `Start: ${queueName(q)}`),
+              icon: q.running ? Square : Play,
+              onSelect: () => act(q.running ? engine.stopQueue(q.id) : engine.startQueue(q.id)),
+            })),
+            "sep",
+            {
+              label: t("Zamanlayıcı / Düzenle", "Scheduler / Edit"),
+              icon: Clock,
+              submenu: [
+                ...queues.map((q): MenuEntry => ({
+                  label: queueName(q),
+                  icon: q.kind === "sync" ? RefreshCw : ListOrdered,
+                  onSelect: () => setEditQueue(q),
+                })),
+                "sep",
+                { label: t("Yeni kuyruk…", "New queue…"), icon: Plus, onSelect: () => setEditQueue(null) },
+              ],
+            },
+            { label: t("Tümünü durdur", "Stop all"), icon: CircleStop, disabled: totals.active === 0 && !queues.some((q) => q.running), onSelect: () => { queues.filter((q) => q.running).forEach((q) => act(engine.stopQueue(q.id))); act(engine.pauseAll()); } },
+          ]}
+        />
+      )}
       {helpMenu && (
         <ContextMenu
           x={helpMenu.x}

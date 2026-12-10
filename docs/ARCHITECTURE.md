@@ -323,6 +323,12 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Pencere üstüne tarayıcıdan sürüklenen metin / `text/uri-list` bağlantıları ya da `.ef2`/`.txt`/`.lst` liste dosyaları bırakılınca `drop_target_submit` yükü `DropTargetState.pending` içine yazar, ana pencereyi öne getirir (`shell::show_main`) ve `akis://drop` olayı yollar (`drop_target_take` park edilmiş pencere açılışında da veriyi kaçırmaz).
 - Açma/kapatma: ana pencere üst çubuğu düğmesi, macOS `Görünüm → Bırakma Hedefi Penceresi` (`menu.rs`) ve `⌥⌘D` / `Ctrl+Alt+D` kısayolu.
 
+## Kuyruk ve araç çubuğu menüleri (0.8.0-dev, E02, B17)
+
+- macOS menü çubuğu (`src-tauri/src/menu.rs`): `Kuyruklar / Queues` alt menüsü tüm kuyrukları canlı durumlarına göre (`Başlat / Durdur`) listeler ve `Event::Queues` (`shell.rs`) ya da dil değişimi (`lang.rs`) geldiğinde `menu::refresh` ile anında yenilenir. Tepsi sağ tık menüsü (`shell.rs`) aynı kuyruk listesiyle birlikte bırakma hedefi aç/kapa öğesini sunar.
+- Ana pencere (`App.tsx`): araç çubuğunda her görünümde erişilebilen bölünmüş Kuyruğu başlat/durdur düğmesi ve tüm kuyruklar + Zamanlayıcı alt menüsü açan ok düğmesi; üst çubukta Genel, Bağlantılar, Ağ, Kategoriler, Sütunlar, Zamanlayıcı ve Bırakma hedefini tek yerde toplayan Ayarlar menüsü.
+
+
 
 
 

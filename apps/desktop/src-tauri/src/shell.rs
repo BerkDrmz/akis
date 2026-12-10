@@ -255,6 +255,13 @@ fn menu(app: &AppHandle, queues: &[Queue], en: bool) -> tauri::Result<Menu<Wry>>
         true,
         None::<&str>,
     )?)?;
+    m.append(&MenuItem::with_id(
+        app,
+        "drop_target",
+        t(en, "Bırakma hedefi penceresi", "Floating drop target"),
+        true,
+        None::<&str>,
+    )?)?;
     m.append(&PredefinedMenuItem::separator(app)?)?;
     for q in queues {
         let qname = lang::queue_name(en, q.kind, &q.name);
@@ -325,6 +332,9 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
             let m = app.state::<Mgr>().inner().clone();
             match id.as_str() {
                 "show" => show_main(app),
+                "drop_target" => {
+                    crate::drop_target::toggle(app);
+                }
                 "pause_all" => {
                     for q in m.queues().unwrap_or_default() {
                         if q.running {
@@ -541,6 +551,8 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), menu(app, queues, en)) {
                 let _ = tray.set_menu(Some(menu));
             }
+            #[cfg(target_os = "macos")]
+            crate::menu::refresh(app, queues, en);
         }
         Event::QueueDone {
             name,

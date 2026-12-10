@@ -95,11 +95,9 @@ pub fn queue_name_text(en: bool, name: &str) -> &str {
 pub fn apply(app: &AppHandle, m: &Mgr) {
     let en = is_en_pref(m.preferences().language);
     #[cfg(target_os = "macos")]
-    match crate::menu::build(app, en) {
-        Ok(menu) => {
-            let _ = app.set_menu(menu);
-        }
-        Err(e) => log::warn!(target: "akis", "menü yenilenemedi: {e}"),
+    {
+        let queues = m.queues().unwrap_or_default();
+        crate::menu::refresh(app, &queues, en);
     }
     crate::shell::refresh_language(app, m, en);
     crate::notify::set_language(en);

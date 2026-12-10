@@ -666,7 +666,7 @@ fn main() {
             let en = lang::is_en_pref(p.language);
             // Yerelleştirilmiş macOS menü çubuğu ve Yardım menüsü (P12, O05).
             #[cfg(target_os = "macos")]
-            match menu::build(app.handle(), en) {
+            match menu::build(app.handle(), &manager.queues().unwrap_or_default(), en) {
                 Ok(m) => {
                     let _ = app.set_menu(m);
                     app.on_menu_event(|app, e| menu::on_event(app, e.id().as_ref()));
