@@ -328,6 +328,12 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - macOS menü çubuğu (`src-tauri/src/menu.rs`): `Kuyruklar / Queues` alt menüsü tüm kuyrukları canlı durumlarına göre (`Başlat / Durdur`) listeler ve `Event::Queues` (`shell.rs`) ya da dil değişimi (`lang.rs`) geldiğinde `menu::refresh` ile anında yenilenir. Tepsi sağ tık menüsü (`shell.rs`) aynı kuyruk listesiyle birlikte bırakma hedefi aç/kapa öğesini sunar.
 - Ana pencere (`App.tsx`): araç çubuğunda her görünümde erişilebilen bölünmüş Kuyruğu başlat/durdur düğmesi ve tüm kuyruklar + Zamanlayıcı alt menüsü açan ok düğmesi; üst çubukta Genel, Bağlantılar, Ağ, Kategoriler, Sütunlar, Zamanlayıcı ve Bırakma hedefini tek yerde toplayan Ayarlar menüsü.
 
+## Gizli pencere indirmeleri ve kategori klasörü (0.8.0-dev, B16, F02)
+
+- **B16**: `rules::DownloadSettings::private` (`#[serde(default)]`) gizli pencereden gelen indirmeyi işaretler. `Manager::add` ve `Manager::update_settings` bu kayıtlardaki `Cookie`/`Set-Cookie` başlıklarını diske yazmadan önce söker (`strip_cookies`) ve yalnızca aktarım süresince bellekteki `Manager.private_headers` haritasında saklar; indirme bitince, silinince ya da süreç kapanınca silinir. `DownloadTable` satırında `HatGlasses` simgesi, `Inspector`'da bilgi rozeti görünür.
+- **F02**: `Preferences::remember_category_folder` (`CategoriesDialog`, CLI `--remember-category-folder`) açıkken bir kategori için açıkça seçilen yeni klasör o kategorinin klasörü olarak kaydedilir ve sonraki indirmelerde kendiliğinden kullanılır.
+
+
 
 
 

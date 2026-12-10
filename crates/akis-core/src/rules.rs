@@ -74,12 +74,35 @@ pub struct DownloadSettings {
     /// FTP'de pasif kip kapalı: veri bağlantısını sunucu açar (A14). Proxy ile çalışmaz.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ftp_active: bool,
+    /// Gizli pencereden geldi (B16): listede kalır, çerezleri diske yazılmaz, satırda simge görünür.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
 }
 
 impl DownloadSettings {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    /// Çerez başlıklarını (`Cookie`, `Set-Cookie`) ayardan söküp döndürür (B16).
+    pub fn strip_cookies(&mut self) -> Vec<(String, String)> {
+        let mut stripped = Vec::new();
+        self.headers.retain(|(k, v)| {
+            if is_cookie_header(k) {
+                stripped.push((k.clone(), v.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        stripped
+    }
+}
+
+/// Çerez taşıyan HTTP başlığı mı (`Cookie` / `Set-Cookie`).
+pub fn is_cookie_header(name: &str) -> bool {
+    let k = name.trim();
+    k.eq_ignore_ascii_case("cookie") || k.eq_ignore_ascii_case("set-cookie")
 }
 
 /// Bir adres için birleşmiş sonuç.

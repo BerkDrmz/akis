@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, Columns3, Clock, File, FileQuestion, Filter as FilterIcon, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, Columns3, Clock, File, FileQuestion, Filter as FilterIcon, HatGlasses, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
 import { ICONS } from "@/components/add/parts";
 import { cellText, DEF, gridTemplate, shortDir, totalWidth, type Col, type ColumnId, type Ctx } from "@/lib/columns";
 import { isActive, type Filters } from "@/lib/filters";
@@ -308,6 +308,7 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
 
   const rowSummary = (it: Item, idx: number, sel: boolean) => {
     const parts = [displayName(it), statusText(it)];
+    if (it.settings.private) parts.push(t("gizli pencere", "private window"));
     const size = cellText("size", it, ctx);
     if (size && size !== "—") parts.push(size);
     const spd = cellText("speed", it, ctx);
@@ -604,6 +605,15 @@ function Cell({ c, colIndex, it, ctx, pct, statusShown }: { c: Col; colIndex: nu
           <span data-fit className="flex min-w-0 items-center gap-2">
             {statusShown ? <TypeIcon it={it} /> : <StatusIcon it={it} />}
             <span className="truncate">{displayName(it)}</span>
+            {it.settings.private && (
+              <span
+                className="inline-flex shrink-0 items-center text-muted-foreground"
+                title={t("Gizli pencereden eklendi (çerezler kaydedilmedi)", "Added from a private window (cookies not saved)")}
+                aria-label={t("Gizli pencere", "Private window")}
+              >
+                <HatGlasses className="size-3.5" aria-hidden />
+              </span>
+            )}
             {it.pending_name && <span className="shrink-0 truncate text-xs text-muted-foreground" title={t("İndirme bitince bu ad verilecek", "This name will be applied when the download finishes")}>→ {it.pending_name}</span>}
           </span>
         </div>

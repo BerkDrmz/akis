@@ -328,6 +328,9 @@ pub struct Manager {
     keeps: Mutex<HashMap<DownloadId, (Arc<AtomicBool>, Arc<Mutex<download::RunReport>>)>>,
     /// Sürenlerin son segment / bağlantı görünümü (C01 ilerleme penceresi).
     live: Mutex<HashMap<DownloadId, download::LiveDetail>>,
+    /// Gizli pencereden gelen indirmelerin yalnızca bellekte tutulan çerez başlıkları (B16).
+    /// Diske / SQLite'a asla yazılmaz; indirme bitince, silinince ya da kapanışta silinir.
+    private_headers: Mutex<HashMap<DownloadId, Vec<(String, String)>>>,
     events: broadcast::Sender<Event>,
     /// Süren ZIP açmanın durdurma bayrağı (A06).
     zip_cancel: AtomicBool,
@@ -416,6 +419,7 @@ impl Manager {
             active: Mutex::default(),
             keeps: Mutex::default(),
             live: Mutex::default(),
+            private_headers: Mutex::default(),
             zip_cancel: AtomicBool::new(false),
             events,
             allow_insecure_http: AtomicBool::new(false),
@@ -772,6 +776,11 @@ impl Manager {
         if let Some(q) = queue_id {
             self.store.queue(q)?;
         }
+        let transient_cookies = if settings.private {
+            settings.strip_cookies()
+        } else {
+            Vec::new()
+        };
         let rec = self.store.insert(
             &NewDownload {
                 url,
@@ -796,6 +805,12 @@ impl Manager {
                 Status::Running
             },
         )?;
+        if !transient_cookies.is_empty() {
+            self.private_headers
+                .lock()
+                .unwrap()
+                .insert(rec.id, transient_cookies);
+        }
         self.emit(Event::Updated {
             record: rec.clone(),
         });
@@ -847,15 +862,29 @@ impl Manager {
     pub fn update_settings(
         &self,
         id: DownloadId,
-        settings: DownloadSettings,
+        mut settings: DownloadSettings,
     ) -> Result<Record, ManagerError> {
         let rec = self.stopped(id)?;
         if rec.status == Status::Done {
             return Err(ManagerError::Finished);
         }
         settings.validate()?;
+        if rec.settings.private {
+            settings.private = true;
+        }
+        let transient_cookies = if settings.private {
+            settings.strip_cookies()
+        } else {
+            Vec::new()
+        };
         let conns = settings.connections.unwrap_or(rec.connections);
         self.store.set_settings(id, &settings, conns)?;
+        if !transient_cookies.is_empty() {
+            self.private_headers
+                .lock()
+                .unwrap()
+                .insert(id, transient_cookies);
+        }
         self.emit_record(id);
         Ok(self.store.get(id)?)
     }
@@ -947,6 +976,7 @@ impl Manager {
         if delete_partial && rec.status != Status::Done {
             self::delete_partial(&rec);
         }
+        self.private_headers.lock().unwrap().remove(&id);
         self.store.remove(id)?;
         self.emit(Event::Removed { id });
         Ok(())
@@ -955,6 +985,12 @@ impl Manager {
     /// Kayıttan motor seçenekleri: indirmenin kendi ayarı → site kuralı → genel ayar.
     fn options(&self, rec: &Record) -> DownloadOptions {
         let mut opts = self.options_for(&rec.url, rec.dir.clone(), &rec.settings);
+        if let Some(priv_hdrs) = self.private_headers.lock().unwrap().get(&rec.id).cloned() {
+            for (k, v) in priv_hdrs {
+                opts.headers.retain(|(b, _)| !b.eq_ignore_ascii_case(k.trim()));
+                opts.headers.push((k, v));
+            }
+        }
         opts.name = rec.name.clone();
         opts.expected_sha256 = rec.expected_sha256.clone();
         opts
@@ -1158,6 +1194,7 @@ impl Manager {
             };
             if result.is_ok() {
                 me.retried.lock().unwrap().remove(&id);
+                me.private_headers.lock().unwrap().remove(&id);
             }
             me.active.lock().unwrap().remove(&id);
             me.keeps.lock().unwrap().remove(&id);

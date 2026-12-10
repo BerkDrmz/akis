@@ -215,6 +215,8 @@ export interface DownloadSettings {
   sequential?: boolean;
   /** FTP'de pasif kip kapalı: veri bağlantısını sunucu açar (proxy ile çalışmaz). */
   ftp_active?: boolean;
+  /** Gizli pencereden geldi (B16): listede kalır, çerezleri kaydedilmez. */
+  private?: boolean;
 }
 
 /** `akis_core::rules::SiteRule` ile aynı biçim. */
@@ -695,7 +697,7 @@ const PLAIN_SETTINGS: DownloadSettings = Object.freeze({
 });
 const NO_CHECKS = Object.freeze([]) as unknown as Check[];
 const isPlain = (s: DownloadSettings) =>
-  s.connections === null && s.user_agent === null && s.proxy === null && !s.sequential && !s.ftp_active && s.headers.length === 0 && s.mirrors.length === 0;
+  s.connections === null && s.user_agent === null && s.proxy === null && !s.sequential && !s.ftp_active && !s.private && s.headers.length === 0 && s.mirrors.length === 0;
 
 function compact(r: Record, dirs: Map<string, string>) {
   if (isPlain(r.settings)) r.settings = PLAIN_SETTINGS;

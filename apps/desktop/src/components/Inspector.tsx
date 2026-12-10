@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Activity, ExternalLink, FolderOpen, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { Activity, ExternalLink, FolderOpen, HatGlasses, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import { ErrorCard } from "@/components/ErrorCard";
 import { PreviewCard } from "@/components/PreviewCard";
 import { ServerPlace } from "@/components/ServerPlace";
@@ -164,6 +164,12 @@ function Single({
       <div className="min-w-0">
         <h2 className="text-sm font-semibold break-words">{displayName(it)}</h2>
         <p className={cn("mt-0.5 text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{it.status === "failed" && x ? t("İndirilemedi", "Download failed") : statusText(it)}</p>
+        {it.settings.private && (
+          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-11 text-muted-foreground">
+            <HatGlasses className="size-3 shrink-0" aria-hidden />
+            {t("Gizli pencere · çerezler kaydedilmedi", "Private window · cookies not saved")}
+          </p>
+        )}
         {it.error && !x && it.status !== "failed" && <p className="mt-1 text-xs text-muted-foreground">{it.error}</p>}
         {pct !== null && it.status !== "done" && (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
