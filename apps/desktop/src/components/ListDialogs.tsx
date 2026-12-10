@@ -16,6 +16,7 @@ import { RenderSection } from "@/components/RenderSettings";
 import { openSetup } from "@/lib/setup";
 import { AppearanceSection } from "@/components/AppearanceSection";
 import { LanguagePicker } from "@/components/LanguagePicker";
+import { SoundsSection } from "@/components/SoundsSection";
 import { isEn, t } from "@/lib/i18n";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
@@ -344,6 +345,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
         {row(ids.done, "notify_done", t("İndirme bitince", "When a download finishes"))}
         {row(ids.failed, "notify_failed", t("İndirme başarısız olunca", "When a download fails"))}
         {row(ids.queue, "notify_queue", t("Kuyruk bitince", "When a queue finishes"))}
+        <SoundsSection />
 
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Liste", "List")}</h3>
         {prefs && (

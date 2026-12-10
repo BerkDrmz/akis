@@ -202,6 +202,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Pencere gösterildiyse ya da grup bekleniyorsa "İndirme bitti" sistem bildirimi gitmez. Susturma (30 dakika, 1 saat, 8 saat, Akış yeniden açılana kadar) bellekte tutulur ve bu bildirimi de susturur.
 - Ayar (varsayılan açık) veri klasöründe `tamamlandi.json`; Genel ayarlar → Bildirimler.
 
+## Sesler (0.8.0-dev, M2)
+
+- `src-tauri/src/sounds.rs`, ayar veri klasöründe `sesler.json` (`0600`, varsayılan kapalı; dosya yolları makineye özgü olduğu için ayar aktarımına girmez).
+- Dört olay: `done` (indirme bitti), `failed` (başarısız), `queue_started` (kuyruk başladı), `queue_stopped` (kuyruk durdu ya da bitti). `sounds::restore` başlangıçta kuyrukların ilk durumunu kaydeder; `Event::Queues` yalnızca bilinen kuyrukların durum değişimini (`false → true` / `true → false`) seslendirir. Aynı olay 1,5 saniyeden sık çalmaz.
+- Çalma Akış'ı bekletmez: macOS'ta `/usr/bin/afplay` (ayrı iş parçacığında beklenir, zombi kalmaz), Windows'ta `PlaySoundW` (`SND_ASYNC`), Linux'ta `canberra-gtk-play` / `paplay`.
+- Arayüz: `components/SoundsSection.tsx` (Genel → Bildirimler altında, iki dilli); olay başına anahtar, dosya seçici (`sounds_pick`), "Dinle" (`sounds_preview`) ve sistem sesine sıfırlama.
+
 ## Görünüm (0.8.0-dev, M2)
 
 - `src-tauri/src/appearance.rs`, veri klasöründe `gorunum.json` (ekrana ve kişiye özgü; ayar aktarımına girmez). Renk kipi (sisteme uy, açık, koyu) uygulamanın teması olarak verilir: pencere çerçevesi ve web görünümünün `prefers-color-scheme` değeri ondan gelir, CSS tek bir `@media` kuralıyla iki kipi çizer. Açılışta pencere görünmeden uygulanır; yanlış renkte kare görünmez. Menü çubuğu paneli de aynı kipte.

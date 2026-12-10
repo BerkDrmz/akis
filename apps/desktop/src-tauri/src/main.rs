@@ -24,6 +24,7 @@ mod preview;
 mod render;
 mod setup;
 mod shell;
+mod sounds;
 mod switches;
 mod transfer;
 mod update;
@@ -627,6 +628,8 @@ fn main() {
                 // Taşınabilir kipte parolalar bu bilgisayarın anahtar deposuna yazılmaz.
                 manager.set_secret_store(Arc::new(akis_core::secrets::MemoryStore::default()));
             }
+            // Sesler (O07): kuyrukların başlangıç durumu bilinmeli ki ilk başlatma sesi çalsın.
+            sounds::restore(app.handle(), &manager.queues().unwrap_or_default());
             update::spawn(app.handle().clone());
             let mut rx = manager.subscribe();
             let handle = app.handle().clone();
@@ -799,6 +802,10 @@ fn main() {
             done::done_mute,
             done::done_enabled,
             done::set_done_enabled,
+            sounds::sounds_get,
+            sounds::sounds_set,
+            sounds::sounds_pick,
+            sounds::sounds_preview,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

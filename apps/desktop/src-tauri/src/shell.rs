@@ -468,6 +468,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             let prefs = m.preferences();
             match record.status {
                 Status::Done => {
+                    crate::sounds::cue(app, crate::sounds::Cue::Done);
                     // "İndirme tamamlandı" penceresi (C05) gösterdiyse ya da grubunu
                     // bekliyorsa aynı şey bildirimle bir daha söylenmez.
                     if !crate::done::finished(app, m, record) && prefs.notify_done {
@@ -480,6 +481,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                     }
                 }
                 Status::Failed => {
+                    crate::sounds::cue(app, crate::sounds::Cue::Failed);
                     crate::done::stopped(app, m, record);
                     if prefs.notify_failed {
                         let why = record.error.as_deref().unwrap_or("bilinmeyen hata");
@@ -501,6 +503,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             shell.running.lock().unwrap().remove(id);
         }
         Event::Queues { queues } => {
+            crate::sounds::queues(app, queues);
             if let (Some(t), Ok(menu)) = (app.tray_by_id(TRAY_ID), menu(app, queues)) {
                 let _ = t.set_menu(Some(menu));
             }

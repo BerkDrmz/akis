@@ -297,6 +297,20 @@ export type UpdateStatus =
 /** Menü çubuğu ve Yardım düğmesi eylemleri (P12). */
 export type MenuAction = "about" | "general" | "sidebar" | "guide" | "shortcuts" | "troubleshoot" | "report" | "updates";
 
+/** Sesler (O07, `sounds.rs`). */
+export type SoundCue = "done" | "failed" | "queue_started" | "queue_stopped";
+export interface CueSetting {
+  on: boolean;
+  file: string | null;
+}
+export interface Sounds {
+  enabled: boolean;
+  done: CueSetting;
+  failed: CueSetting;
+  queue_started: CueSetting;
+  queue_stopped: CueSetting;
+}
+
 /** Görünüm (O01, `appearance.rs`). */
 export type ColorScheme = "system" | "light" | "dark";
 export type FontChoice = "system" | "rounded" | "serif" | "mono" | "custom";
@@ -716,6 +730,10 @@ export const engine = {
   doneEnabled: () => invoke<boolean>("done_enabled"),
   setDoneEnabled: (enabled: boolean) => invoke<void>("set_done_enabled", { enabled }),
   onDoneChanged: (cb: () => void): Promise<UnlistenFn> => listen("akis://done-changed", () => cb()),
+  sounds: () => invoke<Sounds>("sounds_get"),
+  setSounds: (sounds: Sounds) => invoke<Sounds>("sounds_set", { sounds }),
+  pickSound: () => invoke<string | null>("sounds_pick"),
+  previewSound: (cue: SoundCue, file: string | null) => invoke<void>("sounds_preview", { cue, file }),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
   onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),
