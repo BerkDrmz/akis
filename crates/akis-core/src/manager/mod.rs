@@ -128,6 +128,11 @@ pub struct Preferences {
     pub hide_dock: bool,
     /// Pencereyi göster/gizle genel kısayolu (P01), ör. `Alt+Shift+KeyD`. Yoksa kapalı.
     pub toggle_shortcut: Option<String>,
+    /// İnen dosyaya internetten gelme işareti (F04). Varsayılan açık: macOS açarken sorar,
+    /// Windows SmartScreen denetler.
+    pub mark_origin: bool,
+    /// Dosyanın tarihi sunucunun bildirdiği tarih olsun (F03). Varsayılan kapalı.
+    pub server_time: bool,
     /// Silmeden önce sorulsun mu (P02). Sorulmasa da silme 10 sn geri alınabilir.
     pub confirm_delete: ConfirmDelete,
     /// Masaüstü: açılışta ve çalışırken günde bir güncelleme denetimi (P06). Yalnızca derlemede
@@ -205,6 +210,8 @@ impl Default for Preferences {
             toggle_shortcut: None,
             confirm_delete: ConfirmDelete::Files,
             check_updates: true,
+            mark_origin: true,
+            server_time: false,
         }
     }
 }
@@ -853,6 +860,8 @@ impl Manager {
         opts.allow_insecure_http = self.allow_insecure_http.load(Ordering::Relaxed);
         opts.allow_more_connections = prefs.allow_more_connections;
         opts.ignore_mtime = prefs.ignore_mtime;
+        opts.mark_origin = prefs.mark_origin;
+        opts.server_time = prefs.server_time;
         opts.mirrors = settings.mirrors.clone();
         opts.plan.sequential = settings.sequential;
         let base = self.network();

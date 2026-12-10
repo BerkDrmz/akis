@@ -98,6 +98,11 @@ pub struct DownloadOptions {
     pub mirrors: Vec<String>,
     /// Devam ederken yalnızca değişiklik tarihi farklıysa dosya aynı sayılır (C10).
     pub ignore_mtime: bool,
+    /// Bitince dosyaya internetten gelme işareti (F04): macOS karantina ve "Nereden",
+    /// Windows bölge bilgisi, Linux kaynak adresi. Varsayılan açık.
+    pub mark_origin: bool,
+    /// Bitince dosyanın tarihi sunucunun bildirdiği tarih (`Last-Modified`) olur (F03).
+    pub server_time: bool,
     /// Bağlantıları kademeli aç (4 → 8 → 16 …): her adım, açılanların hepsi aynı anda veri
     /// alınca; sunucu sınırı görülünce durur. Yönetici bilinmeyen sunucuda açar: bir anda çok
     /// bağlantı açan IP'yi engelleyen sunucular var (OVH).
@@ -155,6 +160,8 @@ impl DownloadOptions {
             trusted_certs: Vec::new(),
             mirrors: Vec::new(),
             ignore_mtime: false,
+            mark_origin: true,
+            server_time: false,
             ramp: false,
             ramp_jump: false,
             report: Arc::default(),
@@ -724,7 +731,16 @@ pub async fn run(
             actual: sha,
         });
     }
-    let path = storage::publish(part.path(), &opts.dir, &file_name, Some(probe.url.as_str()))?;
+    let time = opts
+        .server_time
+        .then_some(probe.last_modified.as_deref())
+        .flatten()
+        .and_then(|v| httpdate::parse_http_date(v).ok());
+    let finish = storage::Finish {
+        origin: opts.mark_origin.then_some(probe.url.as_str()),
+        time,
+    };
+    let path = storage::publish(part.path(), &opts.dir, &file_name, &finish)?;
     let _ = std::fs::remove_file(&state_path);
     report(Progress {
         downloaded: size,

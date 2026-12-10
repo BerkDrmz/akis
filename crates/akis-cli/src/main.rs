@@ -42,6 +42,8 @@ const USAGE: &str = "kullanım:
   akis cert URL [--trust]       sitenin sertifikası; --trust yalnızca bu parmak izine güvenir
   akis prefs [set] [--connections N] [--allow-more on|off] [--ignore-mtime on|off]
              [--duplicates ask|number|replace|reuse] [--category-folders on|off]
+             [--mark-origin on|off] [--server-time on|off]
+             (mark-origin: internetten gelme işareti; server-time: dosya tarihi sunucununki)
   akis net show                 kayıtlı ağ ayarı
   akis net set [AĞ]             ağ ayarını kaydet (uygulama da kullanır)
   akis net test [URL] [AĞ]      ayarla tek istek; çıkış IP'si ve süre
@@ -170,7 +172,8 @@ fn parse(raw: &[String]) -> Args {
             "--clear" => a.clear = true,
             "--trust" => a.trust = true,
             "--yes" => a.yes = true,
-            "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders" => {
+            "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders"
+            | "--mark-origin" | "--server-time" => {
                 let v = val();
                 a.switches
                     .push((arg.trim_start_matches('-').to_string(), v));
@@ -977,6 +980,8 @@ async fn main() {
                         "ignore-mtime" => p.ignore_mtime = on_off(v),
                         "duplicates" => p.duplicates = dup_policy(v),
                         "category-folders" => p.category_folders = on_off(v),
+                        "mark-origin" => p.mark_origin = on_off(v),
+                        "server-time" => p.server_time = on_off(v),
                         _ => {}
                     }
                 }

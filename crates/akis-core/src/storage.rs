@@ -198,17 +198,100 @@ pub fn free_name(dir: &Path, name: &str) -> PathBuf {
         .expect("sonsuz aday")
 }
 
+/// Yayımlanan dosyaya uygulananlar (F03, F04).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Finish<'a> {
+    /// İnternetten gelme işareti ve kaynak adresi; `None` ise işaret konmaz.
+    pub origin: Option<&'a str>,
+    /// Dosyanın değişiklik (ve olan sistemlerde oluşturma) tarihi bu olur: sunucunun tarihi.
+    pub time: Option<std::time::SystemTime>,
+}
+
 /// Geçici dosyayı hedefe atomik taşır; aynı ad varsa numaralı ad seçer. Son yolu döndürür.
-pub fn publish(
-    part: &Path,
-    dir: &Path,
-    name: &str,
-    source_url: Option<&str>,
-) -> io::Result<PathBuf> {
+/// Tarih ve işaret yazılamazsa indirme bozulmaz.
+pub fn publish(part: &Path, dir: &Path, name: &str, finish: &Finish) -> io::Result<PathBuf> {
     let target = free_name(dir, name);
     fs::rename(part, &target)?;
-    mark_origin(&target, source_url);
+    if let Some(t) = finish.time {
+        set_file_time(&target, t);
+    }
+    if let Some(url) = finish.origin
+        && origin_allowed()
+    {
+        mark_origin(&target, origin_url(url).as_deref());
+    }
     Ok(target)
+}
+
+/// İşarete yazılacak adres: kullanıcı adı / parola ve `#…` atılır. Ayrıştırılamazsa adres
+/// yazılmaz (işaret yine konur).
+pub fn origin_url(raw: &str) -> Option<String> {
+    let mut u = url::Url::parse(raw).ok()?;
+    let _ = u.set_username("");
+    let _ = u.set_password(None);
+    u.set_fragment(None);
+    Some(u.into())
+}
+
+/// Değişiklik tarihini (macOS ve Windows'ta oluşturma tarihini de) `t` yapar. Gelecekteki
+/// tarih yok sayılır (saati yanlış sunucu).
+pub fn set_file_time(path: &Path, t: std::time::SystemTime) {
+    if t > std::time::SystemTime::now() {
+        return;
+    }
+    let Ok(f) = OpenOptions::new().write(true).open(path) else {
+        return;
+    };
+    let times = fs::FileTimes::new().set_modified(t);
+    #[cfg(target_os = "macos")]
+    let times = {
+        use std::os::macos::fs::FileTimesExt;
+        times.set_created(t)
+    };
+    #[cfg(windows)]
+    let times = {
+        use std::os::windows::fs::FileTimesExt;
+        times.set_created(t)
+    };
+    let _ = f.set_times(times);
+}
+
+/// Windows: "Ekli dosyalarda bölge bilgisini koruma" grup ilkesi açıksa (SaveZoneInformation
+/// = 1) bölge bilgisi yazılmaz. Makine ilkesi kullanıcınınkinden önce gelir.
+#[cfg(windows)]
+fn origin_allowed() -> bool {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW,
+    };
+    let key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Attachments\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "SaveZoneInformation\0".encode_utf16().collect();
+    for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        let mut data: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: anahtar ve değer adları NUL ile biten UTF-16; veri 4 baytlık DWORD.
+        let r = unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut data as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        if r == 0 {
+            return data != 1;
+        }
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn origin_allowed() -> bool {
+    true
 }
 
 /// İnternetten gelme işareti. Başarısızlık indirmeyi bozmaz.
@@ -390,7 +473,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let part = dir.join("x.bin.akis.part");
         fs::write(&part, b"veri").unwrap();
-        let path = publish(&part, &dir, "x.bin", Some("https://ornek.com/x.bin")).unwrap();
+        let finish = Finish {
+            origin: Some("https://kim:sır@ornek.com/x.bin#iz"),
+            time: None,
+        };
+        let path = publish(&part, &dir, "x.bin", &finish).unwrap();
         let read = |attr: &str| {
             std::process::Command::new("xattr")
                 .args(["-px", attr])
@@ -410,6 +497,15 @@ mod tests {
             hex::encode(binary_plist_strings(&["https://ornek.com/x.bin"]))
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn origin_url_drops_login_and_fragment() {
+        assert_eq!(
+            origin_url("https://kim:sır@ornek.com/a.zip?x=1#iz").as_deref(),
+            Some("https://ornek.com/a.zip?x=1")
+        );
+        assert_eq!(origin_url("adres değil"), None);
     }
 
     #[test]

@@ -962,3 +962,66 @@ async fn stopped_download_takes_new_settings_when_it_goes_on() {
             .all(|q| q.header("user-agent") == Some("Kendi/1") && q.header("x-token") == Some("t"))
     );
 }
+
+/// F03 / F04: sunucu tarihi açıkken dosyanın tarihi `Last-Modified` olur; işaret kapalıyken
+/// karantina yazılmaz, açıkken (varsayılan) yazılır.
+#[tokio::test(flavor = "multi_thread")]
+async fn server_time_and_origin_mark_follow_preferences() {
+    let body = content(64 << 10);
+    let lab = start(
+        body.clone(),
+        Faults {
+            last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = tmp("times");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let get = async |m: &Arc<Manager>, rx: &mut Receiver<Event>, name: &str| {
+        let rec = m
+            .add(AddRequest {
+                url: lab.url(name),
+                ..Default::default()
+            })
+            .unwrap();
+        let done = finished(rx, rec.id).await;
+        assert_eq!(done.status, Status::Done, "{:?}", done.error);
+        done.path.unwrap()
+    };
+    let want = std::time::UNIX_EPOCH + Duration::from_secs(1_445_412_480);
+
+    // Varsayılan: tarih indirme anı, işaret var.
+    let a = get(&m, &mut rx, "a.bin").await;
+    assert_ne!(std::fs::metadata(&a).unwrap().modified().unwrap(), want);
+    #[cfg(target_os = "macos")]
+    assert!(has_quarantine(&a));
+
+    m.set_preferences(akis_core::Preferences {
+        server_time: true,
+        mark_origin: false,
+        ..m.preferences()
+    })
+    .unwrap();
+    let b = get(&m, &mut rx, "b.bin").await;
+    let meta = std::fs::metadata(&b).unwrap();
+    assert_eq!(meta.modified().unwrap(), want);
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(meta.created().unwrap(), want);
+        assert!(!has_quarantine(&b));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "macos")]
+fn has_quarantine(p: &std::path::Path) -> bool {
+    std::process::Command::new("xattr")
+        .args(["-p", "com.apple.quarantine"])
+        .arg(p)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
