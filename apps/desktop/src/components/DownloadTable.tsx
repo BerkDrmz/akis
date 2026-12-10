@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, Columns3, Clock, File, FileQuestion, Filter as FilterIcon, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
 import { ICONS } from "@/components/add/parts";
 import { cellText, DEF, gridTemplate, shortDir, totalWidth, type Col, type ColumnId, type Ctx } from "@/lib/columns";
@@ -107,9 +107,11 @@ export function fitWidth(root: HTMLElement | null, id: ColumnId, min: number): n
 /** Sanallaştırılmış indirme listesi (B01, B02, B12): 10.000 satırda da yalnızca görünenler çizilir. */
 export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, onColumnsDialog, filters, onFilter, sort, onSort, selected, onSelect, focus, onActivate, onDoubleClick, onProperties, onRename, onMove, onMenu, onDelete, onTogglePause, onReorder }: Props) {
   const ROW = Math.round(ROW_BASE * Math.max(1, useAppearance().text / 100));
+  const gridId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const [gridFocused, setGridFocused] = useState(false);
   /** Sürüklerken geçici düzen (taşıma / boyutlandırma); bırakınca kaydedilir. */
   const [live, setLive] = useState<Col[] | null>(null);
   // Hata başlıkları açıklama tablosundan; tablo gelince yeniden çizilir.
@@ -134,16 +136,22 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
 
   const indexOf = (id: number | null) => (id === null ? -1 : items.findIndex((x) => x.id === id));
 
-  // Odaklanan satır görünür kalsın.
-  useEffect(() => {
+  // Odaklanan satır görünür kalsın; ekran okuyucu aria-activedescendant için aynı karede kaydırılır (O04).
+  useLayoutEffect(() => {
     const i = indexOf(focus);
     const el = scroller.current;
     if (i < 0 || !el) return;
     const top = i * ROW;
-    if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + ROW > el.scrollTop + el.clientHeight - ROW) el.scrollTop = top + 2 * ROW - el.clientHeight;
+    if (top < el.scrollTop) {
+      el.scrollTop = top;
+      setScrollTop(top);
+    } else if (top + ROW > el.scrollTop + el.clientHeight - ROW) {
+      const nextTop = Math.max(0, top + 2 * ROW - el.clientHeight);
+      el.scrollTop = nextTop;
+      setScrollTop(nextTop);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus]);
+  }, [focus, ROW]);
 
   function click(e: React.MouseEvent, it: Item) {
     if (e.shiftKey && anchor.current !== null) {
@@ -290,6 +298,24 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
   const minWidth = totalWidth(cols) + PAD;
   const first = Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN);
   const last = Math.min(items.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN);
+  const focusIdx = indexOf(focus);
+  // Sanallaştırılmış listede odaklanan satır görünür pencere dışındaysa da DOM'da tutulsun ki
+  // ekran okuyucu (VoiceOver, NVDA, Narrator, Orca) aria-activedescendant ile ulaşabilsin (O04).
+  const renderedIndices: number[] = [];
+  if (focusIdx >= 0 && focusIdx < first) renderedIndices.push(focusIdx);
+  for (let idx = first; idx < last; idx++) renderedIndices.push(idx);
+  if (focusIdx >= last && focusIdx < items.length) renderedIndices.push(focusIdx);
+
+  const rowSummary = (it: Item, idx: number, sel: boolean) => {
+    const parts = [displayName(it), statusText(it)];
+    const size = cellText("size", it, ctx);
+    if (size && size !== "—") parts.push(size);
+    const spd = cellText("speed", it, ctx);
+    if (spd && spd !== "—") parts.push(spd);
+    if (sel) parts.push(t("seçili", "selected"));
+    return t(`${idx + 1} / ${items.length}: ${parts.join(", ")}`, `${idx + 1} of ${items.length}: ${parts.join(", ")}`);
+  };
+  const focusAnnouncement = gridFocused && focusIdx >= 0 ? rowSummary(items[focusIdx], focusIdx, selected.has(items[focusIdx].id)) : "";
 
   /** Başlığı sürükleyerek sütun taşıma (B02); 4 pikselden az oynarsa tıklamadır (sıralama). */
   function startMove(e: React.PointerEvent, id: ColumnId) {
@@ -359,16 +385,32 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
   return (
     <div
       ref={grid}
+      id="download-list"
       role="grid"
       aria-label={t("İndirmeler", "Downloads")}
       aria-rowcount={items.length + 1}
       aria-colcount={cols.length}
       aria-multiselectable="true"
+      aria-activedescendant={focusIdx >= 0 ? `${gridId}-r-${items[focusIdx].id}` : undefined}
       tabIndex={0}
+      onFocus={(e) => {
+        setGridFocused(true);
+        if (e.target === e.currentTarget && focus === null && items.length > 0) {
+          const initial = items[first] ?? items[0];
+          anchor.current = initial.id;
+          onSelect(selected.size > 0 ? new Set(selected) : new Set([initial.id]), initial.id);
+        }
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGridFocused(false);
+      }}
       onKeyDown={key}
       className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
-      <div className="relative shrink-0 border-b border-border">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {focusAnnouncement}
+      </span>
+      <div className="relative shrink-0 border-b border-border" role="rowgroup">
       <button
         type="button"
         onClick={onColumnsDialog}
@@ -474,17 +516,19 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
             : undefined
         }
       >
-        <div style={{ height: items.length * ROW, minWidth }} className="relative">
-          {items.slice(first, last).map((it, k) => {
-            const i = first + k;
+        <div role="rowgroup" style={{ height: items.length * ROW, minWidth }} className="relative">
+          {renderedIndices.map((i) => {
+            const it = items[i];
             const sel = selected.has(it.id);
             const pct = it.size ? Math.min(100, (it.downloaded / it.size) * 100) : null;
             return (
               <div
                 key={it.id}
+                id={`${gridId}-r-${it.id}`}
                 role="row"
                 aria-rowindex={i + 2}
                 aria-selected={sel}
+                aria-label={rowSummary(it, i, sel)}
                 draggable
                 onDragStart={(e) => {
                   const ids = sel ? [...selected] : [it.id];
@@ -530,8 +574,8 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
                 title={it.error ?? it.url}
               >
                 {onReorder && dropBefore === it.id && <span className="pointer-events-none absolute inset-x-2 top-0 h-0.5 rounded bg-primary" aria-hidden />}
-                {cols.map((c) => (
-                  <Cell key={c.id} c={c} it={it} ctx={ctx} pct={pct} statusShown={cols.some((x) => x.id === "status")} />
+                {cols.map((c, ci) => (
+                  <Cell key={c.id} c={c} colIndex={ci + 1} it={it} ctx={ctx} pct={pct} statusShown={cols.some((x) => x.id === "status")} />
                 ))}
               </div>
             );
@@ -551,12 +595,12 @@ function MoveMarker({ header, before }: { header: HTMLElement | null; before: nu
   return <span className="pointer-events-none absolute top-1 bottom-1 w-0.5 rounded bg-primary" style={{ left: left - 1 }} aria-hidden />;
 }
 
-function Cell({ c, it, ctx, pct, statusShown }: { c: Col; it: Item; ctx: Ctx; pct: number | null; statusShown: boolean }) {
+function Cell({ c, colIndex, it, ctx, pct, statusShown }: { c: Col; colIndex: number; it: Item; ctx: Ctx; pct: number | null; statusShown: boolean }) {
   const base = cn("min-w-0 px-1.5", c.align === "right" && "text-right");
   switch (c.id) {
     case "name":
       return (
-        <div role="gridcell" data-col="name" className={cn(base, "flex items-center gap-2")}>
+        <div role="gridcell" aria-colindex={colIndex} data-col="name" className={cn(base, "flex items-center gap-2")}>
           <span data-fit className="flex min-w-0 items-center gap-2">
             {statusShown ? <TypeIcon it={it} /> : <StatusIcon it={it} />}
             <span className="truncate">{displayName(it)}</span>
@@ -566,14 +610,14 @@ function Cell({ c, it, ctx, pct, statusShown }: { c: Col; it: Item; ctx: Ctx; pc
       );
     case "status":
       return (
-        <div role="gridcell" data-col="status" className={cn(base, "flex items-center gap-1.5")} title={it.error ?? undefined}>
+        <div role="gridcell" aria-colindex={colIndex} data-col="status" className={cn(base, "flex items-center gap-1.5")} title={it.error ?? undefined}>
           <StatusIcon it={it} />
           {it.status === "done" || pct === null || it.status === "failed" ? (
             <span data-fit className={cn("block truncate text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(it)}</span>
           ) : (
             <div className="grid min-w-0 flex-1 gap-0.5">
               <span data-fit className="truncate text-11 leading-none text-muted-foreground">{statusText(it)}</span>
-              <div className="h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+              <div className="h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={t("İlerleme", "Progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
                 <div className={cn("h-full rounded-full transition-[width] duration-300", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
               </div>
             </div>
@@ -583,7 +627,7 @@ function Cell({ c, it, ctx, pct, statusShown }: { c: Col; it: Item; ctx: Ctx; pc
     default: {
       const text = cellText(c.id, it, ctx);
       return (
-        <div role="gridcell" data-col={c.id} className={cn(base, "truncate", c.id === "size" ? "" : "text-xs", "text-muted-foreground")} title={c.id === "folder" ? it.dir : c.id === "note" && text ? text : undefined}>
+        <div role="gridcell" aria-colindex={colIndex} data-col={c.id} className={cn(base, "truncate", c.id === "size" ? "" : "text-xs", "text-muted-foreground")} title={c.id === "folder" ? it.dir : c.id === "note" && text ? text : undefined}>
           <span data-fit>{c.id === "folder" ? shortDir(it.dir) : text}</span>
         </div>
       );

@@ -305,5 +305,12 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `components/ui/dialog.tsx`: küresel diyalog yığını (yalnızca en üstteki pencere `Esc` ile kapanır), `Tab`/`Shift+Tab` odak tuzağı, kapanışta önceki odağa dönüş, `Ctrl+Tab` ile `[role="tablist"]` sekmelerinde gezinme ve `tablist` ok tuşları.
 - Ana pencere ve liste: `⌘B`/`Ctrl+B`, `F1`, `F3`, `F10`, araç çubuğunda ok tuşları ve `F4`/`Alt+↓`, kenar çubuğunda ok tuşları, indirme tablosunda `Ctrl+Ok` (odak) + `Ctrl+Space` (seçimi çevir) + `Ctrl+M` / `⇧⌘M` (taşı).
 
+## Ekran okuyucu erişilebilirliği (0.8.0-dev, O04)
+
+- Sanallaştırılmış tablo (`components/DownloadTable.tsx`): `role="grid"` üstünde `aria-activedescendant`, `role="rowgroup"`, hücrelerde `aria-colindex`, satırlarda `aria-rowindex` ve eksiksiz `aria-label`. Görünür aralığın dışına atlanan odaklı satır (`PageDown`, `End`, yazarak atlama) DOM'da tutularak `aria-activedescendant` kopması engellenir ve `useLayoutEffect` aynı karede kaydırır; kibar canlı bölge (`aria-live="polite"`) satır geçişlerini duyurur.
+- `components/ContextMenu.tsx`: `aria-activedescendant` ile klavyeyle gezilen menü öğesi ekran okuyucuya bildirilir.
+- Tüm pencerelerde (`App`, `Panel`, `Done`, `Progress`) açılış içeriğini ilk okumada duyuran kibar canlı özetler, anlamlı `header`/`main`/`footer` bölgeleri ve ana pencerede indirme listesine atlama bağlantısı.
+
+
 
 

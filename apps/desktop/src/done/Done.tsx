@@ -74,8 +74,21 @@ export function Done() {
   const ids = items.filter((i) => i.exists).map((i) => i.id);
   const muteEntries: MenuEntry[] = MUTE.map((m) => ({ label: m.label, onSelect: () => act(engine.doneMute(m.minutes)) }));
 
+  const srSummary = single
+    ? t(
+        `İndirme tamamlandı: ${single.name}${single.size !== null ? `, ${formatBytes(single.size)}` : ""}.`,
+        `Download complete: ${single.name}${single.size !== null ? `, ${formatBytes(single.size)}` : ""}.`,
+      )
+    : t(
+        `${items.length} indirme tamamlandı${total > 0 ? `, toplam ${formatBytes(total)}` : ""}.`,
+        `${items.length} downloads complete${total > 0 ? `, total ${formatBytes(total)}` : ""}.`,
+      );
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
+    <main aria-label={t("İndirme tamamlandı", "Download complete")} className="flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {srSummary}
+      </span>
       <header data-tauri-drag-region className="flex items-center gap-2 px-4 pt-3.5 pb-2">
         <motion.span initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 420, damping: 22 }} className="text-success" aria-hidden>
           <CheckCircle2 className="size-4.5" />
@@ -180,6 +193,6 @@ export function Done() {
       </footer>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} label={t("Sustur", "Mute")} entries={muteEntries} onClose={() => setMenu(null)} />}
-    </div>
+    </main>
   );
 }

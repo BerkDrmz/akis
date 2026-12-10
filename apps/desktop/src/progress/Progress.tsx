@@ -133,6 +133,9 @@ export function Progress() {
       if (ev.key === "Escape") {
         if (confirmCancel) setConfirmCancel(false);
         else void engine.progressClose(id);
+      } else if (ev.key === "Tab" && ev.ctrlKey) {
+        ev.preventDefault();
+        setTab((cur) => (cur === "connections" ? "after" : "connections"));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -210,8 +213,14 @@ export function Progress() {
     }
   };
 
+  // Yalnızca pencere açılışı ve durum değişiminde duyur (saniyede birkaç kez yüzde spam'i yapmasın).
+  const srProgress = `${displayName(record)}: ${statusPill.text}`;
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
+    <main aria-label={t("İndirme ilerlemesi", "Download progress")} className="flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {srProgress}
+      </span>
       {/* Üst başlık: dosya adı, site, durum, protokol, devam edilebilirlik */}
       <header className="flex items-start gap-3 border-b border-border px-4 py-3">
         <FileGlyph category={record.category ?? "general"} className="mt-0.5 size-9 shrink-0 rounded-lg" />
@@ -551,6 +560,6 @@ export function Progress() {
           </>
         )}
       </footer>
-    </div>
+    </main>
   );
 }

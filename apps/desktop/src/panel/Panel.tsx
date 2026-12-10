@@ -121,9 +121,20 @@ export function Panel() {
   }, [running, live]);
 
   const nothing = loaded && snap.active.length === 0 && snap.recent.length === 0;
+  const srPanel = loaded
+    ? nothing
+      ? t("Akış paneli: henüz indirme yok.", "Akış panel: no downloads yet.")
+      : t(
+          `Akış paneli: ${running.length} sürüyor, ${queued.length + Math.max(0, more)} sırada, ${snap.recent.length} son indirme.`,
+          `Akış panel: ${running.length} downloading, ${queued.length + Math.max(0, more)} queued, ${snap.recent.length} recent.`,
+        )
+    : "";
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {srPanel}
+      </span>
       <header className="flex shrink-0 items-center gap-2.5 px-4 pt-3.5 pb-2">
         <span className="grid size-7 place-items-center rounded-[9px] bg-primary text-primary-foreground shadow-sm shadow-primary/30" aria-hidden>
           <ArrowDownToLine className="size-4" strokeWidth={2.2} />
@@ -141,7 +152,7 @@ export function Panel() {
 
       <Summary running={running.length} queued={queued.length + Math.max(0, more)} bps={totals.bps} pct={totals.pct} left={totals.left} loaded={loaded} />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]">
+      <main aria-label={t("İndirmeler", "Downloads")} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]">
         {nothing && <Empty />}
         {running.length > 0 && (
           <Section title={t("Sürüyor", "Downloading")}>
@@ -164,7 +175,7 @@ export function Panel() {
             ))}
           </Section>
         )}
-      </div>
+      </main>
 
       {(more > 0 || !nothing) && loaded && (
         <footer className="shrink-0 border-t border-border/60 p-1.5">

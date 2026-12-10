@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ export function ContextMenu({ x, y, entries, onClose, label }: { x: number; y: n
 }
 
 function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number; y: number; /** Sağa sığmazsa sağ kenarın gideceği yer (alt menü için üst menünün solu). */ alt?: number; entries: MenuEntry[]; onClose: () => void; label: string; root?: boolean; onBack?: () => void }) {
+  const menuId = useId();
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y, origin: "top left" });
   const [active, setActive] = useState(-1);
@@ -145,6 +146,7 @@ function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number
         data-akis-menu
         role="menu"
         aria-label={label}
+        aria-activedescendant={active >= 0 ? `${menuId}-i-${active}` : undefined}
         tabIndex={-1}
         onKeyDown={key}
         onContextMenu={(e) => e.preventDefault()}
@@ -161,6 +163,7 @@ function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number
           ) : (
             <Row
               key={i}
+              id={`${menuId}-i-${i}`}
               index={i}
               item={e}
               active={active === i}
@@ -196,13 +199,14 @@ function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number
   );
 }
 
-function Row({ index, item, active, open, onHover, onChoose }: { index: number; item: Item; active: boolean; open: boolean; onHover: () => void; onChoose: () => void }) {
+function Row({ id, index, item, active, open, onHover, onChoose }: { id: string; index: number; item: Item; active: boolean; open: boolean; onHover: () => void; onChoose: () => void }) {
   const Icon = item.icon;
   let trail: ReactNode = null;
   if (item.submenu) trail = <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />;
   else if (item.hint) trail = <kbd className="font-sans text-11 tracking-wide text-muted-foreground">{item.hint}</kbd>;
   return (
     <div
+      id={id}
       role={item.toggle ? "menuitemcheckbox" : item.checked !== undefined ? "menuitemradio" : "menuitem"}
       aria-checked={item.checked}
       aria-disabled={item.disabled || undefined}

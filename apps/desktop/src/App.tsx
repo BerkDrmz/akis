@@ -72,6 +72,7 @@ const LIST_FILE = /\.(ef2|txt|lst)$/i;
 
 export default function App() {
   const [items, setItems] = useState<Item[]>([]);
+  const [listLoaded, setListLoaded] = useState(false);
   const [queues, setQueues] = useState<Queue[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [view, setView] = useState<View>({ kind: "all" });
@@ -212,6 +213,7 @@ export default function App() {
             return list.map((r) => toItem(r, prev.get(r.id)));
           });
           afterFirstList(list.length);
+          setListLoaded(true);
           if (!focusedOnce.current) {
             // İlk açılışta: liste boşsa bağlantı alanı, doluysa liste. Odaktaki metin alanının
             // yanıp sönen imleci pencere öndeyken WebKit'i her yarım saniyede çizdirir (docs/PERF.md).
@@ -793,6 +795,14 @@ export default function App() {
   const pausable = selectedItems.filter(canPause);
   const resumable = selectedItems.filter(canResume);
   const emptyReason = items.length === 0 ? "none" : filterCount && inScope.length ? "filter" : search.trim() ? "search" : "view";
+  const srWindowSummary = listLoaded
+    ? visible.length === 0
+      ? t("Akış: gösterilecek indirme yok.", "Akış: no downloads to show.")
+      : t(
+          `Akış: ${visible.length} indirme${totals.active > 0 ? `, ${totals.active} etkin` : ""}.`,
+          `Akış: ${visible.length} ${plural(visible.length, "", "download", "downloads")}${totals.active > 0 ? `, ${totals.active} active` : ""}.`,
+        )
+    : "";
 
   return (
     <div
@@ -808,7 +818,20 @@ export default function App() {
       onDragLeave={(e) => e.currentTarget === e.target && setDropping(false)}
       onDrop={dropText}
     >
-      <header className="flex items-center gap-3 border-b border-border px-4 py-2.5" data-tauri-drag-region>
+      <a
+        href="#download-list"
+        onClick={(e) => {
+          e.preventDefault();
+          (document.querySelector<HTMLElement>('[role="grid"]') ?? document.getElementById("download-list"))?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70] focus:rounded-md focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-primary-foreground"
+      >
+        {t("İndirme listesine atla", "Skip to download list")}
+      </a>
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {srWindowSummary}
+      </span>
+      <header aria-label={t("Bağlantı ekleme ve araçlar", "Add link and tools")} className="flex items-center gap-3 border-b border-border px-4 py-2.5" data-tauri-drag-region>
         <ArrowDownToLine className="size-5 shrink-0 text-primary" aria-hidden />
         <h1 className="text-base font-semibold">Akış</h1>
         <form onSubmit={add} className="ml-2 flex min-w-0 flex-1 gap-2">
@@ -932,7 +955,7 @@ export default function App() {
           </>
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main aria-label={t("İndirme listesi", "Download list")} className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")} onKeyDown={onToolbarKey}>
             <Button
               variant="ghost"
@@ -1046,7 +1069,7 @@ export default function App() {
           </AnimatePresence>
 
           {visible.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-muted-foreground">
+            <div id="download-list" tabIndex={-1} className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-muted-foreground outline-none">
               <ArrowDownToLine className="size-10 opacity-40" aria-hidden />
               {emptyReason === "none" && <p className="text-sm">{t("Henüz indirme yok. Yukarıya bir bağlantı yapıştırın.", "No downloads yet. Paste a link above.")}</p>}
               {emptyReason === "filter" && (
@@ -1098,7 +1121,7 @@ export default function App() {
             />
           )}
 
-          <footer className="flex items-center gap-3 border-t border-border px-4 py-1.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
+          <footer role="status" className="flex items-center gap-3 border-t border-border px-4 py-1.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
             <span>
               {t(`${visible.length} gösteriliyor`, `${visible.length} shown`)}{selectedItems.length ? t(` · ${selectedItems.length} seçili`, ` · ${selectedItems.length} selected`) : ""}
               {!sameView(view, { kind: "all" }) || search.trim() ? t(` · toplam ${items.length}`, ` · ${items.length} total`) : ""}
