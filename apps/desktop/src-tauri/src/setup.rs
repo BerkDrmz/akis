@@ -14,6 +14,9 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+
+use crate::lang;
 
 const FILE: &str = "kurulum.json";
 
@@ -28,14 +31,15 @@ struct Saved {
     browsers: Vec<String>,
 }
 
-/// Araç: kimlik, görünen ad, aranan program adları (öncelik sırasıyla).
-const TOOLS: &[(&str, &str, &[&str])] = &[
-    ("yt-dlp", "yt-dlp", &["yt-dlp"]),
-    ("ffmpeg", "FFmpeg", &["ffmpeg"]),
-    ("gallery-dl", "gallery-dl", &["gallery-dl"]),
+/// Araç: kimlik, Türkçe ad, İngilizce ad, aranan program adları (öncelik sırasıyla).
+const TOOLS: &[(&str, &str, &str, &[&str])] = &[
+    ("yt-dlp", "yt-dlp", "yt-dlp", &["yt-dlp"]),
+    ("ffmpeg", "FFmpeg", "FFmpeg", &["ffmpeg"]),
+    ("gallery-dl", "gallery-dl", "gallery-dl", &["gallery-dl"]),
     (
         "js",
         "JavaScript çalışma zamanı",
+        "JavaScript runtime",
         &["deno", "node", "bun", "qjs"],
     ),
 ];
@@ -301,7 +305,7 @@ fn env() -> Env {
     Env { home, program_dirs }
 }
 
-fn info(saved: &Saved) -> SetupInfo {
+fn info(saved: &Saved, en: bool) -> SetupInfo {
     let env = env();
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let mut dirs = search_dirs(
@@ -320,9 +324,9 @@ fn info(saved: &Saved) -> SetupInfo {
     let is_file = |p: &Path| p.is_file();
     let tools = TOOLS
         .iter()
-        .map(|&(id, name, names)| Tool {
+        .map(|&(id, name_tr, name_en, names)| Tool {
             id,
-            name,
+            name: if en { name_en } else { name_tr },
             path: find(OS, names, &dirs, &is_file).map(|p| p.display().to_string()),
             allowed: saved.tools.iter().any(|t| t == id),
         })
@@ -356,10 +360,11 @@ fn known(ids: Vec<String>, valid: &[&str]) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn setup_info() -> SetupInfo {
-    tauri::async_runtime::spawn_blocking(|| info(&load()))
+pub async fn setup_info(app: AppHandle) -> SetupInfo {
+    let en = lang::is_en(&app);
+    tauri::async_runtime::spawn_blocking(move || info(&load(), en))
         .await
-        .unwrap_or_else(|_| info(&Saved::default()))
+        .unwrap_or_else(|_| info(&Saved::default(), en))
 }
 
 /// Seçimleri kaydeder ve pencereyi görülmüş sayar. `None`: seçim yapılmadan kapatıldı.

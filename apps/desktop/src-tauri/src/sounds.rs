@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::err;
+use crate::lang::{self, t};
 
 const FILE: &str = "sesler.json";
 /// Aynı ses bu aralıktan sık çalmaz.
@@ -193,20 +194,31 @@ fn extensions() -> &'static [&'static str] {
     }
 }
 
-fn check_file(p: &Path) -> Result<(), String> {
+fn check_file(p: &Path, en: bool) -> Result<(), String> {
     let ext = p
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     if !extensions().contains(&ext.as_str()) {
-        return Err(format!(
-            "Bu ses dosyası türü çalınamaz; şunlardan biri olmalı: {}",
-            extensions().join(", ")
-        ));
+        return Err(if en {
+            format!(
+                "This sound file type cannot be played; it must be one of: {}",
+                extensions().join(", ")
+            )
+        } else {
+            format!(
+                "Bu ses dosyası türü çalınamaz; şunlardan biri olmalı: {}",
+                extensions().join(", ")
+            )
+        });
     }
     if !p.is_file() {
-        return Err(format!("Ses dosyası bulunamadı: {}", p.display()));
+        return Err(if en {
+            format!("Sound file not found: {}", p.display())
+        } else {
+            format!("Ses dosyası bulunamadı: {}", p.display())
+        });
     }
     Ok(())
 }
@@ -336,13 +348,13 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn validate_update(prev: &Sounds, next: &Sounds) -> Result<(), String> {
+fn validate_update(prev: &Sounds, next: &Sounds, en: bool) -> Result<(), String> {
     for c in [Cue::Done, Cue::Failed, Cue::QueueStarted, Cue::QueueStopped] {
         if let Some(f) = &next.cue(c).file {
             // Yalnızca yeni verilen ya da değişen dosya yolunu doğrula; dışarıdan silinmiş
             // eski bir dosya kullanıcıyı sesleri kapatmaktan alıkoymasın.
             if prev.cue(c).file.as_ref() != Some(f) {
-                check_file(f)?;
+                check_file(f, en)?;
             }
         }
     }
@@ -355,9 +367,13 @@ pub fn sounds_get(st: State<'_, SoundState>) -> Sounds {
 }
 
 #[tauri::command]
-pub fn sounds_set(st: State<'_, SoundState>, sounds: Sounds) -> Result<Sounds, String> {
+pub fn sounds_set(
+    app: AppHandle,
+    st: State<'_, SoundState>,
+    sounds: Sounds,
+) -> Result<Sounds, String> {
     let prev = st.saved.lock().unwrap().clone();
-    validate_update(&prev, &sounds)?;
+    validate_update(&prev, &sounds, lang::is_en(&app))?;
     save(&st, sounds.clone())?;
     Ok(sounds)
 }
@@ -365,11 +381,12 @@ pub fn sounds_set(st: State<'_, SoundState>, sounds: Sounds) -> Result<Sounds, S
 /// Ses dosyası seçtirir; vazgeçilirse `None`.
 #[tauri::command]
 pub async fn sounds_pick(app: AppHandle) -> Result<Option<String>, String> {
+    let en = lang::is_en(&app);
     let mut d = app
         .dialog()
         .file()
-        .set_title("Ses dosyası seçin")
-        .add_filter("Ses", extensions());
+        .set_title(t(en, "Ses dosyası seçin", "Choose a sound file"))
+        .add_filter(t(en, "Ses", "Audio"), extensions());
     if cfg!(target_os = "macos") {
         d = d.set_directory("/System/Library/Sounds");
     }
@@ -377,16 +394,17 @@ pub async fn sounds_pick(app: AppHandle) -> Result<Option<String>, String> {
         return Ok(None);
     };
     let p = choice.into_path().map_err(err)?;
-    check_file(&p)?;
+    check_file(&p, en)?;
     Ok(Some(p.to_string_lossy().into_owned()))
 }
 
 /// Ayarlardaki "Dinle": ayar kapalı olsa da çalar.
 #[tauri::command]
-pub fn sounds_preview(cue: Cue, file: Option<String>) -> Result<(), String> {
+pub fn sounds_preview(app: AppHandle, cue: Cue, file: Option<String>) -> Result<(), String> {
+    let en = lang::is_en(&app);
     let file = file.map(PathBuf::from);
     if let Some(f) = &file {
-        check_file(f)?;
+        check_file(f, en)?;
     }
     play(cue, file.as_deref())
 }
@@ -423,10 +441,14 @@ mod tests {
 
     #[test]
     fn unknown_sound_types_are_refused() {
-        let e = check_file(Path::new("/yok/ses.exe")).unwrap_err();
+        let e = check_file(Path::new("/yok/ses.exe"), false).unwrap_err();
         assert!(e.contains("türü"));
-        let e = check_file(Path::new("/yok/ses.wav")).unwrap_err();
+        let e = check_file(Path::new("/yok/ses.exe"), true).unwrap_err();
+        assert!(e.contains("type"));
+        let e = check_file(Path::new("/yok/ses.wav"), false).unwrap_err();
         assert!(e.contains("bulunamadı"));
+        let e = check_file(Path::new("/yok/ses.wav"), true).unwrap_err();
+        assert!(e.contains("not found"));
     }
 
     #[test]
@@ -438,10 +460,10 @@ mod tests {
         prev.done.file = Some(PathBuf::from("/yok/silinmis.wav"));
         let mut next = prev.clone();
         next.enabled = false;
-        assert!(validate_update(&prev, &next).is_ok());
+        assert!(validate_update(&prev, &next, false).is_ok());
 
         let mut bad = prev.clone();
         bad.failed.file = Some(PathBuf::from("/yok/yeni-yok.wav"));
-        assert!(validate_update(&prev, &bad).is_err());
+        assert!(validate_update(&prev, &bad, true).is_err());
     }
 }

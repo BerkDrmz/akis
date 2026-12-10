@@ -197,8 +197,34 @@ mod mac {
         )
     }
 
+    pub fn set_categories(en: bool) {
+        if !available() {
+            return;
+        }
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        let done = category(
+            "akis.done",
+            &[
+                action("open", if en { "Open" } else { "Aç" }),
+                action(
+                    "reveal",
+                    if en {
+                        "Show in Finder"
+                    } else {
+                        "Klasörde göster"
+                    },
+                ),
+            ],
+        );
+        let failed = category(
+            "akis.failed",
+            &[action("retry", if en { "Try again" } else { "Yeniden dene" })],
+        );
+        center.setNotificationCategories(&NSSet::from_slice(&[&*done, &*failed]));
+    }
+
     /// Temsilci, eylem kategorileri; `ask` ise izin ister (ilk kez sistem penceresi açılır).
-    pub fn init(app: &AppHandle, ask: bool) {
+    pub fn init(app: &AppHandle, ask: bool, en: bool) {
         if !available() {
             return;
         }
@@ -207,12 +233,7 @@ mod mac {
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         // Merkez temsilciyi zayıf tutar; uygulama boyunca yaşasın.
         std::mem::forget(delegate);
-        let done = category(
-            "akis.done",
-            &[action("open", "Aç"), action("reveal", "Klasörde göster")],
-        );
-        let failed = category("akis.failed", &[action("retry", "Yeniden dene")]);
-        center.setNotificationCategories(&NSSet::from_slice(&[&*done, &*failed]));
+        set_categories(en);
         if ask {
             let block = RcBlock::new(|granted: Bool, err: *mut NSError| {
                 if let Some(e) = unsafe { err.as_ref() } {
@@ -295,11 +316,19 @@ mod mac {
 }
 
 /// Uygulama açılırken bir kez. `ask`: bildirim tercihlerinden biri açıksa izin istenir.
-pub fn init(app: &AppHandle, ask: bool) {
+pub fn init(app: &AppHandle, ask: bool, en: bool) {
     #[cfg(target_os = "macos")]
-    mac::init(app, ask);
+    mac::init(app, ask, en);
     #[cfg(not(target_os = "macos"))]
-    let _ = (app, ask);
+    let _ = (app, ask, en);
+}
+
+/// Bildirim düğmelerinin dilini günceller (macOS).
+pub fn set_language(en: bool) {
+    #[cfg(target_os = "macos")]
+    mac::set_categories(en);
+    #[cfg(not(target_os = "macos"))]
+    let _ = en;
 }
 
 pub fn show(app: &AppHandle, title: &str, body: &str, kind: Kind) {

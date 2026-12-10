@@ -10,6 +10,7 @@ use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, State, Wry};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+use crate::lang::{self, t};
 use crate::{Mgr, shell};
 
 pub fn plugin() -> TauriPlugin<Wry> {
@@ -24,26 +25,39 @@ pub fn plugin() -> TauriPlugin<Wry> {
 
 /// Kısayolu çözümler ve tek başına ⇧ ya da hiç değiştirici olmayan kısayolları reddeder:
 /// bunlar her uygulamada yazmayı bozar.
-fn parse(s: &str) -> Result<Shortcut, String> {
-    let sc: Shortcut = s
-        .parse()
-        .map_err(|_| format!("\"{s}\" bir kısayol olarak anlaşılmadı"))?;
+fn parse(s: &str, en: bool) -> Result<Shortcut, String> {
+    let sc: Shortcut = s.parse().map_err(|_| {
+        if en {
+            format!("\"{s}\" could not be understood as a shortcut")
+        } else {
+            format!("\"{s}\" bir kısayol olarak anlaşılmadı")
+        }
+    })?;
     use tauri_plugin_global_shortcut::Modifiers as M;
     let strong = M::ALT | M::CONTROL | M::SUPER;
     if !sc.mods.intersects(strong) {
-        return Err("Kısayolda ⌘, ⌥ ya da ⌃ tuşlarından biri olmalı.".into());
+        return Err(t(
+            en,
+            "Kısayolda ⌘, ⌥ ya da ⌃ tuşlarından biri olmalı.",
+            "The shortcut must include ⌘, ⌥ or ⌃ (Ctrl / Alt).",
+        )
+        .into());
     }
     Ok(sc)
 }
 
 /// Sistemdeki kaydı verilen kısayola getirir.
-fn apply(app: &AppHandle, s: Option<&str>) -> Result<(), String> {
+fn apply(app: &AppHandle, s: Option<&str>, en: bool) -> Result<(), String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     if let Some(s) = s {
-        gs.register(parse(s)?).map_err(|_| {
-            "Bu kısayol kaydedilemedi; başka bir uygulama ya da sistem kullanıyor olabilir."
-                .to_string()
+        gs.register(parse(s, en)?).map_err(|_| {
+            t(
+                en,
+                "Bu kısayol kaydedilemedi; başka bir uygulama ya da sistem kullanıyor olabilir.",
+                "Could not register this shortcut; another app or the system may already use it.",
+            )
+            .to_string()
         })?;
     }
     Ok(())
@@ -52,7 +66,8 @@ fn apply(app: &AppHandle, s: Option<&str>) -> Result<(), String> {
 /// Açılışta kayıtlı kısayolu etkinleştirir. Kaydedilemezse (ör. başka uygulama aldı) sessizce
 /// kapalı kalır; Genel penceresi bunu gösterir.
 pub fn install(app: &AppHandle, prefs: &Preferences) {
-    if let Err(e) = apply(app, prefs.toggle_shortcut.as_deref()) {
+    let en = lang::is_en_pref(prefs.language);
+    if let Err(e) = apply(app, prefs.toggle_shortcut.as_deref(), en) {
         log::warn!(target: "akis", "genel kısayol etkinleştirilemedi: {e}");
     }
 }
@@ -68,8 +83,9 @@ pub fn set_toggle_shortcut(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
     let mut p = m.preferences();
-    if let Err(e) = apply(&app, shortcut.as_deref()) {
-        let _ = apply(&app, p.toggle_shortcut.as_deref());
+    let en = lang::is_en_pref(p.language);
+    if let Err(e) = apply(&app, shortcut.as_deref(), en) {
+        let _ = apply(&app, p.toggle_shortcut.as_deref(), en);
         return Err(e);
     }
     p.toggle_shortcut = shortcut;
@@ -82,7 +98,7 @@ pub fn set_toggle_shortcut(
 pub fn toggle_shortcut_active(app: AppHandle, m: State<'_, Mgr>) -> bool {
     m.preferences()
         .toggle_shortcut
-        .and_then(|s| parse(&s).ok())
+        .and_then(|s| parse(&s, false).ok())
         .is_some_and(|sc| app.global_shortcut().is_registered(sc))
 }
 
@@ -92,11 +108,11 @@ mod tests {
 
     #[test]
     fn needs_a_strong_modifier() {
-        assert!(parse("Alt+Shift+KeyD").is_ok());
-        assert!(parse("Cmd+Digit1").is_ok());
-        assert!(parse("Control+Space").is_ok());
-        assert!(parse("Shift+KeyD").is_err());
-        assert!(parse("KeyD").is_err());
-        assert!(parse("Alt+Nope").is_err());
+        assert!(parse("Alt+Shift+KeyD", false).is_ok());
+        assert!(parse("Cmd+Digit1", false).is_ok());
+        assert!(parse("Control+Space", true).is_ok());
+        assert!(parse("Shift+KeyD", false).is_err());
+        assert!(parse("KeyD", true).is_err());
+        assert!(parse("Alt+Nope", true).is_err());
     }
 }

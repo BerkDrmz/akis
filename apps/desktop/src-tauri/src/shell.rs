@@ -19,6 +19,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager as _, Wry};
 
+use crate::lang::{self, t};
 use crate::{EVENT, Mgr};
 
 const TRAY_ID: &str = "akis";
@@ -55,8 +56,8 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// "2,4 MB/sn" (ondalık ayırıcı virgül).
-fn speed(bps: f64) -> String {
+/// "2,4 MB/sn" (Türkçe) ya da "2.4 MB/s" (İngilizce).
+fn speed(bps: f64, en: bool) -> String {
     let units = ["B", "KB", "MB", "GB"];
     let (mut v, mut i) = (bps, 0);
     while v >= 1000.0 && i + 1 < units.len() {
@@ -65,10 +66,13 @@ fn speed(bps: f64) -> String {
     }
     let n = if v >= 100.0 || i == 0 {
         format!("{v:.0}")
+    } else if en {
+        format!("{v:.1}")
     } else {
         format!("{v:.1}").replace('.', ",")
     };
-    format!("{n} {}/sn", units[i])
+    let per = if en { "s" } else { "sn" };
+    format!("{n} {}/{per}", units[i])
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -240,21 +244,22 @@ fn window_in_front(app: &AppHandle) -> bool {
     })
 }
 
-fn menu(app: &AppHandle, queues: &[Queue]) -> tauri::Result<Menu<Wry>> {
+fn menu(app: &AppHandle, queues: &[Queue], en: bool) -> tauri::Result<Menu<Wry>> {
     let m = Menu::new(app)?;
     m.append(&MenuItem::with_id(
         app,
         "show",
-        "Akış'ı göster",
+        t(en, "Akış'ı göster", "Show Akış"),
         true,
         None::<&str>,
     )?)?;
     m.append(&PredefinedMenuItem::separator(app)?)?;
     for q in queues {
+        let qname = lang::queue_name(en, q.kind, &q.name);
         let text = if q.running {
-            format!("Durdur: {}", q.name)
+            format!("{}: {qname}", t(en, "Durdur", "Stop"))
         } else {
-            format!("Başlat: {}", q.name)
+            format!("{}: {qname}", t(en, "Başlat", "Start"))
         };
         m.append(&MenuItem::with_id(
             app,
@@ -267,7 +272,7 @@ fn menu(app: &AppHandle, queues: &[Queue]) -> tauri::Result<Menu<Wry>> {
     m.append(&MenuItem::with_id(
         app,
         "pause_all",
-        "Tümünü durdur",
+        t(en, "Tümünü durdur", "Stop all"),
         true,
         None::<&str>,
     )?)?;
@@ -275,22 +280,31 @@ fn menu(app: &AppHandle, queues: &[Queue]) -> tauri::Result<Menu<Wry>> {
     m.append(&MenuItem::with_id(
         app,
         "quit",
-        "Akış'tan çık",
+        t(en, "Akış'tan çık", "Quit Akış"),
         true,
         None::<&str>,
     )?)?;
     Ok(m)
 }
 
+/// Dil değişince tepsi sağ tık menüsünü yeniler.
+pub fn refresh_language(app: &AppHandle, m: &Mgr, en: bool) {
+    let queues = m.queues().unwrap_or_default();
+    if let (Some(tray), Ok(m)) = (app.tray_by_id(TRAY_ID), menu(app, &queues, en)) {
+        let _ = tray.set_menu(Some(m));
+    }
+}
+
 /// Simgeyi kurar ve hız göstergesini başlatır.
 pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
     let icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
     let queues = m.queues().unwrap_or_default();
+    let en = lang::is_en_pref(m.preferences().language);
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .icon_as_template(true)
         .tooltip("Akış")
-        .menu(&menu(app, &queues)?)
+        .menu(&menu(app, &queues, en)?)
         // Sol tık panel, sağ tık menü (Linux'ta tıklama olayı gelmez; orada menü açılır).
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, e| {
@@ -358,22 +372,28 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
                 let b = shell.bps.lock().unwrap();
                 (b.len(), b.values().sum::<f64>())
             };
+            let en = lang::is_en(&app2);
             let title = if n > 0 {
-                format!("↓ {}", speed(total))
+                format!("↓ {}", speed(total, en))
             } else {
                 String::new()
             };
             if title == last {
                 continue;
             }
-            if let Some(t) = app2.tray_by_id(TRAY_ID) {
-                let _ = t.set_title((!title.is_empty()).then_some(title.as_str()));
+            if let Some(tray) = app2.tray_by_id(TRAY_ID) {
+                let _ = tray.set_title((!title.is_empty()).then_some(title.as_str()));
                 let tip = if n > 0 {
-                    format!("Akış — {n} indirme sürüyor, {}", speed(total))
+                    if en {
+                        let word = if n == 1 { "download" } else { "downloads" };
+                        format!("Akış — {n} {word} running, {}", speed(total, true))
+                    } else {
+                        format!("Akış — {n} indirme sürüyor, {}", speed(total, false))
+                    }
                 } else {
                     "Akış".to_string()
                 };
-                let _ = t.set_tooltip(Some(tip));
+                let _ = tray.set_tooltip(Some(tip));
             }
             last = title;
         }
@@ -466,6 +486,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                 return;
             }
             let prefs = m.preferences();
+            let en = lang::is_en_pref(prefs.language);
             match record.status {
                 Status::Done => {
                     crate::sounds::cue(app, crate::sounds::Cue::Done);
@@ -474,7 +495,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                     if !crate::done::finished(app, m, record) && prefs.notify_done {
                         notify(
                             app,
-                            "İndirme bitti",
+                            t(en, "İndirme bitti", "Download finished"),
                             &display_name(record),
                             crate::notify::Kind::Done { id: record.id },
                         );
@@ -484,10 +505,13 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                     crate::sounds::cue(app, crate::sounds::Cue::Failed);
                     crate::done::stopped(app, m, record);
                     if prefs.notify_failed {
-                        let why = record.error.as_deref().unwrap_or("bilinmeyen hata");
+                        let why = record
+                            .error
+                            .as_deref()
+                            .unwrap_or_else(|| t(en, "bilinmeyen hata", "unknown error"));
                         notify(
                             app,
-                            "İndirme başarısız",
+                            t(en, "İndirme başarısız", "Download failed"),
                             &format!("{}: {why}", display_name(record)),
                             crate::notify::Kind::Failed { id: record.id },
                         );
@@ -504,8 +528,9 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
         }
         Event::Queues { queues } => {
             crate::sounds::queues(app, queues);
-            if let (Some(t), Ok(menu)) = (app.tray_by_id(TRAY_ID), menu(app, queues)) {
-                let _ = t.set_menu(Some(menu));
+            let en = lang::is_en_pref(m.preferences().language);
+            if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), menu(app, queues, en)) {
+                let _ = tray.set_menu(Some(menu));
             }
         }
         Event::QueueDone {
@@ -517,17 +542,30 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             if *launched == 0 {
                 return;
             }
-            if m.preferences().notify_queue {
-                notify(app, "Kuyruk bitti", name, crate::notify::Kind::Queue);
+            let prefs = m.preferences();
+            let en = lang::is_en_pref(prefs.language);
+            let qname = lang::queue_name_text(en, name);
+            if prefs.notify_queue {
+                notify(
+                    app,
+                    t(en, "Kuyruk bitti", "Queue finished"),
+                    qname,
+                    crate::notify::Kind::Queue,
+                );
             }
             match when_done {
                 AfterQueue::Nothing => {}
                 AfterQueue::Open { path } => {
                     if let Err(e) = power::open_path(path) {
-                        notice(app, &format!("{} açılamadı: {e}", path.display()));
+                        let msg = if en {
+                            format!("Could not open {}: {e}", path.display())
+                        } else {
+                            format!("{} açılamadı: {e}", path.display())
+                        };
+                        notice(app, &msg);
                     }
                 }
-                action => begin_countdown(app, name, action.clone()),
+                action => begin_countdown(app, qname, action.clone()),
             }
         }
     }
@@ -594,7 +632,12 @@ fn perform(app: &AppHandle, action: &AfterQueue) {
         return;
     }
     if let Err(e) = power::run_system_action(action) {
-        notice(app, &format!("Kuyruk bitince işi yapılamadı: {e}"));
+        let msg = if lang::is_en(app) {
+            format!("Could not run the after-queue action: {e}")
+        } else {
+            format!("Kuyruk bitince işi yapılamadı: {e}")
+        };
+        notice(app, &msg);
     }
 }
 
@@ -633,9 +676,12 @@ mod tests {
     }
 
     #[test]
-    fn speed_is_short_and_turkish() {
-        assert_eq!(speed(0.0), "0 B/sn");
-        assert_eq!(speed(2_400_000.0), "2,4 MB/sn");
-        assert_eq!(speed(123_000_000.0), "123 MB/sn");
+    fn speed_is_short_and_localized() {
+        assert_eq!(speed(0.0, false), "0 B/sn");
+        assert_eq!(speed(2_400_000.0, false), "2,4 MB/sn");
+        assert_eq!(speed(123_000_000.0, false), "123 MB/sn");
+        assert_eq!(speed(0.0, true), "0 B/s");
+        assert_eq!(speed(2_400_000.0, true), "2.4 MB/s");
+        assert_eq!(speed(123_000_000.0, true), "123 MB/s");
     }
 }

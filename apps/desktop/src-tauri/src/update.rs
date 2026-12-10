@@ -26,6 +26,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::{Error as UpError, Update, UpdaterExt};
 
+use crate::lang::{self, t};
 use crate::{EVENT, Mgr};
 
 /// Açılıştan sonra ilk denetime kadar beklenir; başlangıcı yavaşlatmasın.
@@ -93,7 +94,7 @@ impl Default for Updates {
 }
 
 /// Derlemeye gömülü ayarda anahtar ve adres var mı?
-fn configured(app: &AppHandle) -> Result<(), String> {
+fn configured(app: &AppHandle, en: bool) -> Result<(), String> {
     let c = app.config().plugins.0.get("updater");
     let key = c
         .and_then(|c| c.get("pubkey"))
@@ -104,10 +105,12 @@ fn configured(app: &AppHandle) -> Result<(), String> {
         .and_then(|v| v.as_array())
         .is_some_and(|a| !a.is_empty());
     if key.trim().is_empty() || !urls {
-        return Err(
-            "Bu derlemede güncelleme adresi ve imza anahtarı yok; yeni sürümleri elle indirin."
-                .into(),
-        );
+        return Err(t(
+            en,
+            "Bu derlemede güncelleme adresi ve imza anahtarı yok; yeni sürümleri elle indirin.",
+            "This build has no update URL or signing key; download new versions manually.",
+        )
+        .into());
     }
     Ok(())
 }
@@ -134,32 +137,70 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Kullanıcıya gösterilecek Türkçe açıklama.
-fn describe(e: &UpError) -> String {
+/// Kullanıcıya gösterilecek açıklama.
+fn describe(e: &UpError, en: bool) -> String {
     match e {
         UpError::Minisign(_)
         | UpError::SignatureUtf8(_)
         | UpError::Base64(_)
         | UpError::SignedVersionMismatch { .. }
-        | UpError::MissingSignedVersion => {
-            "Güncellemenin imzası doğrulanamadı; hiçbir şey kurulmadı.".into()
-        }
+        | UpError::MissingSignedVersion => t(
+            en,
+            "Güncellemenin imzası doğrulanamadı; hiçbir şey kurulmadı.",
+            "Could not verify the update signature; nothing was installed.",
+        )
+        .into(),
         UpError::Reqwest(_) | UpError::Network(_) => {
-            format!("Güncelleme sunucusuna ulaşılamadı: {e}")
+            if en {
+                format!("Could not reach the update server: {e}")
+            } else {
+                format!("Güncelleme sunucusuna ulaşılamadı: {e}")
+            }
         }
-        UpError::ReleaseNotFound | UpError::Serialization(_) | UpError::Semver(_) => {
-            "Güncelleme bilgisi okunamadı.".into()
+        UpError::ReleaseNotFound | UpError::Serialization(_) | UpError::Semver(_) => t(
+            en,
+            "Güncelleme bilgisi okunamadı.",
+            "Could not read update information.",
+        )
+        .into(),
+        UpError::TargetNotFound(_) | UpError::TargetsNotFound(_) => t(
+            en,
+            "Bu sistem için güncelleme paketi yayımlanmamış.",
+            "No update package has been published for this system.",
+        )
+        .into(),
+        UpError::InsecureTransportProtocol => t(
+            en,
+            "Güncelleme adresi https değil; denetlenmedi.",
+            "Update URL is not https; skipped.",
+        )
+        .into(),
+        UpError::PreviousAppNotRestored(p) => {
+            if en {
+                format!(
+                    "The update failed and the previous version could not be restored; it is kept at: {}",
+                    p.display()
+                )
+            } else {
+                format!(
+                    "Güncelleme kurulamadı ve önceki sürüm yerine konamadı; şurada duruyor: {}",
+                    p.display()
+                )
+            }
         }
-        UpError::TargetNotFound(_) | UpError::TargetsNotFound(_) => {
-            "Bu sistem için güncelleme paketi yayımlanmamış.".into()
+        UpError::AuthenticationFailed => t(
+            en,
+            "Yönetici izni verilmedi; güncelleme kurulmadı.",
+            "Administrator permission was not granted; the update was not installed.",
+        )
+        .into(),
+        _ => {
+            if en {
+                format!("Update failed: {e}")
+            } else {
+                format!("Güncelleme başarısız: {e}")
+            }
         }
-        UpError::InsecureTransportProtocol => "Güncelleme adresi https değil; denetlenmedi.".into(),
-        UpError::PreviousAppNotRestored(p) => format!(
-            "Güncelleme kurulamadı ve önceki sürüm yerine konamadı; şurada duruyor: {}",
-            p.display()
-        ),
-        UpError::AuthenticationFailed => "Yönetici izni verilmedi; güncelleme kurulmadı.".into(),
-        _ => format!("Güncelleme başarısız: {e}"),
     }
 }
 
@@ -182,34 +223,46 @@ struct Probe {
     package: Option<&'static str>,
 }
 
-fn decide(p: &Probe) -> Install {
-    let manual = |r: &str| Install::Manual { reason: r.into() };
+fn decide(p: &Probe, en: bool) -> Install {
+    let manual = |tr: &str, en_text: &str| Install::Manual {
+        reason: t(en, tr, en_text).into(),
+    };
     if p.portable {
         return manual(
             "Taşınabilir kipte kendiliğinden kurulmaz: yeni taşınabilir paketi indirip programı değiştirin; akis-data klasörü kalır.",
+            "Automatic updates are disabled in portable mode: download the new portable package and replace the app; your akis-data folder stays intact.",
         );
     }
     match p.os {
         "macos" if p.translocated || !p.writable => manual(
             "Akış salt okunur ya da geçici bir yerden çalışıyor (ör. DMG). Önce Uygulamalar klasörüne taşıyıp oradan açın.",
+            "Akış is running from a read-only or temporary location (such as a DMG). Move it to Applications and open it from there first.",
         ),
-        "windows" if !p.nsis => {
-            manual("Bu kopya kurulumla gelmedi (zip). Yeni sürümü indirip eskisinin yerine koyun.")
-        }
+        "windows" if !p.nsis => manual(
+            "Bu kopya kurulumla gelmedi (zip). Yeni sürümü indirip eskisinin yerine koyun.",
+            "This copy was not installed with the installer (zip). Download the new version and replace the old one.",
+        ),
         "linux" if p.appimage => Install::Auto,
         "linux" if p.flatpak => manual(
             "Akış Flatpak ile kurulmuş: Yazılım Merkezi'nden ya da `flatpak update` ile güncelleyin.",
+            "Akış was installed via Flatpak: update it from Software Center or with `flatpak update`.",
         ),
-        "linux" if p.snap => manual("Akış Snap ile kurulmuş: `snap refresh` ile güncelleyin."),
+        "linux" if p.snap => manual(
+            "Akış Snap ile kurulmuş: `snap refresh` ile güncelleyin.",
+            "Akış was installed via Snap: update it with `snap refresh`.",
+        ),
         "linux" => match p.package {
             Some("dpkg") => manual(
                 "Akış .deb paketiyle kurulmuş: yeni .deb paketini paket yöneticinizle (ör. `sudo apt install ./Akis-….deb`) kurun.",
+                "Akış was installed from a .deb package: install the new .deb with your package manager (e.g. `sudo apt install ./Akis-….deb`).",
             ),
             Some("rpm") => manual(
                 "Akış .rpm paketiyle kurulmuş: yeni .rpm paketini paket yöneticinizle (ör. `sudo dnf install ./Akis-….rpm`) kurun.",
+                "Akış was installed from an .rpm package: install the new .rpm with your package manager (e.g. `sudo dnf install ./Akis-….rpm`).",
             ),
             _ => manual(
                 "Bu kopya arşivden açılmış (tar.gz). Yeni sürümü indirip eskisinin yerine koyun.",
+                "This copy was extracted from an archive (tar.gz). Download the new version and replace the old one.",
             ),
         },
         _ => Install::Auto,
@@ -249,7 +302,7 @@ fn package_owner(exe: &Path) -> Option<&'static str> {
     }
 }
 
-fn install_mode() -> Install {
+fn install_mode(en: bool) -> Install {
     let exe = std::env::current_exe().unwrap_or_default();
     #[allow(unused_mut)]
     let mut p = Probe {
@@ -276,7 +329,7 @@ fn install_mode() -> Install {
         }
     }
     let _ = (&exe, bundle_parent, writable);
-    decide(&p)
+    decide(&p, en)
 }
 
 /// Güncelleme isteği Akış'ın elle girilmiş proxy'sinden geçer; "Proxy yok" seçiliyse doğrudan.
@@ -289,33 +342,34 @@ pub(crate) fn proxy(app: &AppHandle) -> Option<Option<tauri::Url>> {
     }
 }
 
-async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
-    configured(app)?;
+async fn find(app: &AppHandle, en: bool) -> Result<Option<Update>, String> {
+    configured(app, en)?;
     let mut b = app.updater_builder().timeout(Duration::from_secs(60));
     match proxy(app) {
         Some(Some(p)) => b = b.proxy(p),
         Some(None) => b = b.no_proxy(),
         None => {}
     }
-    let u = b.build().map_err(|e| describe(&e))?;
-    u.check().await.map_err(|e| describe(&e))
+    let u = b.build().map_err(|e| describe(&e, en))?;
+    u.check().await.map_err(|e| describe(&e, en))
 }
 
 /// Denetler; sonucu durum olarak yayımlar. Başka bir denetim ya da kurulum sürüyorsa bekletmez.
 pub async fn check(app: &AppHandle) -> Status {
+    let en = lang::is_en(app);
     let st = app.state::<Updates>();
     if st.busy.swap(true, Ordering::AcqRel) {
         return st.status.lock().unwrap().clone();
     }
     set(app, Status::Checking);
     *st.last_check.lock().unwrap() = Some(Instant::now());
-    let s = match find(app).await {
+    let s = match find(app, en).await {
         Ok(Some(u)) => {
             let s = Status::Available {
                 version: u.version.clone(),
                 current: u.current_version.clone(),
                 notes: u.body.clone().filter(|b| !b.trim().is_empty()),
-                install: install_mode(),
+                install: install_mode(en),
             };
             *st.pending.lock().unwrap() = Some(u);
             s
@@ -324,7 +378,7 @@ pub async fn check(app: &AppHandle) -> Status {
             version: app.package_info().version.to_string(),
             checked_at: now(),
         },
-        Err(message) => match configured(app) {
+        Err(message) => match configured(app, en) {
             Err(reason) => Status::Unavailable { reason },
             Ok(_) => Status::Failed { message },
         },
@@ -335,11 +389,17 @@ pub async fn check(app: &AppHandle) -> Status {
 }
 
 async fn install(app: &AppHandle) -> Result<(), String> {
+    let en = lang::is_en(app);
     let st = app.state::<Updates>();
     let Some(u) = st.pending.lock().unwrap().clone() else {
-        return Err("Kurulacak güncelleme yok; önce denetleyin.".into());
+        return Err(t(
+            en,
+            "Kurulacak güncelleme yok; önce denetleyin.",
+            "No update ready to install; check for updates first.",
+        )
+        .into());
     };
-    if let Install::Manual { reason } = install_mode() {
+    if let Install::Manual { reason } = install_mode(en) {
         return Err(reason);
     }
     let version = u.version.clone();
@@ -372,13 +432,19 @@ async fn install(app: &AppHandle) -> Result<(), String> {
             || {},
         )
         .await
-        .map_err(|e| describe(&e))?;
+        .map_err(|e| describe(&e, en))?;
     // `install` imzayı (ve imzadaki sürümü) doğrular, sonra yerinde değiştirir.
     let u2 = u.clone();
     tauri::async_runtime::spawn_blocking(move || u2.install(bytes))
         .await
-        .map_err(|e| format!("Güncelleme başarısız: {e}"))?
-        .map_err(|e| describe(&e))?;
+        .map_err(|e| {
+            if en {
+                format!("Update failed: {e}")
+            } else {
+                format!("Güncelleme başarısız: {e}")
+            }
+        })?
+        .map_err(|e| describe(&e, en))?;
     st.pending.lock().unwrap().take();
     set(app, Status::Restarting { version });
     restart(app);
@@ -425,7 +491,7 @@ fn relaunch_in_front() -> bool {
 
 /// Açılıştan sonra ve çalışırken günde bir denetler (tercih açıksa).
 pub fn spawn(app: AppHandle) {
-    if configured(&app).is_err() {
+    if configured(&app, false).is_err() {
         return;
     }
     tauri::async_runtime::spawn(async move {
@@ -450,7 +516,8 @@ pub fn spawn(app: AppHandle) {
 
 #[tauri::command]
 pub fn update_status(app: AppHandle, st: State<'_, Updates>) -> Status {
-    match configured(&app) {
+    let en = lang::is_en(&app);
+    match configured(&app, en) {
         Err(reason) => Status::Unavailable { reason },
         Ok(()) => st.status.lock().unwrap().clone(),
     }
@@ -463,9 +530,15 @@ pub async fn check_update(app: AppHandle) -> Status {
 
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    let en = lang::is_en(&app);
     let st = app.state::<Updates>();
     if st.busy.swap(true, Ordering::AcqRel) {
-        return Err("Başka bir güncelleme işlemi sürüyor.".into());
+        return Err(t(
+            en,
+            "Başka bir güncelleme işlemi sürüyor.",
+            "Another update is already in progress.",
+        )
+        .into());
     }
     let r = install(&app).await;
     if let Err(message) = &r {
@@ -493,11 +566,11 @@ mod tests {
 
     #[test]
     fn install_mode_follows_how_akis_was_installed() {
-        let manual = |p: &Probe| matches!(decide(p), Install::Manual { .. });
+        let manual = |p: &Probe| matches!(decide(p, false), Install::Manual { .. });
         // macOS: yazılabilir klasörde kendiliğinden; DMG / geçici yol elle.
         let mut p = probe("macos");
         p.writable = true;
-        assert_eq!(decide(&p), Install::Auto);
+        assert_eq!(decide(&p, false), Install::Auto);
         p.translocated = true;
         assert!(manual(&p));
         assert!(manual(&probe("macos")));
@@ -505,14 +578,14 @@ mod tests {
         let mut p = probe("windows");
         assert!(manual(&p));
         p.nsis = true;
-        assert_eq!(decide(&p), Install::Auto);
+        assert_eq!(decide(&p, true), Install::Auto);
         // Taşınabilir kip her zaman elle.
         p.portable = true;
         assert!(manual(&p));
         // Linux: AppImage kendiliğinden; paket yöneticileri ve arşiv elle.
         let mut p = probe("linux");
         p.appimage = true;
-        assert_eq!(decide(&p), Install::Auto);
+        assert_eq!(decide(&p, false), Install::Auto);
         for (flatpak, snap, package, word) in [
             (true, false, None, "Flatpak"),
             (false, true, None, "snap refresh"),
@@ -527,9 +600,11 @@ mod tests {
                 package,
                 ..Default::default()
             };
-            match decide(&p) {
-                Install::Manual { reason } => assert!(reason.contains(word), "{reason}"),
-                Install::Auto => panic!("{word} kendiliğinden kurulmamalı"),
+            for en in [false, true] {
+                match decide(&p, en) {
+                    Install::Manual { reason } => assert!(reason.contains(word), "{reason}"),
+                    Install::Auto => panic!("{word} kendiliğinden kurulmamalı"),
+                }
             }
         }
     }
@@ -537,12 +612,14 @@ mod tests {
     #[test]
     fn signature_errors_are_reported_as_such() {
         let e = UpError::MissingSignedVersion;
-        assert!(describe(&e).contains("imzası doğrulanamadı"));
+        assert!(describe(&e, false).contains("imzası doğrulanamadı"));
+        assert!(describe(&e, true).contains("signature"));
         let e = UpError::SignedVersionMismatch {
             signed: "0.8.0".into(),
             announced: "0.9.0".into(),
         };
-        assert!(describe(&e).contains("imzası doğrulanamadı"));
+        assert!(describe(&e, false).contains("imzası doğrulanamadı"));
+        assert!(describe(&e, true).contains("signature"));
     }
 
     #[test]

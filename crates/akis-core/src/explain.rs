@@ -188,18 +188,38 @@ pub enum Fix {
 
 impl Fix {
     pub fn label(self) -> &'static str {
-        match self {
-            Fix::Retry => "Yeniden dene",
-            Fix::NewLink => "Yeni bağlantı ver",
-            Fix::SignIn => "Site girişi ekle",
-            Fix::ConnectionSettings => "Bağlantı ayarları",
-            Fix::Certificate => "Sertifikaya bak",
-            Fix::Clock => "Saat ayarlarını aç",
-            Fix::NetworkSettings => "Ağ ayarları",
-            Fix::Restart => "Baştan indir",
-            Fix::Relocate => "Başka klasöre taşı",
-            Fix::RevealFolder => "Klasörü göster",
-            Fix::Diagnose => "Bağlantıyı sına",
+        self.label_in(false)
+    }
+
+    pub fn label_in(self, en: bool) -> &'static str {
+        if en {
+            match self {
+                Fix::Retry => "Try again",
+                Fix::NewLink => "Provide a new link",
+                Fix::SignIn => "Add site sign-in",
+                Fix::ConnectionSettings => "Connection settings",
+                Fix::Certificate => "Inspect certificate",
+                Fix::Clock => "Open Date & Time settings",
+                Fix::NetworkSettings => "Network settings",
+                Fix::Restart => "Download from scratch",
+                Fix::Relocate => "Move to another folder",
+                Fix::RevealFolder => "Show folder",
+                Fix::Diagnose => "Test connection",
+            }
+        } else {
+            match self {
+                Fix::Retry => "Yeniden dene",
+                Fix::NewLink => "Yeni bağlantı ver",
+                Fix::SignIn => "Site girişi ekle",
+                Fix::ConnectionSettings => "Bağlantı ayarları",
+                Fix::Certificate => "Sertifikaya bak",
+                Fix::Clock => "Saat ayarlarını aç",
+                Fix::NetworkSettings => "Ağ ayarları",
+                Fix::Restart => "Baştan indir",
+                Fix::Relocate => "Başka klasöre taşı",
+                Fix::RevealFolder => "Klasörü göster",
+                Fix::Diagnose => "Bağlantıyı sına",
+            }
         }
     }
 }
@@ -224,163 +244,405 @@ pub struct Explanation {
     pub network: bool,
 }
 
-/// Kodun açıklaması. Metinler kısa, suçlamasız ve yapılacak şeyi söyler.
+/// Kodun açıklaması (Türkçe).
 pub fn explain(code: Code) -> Explanation {
+    explain_in(code, false)
+}
+
+/// Kodun açıklaması (`en = true` İngilizce, `false` Türkçe). Metinler kısa, suçlamasız ve
+/// yapılacak şeyi söyler.
+pub fn explain_in(code: Code, en: bool) -> Explanation {
     use Fix::*;
     let (title, why, fixes): (&str, &str, &[Fix]) = match code {
         Code::BadUrl => (
-            "Adres geçersiz",
-            "Bağlantı eksik ya da bozuk kopyalanmış görünüyor. Sayfadan bağlantıyı yeniden kopyalayın.",
+            if en { "Invalid address" } else { "Adres geçersiz" },
+            if en {
+                "The link looks incomplete or malformed. Copy the link again from the page."
+            } else {
+                "Bağlantı eksik ya da bozuk kopyalanmış görünüyor. Sayfadan bağlantıyı yeniden kopyalayın."
+            },
             &[NewLink],
         ),
         Code::Insecure => (
-            "Şifresiz bağlantı kullanılmadı",
-            "Bu adres şifresiz (http://) ya da şifresiz bir adrese yönlendiriyor. Araya giren biri dosyayı değiştirebileceği için Akış bunu kullanmaz. Sitenin https:// bağlantısı varsa onu verin.",
+            if en {
+                "Unencrypted connection not used"
+            } else {
+                "Şifresiz bağlantı kullanılmadı"
+            },
+            if en {
+                "This address is unencrypted (http://) or redirects to an unencrypted address. Because someone on the network could alter the file, Akış does not use it by default. If the site offers an https:// link, use that instead."
+            } else {
+                "Bu adres şifresiz (http://) ya da şifresiz bir adrese yönlendiriyor. Araya giren biri dosyayı değiştirebileceği için Akış bunu kullanmaz. Sitenin https:// bağlantısı varsa onu verin."
+            },
             &[NewLink],
         ),
         Code::Auth => (
-            "Site giriş istiyor",
-            "Sunucu bu dosya için kullanıcı adı ve parola bekliyor. Girişi ekleyince Akış parolayı sistemin anahtar deposunda saklar ve yalnızca bu siteye gönderir.",
+            if en {
+                "Site requires sign-in"
+            } else {
+                "Site giriş istiyor"
+            },
+            if en {
+                "The server expects a username and password for this file. Once you sign in, Akış stores the password in the system keychain and sends it only to this site."
+            } else {
+                "Sunucu bu dosya için kullanıcı adı ve parola bekliyor. Girişi ekleyince Akış parolayı sistemin anahtar deposunda saklar ve yalnızca bu siteye gönderir."
+            },
             &[SignIn, Retry],
         ),
         Code::Forbidden => (
-            "Site isteği reddetti",
-            "Sunucu dosyaya erişimi engelledi (HTTP 403). Çoğu zaman bağlantının süresi dolmuştur; bazı siteler de yalnızca tarayıcıdan ya da kendi sayfasından (Referer) gelen istekleri kabul eder.",
+            if en {
+                "Site refused the request"
+            } else {
+                "Site isteği reddetti"
+            },
+            if en {
+                "The server denied access to the file (HTTP 403). Often the link has expired; some sites also only accept requests from a browser or from their own page (Referer)."
+            } else {
+                "Sunucu dosyaya erişimi engelledi (HTTP 403). Çoğu zaman bağlantının süresi dolmuştur; bazı siteler de yalnızca tarayıcıdan ya da kendi sayfasından (Referer) gelen istekleri kabul eder."
+            },
             &[NewLink, ConnectionSettings, Diagnose],
         ),
         Code::NotFound => (
-            "Dosya sunucuda yok",
-            "Adres artık bir dosya göstermiyor (HTTP 404). Dosya kaldırılmış ya da bağlantının süresi dolmuş olabilir; sayfadan yeni bağlantı alın.",
+            if en {
+                "File not found on server"
+            } else {
+                "Dosya sunucuda yok"
+            },
+            if en {
+                "This address no longer points to a file (HTTP 404). The file may have been removed or the link may have expired; get a fresh link from the page."
+            } else {
+                "Adres artık bir dosya göstermiyor (HTTP 404). Dosya kaldırılmış ya da bağlantının süresi dolmuş olabilir; sayfadan yeni bağlantı alın."
+            },
             &[NewLink],
         ),
         Code::ProxyAuth => (
-            "Proxy giriş istiyor",
-            "Aradaki proxy sunucusu kullanıcı adı ve parola bekliyor (HTTP 407). Proxy adresine kullanıcı adını ve parolayı ekleyin.",
+            if en {
+                "Proxy requires sign-in"
+            } else {
+                "Proxy giriş istiyor"
+            },
+            if en {
+                "The proxy server requires a username and password (HTTP 407). Add the credentials to the proxy address."
+            } else {
+                "Aradaki proxy sunucusu kullanıcı adı ve parola bekliyor (HTTP 407). Proxy adresine kullanıcı adını ve parolayı ekleyin."
+            },
             &[NetworkSettings, Diagnose],
         ),
         Code::RateLimited => (
-            "Site şimdilik istek kabul etmiyor",
-            "Sunucu çok fazla istek aldığını söylüyor. Akış siteyi bir süre dinlendirir; biraz sonra yeniden deneyin ya da bağlantı sayısını azaltın.",
+            if en {
+                "Site is not accepting requests right now"
+            } else {
+                "Site şimdilik istek kabul etmiyor"
+            },
+            if en {
+                "The server says it received too many requests. Akış rests the site for a while; try again shortly or lower the number of connections."
+            } else {
+                "Sunucu çok fazla istek aldığını söylüyor. Akış siteyi bir süre dinlendirir; biraz sonra yeniden deneyin ya da bağlantı sayısını azaltın."
+            },
             &[Retry, ConnectionSettings],
         ),
         Code::Server => (
-            "Sunucuda sorun var",
-            "Sunucu kendi tarafında bir hata bildirdi (HTTP 5xx). Bu genellikle geçicidir; biraz sonra yeniden deneyin.",
+            if en {
+                "Server error"
+            } else {
+                "Sunucuda sorun var"
+            },
+            if en {
+                "The server reported an internal error (HTTP 5xx). This is usually temporary; try again shortly."
+            } else {
+                "Sunucu kendi tarafında bir hata bildirdi (HTTP 5xx). Bu genellikle geçicidir; biraz sonra yeniden deneyin."
+            },
             &[Retry],
         ),
         Code::Http => (
-            "Sunucu beklenmedik yanıt verdi",
-            "Sunucu dosya yerine başka bir yanıt döndürdü. Bağlantı doğru mu, sayfadan yeniden kopyalayarak deneyin.",
+            if en {
+                "Unexpected server response"
+            } else {
+                "Sunucu beklenmedik yanıt verdi"
+            },
+            if en {
+                "The server returned something other than the file. Check that the link is right, or copy it again from the page."
+            } else {
+                "Sunucu dosya yerine başka bir yanıt döndürdü. Bağlantı doğru mu, sayfadan yeniden kopyalayarak deneyin."
+            },
             &[Retry, NewLink, Diagnose],
         ),
         Code::BadRange => (
-            "Sunucu parçalı indirmeyi bozuyor",
-            "Sunucu istenen parça yerine başka bir parça gönderdi. Bağlantı sayısını 1'e indirip yeniden deneyin ya da baştan indirin.",
+            if en {
+                "Server broke segmented download"
+            } else {
+                "Sunucu parçalı indirmeyi bozuyor"
+            },
+            if en {
+                "The server returned a different byte range than requested. Lower connections to 1 and try again, or download from scratch."
+            } else {
+                "Sunucu istenen parça yerine başka bir parça gönderdi. Bağlantı sayısını 1'e indirip yeniden deneyin ya da baştan indirin."
+            },
             &[ConnectionSettings, Restart],
         ),
         Code::Changed => (
-            "Dosya sunucuda değişmiş",
-            "İndirme sürerken sunucudaki dosya değişti. Eldeki kısım güvenle saklanıyor; yeni sürümü istiyorsanız baştan indirin.",
+            if en {
+                "File changed on server"
+            } else {
+                "Dosya sunucuda değişmiş"
+            },
+            if en {
+                "The file on the server changed while the download was in progress. The downloaded part is kept safely; start from scratch if you want the new version."
+            } else {
+                "İndirme sürerken sunucudaki dosya değişti. Eldeki kısım güvenle saklanıyor; yeni sürümü istiyorsanız baştan indirin."
+            },
             &[Restart, NewLink],
         ),
         Code::LinkMismatch => (
-            "Bu adres aynı dosyayı vermiyor",
-            "Verilen yeni bağlantı başka bir dosyayı ya da bir web sayfasını gösteriyor. Aynı dosyanın bağlantısını sayfadan yeniden alın.",
+            if en {
+                "This address is not the same file"
+            } else {
+                "Bu adres aynı dosyayı vermiyor"
+            },
+            if en {
+                "The new link points to a different file or a web page. Copy the link for the same file again from the page."
+            } else {
+                "Verilen yeni bağlantı başka bir dosyayı ya da bir web sayfasını gösteriyor. Aynı dosyanın bağlantısını sayfadan yeniden alın."
+            },
             &[NewLink],
         ),
         Code::LinkExpired => (
-            "Bağlantının süresi dolmuş",
-            "Yarıda kalan indirmenin adresi artık dosyayı vermiyor. Sayfadan yeni bağlantıyı alıp verin; aynı dosya olduğu doğrulanır ve kaldığı yerden sürer.",
+            if en {
+                "Link expired"
+            } else {
+                "Bağlantının süresi dolmuş"
+            },
+            if en {
+                "The address for this unfinished download no longer serves the file. Provide a fresh link from the page; it will be verified as the same file and resume where it left off."
+            } else {
+                "Yarıda kalan indirmenin adresi artık dosyayı vermiyor. Sayfadan yeni bağlantıyı alıp verin; aynı dosya olduğu doğrulanır ve kaldığı yerden sürer."
+            },
             &[NewLink],
         ),
         Code::Checksum => (
-            "Dosya doğrulanamadı",
-            "İnen dosyanın özeti beklenenle tutmuyor; dosya bozulmuş ya da değiştirilmiş olabilir. Açmadan önce baştan indirin.",
+            if en {
+                "File could not be verified"
+            } else {
+                "Dosya doğrulanamadı"
+            },
+            if en {
+                "The downloaded file's checksum does not match the expected value; the file may be corrupted or altered. Download it again before opening."
+            } else {
+                "İnen dosyanın özeti beklenenle tutmuyor; dosya bozulmuş ya da değiştirilmiş olabilir. Açmadan önce baştan indirin."
+            },
             &[Restart],
         ),
         Code::Cert => (
-            "Sitenin kimliği doğrulanamadı",
-            "Sunucunun sertifikası güvenilir bulunmadı. Kurum ağı ya da antivirüs HTTPS trafiğini inceliyor olabilir; nadiren biri araya giriyordur. Bağlantıyı sınayıp nedenini görün.",
+            if en {
+                "Could not verify site identity"
+            } else {
+                "Sitenin kimliği doğrulanamadı"
+            },
+            if en {
+                "The server's certificate is not trusted. A corporate network or antivirus may be inspecting HTTPS traffic; rarely, someone may be intercepting the connection. Test the connection to see why."
+            } else {
+                "Sunucunun sertifikası güvenilir bulunmadı. Kurum ağı ya da antivirüs HTTPS trafiğini inceliyor olabilir; nadiren biri araya giriyordur. Bağlantıyı sınayıp nedenini görün."
+            },
             &[Diagnose, Certificate],
         ),
         Code::CertTime => (
-            "Sertifikanın tarihi tutmuyor",
-            "Sertifikanın süresi dolmuş ya da henüz geçerli değil. Bilgisayarın tarihi veya saati yanlışsa bu hata çıkar; önce saati denetleyin.",
+            if en {
+                "Certificate date is not valid"
+            } else {
+                "Sertifikanın tarihi tutmuyor"
+            },
+            if en {
+                "The certificate has expired or is not valid yet. This often happens when the computer's date or clock is wrong; check your clock first."
+            } else {
+                "Sertifikanın süresi dolmuş ya da henüz geçerli değil. Bilgisayarın tarihi veya saati yanlışsa bu hata çıkar; önce saati denetleyin."
+            },
             &[Clock, Diagnose, Certificate],
         ),
         Code::Proxy => (
-            "Proxy'ye ulaşılamadı",
-            "Ayarlı proxy sunucusu yanıt vermedi ya da isteği reddetti. Proxy adresini denetleyin ya da proxy'yi kapatıp deneyin.",
+            if en {
+                "Could not reach proxy"
+            } else {
+                "Proxy'ye ulaşılamadı"
+            },
+            if en {
+                "The configured proxy server did not respond or refused the request. Check the proxy address or turn the proxy off and try again."
+            } else {
+                "Ayarlı proxy sunucusu yanıt vermedi ya da isteği reddetti. Proxy adresini denetleyin ya da proxy'yi kapatıp deneyin."
+            },
             &[NetworkSettings, Diagnose],
         ),
         Code::Interface => (
-            "Ağ bağdaştırıcısı yok",
-            "İndirmeler yalnızca seçili bağdaştırıcıdan çıkacak şekilde ayarlı, ama o bağdaştırıcı şu an yok ya da kapalı (VPN kapanmış olabilir). Trafik başka yoldan gönderilmedi.",
+            if en {
+                "Network interface unavailable"
+            } else {
+                "Ağ bağdaştırıcısı yok"
+            },
+            if en {
+                "Downloads are bound to a specific network interface, which is currently missing or down (your VPN may have disconnected). No traffic was sent another way."
+            } else {
+                "İndirmeler yalnızca seçili bağdaştırıcıdan çıkacak şekilde ayarlı, ama o bağdaştırıcı şu an yok ya da kapalı (VPN kapanmış olabilir). Trafik başka yoldan gönderilmedi."
+            },
             &[NetworkSettings],
         ),
         Code::Dns => (
-            "Site adı bulunamadı",
-            "Adres çözümlenemedi. Ad yanlış yazılmış, internet kesik ya da DNS sağlayıcınız bu siteyi engelliyor olabilir; şifreli DNS (DoH) çoğu zaman engeli aşar.",
+            if en {
+                "Site name could not be found"
+            } else {
+                "Site adı bulunamadı"
+            },
+            if en {
+                "The address could not be resolved. It may be misspelled, the internet may be down, or your DNS provider may be blocking the site; encrypted DNS (DoH) often bypasses DNS blocks."
+            } else {
+                "Adres çözümlenemedi. Ad yanlış yazılmış, internet kesik ya da DNS sağlayıcınız bu siteyi engelliyor olabilir; şifreli DNS (DoH) çoğu zaman engeli aşar."
+            },
             &[Diagnose, NetworkSettings],
         ),
         Code::DnsTemp => (
-            "Ad şu an çözümlenemiyor",
-            "DNS sunucusu geçici olarak yanıt vermiyor. Biraz sonra yeniden deneyin; sürerse başka bir DNS seçin.",
+            if en {
+                "Could not resolve name right now"
+            } else {
+                "Ad şu an çözümlenemiyor"
+            },
+            if en {
+                "The DNS server is temporarily not responding. Try again shortly, or pick a different DNS server if this keeps happening."
+            } else {
+                "DNS sunucusu geçici olarak yanıt vermiyor. Biraz sonra yeniden deneyin; sürerse başka bir DNS seçin."
+            },
             &[Retry, Diagnose, NetworkSettings],
         ),
         Code::Timeout => (
-            "Sunucu yanıt vermedi",
-            "İstek zamanında yanıtlanmadı. Ağ yavaş olabilir ya da bir güvenlik duvarı veya antivirüs bağlantıyı tutuyor olabilir.",
+            if en {
+                "Server did not respond"
+            } else {
+                "Sunucu yanıt vermedi"
+            },
+            if en {
+                "The request timed out. The network may be slow, or a firewall or antivirus may be holding the connection."
+            } else {
+                "İstek zamanında yanıtlanmadı. Ağ yavaş olabilir ya da bir güvenlik duvarı veya antivirüs bağlantıyı tutuyor olabilir."
+            },
             &[Retry, Diagnose],
         ),
         Code::ConnRefused => (
-            "Sunucu bağlantıyı reddetti",
-            "Sunucu bu adreste bağlantı kabul etmiyor. Site kapalı olabilir; adres ve bağlantı noktası doğru mu bakın.",
+            if en {
+                "Server refused connection"
+            } else {
+                "Sunucu bağlantıyı reddetti"
+            },
+            if en {
+                "The server is not accepting connections at this address. The site may be down; check that the address and port are right."
+            } else {
+                "Sunucu bu adreste bağlantı kabul etmiyor. Site kapalı olabilir; adres ve bağlantı noktası doğru mu bakın."
+            },
             &[Retry, Diagnose],
         ),
         Code::ConnReset => (
-            "Bağlantı yarıda kesildi",
-            "Sunucuyla bağlantı beklenmedik biçimde koptu. Sunucu, bir güvenlik duvarı ya da antivirüs bağlantıyı kesmiş olabilir; kaldığı yerden yeniden deneyin.",
+            if en {
+                "Connection was interrupted"
+            } else {
+                "Bağlantı yarıda kesildi"
+            },
+            if en {
+                "The connection to the server dropped unexpectedly. The server, a firewall or an antivirus may have closed it; resume where it left off."
+            } else {
+                "Sunucuyla bağlantı beklenmedik biçimde koptu. Sunucu, bir güvenlik duvarı ya da antivirüs bağlantıyı kesmiş olabilir; kaldığı yerden yeniden deneyin."
+            },
             &[Retry, Diagnose],
         ),
         Code::Offline => (
-            "İnternete ulaşılamıyor",
-            "Bilgisayarın ağ bağlantısı yok gibi görünüyor. Bağlantı gelince yeniden deneyin.",
+            if en {
+                "No internet connection"
+            } else {
+                "İnternete ulaşılamıyor"
+            },
+            if en {
+                "This computer does not appear to be connected to the network. Try again once the connection returns."
+            } else {
+                "Bilgisayarın ağ bağlantısı yok gibi görünüyor. Bağlantı gelince yeniden deneyin."
+            },
             &[Retry, Diagnose],
         ),
         Code::Stalled => (
-            "İndirme ilerlemiyor",
-            "Bağlantı açık ama veri gelmiyor. Kaldığı yerden yeniden deneyin; sürerse bağlantı sayısını azaltın.",
+            if en {
+                "Download is not making progress"
+            } else {
+                "İndirme ilerlemiyor"
+            },
+            if en {
+                "The connection is open but no data is arriving. Resume where it left off, or lower the number of connections if it keeps stalling."
+            } else {
+                "Bağlantı açık ama veri gelmiyor. Kaldığı yerden yeniden deneyin; sürerse bağlantı sayısını azaltın."
+            },
             &[Retry, ConnectionSettings],
         ),
         Code::Network => (
-            "Ağ hatası",
-            "İndirme sırasında ağda bir sorun çıktı. Kaldığı yerden yeniden deneyin; sürerse bağlantıyı sınayın.",
+            if en { "Network error" } else { "Ağ hatası" },
+            if en {
+                "A network error occurred during the download. Resume where it left off, or test the connection if it keeps failing."
+            } else {
+                "İndirme sırasında ağda bir sorun çıktı. Kaldığı yerden yeniden deneyin; sürerse bağlantıyı sınayın."
+            },
             &[Retry, Diagnose],
         ),
         Code::DiskFull => (
-            "Diskte yer kalmadı",
-            "Dosyanın yazıldığı diskte yer yok. Yer açın ya da indirmeyi başka bir diske taşıyın; inen kısım korunur.",
+            if en {
+                "Not enough disk space"
+            } else {
+                "Diskte yer kalmadı"
+            },
+            if en {
+                "There is no free space left on the target disk. Free up space or move the download to another drive; what is already downloaded is kept."
+            } else {
+                "Dosyanın yazıldığı diskte yer yok. Yer açın ya da indirmeyi başka bir diske taşıyın; inen kısım korunur."
+            },
             &[Relocate, RevealFolder],
         ),
         Code::Permission => (
-            "Klasöre yazılamıyor",
-            "Akış'ın bu klasöre yazma izni yok ya da disk salt okunur. Başka bir klasöre taşıyın ya da Sistem Ayarları'nda Akış'a dosya erişimi verin.",
+            if en {
+                "Cannot write to folder"
+            } else {
+                "Klasöre yazılamıyor"
+            },
+            if en {
+                "Akış does not have permission to write to this folder, or the drive is read-only. Move it to another folder or grant Akış file access in System Settings."
+            } else {
+                "Akış'ın bu klasöre yazma izni yok ya da disk salt okunur. Başka bir klasöre taşıyın ya da Sistem Ayarları'nda Akış'a dosya erişimi verin."
+            },
             &[Relocate, RevealFolder],
         ),
         Code::BadPath => (
-            "Dosya yolu kullanılamıyor",
-            "Dosya adı ya da klasör yolu bu disk için uygun değil (çok uzun ya da yasak karakter). Başka bir ada veya klasöre taşıyın.",
+            if en {
+                "File path cannot be used"
+            } else {
+                "Dosya yolu kullanılamıyor"
+            },
+            if en {
+                "The file name or folder path is not valid on this drive (too long or contains disallowed characters). Move or rename it."
+            } else {
+                "Dosya adı ya da klasör yolu bu disk için uygun değil (çok uzun ya da yasak karakter). Başka bir ada veya klasöre taşıyın."
+            },
             &[Relocate],
         ),
         Code::Disk => (
-            "Disk hatası",
-            "Dosya yazılırken disk bir hata bildirdi. Disk çıkarılmış ya da bağlantısı kopmuş olabilir; yeniden deneyin ya da başka bir klasöre taşıyın.",
+            if en { "Disk error" } else { "Disk hatası" },
+            if en {
+                "The drive reported an error while writing the file. It may have been unplugged or disconnected; try again or move the download to another folder."
+            } else {
+                "Dosya yazılırken disk bir hata bildirdi. Disk çıkarılmış ya da bağlantısı kopmuş olabilir; yeniden deneyin ya da başka bir klasöre taşıyın."
+            },
             &[Retry, Relocate],
         ),
         Code::Unknown => (
-            "İndirme tamamlanamadı",
-            "Beklenmedik bir hata oldu. Yeniden deneyin; sürerse bağlantıyı sınayın.",
+            if en {
+                "Download could not finish"
+            } else {
+                "İndirme tamamlanamadı"
+            },
+            if en {
+                "An unexpected error occurred. Try again, or test the connection if it keeps failing."
+            } else {
+                "Beklenmedik bir hata oldu. Yeniden deneyin; sürerse bağlantıyı sınayın."
+            },
             &[Retry, Diagnose],
         ),
     };
@@ -393,7 +655,7 @@ pub fn explain(code: Code) -> Explanation {
             .iter()
             .map(|&kind| FixAction {
                 kind,
-                label: kind.label(),
+                label: kind.label_in(en),
             })
             .collect(),
     }
@@ -418,9 +680,19 @@ mod tests {
     #[test]
     fn every_code_has_text_and_a_way_forward() {
         for c in Code::ALL {
-            let e = explain(c);
-            assert!(!e.title.is_empty() && e.why.len() > 20, "{c:?}");
-            assert!(!e.fixes.is_empty(), "{c:?} düzeltmesiz");
+            let tr = explain_in(c, false);
+            let en = explain_in(c, true);
+            assert!(!tr.title.is_empty() && tr.why.len() > 20, "{c:?} tr");
+            assert!(!en.title.is_empty() && en.why.len() > 20, "{c:?} en");
+            assert_ne!(tr.title, en.title, "{c:?} title not translated");
+            assert_ne!(tr.why, en.why, "{c:?} why not translated");
+            assert!(!tr.fixes.is_empty(), "{c:?} düzeltmesiz");
+            assert_eq!(tr.fixes.len(), en.fixes.len(), "{c:?} fixes mismatch");
+            assert_eq!(tr.network, en.network, "{c:?} network mismatch");
+            for (ft, fe) in tr.fixes.iter().zip(&en.fixes) {
+                assert_eq!(ft.kind, fe.kind);
+                assert_ne!(ft.label, fe.label, "{:?} fix not translated", ft.kind);
+            }
         }
     }
 

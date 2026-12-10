@@ -12,6 +12,7 @@ mod explain;
 mod files;
 mod fullscreen;
 mod hotkey;
+mod lang;
 mod login;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -339,10 +340,20 @@ fn get_preferences(m: State<'_, Mgr>) -> Preferences {
 }
 
 #[tauri::command]
-fn set_preferences(m: State<'_, Mgr>, mut prefs: Preferences) -> Result<(), String> {
+fn set_preferences(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    mut prefs: Preferences,
+) -> Result<(), String> {
+    let prev = m.preferences();
     // Genel kısayol yalnızca `set_toggle_shortcut` ile değişir (önce sisteme kaydedilmeli).
-    prefs.toggle_shortcut = m.preferences().toggle_shortcut;
-    m.set_preferences(prefs).map_err(err)
+    prefs.toggle_shortcut = prev.toggle_shortcut;
+    let lang_changed = prefs.language != prev.language;
+    m.set_preferences(prefs).map_err(err)?;
+    if lang_changed {
+        lang::apply(&app, m.inner());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -603,15 +614,6 @@ fn main() {
             appearance::restore(app.handle());
             // "İndirme tamamlandı" penceresinin ayarı (C05).
             done::restore(app.handle());
-            // Türkçe menü çubuğu ve Yardım menüsü (P12).
-            #[cfg(target_os = "macos")]
-            match menu::build(app.handle()) {
-                Ok(m) => {
-                    let _ = app.set_menu(m);
-                    app.on_menu_event(|app, e| menu::on_event(app, e.id().as_ref()));
-                }
-                Err(e) => log::warn!(target: "akis", "menü kurulamadı: {e}"),
-            }
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -654,10 +656,21 @@ fn main() {
             shell::install(app.handle(), &manager)?;
             shell::watch_minimize(app.handle());
             let p = manager.preferences();
+            let en = lang::is_en_pref(p.language);
+            // Yerelleştirilmiş macOS menü çubuğu ve Yardım menüsü (P12, O05).
+            #[cfg(target_os = "macos")]
+            match menu::build(app.handle(), en) {
+                Ok(m) => {
+                    let _ = app.set_menu(m);
+                    app.on_menu_event(|app, e| menu::on_event(app, e.id().as_ref()));
+                }
+                Err(e) => log::warn!(target: "akis", "menü kurulamadı: {e}"),
+            }
             hotkey::install(app.handle(), &p);
             notify::init(
                 app.handle(),
                 p.notify_done || p.notify_failed || p.notify_queue,
+                en,
             );
             // Zamanlayıcı: "açılışta başlat" kuyrukları ve saatli başlatma/durdurma (E03).
             let m3 = manager.clone();

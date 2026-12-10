@@ -237,8 +237,13 @@ fn open(app: &AppHandle) {
 }
 
 fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let en = crate::lang::is_en(app);
     let b = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("done.html".into()))
-        .title("İndirme tamamlandı")
+        .title(crate::lang::t(
+            en,
+            "İndirme tamamlandı",
+            "Download finished",
+        ))
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .maximizable(false)

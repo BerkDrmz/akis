@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::lang::{self, t};
 use crate::{Mgr, err};
 
 /// Uzun dosya işlerini (başka diske taşıma, özet) arayüzü dondurmadan yürütür.
@@ -23,10 +24,16 @@ async fn blocking<T: Send + 'static>(
 }
 
 pub(crate) fn done_path(m: &Mgr, id: DownloadId) -> Result<PathBuf, String> {
+    let en = lang::is_en_pref(m.preferences().language);
     let r = m.store().get(id).map_err(err)?;
     match r.path {
         Some(p) if r.status == Status::Done && p.is_file() => Ok(p),
-        _ => Err("Dosya bulunamadı; taşınmış veya silinmiş olabilir.".into()),
+        _ => Err(t(
+            en,
+            "Dosya bulunamadı; taşınmış veya silinmiş olabilir.",
+            "File not found; it may have been moved or deleted.",
+        )
+        .into()),
     }
 }
 
@@ -98,12 +105,17 @@ pub async fn open_with(app: AppHandle, m: State<'_, Mgr>, id: DownloadId) -> Res
 
 #[cfg(target_os = "macos")]
 fn open_with_impl(app: &AppHandle, path: &Path) -> Result<bool, String> {
+    let en = lang::is_en(app);
     let Some(choice) = app
         .dialog()
         .file()
-        .set_title("Hangi uygulamayla açılsın?")
+        .set_title(t(
+            en,
+            "Hangi uygulamayla açılsın?",
+            "Choose an app to open with",
+        ))
         .set_directory("/Applications")
-        .add_filter("Uygulama", &["app"])
+        .add_filter(t(en, "Uygulama", "Application"), &["app"])
         .blocking_pick_file()
     else {
         return Ok(false);

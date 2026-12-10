@@ -39,15 +39,15 @@ pub struct Step {
     pub fix: Option<FixAction>,
 }
 
-const STEPS: [(&str, &str); 8] = [
-    ("route", "İnternet bağlantısı"),
-    ("proxy", "Proxy"),
-    ("dns", "Ad çözümleme (DNS)"),
-    ("connect", "Sunucuya bağlantı"),
-    ("tls", "Güvenli bağlantı"),
-    ("inspect", "HTTPS incelemesi"),
-    ("clock", "Saat"),
-    ("http", "Sunucu yanıtı"),
+const STEPS: [(&str, &str, &str); 8] = [
+    ("route", "İnternet bağlantısı", "Internet connection"),
+    ("proxy", "Proxy", "Proxy"),
+    ("dns", "Ad çözümleme (DNS)", "Name resolution (DNS)"),
+    ("connect", "Sunucuya bağlantı", "Server connection"),
+    ("tls", "Güvenli bağlantı", "Secure connection"),
+    ("inspect", "HTTPS incelemesi", "HTTPS inspection"),
+    ("clock", "Saat", "Clock"),
+    ("http", "Sunucu yanıtı", "Server response"),
 ];
 
 const SHORT: Duration = Duration::from_secs(8);
@@ -91,21 +91,31 @@ pub fn inspector(der: &[u8]) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-fn fix(kind: Fix) -> Option<FixAction> {
+fn fix(kind: Fix, en: bool) -> Option<FixAction> {
     Some(FixAction {
         kind,
-        label: kind.label(),
+        label: kind.label_in(en),
     })
+}
+
+fn tr_en<'a>(en: bool, tr: &'a str, en_text: &'a str) -> &'a str {
+    if en { en_text } else { tr }
 }
 
 struct Run<'a> {
     on: &'a mut (dyn FnMut(Step) + Send),
     done: usize,
+    en: bool,
 }
 
 impl Run<'_> {
+    fn step_meta(&self, i: usize) -> (&'static str, &'static str) {
+        let (id, tr, en) = STEPS[i];
+        (id, if self.en { en } else { tr })
+    }
+
     fn start(&mut self, i: usize) {
-        let (id, label) = STEPS[i];
+        let (id, label) = self.step_meta(i);
         (self.on)(Step {
             id,
             label,
@@ -116,7 +126,7 @@ impl Run<'_> {
     }
 
     fn end(&mut self, i: usize, state: StepState, detail: impl Into<String>, f: Option<FixAction>) {
-        let (id, label) = STEPS[i];
+        let (id, label) = self.step_meta(i);
         (self.on)(Step {
             id,
             label,
@@ -135,26 +145,35 @@ impl Run<'_> {
     }
 }
 
-fn dns_name(dns: &Dns) -> &'static str {
-    match dns {
-        Dns::System => "sistem DNS'i",
-        Dns::Doh { .. } => "şifreli DNS (DoH)",
-        Dns::Dot { .. } => "şifreli DNS (DoT)",
+fn dns_name(dns: &Dns, en: bool) -> &'static str {
+    match (dns, en) {
+        (Dns::System, false) => "sistem DNS'i",
+        (Dns::System, true) => "system DNS",
+        (Dns::Doh { .. }, false) => "şifreli DNS (DoH)",
+        (Dns::Doh { .. }, true) => "encrypted DNS (DoH)",
+        (Dns::Dot { .. }, false) => "şifreli DNS (DoT)",
+        (Dns::Dot { .. }, true) => "encrypted DNS (DoT)",
     }
 }
 
-fn human_size(n: u64) -> String {
-    const U: [&str; 5] = ["bayt", "KB", "MB", "GB", "TB"];
+fn human_size(n: u64, en: bool) -> String {
+    let units = if en {
+        ["bytes", "KB", "MB", "GB", "TB"]
+    } else {
+        ["bayt", "KB", "MB", "GB", "TB"]
+    };
     let mut v = n as f64;
     let mut i = 0;
-    while v >= 1000.0 && i < U.len() - 1 {
+    while v >= 1000.0 && i < units.len() - 1 {
         v /= 1000.0;
         i += 1;
     }
     if i == 0 {
-        format!("{n} bayt")
+        format!("{n} {}", units[0])
+    } else if en {
+        format!("{v:.1} {}", units[i])
     } else {
-        format!("{} {}", format!("{v:.1}").replace('.', ","), U[i])
+        format!("{} {}", format!("{v:.1}").replace('.', ","), units[i])
     }
 }
 
@@ -167,19 +186,28 @@ fn ips_text(ips: &[IpAddr]) -> String {
 }
 
 impl Manager {
-    /// Adresi indirmeyle aynı ayarlarla adım adım sınar; her adım `on` ile bildirilir.
+    /// Adresi indirmeyle aynı ayarlarla adım adım sınar (Türkçe); her adım `on` ile bildirilir.
     pub async fn diagnose(&self, url: &str, on: &mut (dyn FnMut(Step) + Send)) {
-        let mut run = Run { on, done: 0 };
+        self.diagnose_in(url, false, on).await;
+    }
+
+    /// Adresi indirmeyle aynı ayarlarla adım adım sınar (`en = true` İngilizce, `false` Türkçe).
+    pub async fn diagnose_in(&self, url: &str, en: bool, on: &mut (dyn FnMut(Step) + Send)) {
+        let mut run = Run { on, done: 0, en };
         let parsed = match url::Url::parse(url.trim()) {
             Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => u,
             _ => {
                 run.end(
                     0,
                     StepState::Fail,
-                    "Adres geçerli bir http(s) bağlantısı değil.",
-                    fix(Fix::NewLink),
+                    tr_en(
+                        en,
+                        "Adres geçerli bir http(s) bağlantısı değil.",
+                        "This is not a valid http(s) address.",
+                    ),
+                    fix(Fix::NewLink, en),
                 );
-                run.skip_rest("Adres geçersiz.");
+                run.skip_rest(tr_en(en, "Adres geçersiz.", "Invalid address."));
                 return;
             }
         };
@@ -203,8 +231,21 @@ impl Manager {
         if let Some(i) = &cfg.interface
             && !net::interfaces().iter().any(|n| n == i)
         {
-            run.end(0, StepState::Fail, format!("İndirmeler yalnızca \"{i}\" bağdaştırıcısından çıkacak şekilde ayarlı, ama bu bağdaştırıcı şu an yok (VPN kapalı olabilir)."), fix(Fix::NetworkSettings));
-            run.skip_rest("Bağdaştırıcı olmadan denenmedi.");
+            run.end(
+                0,
+                StepState::Fail,
+                if en {
+                    format!("Downloads are bound to interface \"{i}\", which is currently unavailable (your VPN may be disconnected).")
+                } else {
+                    format!("İndirmeler yalnızca \"{i}\" bağdaştırıcısından çıkacak şekilde ayarlı, ama bu bağdaştırıcı şu an yok (VPN kapalı olabilir).")
+                },
+                fix(Fix::NetworkSettings, en),
+            );
+            run.skip_rest(tr_en(
+                en,
+                "Bağdaştırıcı olmadan denenmedi.",
+                "Skipped without the bound interface.",
+            ));
             return;
         }
         let local = ["1.1.1.1:53", "[2606:4700:4700::1111]:53"]
@@ -228,32 +269,55 @@ impl Manager {
             _ if loopback => run.end(
                 0,
                 StepState::Skip,
-                "Adres bu bilgisayarda; internet gerekmiyor.",
+                tr_en(
+                    en,
+                    "Adres bu bilgisayarda; internet gerekmiyor.",
+                    "Address is on this computer; internet is not needed.",
+                ),
                 None,
             ),
             (None, _) => {
                 run.end(
                     0,
                     StepState::Fail,
-                    "Bilgisayarın internete giden bir yolu yok: Wi-Fi ya da kablo bağlı mı bakın.",
+                    tr_en(
+                        en,
+                        "Bilgisayarın internete giden bir yolu yok: Wi-Fi ya da kablo bağlı mı bakın.",
+                        "This computer has no route to the internet: check your Wi-Fi or cable connection.",
+                    ),
                     None,
                 );
-                run.skip_rest("İnternet yokken denenmedi.");
+                run.skip_rest(tr_en(
+                    en,
+                    "İnternet yokken denenmedi.",
+                    "Skipped with no internet connection.",
+                ));
                 return;
             }
             (Some(_), Some(i)) => run.end(
                 0,
                 StepState::Ok,
-                format!("Ağ var; indirmeler \"{i}\" bağdaştırıcısından çıkıyor."),
+                if en {
+                    format!("Network available; downloads use interface \"{i}\".")
+                } else {
+                    format!("Ağ var; indirmeler \"{i}\" bağdaştırıcısından çıkıyor.")
+                },
                 None,
             ),
             (Some(a), None) => run.end(
                 0,
                 StepState::Ok,
-                format!(
-                    "Ağ var ({} üzerinden).",
-                    if a.is_ipv4() { "IPv4" } else { "IPv6" }
-                ),
+                if en {
+                    format!(
+                        "Network available (over {}).",
+                        if a.is_ipv4() { "IPv4" } else { "IPv6" }
+                    )
+                } else {
+                    format!(
+                        "Ağ var ({} üzerinden).",
+                        if a.is_ipv4() { "IPv4" } else { "IPv6" }
+                    )
+                },
                 None,
             ),
         }
@@ -262,11 +326,20 @@ impl Manager {
         run.start(1);
         let mut proxy_resolves = false;
         match &cfg.proxy {
-            Proxy::None => run.end(1, StepState::Skip, "Proxy kullanılmıyor.", None),
+            Proxy::None => run.end(
+                1,
+                StepState::Skip,
+                tr_en(en, "Proxy kullanılmıyor.", "No proxy in use."),
+                None,
+            ),
             Proxy::System => run.end(
                 1,
                 StepState::Skip,
-                "Sistemin proxy ayarı kullanılıyor.",
+                tr_en(
+                    en,
+                    "Sistemin proxy ayarı kullanılıyor.",
+                    "Using system proxy settings.",
+                ),
                 None,
             ),
             Proxy::Manual { url: p } => {
@@ -285,10 +358,18 @@ impl Manager {
                         run.end(
                             1,
                             StepState::Fail,
-                            "Proxy adresi okunamadı.",
-                            fix(Fix::NetworkSettings),
+                            tr_en(
+                                en,
+                                "Proxy adresi okunamadı.",
+                                "Could not parse the proxy address.",
+                            ),
+                            fix(Fix::NetworkSettings, en),
                         );
-                        run.skip_rest("Proxy olmadan denenmedi.");
+                        run.skip_rest(tr_en(
+                            en,
+                            "Proxy olmadan denenmedi.",
+                            "Skipped without a valid proxy.",
+                        ));
                         return;
                     }
                     Some((ph, pp)) => match tokio::time::timeout(
@@ -300,25 +381,53 @@ impl Manager {
                         Ok(Ok(_)) => run.end(
                             1,
                             StepState::Ok,
-                            format!("Proxy yanıt veriyor ({ph}:{pp})."),
+                            if en {
+                                format!("Proxy is responding ({ph}:{pp}).")
+                            } else {
+                                format!("Proxy yanıt veriyor ({ph}:{pp}).")
+                            },
                             None,
                         ),
                         Ok(Err(e)) => {
-                            run.end(1, StepState::Fail, format!("Proxy'ye bağlanılamadı ({ph}:{pp}): {e}. Proxy açık mı, adres doğru mu bakın."), fix(Fix::NetworkSettings));
-                            run.skip_rest("Proxy'ye ulaşılamadığı için denenmedi.");
+                            run.end(
+                                1,
+                                StepState::Fail,
+                                if en {
+                                    format!("Could not connect to proxy ({ph}:{pp}): {e}. Check that it is running and the address is right.")
+                                } else {
+                                    format!("Proxy'ye bağlanılamadı ({ph}:{pp}): {e}. Proxy açık mı, adres doğru mu bakın.")
+                                },
+                                fix(Fix::NetworkSettings, en),
+                            );
+                            run.skip_rest(tr_en(
+                                en,
+                                "Proxy'ye ulaşılamadığı için denenmedi.",
+                                "Skipped because the proxy could not be reached.",
+                            ));
                             return;
                         }
                         Err(_) => {
                             run.end(
                                 1,
                                 StepState::Fail,
-                                format!(
-                                    "Proxy {} sn içinde yanıt vermedi ({ph}:{pp}).",
-                                    SHORT.as_secs()
-                                ),
-                                fix(Fix::NetworkSettings),
+                                if en {
+                                    format!(
+                                        "Proxy did not respond within {} s ({ph}:{pp}).",
+                                        SHORT.as_secs()
+                                    )
+                                } else {
+                                    format!(
+                                        "Proxy {} sn içinde yanıt vermedi ({ph}:{pp}).",
+                                        SHORT.as_secs()
+                                    )
+                                },
+                                fix(Fix::NetworkSettings, en),
                             );
-                            run.skip_rest("Proxy'ye ulaşılamadığı için denenmedi.");
+                            run.skip_rest(tr_en(
+                                en,
+                                "Proxy'ye ulaşılamadığı için denenmedi.",
+                                "Skipped because the proxy could not be reached.",
+                            ));
                             return;
                         }
                     },
@@ -334,7 +443,11 @@ impl Manager {
             run.end(
                 2,
                 StepState::Skip,
-                "Adres bir IP; ad çözümlemesi gerekmiyor.",
+                tr_en(
+                    en,
+                    "Adres bir IP; ad çözümlemesi gerekmiyor.",
+                    "Address is an IP; name resolution is not needed.",
+                ),
                 None,
             );
         } else {
@@ -343,21 +456,35 @@ impl Manager {
                     run.end(
                         2,
                         StepState::Ok,
-                        format!("{host} → {} ({}).", ips_text(&found), dns_name(&cfg.dns)),
+                        format!("{host} → {} ({}).", ips_text(&found), dns_name(&cfg.dns, en)),
                         None,
                     );
                     ips = found;
                 }
                 other => {
-                    // İşletim sisteminin İngilizce hata metni kullanıcıya bir şey
-                    // anlatmıyor; yalnızca kendi bildiğimiz nedenleri yaz.
+                    // İşletim sisteminin ham hata metni yerine yalnızca kendi bildiğimiz nedenler.
                     let why = match other {
                         Ok(Err(_)) => String::new(),
-                        Ok(Ok(_)) => " (kayıt yok)".into(),
-                        Err(_) => format!(" ({} sn içinde yanıt yok)", SHORT.as_secs()),
+                        Ok(Ok(_)) => tr_en(en, " (kayıt yok)", " (no record)").into(),
+                        Err(_) => {
+                            if en {
+                                format!(" (no response in {} s)", SHORT.as_secs())
+                            } else {
+                                format!(" ({} sn içinde yanıt yok)", SHORT.as_secs())
+                            }
+                        }
                     };
                     if proxy_resolves {
-                        run.end(2, StepState::Warn, format!("Ad bu bilgisayarda çözülemedi{why}; proxy kendisi çözdüğü için sorun olmayabilir."), None);
+                        run.end(
+                            2,
+                            StepState::Warn,
+                            if en {
+                                format!("Name could not be resolved on this computer{why}; the proxy resolves names itself, so this may be fine.")
+                            } else {
+                                format!("Ad bu bilgisayarda çözülemedi{why}; proxy kendisi çözdüğü için sorun olmayabilir.")
+                            },
+                            None,
+                        );
                     } else {
                         // Engel mi, yok mu? Aynı adı şifreli DNS'e (Cloudflare DoH) sor.
                         let alt = if matches!(cfg.dns, Dns::System) {
@@ -380,10 +507,39 @@ impl Manager {
                             None
                         };
                         match alt {
-                            Some(found) => run.end(2, StepState::Fail, format!("Sistem DNS'i \"{host}\" adını çözemiyor{why}, ama şifreli DNS çözüyor ({}). İnternet sağlayıcınızın DNS'i siteyi engelliyor olabilir; Ağ ayarlarından şifreli DNS (DoH) seçin.", ips_text(&found)), fix(Fix::NetworkSettings)),
-                            None => run.end(2, StepState::Fail, format!("\"{host}\" adı bulunamadı{why}. Adres yanlış yazılmış ya da site kapanmış olabilir."), fix(if matches!(cfg.dns, Dns::System) { Fix::NewLink } else { Fix::NetworkSettings })),
+                            Some(found) => run.end(
+                                2,
+                                StepState::Fail,
+                                if en {
+                                    format!("System DNS cannot resolve \"{host}\"{why}, but encrypted DNS can ({}). Your ISP's DNS may be blocking this site; choose encrypted DNS (DoH) in Network settings.", ips_text(&found))
+                                } else {
+                                    format!("Sistem DNS'i \"{host}\" adını çözemiyor{why}, ama şifreli DNS çözüyor ({}). İnternet sağlayıcınızın DNS'i siteyi engelliyor olabilir; Ağ ayarlarından şifreli DNS (DoH) seçin.", ips_text(&found))
+                                },
+                                fix(Fix::NetworkSettings, en),
+                            ),
+                            None => run.end(
+                                2,
+                                StepState::Fail,
+                                if en {
+                                    format!("Could not find \"{host}\"{why}. The address may be misspelled or the site may be offline.")
+                                } else {
+                                    format!("\"{host}\" adı bulunamadı{why}. Adres yanlış yazılmış ya da site kapanmış olabilir.")
+                                },
+                                fix(
+                                    if matches!(cfg.dns, Dns::System) {
+                                        Fix::NewLink
+                                    } else {
+                                        Fix::NetworkSettings
+                                    },
+                                    en,
+                                ),
+                            ),
                         }
-                        run.skip_rest("Ad çözülemediği için denenmedi.");
+                        run.skip_rest(tr_en(
+                            en,
+                            "Ad çözülemediği için denenmedi.",
+                            "Skipped because the name could not be resolved.",
+                        ));
                         return;
                     }
                 }
@@ -396,14 +552,22 @@ impl Manager {
             run.end(
                 3,
                 StepState::Skip,
-                "Bağlantı proxy üzerinden kuruluyor; sunucu yanıtında sınanır.",
+                tr_en(
+                    en,
+                    "Bağlantı proxy üzerinden kuruluyor; sunucu yanıtında sınanır.",
+                    "Connection goes through the proxy; tested at the server response step.",
+                ),
                 None,
             );
         } else if cfg.interface.is_some() {
             run.end(
                 3,
                 StepState::Skip,
-                "Bağdaştırıcıya bağlı bağlantı sunucu yanıtında sınanır.",
+                tr_en(
+                    en,
+                    "Bağdaştırıcıya bağlı bağlantı sunucu yanıtında sınanır.",
+                    "Interface-bound connection is tested at the server response step.",
+                ),
                 None,
             );
         } else if let Some(ip) = ips.first().copied() {
@@ -411,27 +575,65 @@ impl Manager {
                 Ok(Ok(_)) => run.end(
                     3,
                     StepState::Ok,
-                    format!("{ip}:{port} bağlantıyı kabul etti."),
+                    if en {
+                        format!("{ip}:{port} accepted the connection.")
+                    } else {
+                        format!("{ip}:{port} bağlantıyı kabul etti.")
+                    },
                     None,
                 ),
                 Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                    run.end(3, StepState::Fail, format!("Sunucu bağlantıyı reddediyor (bağlantı noktası {port}). Site kapalı olabilir."), fix(Fix::Retry));
-                    run.skip_rest("Sunucuya bağlanılamadığı için denenmedi.");
+                    run.end(
+                        3,
+                        StepState::Fail,
+                        if en {
+                            format!("Server refused the connection (port {port}). The site may be down.")
+                        } else {
+                            format!("Sunucu bağlantıyı reddediyor (bağlantı noktası {port}). Site kapalı olabilir.")
+                        },
+                        fix(Fix::Retry, en),
+                    );
+                    run.skip_rest(tr_en(
+                        en,
+                        "Sunucuya bağlanılamadığı için denenmedi.",
+                        "Skipped because the server could not be reached.",
+                    ));
                     return;
                 }
                 Ok(Err(e)) => {
                     run.end(
                         3,
                         StepState::Fail,
-                        format!("Sunucuya ulaşılamadı: {e}."),
-                        fix(Fix::NetworkSettings),
+                        if en {
+                            format!("Could not reach the server: {e}.")
+                        } else {
+                            format!("Sunucuya ulaşılamadı: {e}.")
+                        },
+                        fix(Fix::NetworkSettings, en),
                     );
-                    run.skip_rest("Sunucuya bağlanılamadığı için denenmedi.");
+                    run.skip_rest(tr_en(
+                        en,
+                        "Sunucuya bağlanılamadığı için denenmedi.",
+                        "Skipped because the server could not be reached.",
+                    ));
                     return;
                 }
                 Err(_) => {
-                    run.end(3, StepState::Fail, format!("Sunucu {} sn içinde yanıt vermedi. Bir güvenlik duvarı, internet sağlayıcısı ya da antivirüs bağlantıyı engelliyor olabilir; VPN veya proxy ile deneyin.", SHORT.as_secs()), fix(Fix::NetworkSettings));
-                    run.skip_rest("Sunucuya bağlanılamadığı için denenmedi.");
+                    run.end(
+                        3,
+                        StepState::Fail,
+                        if en {
+                            format!("Server did not respond within {} s. A firewall, ISP or antivirus may be blocking the connection; try a VPN or proxy.", SHORT.as_secs())
+                        } else {
+                            format!("Sunucu {} sn içinde yanıt vermedi. Bir güvenlik duvarı, internet sağlayıcısı ya da antivirüs bağlantıyı engelliyor olabilir; VPN veya proxy ile deneyin.", SHORT.as_secs())
+                        },
+                        fix(Fix::NetworkSettings, en),
+                    );
+                    run.skip_rest(tr_en(
+                        en,
+                        "Sunucuya bağlanılamadığı için denenmedi.",
+                        "Skipped because the server could not be reached.",
+                    ));
                     return;
                 }
             }
@@ -447,8 +649,13 @@ impl Manager {
         ) {
             Ok(c) => c,
             Err(e) => {
-                run.end(4, StepState::Fail, e.to_string(), fix(Fix::NetworkSettings));
-                run.skip_rest("Ağ ayarı geçersiz.");
+                run.end(
+                    4,
+                    StepState::Fail,
+                    e.to_string(),
+                    fix(Fix::NetworkSettings, en),
+                );
+                run.skip_rest(tr_en(en, "Ağ ayarı geçersiz.", "Invalid network settings."));
                 return;
             }
         };
@@ -466,86 +673,167 @@ impl Manager {
                 run.end(
                     4,
                     StepState::Fail,
-                    "Sunucu 20 sn içinde yanıt vermedi.",
-                    fix(Fix::Retry),
+                    tr_en(
+                        en,
+                        "Sunucu 20 sn içinde yanıt vermedi.",
+                        "Server did not respond within 20 s.",
+                    ),
+                    fix(Fix::Retry, en),
                 );
-                run.skip_rest("Yanıt gelmediği için denenmedi.");
+                run.skip_rest(tr_en(
+                    en,
+                    "Yanıt gelmediği için denenmedi.",
+                    "Skipped because no response arrived.",
+                ));
                 return;
             }
             Ok(Err(e)) => {
                 let code = crate::download::error_code(&e);
                 let text = crate::download::explain(&e);
                 if !https && !opts.allow_insecure_http {
-                    let x = explain::explain(Code::Insecure);
-                    run.end(4, StepState::Fail, x.why, fix(Fix::NewLink));
+                    let x = explain::explain_in(Code::Insecure, en);
+                    run.end(4, StepState::Fail, x.why, fix(Fix::NewLink, en));
                 } else if let Some(name) = found_inspector {
-                    run.end(4, StepState::Fail, format!("Sertifika doğrulanamadı: bağlantıyı {name} kendi sertifikasıyla açıyor ve sistem bu sertifikaya güvenmiyor."), fix(Fix::Certificate));
+                    run.end(
+                        4,
+                        StepState::Fail,
+                        if en {
+                            format!("Certificate could not be verified: {name} is intercepting the connection with its own certificate and the system does not trust it.")
+                        } else {
+                            format!("Sertifika doğrulanamadı: bağlantıyı {name} kendi sertifikasıyla açıyor ve sistem bu sertifikaya güvenmiyor.")
+                        },
+                        fix(Fix::Certificate, en),
+                    );
                     run.start(5);
-                    run.end(5, StepState::Fail, format!("{name} HTTPS trafiğini inceliyor. Bu yazılımın ayarlarında bu siteyi ya da Akış'ı HTTPS taramasından çıkarın."), None);
+                    run.end(
+                        5,
+                        StepState::Fail,
+                        if en {
+                            format!("{name} is inspecting HTTPS traffic. Exclude this site or Akış from HTTPS scanning in its settings.")
+                        } else {
+                            format!("{name} HTTPS trafiğini inceliyor. Bu yazılımın ayarlarında bu siteyi ya da Akış'ı HTTPS taramasından çıkarın.")
+                        },
+                        None,
+                    );
                 } else {
                     let f = match code {
-                        Code::CertTime => fix(Fix::Clock),
-                        Code::Cert => fix(Fix::Certificate),
+                        Code::CertTime => fix(Fix::Clock, en),
+                        Code::Cert => fix(Fix::Certificate, en),
                         Code::Proxy | Code::ProxyAuth | Code::Interface | Code::Dns => {
-                            fix(Fix::NetworkSettings)
+                            fix(Fix::NetworkSettings, en)
                         }
-                        _ => fix(Fix::Retry),
+                        _ => fix(Fix::Retry, en),
                     };
                     let hint = if code == Code::ConnReset && https {
-                        " Bağlantı güvenli el sıkışması sırasında kesildiyse internet sağlayıcısı ya da bir güvenlik yazılımı siteyi engelliyor olabilir."
+                        tr_en(
+                            en,
+                            " Bağlantı güvenli el sıkışması sırasında kesildiyse internet sağlayıcısı ya da bir güvenlik yazılımı siteyi engelliyor olabilir.",
+                            " If the connection dropped during the TLS handshake, your ISP or security software may be blocking the site.",
+                        )
                     } else {
                         ""
                     };
                     // Ham kütüphane metni ("invalid peer certificate: …") yerine
                     // bilinen kodlarda sade açıklama; bilinmeyende eldeki metin.
                     let text = match code {
-                        Code::Cert => "Sunucunun sertifikası doğrulanamadı: sistem bu sertifikayı verene güvenmiyor. Kendi sunucunuzsa ya da kurum ağındaysanız sertifikaya bakıp yalnızca bu site için güvenebilirsiniz.".to_string(),
+                        Code::Cert => tr_en(
+                            en,
+                            "Sunucunun sertifikası doğrulanamadı: sistem bu sertifikayı verene güvenmiyor. Kendi sunucunuzsa ya da kurum ağındaysanız sertifikaya bakıp yalnızca bu site için güvenebilirsiniz.",
+                            "The server's certificate could not be verified: the system does not trust its issuer. If this is your own server or a corporate network, you can inspect and trust it for this site only.",
+                        )
+                        .to_string(),
                         Code::Network | Code::Unknown => text,
-                        c => explain::explain(c).why.to_string(),
+                        c => explain::explain_in(c, en).why.to_string(),
                     };
                     run.end(4, StepState::Fail, format!("{text}{hint}"), f);
                     if code == Code::CertTime {
                         run.start(6);
                         let now = httpdate::fmt_http_date(SystemTime::now());
-                        run.end(6, StepState::Warn, format!("Sertifikanın tarihi tutmuyor; bilgisayarın saati: {now}. Saat yanlışsa düzeltin."), fix(Fix::Clock));
+                        run.end(
+                            6,
+                            StepState::Warn,
+                            if en {
+                                format!("Certificate date does not match; computer clock: {now}. Fix the clock if it is wrong.")
+                            } else {
+                                format!("Sertifikanın tarihi tutmuyor; bilgisayarın saati: {now}. Saat yanlışsa düzeltin.")
+                            },
+                            fix(Fix::Clock, en),
+                        );
                     }
                 }
-                run.skip_rest("Güvenli bağlantı kurulamadığı için denenmedi.");
+                run.skip_rest(tr_en(
+                    en,
+                    "Güvenli bağlantı kurulamadığı için denenmedi.",
+                    "Skipped because a secure connection could not be established.",
+                ));
                 return;
             }
             Ok(Ok(r)) => r,
         };
         if https {
+            let proto = match resp.version() {
+                reqwest::Version::HTTP_2 => "HTTP/2",
+                reqwest::Version::HTTP_3 => "HTTP/3",
+                _ => "HTTP/1.1",
+            };
             let detail = if opts.trusted_certs.is_empty() {
-                format!(
-                    "{} ile şifreli; sertifika geçerli.",
-                    match resp.version() {
-                        reqwest::Version::HTTP_2 => "HTTP/2",
-                        reqwest::Version::HTTP_3 => "HTTP/3",
-                        _ => "HTTP/1.1",
-                    }
-                )
+                if en {
+                    format!("Encrypted over {proto}; certificate is valid.")
+                } else {
+                    format!("{proto} ile şifreli; sertifika geçerli.")
+                }
             } else {
-                "Şifreli; sertifika geçerli ya da bu site için onayladığınız sertifika.".into()
+                tr_en(
+                    en,
+                    "Şifreli; sertifika geçerli ya da bu site için onayladığınız sertifika.",
+                    "Encrypted; certificate is valid or trusted by you for this site.",
+                )
+                .into()
             };
             run.end(4, StepState::Ok, detail, None);
             run.start(5);
             match found_inspector {
-                Some(name) => run.end(5, StepState::Warn, format!("Bağlantıyı {name} kendi sertifikasıyla açıp inceliyor. İndirme çalışır, ama yavaşlarsa ya da kesilirse bu yazılımda siteyi HTTPS taramasından çıkarın."), None),
-                None => run.end(5, StepState::Ok, "Araya giren bir HTTPS incelemesi görünmüyor.", None),
+                Some(name) => run.end(
+                    5,
+                    StepState::Warn,
+                    if en {
+                        format!("{name} is inspecting this connection with its own certificate. Downloads work, but if they slow down or drop, exclude this site from HTTPS scanning.")
+                    } else {
+                        format!("Bağlantıyı {name} kendi sertifikasıyla açıp inceliyor. İndirme çalışır, ama yavaşlarsa ya da kesilirse bu yazılımda siteyi HTTPS taramasından çıkarın.")
+                    },
+                    None,
+                ),
+                None => run.end(
+                    5,
+                    StepState::Ok,
+                    tr_en(
+                        en,
+                        "Araya giren bir HTTPS incelemesi görünmüyor.",
+                        "No HTTPS inspection detected.",
+                    ),
+                    None,
+                ),
             }
         } else {
             run.end(
                 4,
                 StepState::Warn,
-                "Bağlantı şifresiz (http://); araya giren biri dosyayı değiştirebilir.",
+                tr_en(
+                    en,
+                    "Bağlantı şifresiz (http://); araya giren biri dosyayı değiştirebilir.",
+                    "Connection is unencrypted (http://); someone on the network could alter the file.",
+                ),
                 None,
             );
             run.start(5);
             run.end(
                 5,
                 StepState::Skip,
-                "Şifresiz bağlantıda sertifika yok.",
+                tr_en(
+                    en,
+                    "Şifresiz bağlantıda sertifika yok.",
+                    "Unencrypted connections have no certificate.",
+                ),
                 None,
             );
         }
@@ -557,7 +845,16 @@ impl Manager {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| httpdate::parse_http_date(v).ok());
         match date {
-            None => run.end(6, StepState::Skip, "Sunucu saatini bildirmedi.", None),
+            None => run.end(
+                6,
+                StepState::Skip,
+                tr_en(
+                    en,
+                    "Sunucu saatini bildirmedi.",
+                    "Server did not report its clock.",
+                ),
+                None,
+            ),
             Some(server) => {
                 let now = SystemTime::now();
                 let (skew, ahead) = match now.duration_since(server) {
@@ -566,24 +863,57 @@ impl Manager {
                 };
                 let secs = skew.as_secs();
                 let text = if secs >= 3600 {
-                    format!("{} sa {} dk", secs / 3600, secs % 3600 / 60)
+                    if en {
+                        format!("{} h {} min", secs / 3600, secs % 3600 / 60)
+                    } else {
+                        format!("{} sa {} dk", secs / 3600, secs % 3600 / 60)
+                    }
                 } else if secs >= 60 {
-                    format!("{} dk", secs / 60)
+                    if en {
+                        format!("{} min", secs / 60)
+                    } else {
+                        format!("{} dk", secs / 60)
+                    }
+                } else if en {
+                    format!("{secs} s")
                 } else {
                     format!("{secs} sn")
                 };
-                let way = if ahead { "ileri" } else { "geri" };
+                let way = match (ahead, en) {
+                    (true, false) => "ileri",
+                    (false, false) => "geri",
+                    (true, true) => "ahead of",
+                    (false, true) => "behind",
+                };
                 if secs > 300 {
-                    run.end(6, StepState::Fail, format!("Bilgisayarın saati sunucuya göre {text} {way}. Sertifika ve bağlantı süresi hatalarına yol açar; saati otomatik ayarlayın."), fix(Fix::Clock));
+                    run.end(
+                        6,
+                        StepState::Fail,
+                        if en {
+                            format!("Computer clock is {text} {way} the server. This causes certificate and link-expiry errors; set the clock automatically.")
+                        } else {
+                            format!("Bilgisayarın saati sunucuya göre {text} {way}. Sertifika ve bağlantı süresi hatalarına yol açar; saati otomatik ayarlayın.")
+                        },
+                        fix(Fix::Clock, en),
+                    );
                 } else if secs > 90 {
                     run.end(
                         6,
                         StepState::Warn,
-                        format!("Saat sunucuya göre {text} {way}; şimdilik sorun değil."),
-                        fix(Fix::Clock),
+                        if en {
+                            format!("Clock is {text} {way} the server; acceptable for now.")
+                        } else {
+                            format!("Saat sunucuya göre {text} {way}; şimdilik sorun değil.")
+                        },
+                        fix(Fix::Clock, en),
                     );
                 } else {
-                    run.end(6, StepState::Ok, "Saat doğru.", None);
+                    run.end(
+                        6,
+                        StepState::Ok,
+                        tr_en(en, "Saat doğru.", "Clock is accurate."),
+                        None,
+                    );
                 }
             }
         }
@@ -597,23 +927,36 @@ impl Manager {
             .is_some_and(|t| t.starts_with("text/html"));
         if resp.status().is_success() {
             if html {
-                run.end(7, StepState::Warn, "Sunucu yanıt veriyor ama dosya yerine bir web sayfası gönderiyor (giriş ya da bekleme sayfası olabilir). Sayfadan indirme bağlantısını yeniden alın.", fix(Fix::NewLink));
+                run.end(
+                    7,
+                    StepState::Warn,
+                    tr_en(
+                        en,
+                        "Sunucu yanıt veriyor ama dosya yerine bir web sayfası gönderiyor (giriş ya da bekleme sayfası olabilir). Sayfadan indirme bağlantısını yeniden alın.",
+                        "Server responded, but sent a web page instead of a file (it may be a sign-in or waiting page). Copy the download link again from the page.",
+                    ),
+                    fix(Fix::NewLink, en),
+                );
             } else {
                 let size = crate::download::total_from_headers(resp.headers())
                     .or(resp.content_length().filter(|_| status == 200));
                 let size = size
-                    .map(|n| format!(", {}", human_size(n)))
+                    .map(|n| format!(", {}", human_size(n, en)))
                     .unwrap_or_default();
                 run.end(
                     7,
                     StepState::Ok,
-                    format!("Dosya hazır (HTTP {status}{size}). Bağlantıda sorun görünmüyor."),
+                    if en {
+                        format!("File is ready (HTTP {status}{size}). No issue found with this link.")
+                    } else {
+                        format!("Dosya hazır (HTTP {status}{size}). Bağlantıda sorun görünmüyor.")
+                    },
                     None,
                 );
             }
         } else {
             let code = Code::from_status(status);
-            let x = explain::explain(code);
+            let x = explain::explain_in(code, en);
             let state = if code == Code::RateLimited {
                 StepState::Warn
             } else {
@@ -624,7 +967,7 @@ impl Manager {
                 7,
                 state,
                 format!("{} (HTTP {status}). {}", x.title, x.why),
-                first.and_then(fix),
+                first.and_then(|k| fix(k, en)),
             );
         }
     }
@@ -640,5 +983,15 @@ mod tests {
         der.extend_from_slice(b"\x0c\x22ESET SSL Filter CA");
         assert_eq!(inspector(&der), Some("ESET"));
         assert_eq!(inspector(b"\x30\x82 Let's Encrypt R3"), None);
+    }
+
+    #[test]
+    fn formats_sizes_and_dns_names_in_both_languages() {
+        assert_eq!(human_size(5_000, false), "5,0 KB");
+        assert_eq!(human_size(5_000, true), "5.0 KB");
+        assert_eq!(human_size(42, false), "42 bayt");
+        assert_eq!(human_size(42, true), "42 bytes");
+        assert_eq!(dns_name(&Dns::System, false), "sistem DNS'i");
+        assert_eq!(dns_name(&Dns::System, true), "system DNS");
     }
 }

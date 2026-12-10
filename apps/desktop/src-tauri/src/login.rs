@@ -9,6 +9,9 @@
 //! ayarlarından kapatırsa pencere bunu olduğu gibi gösterir.
 
 use serde::Serialize;
+use tauri::AppHandle;
+
+use crate::lang::{self, t};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", tag = "state")]
@@ -47,10 +50,15 @@ mod imp {
         unsafe { SMAppService::agentServiceWithPlistName(&NSString::from_str(PLIST)) }
     }
 
-    pub fn status() -> LoginItem {
+    pub fn status(en: bool) -> LoginItem {
         if !bundled() {
             return LoginItem::Unavailable {
-                reason: "Akış uygulama paketi olarak çalışmıyor (geliştirme kipi).".into(),
+                reason: crate::lang::t(
+                    en,
+                    "Akış uygulama paketi olarak çalışmıyor (geliştirme kipi).",
+                    "Akış is not running as an app bundle (development mode).",
+                )
+                .into(),
             };
         }
         match unsafe { service().status() } {
@@ -61,9 +69,14 @@ mod imp {
         }
     }
 
-    pub fn set(on: bool) -> Result<(), String> {
+    pub fn set(on: bool, en: bool) -> Result<(), String> {
         if !bundled() {
-            return Err("Akış uygulama paketi olarak çalışmıyor.".into());
+            return Err(crate::lang::t(
+                en,
+                "Akış uygulama paketi olarak çalışmıyor.",
+                "Akış is not running as an app bundle.",
+            )
+            .into());
         }
         let s = service();
         let r = unsafe {
@@ -76,7 +89,7 @@ mod imp {
         match r {
             Ok(()) => Ok(()),
             // Zaten kapalıysa kapatmak hata sayılmaz.
-            Err(_) if !on && status() == LoginItem::Off => Ok(()),
+            Err(_) if !on && status(en) == LoginItem::Off => Ok(()),
             Err(e) => Err(e.localizedDescription().to_string()),
         }
     }
@@ -107,25 +120,34 @@ mod imp {
             .or_else(|| Some(std::env::current_exe().ok()?.to_string_lossy().into_owned()))
     }
 
-    pub fn status() -> LoginItem {
+    pub fn status(en: bool) -> LoginItem {
         match file() {
             Some(f) if f.is_file() => LoginItem::On,
             Some(_) => LoginItem::Off,
             None => LoginItem::Unavailable {
-                reason: "Ayar klasörü bulunamadı.".into(),
+                reason: crate::lang::t(
+                    en,
+                    "Ayar klasörü bulunamadı.",
+                    "Settings folder not found.",
+                )
+                .into(),
             },
         }
     }
 
-    pub fn set(on: bool) -> Result<(), String> {
-        let f = file().ok_or("ayar klasörü bulunamadı")?;
+    pub fn set(on: bool, en: bool) -> Result<(), String> {
+        let f = file().ok_or_else(|| {
+            crate::lang::t(en, "ayar klasörü bulunamadı", "settings folder not found")
+        })?;
         if !on {
             return match std::fs::remove_file(&f) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
                 _ => Ok(()),
             };
         }
-        let exe = program().ok_or("uygulamanın yolu bulunamadı")?;
+        let exe = program().ok_or_else(|| {
+            crate::lang::t(en, "uygulamanın yolu bulunamadı", "app path not found")
+        })?;
         if let Some(d) = f.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
@@ -155,7 +177,7 @@ mod imp {
             .map(|s| s.success())
     }
 
-    pub fn status() -> LoginItem {
+    pub fn status(_en: bool) -> LoginItem {
         match reg(&["query", KEY, "/v", NAME]) {
             Ok(true) => LoginItem::On,
             Ok(false) => LoginItem::Off,
@@ -165,7 +187,7 @@ mod imp {
         }
     }
 
-    pub fn set(on: bool) -> Result<(), String> {
+    pub fn set(on: bool, en: bool) -> Result<(), String> {
         let ok = if on {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let value = format!("\"{}\" /startup", exe.display());
@@ -180,14 +202,19 @@ mod imp {
                 value.as_str(),
                 "/f",
             ])
-        } else if status() == LoginItem::Off {
+        } else if status(en) == LoginItem::Off {
             return Ok(());
         } else {
             reg(&["delete", KEY, "/v", NAME, "/f"])
         };
         match ok {
             Ok(true) => Ok(()),
-            Ok(false) => Err("kayıt defterine yazılamadı".into()),
+            Ok(false) => Err(crate::lang::t(
+                en,
+                "kayıt defterine yazılamadı",
+                "could not write to the registry",
+            )
+            .into()),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -203,13 +230,18 @@ mod imp {
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod imp {
     use super::LoginItem;
-    pub fn status() -> LoginItem {
+    pub fn status(en: bool) -> LoginItem {
         LoginItem::Unavailable {
-            reason: "Bu işletim sisteminde desteklenmiyor.".into(),
+            reason: crate::lang::t(
+                en,
+                "Bu işletim sisteminde desteklenmiyor.",
+                "Not supported on this operating system.",
+            )
+            .into(),
         }
     }
-    pub fn set(_: bool) -> Result<(), String> {
-        Err("desteklenmiyor".into())
+    pub fn set(_: bool, en: bool) -> Result<(), String> {
+        Err(crate::lang::t(en, "desteklenmiyor", "not supported").into())
     }
     pub fn open_settings() {}
 }
@@ -236,30 +268,37 @@ fn desktop_entry(exe: &str) -> String {
 
 /// Taşınabilir kipte (P04) program başka bilgisayarda ya da başka yolda olabilir; açıkken
 /// kapatılabilir ama açılamaz.
-const PORTABLE: &str = "Taşınabilir kipte kullanılamaz: Akış başka bir bilgisayarda ya da başka bir yolda çalıştırılabilir.";
+fn portable_reason(en: bool) -> &'static str {
+    t(
+        en,
+        "Taşınabilir kipte kullanılamaz: Akış başka bir bilgisayarda ya da başka bir yolda çalıştırılabilir.",
+        "Unavailable in portable mode: Akış may be run on another computer or from a different path.",
+    )
+}
 
-fn status() -> LoginItem {
-    let s = imp::status();
+fn status(en: bool) -> LoginItem {
+    let s = imp::status(en);
     if crate::portable::dir().is_some() && s != LoginItem::On {
         return LoginItem::Unavailable {
-            reason: PORTABLE.into(),
+            reason: portable_reason(en).into(),
         };
     }
     s
 }
 
 #[tauri::command]
-pub fn login_item() -> LoginItem {
-    status()
+pub fn login_item(app: AppHandle) -> LoginItem {
+    status(lang::is_en(&app))
 }
 
 #[tauri::command]
-pub fn set_login_item(on: bool) -> Result<LoginItem, String> {
+pub fn set_login_item(app: AppHandle, on: bool) -> Result<LoginItem, String> {
+    let en = lang::is_en(&app);
     if on && crate::portable::dir().is_some() {
-        return Err(PORTABLE.into());
+        return Err(portable_reason(en).into());
     }
-    imp::set(on)?;
-    Ok(status())
+    imp::set(on, en)?;
+    Ok(status(en))
 }
 
 #[tauri::command]

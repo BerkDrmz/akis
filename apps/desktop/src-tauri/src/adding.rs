@@ -17,6 +17,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager as _, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::lang::{self, t};
 use crate::{EVENT, Mgr, err};
 
 /// Bilgi sorgusu hatası: giriş isteniyorsa arayüz kullanıcı adı/parola alanlarını açar.
@@ -141,17 +142,26 @@ pub fn browser_user_agent() -> String {
 /// Klasör seçici; seçilmezse `None`.
 #[tauri::command]
 pub async fn pick_folder(app: AppHandle, start: Option<PathBuf>) -> Option<PathBuf> {
-    let mut d = app.dialog().file().set_title("Kaydetme klasörü");
+    let en = lang::is_en(&app);
+    let mut d = app
+        .dialog()
+        .file()
+        .set_title(t(en, "Kaydetme klasörü", "Save folder"));
     if let Some(s) = start.filter(|s| s.is_dir()) {
         d = d.set_directory(s);
     }
     d.blocking_pick_folder().and_then(|p| p.into_path().ok())
 }
 
-fn read_list_path(path: &std::path::Path) -> Result<ImportedList, String> {
+fn read_list_path(path: &std::path::Path, en: bool) -> Result<ImportedList, String> {
     let meta = std::fs::metadata(path).map_err(err)?;
     if meta.len() > MAX_LIST_BYTES {
-        return Err("Dosya çok büyük (en fazla 64 MB).".into());
+        return Err(t(
+            en,
+            "Dosya çok büyük (en fazla 64 MB).",
+            "File is too large (maximum 64 MB).",
+        )
+        .into());
     }
     Ok(akis_core::read_list(&std::fs::read(path).map_err(err)?))
 }
@@ -159,22 +169,30 @@ fn read_list_path(path: &std::path::Path) -> Result<ImportedList, String> {
 /// `.ef2` / metin listesi seçtirip okur.
 #[tauri::command]
 pub async fn import_list(app: AppHandle) -> Result<Option<ImportedList>, String> {
+    let en = lang::is_en(&app);
     let picked = app
         .dialog()
         .file()
-        .set_title("İndirme listesini içe aktar")
-        .add_filter("İndirme listesi", &["ef2", "txt", "lst", "csv"])
+        .set_title(t(
+            en,
+            "İndirme listesini içe aktar",
+            "Import download list",
+        ))
+        .add_filter(
+            t(en, "İndirme listesi", "Download list"),
+            &["ef2", "txt", "lst", "csv"],
+        )
         .blocking_pick_file();
     match picked.and_then(|p| p.into_path().ok()) {
-        Some(p) => read_list_path(&p).map(Some),
+        Some(p) => read_list_path(&p, en).map(Some),
         None => Ok(None),
     }
 }
 
 /// Pencereye bırakılan dosyayı okur.
 #[tauri::command]
-pub fn read_list_file(path: PathBuf) -> Result<ImportedList, String> {
-    read_list_path(&path)
+pub fn read_list_file(app: AppHandle, path: PathBuf) -> Result<ImportedList, String> {
+    read_list_path(&path, lang::is_en(&app))
 }
 
 /// Seçili indirmeleri kaydettirir; yazılan yol döner.
@@ -186,18 +204,23 @@ pub async fn export_list(
     ef2: bool,
     cookies: bool,
 ) -> Result<Option<PathBuf>, String> {
+    let en = lang::is_en(&app);
     let text = m.export_list(&ids, ef2, cookies).map_err(err)?;
     let (name, ext) = if ef2 {
-        ("Akış listesi.ef2", "ef2")
+        (t(en, "Akış listesi.ef2", "Akış list.ef2"), "ef2")
     } else {
-        ("Akış listesi.txt", "txt")
+        (t(en, "Akış listesi.txt", "Akış list.txt"), "txt")
     };
     let picked = app
         .dialog()
         .file()
-        .set_title("İndirme listesini dışa aktar")
+        .set_title(t(
+            en,
+            "İndirme listesini dışa aktar",
+            "Export download list",
+        ))
         .set_file_name(name)
-        .add_filter("İndirme listesi", &[ext])
+        .add_filter(t(en, "İndirme listesi", "Download list"), &[ext])
         .blocking_save_file();
     let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
         return Ok(None);
