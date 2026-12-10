@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, Keyboard, BookOpen, MessageSquareWarning, Package, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
+import { LinkGrabberDialog } from "@/components/LinkGrabberDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
@@ -103,6 +104,7 @@ export default function App() {
   const [showNetwork, setShowNetwork] = useState(false);
   const [showGeneral, setShowGeneral] = useState(false);
   const [showBrowsers, setShowBrowsers] = useState(false);
+  const [grabber, setGrabber] = useState<{ initial?: string } | null>(null);
   const [crashNew, dismissCrash] = useNewCrashReports();
   const [after, setAfter] = useState<AfterPending | null>(null);
   const [showConnections, setShowConnections] = useState(false);
@@ -261,7 +263,7 @@ export default function App() {
     });
     const offDropState = engine.onDropTargetState(setDropTargetOpen);
     const offBrowserBatch = engine.onBrowserBatch((urls) => {
-      if (urls.length > 0) setAdding({ text: urls.join("\n"), tab: "links" });
+      if (urls.length > 0) setGrabber({ initial: urls.join("\n") });
     });
     const off = engine.onEvent((e: EngineEvent) => {
       switch (e.kind) {
@@ -389,6 +391,9 @@ export default function App() {
       } else if (k === "b" && !e.altKey) {
         e.preventDefault();
         setAdding({ tab: "links" });
+      } else if (k === "g" && e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setGrabber({});
       }
     };
     window.addEventListener("keydown", onKey);
@@ -901,6 +906,9 @@ export default function App() {
             <Plus aria-hidden /> {target === "now" ? t("Ekle", "Add") : t("Sıraya ekle", "Add to queue")}
           </Button>
         </form>
+        <Button variant="ghost" size="icon" onClick={() => setGrabber({})} aria-label={t("Bağlantı toplayıcı", "Link grabber")} title={t(`Bağlantı toplayıcı (${isMac ? "⇧⌘G" : "Ctrl+Shift+G"})`, `Link grabber (${isMac ? "⇧⌘G" : "Ctrl+Shift+G"})`)}>
+          <Package />
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t(`Toplu ekle, şablon, liste dosyası (${modKey}N / ${modKey}B)`, `Bulk add, pattern, list file (${modKey}N / ${modKey}B)`)}>
           <ListPlus />
         </Button>
@@ -1303,6 +1311,23 @@ export default function App() {
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
       <AnimatePresence>{showBrowsers && <BrowsersDialog onClose={() => setShowBrowsers(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {grabber && (
+          <LinkGrabberDialog
+            initialInput={grabber.initial}
+            defaultDir=""
+            queues={queues}
+            onClose={() => setGrabber(null)}
+            onAdded={({ added, skipped }) => {
+              setInfo(
+                skipped > 0
+                  ? t(`${added} indirme eklendi, ${skipped} yinelenen atlandı.`, `Added ${added} downloads, skipped ${skipped} duplicates.`)
+                  : t(`${added} indirme eklendi.`, `Added ${added} downloads.`),
+              );
+            }}
+          />
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {showGeneral && (
           <GeneralDialog

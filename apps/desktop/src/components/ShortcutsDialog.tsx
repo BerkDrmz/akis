@@ -32,6 +32,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     rows: [
       { keys: [["mod", "L"]], what: t("Bağlantı kutusuna git", "Go to the link field") },
       { keys: [["mod", "N"]], what: t("Bağlantı ekle penceresi", "Add link window") },
+      { keys: [["shift", "mod", "G"]], what: t("Bağlantı toplayıcı (paket, klasör, HF, GitHub, Drive)", "Link grabber (packages, folders, HF, GitHub, Drive)") },
       { keys: [["mod", "B"]], what: t("Panodan toplu ekle", "Bulk add from clipboard") },
       { keys: [["mod", "F"], ["F3"]], what: t("Listede ara", "Search the list") },
       { keys: [["alt", "mod", "S"]], what: t("Kenar çubuğunu göster / gizle", "Show / hide sidebar") },

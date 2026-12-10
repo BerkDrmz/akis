@@ -4,16 +4,20 @@
 //! Pano yalnızca iki durumda okunur: kullanıcı ekleme penceresini açınca (önceden doldurma) ve
 //! "panoyu izle" açıkken (A08, varsayılan kapalı) saniyede bir.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use akis_core::ef2::{ListEntry, MAX_LIST_BYTES};
 use akis_core::links::{self, Extracted, Wildcard};
-use akis_core::manager::{Login, Recent, TargetCheck};
+use akis_core::manager::grabber::{GrabCheck, GrabOptions, GrabResult};
+use akis_core::manager::{AddRequest, Login, Recent, TargetCheck};
 use akis_core::{
     AddSummary, BulkOptions, DownloadId, DownloadSettings, ImportedList, Inspection, ManagerError,
+    QueueId,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager as _, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -253,6 +257,158 @@ pub fn clipboard_write(text: String) -> Result<(), String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.set_text(text))
         .map_err(err)
+}
+
+/// G07: Yalnızca bellekte tutulan paket arşiv çıkarım ve parola bilgisi (diske yazılmaz).
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct PackageArchiveHint {
+    pub package_name: String,
+    pub password: Option<String>,
+    pub extract_after: bool,
+    pub trash_archives: bool,
+}
+
+static ARCHIVE_HINTS: OnceLock<Mutex<HashMap<DownloadId, PackageArchiveHint>>> = OnceLock::new();
+
+fn archive_hints() -> &'static Mutex<HashMap<DownloadId, PackageArchiveHint>> {
+    ARCHIVE_HINTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[allow(dead_code)]
+pub fn take_archive_hint(id: DownloadId) -> Option<PackageArchiveHint> {
+    archive_hints().lock().unwrap().remove(&id)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GrabItemSubmit {
+    pub url: String,
+    pub name: Option<String>,
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GrabPackageSubmit {
+    pub name: String,
+    pub dir: Option<PathBuf>,
+    #[serde(default)]
+    pub use_category_folders: bool,
+    pub archive_password: Option<String>,
+    #[serde(default)]
+    pub extract_after: bool,
+    #[serde(default)]
+    pub trash_archives: bool,
+    pub items: Vec<GrabItemSubmit>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GrabAddSummary {
+    pub added: usize,
+    pub skipped: usize,
+    pub errors: Vec<String>,
+}
+
+/// G01–G05: Tek adres (sayfa, Index of, FTP, HF, GitHub, Drive) veya metin bloğundan paketler çıkarır.
+#[tauri::command]
+pub async fn grab_links(
+    m: State<'_, Mgr>,
+    input: String,
+    options: Option<GrabOptions>,
+) -> Result<GrabResult, String> {
+    m.grab_links(&input, options.unwrap_or_default())
+        .await
+        .map_err(err)
+}
+
+/// G06: Bağlantı listesini eşzamanlı HEAD yoklamalarıyla denetler.
+#[tauri::command]
+pub async fn check_grab_links(m: State<'_, Mgr>, urls: Vec<String>) -> Result<Vec<GrabCheck>, String> {
+    let map = m.check_grab_links(urls.clone()).await;
+    Ok(urls
+        .into_iter()
+        .map(|u| {
+            map.get(&u).cloned().unwrap_or(GrabCheck {
+                status: akis_core::manager::grabber::LinkStatus::Unchecked,
+                size: None,
+                is_html: false,
+            })
+        })
+        .collect())
+}
+
+/// G07–G08: Seçili paketleri ve öğeleri Akış'a ekler; arşiv parolasını yalnızca bellekte saklar.
+#[tauri::command]
+pub async fn grab_add_packages(
+    m: State<'_, Mgr>,
+    packages: Vec<GrabPackageSubmit>,
+    start: bool,
+    queue: Option<QueueId>,
+) -> Result<GrabAddSummary, String> {
+    let mut added = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = Vec::new();
+    let default_dir = m.default_download_dir();
+
+    for pkg in packages {
+        let pkg_folder_name = akis_core::name::sanitize(&pkg.name);
+        let base_dir = pkg.dir.clone().unwrap_or_else(|| default_dir.clone());
+        let pkg_dir = if pkg.use_category_folders {
+            None
+        } else if let Some(sub) = &pkg_folder_name {
+            Some(base_dir.join(sub))
+        } else {
+            Some(base_dir.clone())
+        };
+        if let Some(d) = &pkg.dir {
+            let _ = m.remember_recent(None, Some(d.as_path()));
+        }
+        let pass = pkg
+            .archive_password
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+
+        for item in pkg.items {
+            let req = AddRequest {
+                url: item.url.clone(),
+                dir: pkg_dir.clone(),
+                name: item.name.filter(|s| !s.trim().is_empty()),
+                connections: None,
+                expected_sha256: item.sha256.filter(|s| !s.trim().is_empty()),
+                settings: DownloadSettings::default(),
+                queue: !start,
+                queue_id: queue,
+                category: None,
+                note: (!pkg.name.trim().is_empty()).then(|| pkg.name.clone()),
+                on_duplicate: None,
+            };
+            match m.add(req) {
+                Ok(rec) => {
+                    added += 1;
+                    if pkg.extract_after || pass.is_some() {
+                        archive_hints().lock().unwrap().insert(
+                            rec.id,
+                            PackageArchiveHint {
+                                package_name: pkg.name.clone(),
+                                password: pass.clone(),
+                                extract_after: pkg.extract_after,
+                                trash_archives: pkg.trash_archives,
+                            },
+                        );
+                    }
+                }
+                Err(ManagerError::Duplicate(_)) => skipped += 1,
+                Err(e) => errors.push(format!("{}: {e}", item.url)),
+            }
+        }
+    }
+
+    Ok(GrabAddSummary {
+        added,
+        skipped,
+        errors,
+    })
 }
 
 /// "Panoyu izle" açıkken panoya yeni kopyalanan dosya bağlantılarını arayüze bildirir.

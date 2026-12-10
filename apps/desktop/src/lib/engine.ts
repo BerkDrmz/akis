@@ -302,6 +302,73 @@ export type UpdateStatus =
 /** Menü çubuğu ve Yardım düğmesi eylemleri (P12). */
 export type MenuAction = "about" | "general" | "sidebar" | "drop_target" | "guide" | "shortcuts" | "troubleshoot" | "report" | "updates";
 
+/** Bağlantı Toplayıcı (G01–G08, `grabber.rs`). */
+export type PackageKind =
+  | "archive"
+  | "folder"
+  | "page"
+  | "hugging_face"
+  | "github_release"
+  | "google_drive"
+  | "click_n_load"
+  | "misc";
+
+export type LinkStatus = "unchecked" | "online" | "offline" | "login_required" | "busy";
+
+export interface GrabItem {
+  url: string;
+  name: string;
+  size: number | null;
+  sha256: string | null;
+  status: LinkStatus;
+  is_html: boolean;
+  checked: boolean;
+  package_hint: string | null;
+  package_kind: PackageKind | null;
+}
+
+export interface GrabPackage {
+  id: string;
+  name: string;
+  kind: PackageKind;
+  items: GrabItem[];
+  note: string | null;
+}
+
+export interface GrabResult {
+  packages: GrabPackage[];
+  notices: string[];
+}
+
+export interface GrabOptions {
+  depth?: number;
+  extensions?: string[];
+  hf_token?: string | null;
+  drive_cookie?: string | null;
+}
+
+export interface GrabCheck {
+  status: LinkStatus;
+  size: number | null;
+  is_html: boolean;
+}
+
+export interface GrabPackageSubmit {
+  name: string;
+  dir: string | null;
+  use_category_folders: boolean;
+  archive_password: string | null;
+  extract_after: boolean;
+  trash_archives: boolean;
+  items: { url: string; name: string | null; sha256: string | null }[];
+}
+
+export interface GrabAddSummary {
+  added: number;
+  skipped: number;
+  errors: string[];
+}
+
 /** Sesler (O07, `sounds.rs`). */
 export type SoundCue = "done" | "failed" | "queue_started" | "queue_stopped";
 export interface CueSetting {
@@ -945,6 +1012,11 @@ export const engine = {
   clipboardLinks: () => invoke<Extracted>("clipboard_links"),
   clipboardRead: () => invoke<string | null>("clipboard_read"),
   clipboardWrite: (text: string) => invoke<void>("clipboard_write", { text }),
+  grabLinks: (input: string, options?: GrabOptions | null) =>
+    invoke<GrabResult>("grab_links", { input, options: options ?? null }),
+  checkGrabLinks: (urls: string[]) => invoke<GrabCheck[]>("check_grab_links", { urls }),
+  grabAddPackages: (packages: GrabPackageSubmit[], start: boolean, queue: number | null) =>
+    invoke<GrabAddSummary>("grab_add_packages", { packages, start, queue }),
   panel: () => invoke<PanelSnapshot>("panel_snapshot"),
   panelHide: () => invoke<void>("panel_hide"),
   panelOpenMain: () => invoke<void>("panel_open_main"),

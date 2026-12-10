@@ -8,6 +8,7 @@ mod adding;
 mod archive;
 mod diagnose;
 mod files;
+pub mod grabber;
 mod preview;
 mod queues;
 mod transfer;

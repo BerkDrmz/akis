@@ -85,6 +85,18 @@ fn decode(s: &str) -> String {
 
 impl Target {
     fn parse(raw: &str, headers: &[(String, String)]) -> Result<Self, DownloadError> {
+        Self::parse_inner(raw, headers, false)
+    }
+
+    fn parse_dir(raw: &str, headers: &[(String, String)]) -> Result<Self, DownloadError> {
+        Self::parse_inner(raw, headers, true)
+    }
+
+    fn parse_inner(
+        raw: &str,
+        headers: &[(String, String)],
+        allow_dir: bool,
+    ) -> Result<Self, DownloadError> {
         let url = url::Url::parse(raw).map_err(|e| DownloadError::BadUrl(e.to_string()))?;
         let (mode, default_port) = match url.scheme() {
             "ftp" => (Mode::Auto, 21),
@@ -106,7 +118,7 @@ impl Target {
             .map(decode)
             .collect::<Vec<_>>()
             .join("/");
-        if path.is_empty() || path.ends_with('/') {
+        if !allow_dir && (path.is_empty() || path.ends_with('/')) {
             return Err(DownloadError::BadUrl("adres bir dosya göstermiyor".into()));
         }
         if path.contains(['\r', '\n']) {
@@ -1334,6 +1346,95 @@ pub(crate) async fn run(
         etag: None,
         last_modified: None,
     })
+}
+
+/// FTP dizin listesi (G03 klasör taraması): `(is_mlsd, text)`.
+impl Session {
+    async fn list_command(&mut self, cmd_line: &str) -> Result<String, Fail> {
+        let pending = self.data().await?;
+        let (code, text) = self.cmd(cmd_line).await?;
+        if !(code == 125 || code == 150) {
+            return Err(reply_error(code, &text));
+        }
+        let raw: Box<dyn Io> = match pending {
+            Pending::Connected(s) => s,
+            Pending::Listening(l) => {
+                let (s, peer) = ::tokio::time::timeout(Duration::from_secs(20), l.accept())
+                    .await
+                    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "veri bağlantısı yok"))??;
+                if !self.net_ip_matches(peer.ip()).await {
+                    return Err(Fail::Error(DownloadError::Network(
+                        Code::Network,
+                        "veri bağlantısı başka bir adresten geldi; reddedildi".into(),
+                    )));
+                }
+                Box::new(s)
+            }
+        };
+        let mut stream: Box<dyn Io> = match &self.tls {
+            Some((c, name)) => Box::new(c.connect(name.clone(), raw).await.map_err(tls_error)?),
+            None => raw,
+        };
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = ::tokio::time::timeout(IDLE, stream.read(&mut chunk))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "dizin listesi zaman aşımı"))??;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.len() >= 2 << 20 {
+                break;
+            }
+        }
+        drop(stream);
+        let _ = self.done().await;
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    }
+}
+
+/// G03: FTP / FTPS / FTPES dizin listesi ham metni (`(is_mlsd, text)`).
+pub(crate) async fn list_dir_raw(
+    network: &Network,
+    url: &str,
+    headers: &[(String, String)],
+    allow_plain: bool,
+    trusted_certs: &[String],
+) -> Result<(bool, String), DownloadError> {
+    let t = Target::parse_dir(url, headers)?;
+    let tls = crate::net::ftp_tls(trusted_certs).map_err(crate::download::net_error)?;
+    let st = Setup {
+        t: Arc::new(t),
+        net: network.clone(),
+        tls,
+        allow_plain,
+        passive: true,
+    };
+    let mut s = st.open().await.map_err(Fail::into_error)?;
+    let dir_arg = st.t.path.trim_end_matches('/');
+    let mlsd_cmd = if dir_arg.is_empty() {
+        "MLSD".to_string()
+    } else {
+        format!("MLSD {dir_arg}")
+    };
+    let res = match s.list_command(&mlsd_cmd).await {
+        Ok(text) => Ok((true, text)),
+        Err(_) => {
+            let list_cmd = if dir_arg.is_empty() {
+                "LIST".to_string()
+            } else {
+                format!("LIST {dir_arg}")
+            };
+            s.list_command(&list_cmd)
+                .await
+                .map(|text| (false, text))
+                .map_err(Fail::into_error)
+        }
+    };
+    let _ = s.send("QUIT").await;
+    res
 }
 
 #[cfg(test)]
