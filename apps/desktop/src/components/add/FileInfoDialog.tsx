@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Clock3, FileArchive, KeyRound, Loader2, Plus, StickyNote } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
-import { engine, errorText, isAddError, isInspectError, isZip, type AddRequest, type Category, type Inspection, type Queue, type Record, type TargetCheck } from "@/lib/engine";
+import { engine, errorText, isAddError, isFtp, isInspectError, isZip, type AddRequest, type Category, type Inspection, type Queue, type Record, type TargetCheck } from "@/lib/engine";
 import { cn, formatBytes } from "@/lib/utils";
 import { DiskMeter, FileGlyph, FolderField, nameFromUrl, Note, Pill, Row, typeLabel } from "./parts";
 
@@ -188,7 +188,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
                 {ins && <span className="font-medium text-foreground tabular-nums">{ins.info.size !== null ? formatBytes(ins.info.size) : "Boyut bilinmiyor"}</span>}
                 {kind && <Pill>{kind}</Pill>}
                 {ins && (ins.info.resumable ? <Pill tone="good" title="Durdurulup kaldığı yerden sürdürülebilir; birden çok bağlantı açılır">Sürdürülebilir</Pill> : <Pill tone="warn" title="Sunucu parça isteğini kabul etmiyor: tek bağlantı, durdurulursa baştan">Sürdürülemez</Pill>)}
-                {ins && onPeek && ins.info.resumable && isZip(name || ins.info.name, ins.info.content_type) && (
+                {ins && onPeek && ins.info.resumable && !isFtp(ins.info.url) && isZip(name || ins.info.name, ins.info.content_type) && (
                   <button
                     type="button"
                     onClick={() => onPeek(name || ins.info.name)}

@@ -58,6 +58,7 @@ bağlantı ayarı (get, set, rules add):
   -H \"Ad: değer\"  (tekrarlanabilir)   --user-agent UA   -r/--referer URL   --cookie METİN
   --mirror URL (tekrarlanabilir; yalnızca get/set)   --direct (proxy'siz)   --via PROXY
   --sequential (baştan sona sırayla; indirilirken önizleme için, yalnızca get/set)
+  --ftp-active (FTP'de pasif kip kapalı: veri bağlantısını sunucu açar; yalnızca get/set)
 ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)";
 
 /// Kuyruk bitince işi (E05). Bilgisayarı uyutan veya kapatan işler 60 sn geri sayımla; Ctrl-C vazgeçer.
@@ -121,6 +122,7 @@ struct Args {
     user_agent: Option<String>,
     mirrors: Vec<String>,
     sequential: bool,
+    ftp_active: bool,
     direct: bool,
     via: Option<String>,
     queue: bool,
@@ -169,6 +171,7 @@ fn parse(raw: &[String]) -> Args {
             "--via" => a.via = Some(val()),
             "--direct" => a.direct = true,
             "--sequential" => a.sequential = true,
+            "--ftp-active" => a.ftp_active = true,
             "--queue" => a.queue = true,
             "--dup" => a.dup = Some(dup_policy(&val())),
             "--clear" => a.clear = true,
@@ -279,6 +282,7 @@ fn settings_from(a: &Args) -> DownloadSettings {
         },
         mirrors: a.mirrors.clone(),
         sequential: a.sequential,
+        ftp_active: a.ftp_active,
     }
 }
 
@@ -769,6 +773,7 @@ async fn main() {
             }
             s.mirrors.extend(new.mirrors);
             s.sequential |= new.sequential;
+            s.ftp_active |= new.ftp_active;
             match m.update_settings(id, s) {
                 Ok(r) => {
                     print_json(&r.settings);
@@ -826,8 +831,10 @@ async fn main() {
                     if !s.mirrors.is_empty() {
                         die("--mirror site kuralında kullanılmaz; indirmeye verin");
                     }
-                    if s.sequential {
-                        die("--sequential site kuralında kullanılmaz; indirmeye verin");
+                    if s.sequential || s.ftp_active {
+                        die(
+                            "--sequential ve --ftp-active site kuralında kullanılmaz; indirmeye verin",
+                        );
                     }
                     rules.retain(|r| !r.site.eq_ignore_ascii_case(&site));
                     rules.insert(

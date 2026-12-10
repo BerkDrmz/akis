@@ -29,10 +29,11 @@ pub struct Unsupported {
     pub reason: String,
 }
 
-const SCHEMES: [&str; 8] = [
+const SCHEMES: [&str; 9] = [
     "https://",
     "http://",
     "ftps://",
+    "ftpes://",
     "ftp://",
     "magnet:?",
     "thunder://",
@@ -132,12 +133,6 @@ pub fn classify(link: &str) -> Result<String, Unsupported> {
             link
         };
     let tl = target.to_ascii_lowercase();
-    if tl.starts_with("ftp://") || tl.starts_with("ftps://") || tl.starts_with("ftpes://") {
-        return Err(Unsupported {
-            link: target.to_string(),
-            reason: "FTP henüz desteklenmiyor".into(),
-        });
-    }
     if tl.starts_with("magnet:") {
         return Err(Unsupported {
             link: target.to_string(),
@@ -146,14 +141,14 @@ pub fn classify(link: &str) -> Result<String, Unsupported> {
     }
     match url::Url::parse(target) {
         Ok(u)
-            if matches!(u.scheme(), "http" | "https")
+            if matches!(u.scheme(), "http" | "https" | "ftp" | "ftps" | "ftpes")
                 && u.host_str().is_some_and(|h| !h.is_empty()) =>
         {
             Ok(u.to_string())
         }
         Ok(_) => Err(Unsupported {
             link: target.to_string(),
-            reason: "Yalnızca http ve https adresleri indirilebilir".into(),
+            reason: "Yalnızca http, https ve ftp adresleri indirilebilir".into(),
         }),
         Err(_) => Err(Unsupported {
             link: target.to_string(),
@@ -442,12 +437,11 @@ tekrar: https://a.example/x.zip  sözcük içi: xhttps://no.example/ yok"#;
     }
 
     #[test]
-    fn ftp_and_magnet_are_listed_with_a_reason() {
+    fn ftp_is_taken_and_magnet_is_listed_with_a_reason() {
         let e = extract("ftp://f.example/a.iso magnet:?xt=urn:btih:abc https://ok.example/b");
-        assert_eq!(e.links, ["https://ok.example/b"]);
-        assert_eq!(e.unsupported.len(), 2);
-        assert!(e.unsupported[0].reason.contains("FTP"));
-        assert!(e.unsupported[1].reason.contains("magnet"));
+        assert_eq!(e.links, ["ftp://f.example/a.iso", "https://ok.example/b"]);
+        assert_eq!(e.unsupported.len(), 1);
+        assert!(e.unsupported[0].reason.contains("magnet"));
         assert!(classify("javascript:alert(1)").is_err());
         assert!(classify("https://").is_err());
     }

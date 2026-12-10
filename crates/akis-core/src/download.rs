@@ -113,6 +113,8 @@ pub struct DownloadOptions {
     /// "Durdur ve sakla" (C02): sonu olmayan akışta `cancel` ile birlikte kurulursa indirme
     /// duraklamaz, o ana kadar gelen kısım bitmiş dosya olarak yayımlanır.
     pub keep: Arc<AtomicBool>,
+    /// FTP'de etkin kip (PASV kapalı, A14): sunucu veri bağlantısını istemciye açar.
+    pub ftp_active: bool,
     /// Çalışma sırasında öğrenilenler; yönetici sunucu profiline ve günlüğe yazar.
     pub report: Arc<Mutex<RunReport>>,
 }
@@ -170,6 +172,7 @@ impl DownloadOptions {
             ramp: false,
             ramp_jump: false,
             keep: Arc::default(),
+            ftp_active: false,
             report: Arc::default(),
         }
     }
@@ -377,12 +380,12 @@ fn classify(e: &reqwest::Error) -> (String, Kind, Code) {
 
 /// Devam bilgisi: `<ad>.akis.part.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-struct ResumeState {
-    url: String,
-    size: u64,
-    etag: Option<String>,
-    last_modified: Option<String>,
-    done: Vec<(u64, u64)>,
+pub(crate) struct ResumeState {
+    pub(crate) url: String,
+    pub(crate) size: u64,
+    pub(crate) etag: Option<String>,
+    pub(crate) last_modified: Option<String>,
+    pub(crate) done: Vec<(u64, u64)>,
 }
 
 struct Probe {
@@ -444,6 +447,13 @@ pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Tek bir küçük istekle (`Range: bytes=0-0`) dosyanın adını, boyutunu ve türünü öğrenir.
 /// Gövde okunmaz; yeniden deneme yapılmaz.
 pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> {
+    if url::Url::parse(&opts.url).is_ok_and(|u| crate::ftp::is_ftp(u.scheme())) {
+        return tokio::time::timeout(INSPECT_TIMEOUT, crate::ftp::inspect(opts))
+            .await
+            .map_err(|_| {
+                DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+            })?;
+    }
     let url = check_scheme(&opts.url, opts.allow_insecure_http)?;
     let http = opts
         .network
@@ -514,6 +524,9 @@ pub async fn run(
     progress: Option<watch::Sender<Progress>>,
     cancel: Arc<AtomicBool>,
 ) -> Result<Outcome, DownloadError> {
+    if url::Url::parse(&opts.url).is_ok_and(|u| crate::ftp::is_ftp(u.scheme())) {
+        return crate::ftp::run(opts, progress, cancel).await;
+    }
     let url = check_scheme(&opts.url, opts.allow_insecure_http)?;
     let http = opts
         .network
@@ -887,7 +900,7 @@ fn load_resume(path: &Path, probe: &Probe, size: u64, ignore_mtime: bool) -> Res
     }
 }
 
-fn save_resume(path: &Path, s: &ResumeState) {
+pub(crate) fn save_resume(path: &Path, s: &ResumeState) {
     if let Ok(text) = serde_json::to_vec(s) {
         let tmp = path.with_extension("json.tmp");
         if std::fs::write(&tmp, text).is_ok() {

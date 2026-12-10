@@ -211,6 +211,8 @@ export interface DownloadSettings {
   mirrors: string[];
   /** Baştan sona sırayla indir (indirilirken önizleme için). */
   sequential?: boolean;
+  /** FTP'de pasif kip kapalı: veri bağlantısını sunucu açar (proxy ile çalışmaz). */
+  ftp_active?: boolean;
 }
 
 /** `akis_core::rules::SiteRule` ile aynı biçim. */
@@ -387,6 +389,8 @@ export interface ZipEntry {
   supported: boolean;
 }
 /** Adı ya da türü ZIP arşivi gösteriyor mu. */
+/** ftp://, ftps://, ftpes:// (ZIP önizlemesi gibi aralık isteğine dayalı işler yalnızca HTTP'de). */
+export const isFtp = (url?: string | null) => /^ftp(e?s)?:\/\//i.test(url ?? "");
 export const isZip = (name?: string | null, type?: string | null) => /\.zip$/i.test(name ?? "") || /\b(x-)?zip(-compressed)?\b/i.test(type ?? "");
 export interface ZipListing {
   url: string;
@@ -553,7 +557,7 @@ const PLAIN_SETTINGS: DownloadSettings = Object.freeze({
 });
 const NO_CHECKS = Object.freeze([]) as unknown as Check[];
 const isPlain = (s: DownloadSettings) =>
-  s.connections === null && s.user_agent === null && s.proxy === null && !s.sequential && s.headers.length === 0 && s.mirrors.length === 0;
+  s.connections === null && s.user_agent === null && s.proxy === null && !s.sequential && !s.ftp_active && s.headers.length === 0 && s.mirrors.length === 0;
 
 function compact(r: Record, dirs: Map<string, string>) {
   if (isPlain(r.settings)) r.settings = PLAIN_SETTINGS;

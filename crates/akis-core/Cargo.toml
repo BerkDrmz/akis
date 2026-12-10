@@ -19,6 +19,8 @@ url.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# FTPS (A14): denetim ve veri bağlantısında TLS.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 # SHA-1/256/512: işlemcinin SHA komutlarıyla (sha2 crate'i burada yazılımla hesaplıyor).
 ring = "0.17"
 webpki-roots = "1"

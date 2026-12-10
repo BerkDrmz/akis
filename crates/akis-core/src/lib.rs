@@ -6,6 +6,7 @@ pub mod checksum;
 pub mod download;
 pub mod ef2;
 pub mod explain;
+pub mod ftp;
 pub mod links;
 pub mod logs;
 pub mod manager;
@@ -18,6 +19,7 @@ pub mod schedule;
 pub mod secrets;
 pub mod state;
 pub mod storage;
+pub mod tcp;
 pub mod zip;
 
 pub use categories::Category;

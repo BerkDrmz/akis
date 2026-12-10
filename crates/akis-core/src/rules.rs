@@ -71,6 +71,9 @@ pub struct DownloadSettings {
     /// Baştan sona sırayla indir (indirilirken önizleme, B07).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sequential: bool,
+    /// FTP'de pasif kip kapalı: veri bağlantısını sunucu açar (A14). Proxy ile çalışmaz.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ftp_active: bool,
 }
 
 impl DownloadSettings {

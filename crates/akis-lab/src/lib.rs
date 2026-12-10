@@ -1,6 +1,8 @@
 //! Yalnızca 127.0.0.1'e bağlanan, hata enjekte eden HTTP/1.1 Range sunucusu.
 //! MDM'in benchmark senaryolarını (hız, gecikme, yavaş bağlantı, bağlantı sınırı, kopma) üretir.
 
+pub mod ftp;
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

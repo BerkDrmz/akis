@@ -225,7 +225,7 @@ async fn list_import_export_and_bulk_add() {
     let dir = tmp("bulk");
     let m = manager(&dir);
     let ef2 = format!(
-        "<\r\n{}\r\nreferer: https://site.example/\r\ncookie: oturum=1\r\nfilename: bir.bin\r\n>\r\n<\r\n{}\r\n>\r\n<\r\nftp://f.example/x\r\n>\r\n",
+        "<\r\n{}\r\nreferer: https://site.example/\r\ncookie: oturum=1\r\nfilename: bir.bin\r\n>\r\n<\r\n{}\r\n>\r\n<\r\nmagnet:?xt=urn:btih:abc\r\n>\r\n",
         lab.url("1.bin"),
         lab.url("2.bin")
     );
@@ -266,9 +266,9 @@ async fn list_import_export_and_bulk_add() {
 
     // Düz metin listesinden ayıklama.
     let plain = akis_core::read_list(
-        format!("şunlar:\n{}\nve ftp://x.example/a", lab.url("3.bin")).as_bytes(),
+        format!("şunlar:\n{}\nve ftp://x.example/a magnet:?xt=urn:btih:abc", lab.url("3.bin")).as_bytes(),
     );
-    assert_eq!(plain.entries.len(), 1);
+    assert_eq!(plain.entries.len(), 2, "ftp de alınır");
     assert_eq!(plain.unsupported.len(), 1);
 }
 

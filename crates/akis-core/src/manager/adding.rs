@@ -264,7 +264,7 @@ impl Manager {
     fn origin_of(url: &str) -> Result<String, ManagerError> {
         let u = url::Url::parse(url.trim())
             .map_err(|_| ManagerError::Refused("Geçersiz bağlantı.".into()))?;
-        if u.scheme() != "https" {
+        if u.scheme() != "https" && !crate::ftp::is_ftp(u.scheme()) {
             return Err(ManagerError::Refused(
                 "Parola yalnızca HTTPS sitelerine gönderilir; şifresiz bağlantıda açık gider."
                     .into(),
@@ -322,9 +322,34 @@ impl Manager {
         })
     }
 
+    /// FTP adresindeki parola veritabanına yazılmaz: anahtar deposuna site girişi olarak
+    /// alınır, adreste yalnızca kullanıcı adı kalır (A14).
+    pub(super) fn keep_ftp_password(&self, raw: String) -> Result<String, ManagerError> {
+        let Ok(mut u) = url::Url::parse(&raw) else {
+            return Ok(raw);
+        };
+        let Some(pass) = u.password().map(str::to_string) else {
+            return Ok(raw);
+        };
+        if !crate::ftp::is_ftp(u.scheme()) {
+            return Ok(raw);
+        }
+        let dec = |s: &str| {
+            percent_encoding::percent_decode_str(s)
+                .decode_utf8_lossy()
+                .into_owned()
+        };
+        let user = dec(u.username());
+        self.save_login(&raw, &user, &dec(&pass))?;
+        let _ = u.set_password(None);
+        let _ = u.set_username("");
+        Ok(u.into())
+    }
+
     /// İstek için `Authorization` değeri (yalnızca HTTPS ve girişi kayıtlı köke).
     pub(super) fn authorization(&self, url: &url::Url) -> Option<String> {
-        if url.scheme() != "https" {
+        // FTP'de başlık gönderilmez: ftp.rs kullanıcı adı ve parolayı buradan alır.
+        if url.scheme() != "https" && !crate::ftp::is_ftp(url.scheme()) {
             return None;
         }
         let origin = secrets::origin(url)?;

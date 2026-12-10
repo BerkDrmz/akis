@@ -299,6 +299,26 @@ impl Network {
     }
 }
 
+/// FTPS için TLS ayarı (A14): HTTP ile aynı kökler ve sertifika sabitleme, ALPN yok. Aynı
+/// ayar denetim ve veri bağlantısında kullanılır: oturum yeniden kullanımı (bazı sunucular
+/// veri bağlantısında ister) aynı önbellekten olur.
+pub(crate) fn ftp_tls(trusted: &[String]) -> Result<Arc<rustls::ClientConfig>, NetError> {
+    let mut cfg = if trusted.is_empty() {
+        tls::standard()
+    } else {
+        tls::config(trusted, None)?
+    };
+    cfg.alpn_protocols.clear();
+    Ok(Arc::new(cfg))
+}
+
+/// FTPS sertifikasını görmek için: olağan doğrulama, sunulan sertifika `seen`e yazılır.
+pub(crate) fn ftp_tls_seen(seen: Seen) -> Result<Arc<rustls::ClientConfig>, NetError> {
+    let mut cfg = tls::config(&[], Some(seen))?;
+    cfg.alpn_protocols.clear();
+    Ok(Arc::new(cfg))
+}
+
 /// Sunucunun gösterdiği uç sertifika (DER), TLS el sıkışmasında yazılır.
 pub type Seen = Arc<Mutex<Option<Vec<u8>>>>;
 
@@ -453,8 +473,11 @@ pub struct CertCheck {
 /// parmak izini onaylarsa site kuralına eklenir.
 pub async fn certificate(network: &Network, url: &str) -> Result<CertCheck, String> {
     let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
+    if crate::ftp::is_ftp(parsed.scheme()) {
+        return crate::ftp::certificate(network, url).await;
+    }
     if parsed.scheme() != "https" {
-        return Err("yalnızca https:// adresleri".into());
+        return Err("yalnızca https:// ve ftps:// adresleri".into());
     }
     let seen = Arc::new(Mutex::new(None));
     let client = network

@@ -3,15 +3,18 @@ import { Loader2, ShieldAlert } from "lucide-react";
 import { ConnectionFields, draftFrom, draftProxy, type ConnectionDraft } from "@/components/ConnectionFields";
 import { Button } from "@/components/ui/button";
 import { area, Dialog } from "@/components/ui/dialog";
-import { engine, headersFromText, headersToText, type CertCheck, type Record } from "@/lib/engine";
+import { engine, headersFromText, isFtp, headersToText, type CertCheck, type Record } from "@/lib/engine";
 
 /** Durmuş bir indirmenin kendi ayarları (C09): UA, başlıklar, proxy, bağlantı sayısı, aynalar. */
 export function DownloadSettingsForm({ record, onSaved, onCancel }: { record: Record; onSaved: () => void; onCancel?: () => void }) {
   const [draft, setDraft] = useState<ConnectionDraft>(() => draftFrom(record.settings, headersToText));
   const [mirrors, setMirrors] = useState(record.settings.mirrors.join("\n"));
+  const [ftpActive, setFtpActive] = useState(!!record.settings.ftp_active);
+  const ftp = isFtp(record.url);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const mirrorsId = useId();
+  const activeId = useId();
 
   async function save() {
     setError(null);
@@ -24,6 +27,7 @@ export function DownloadSettingsForm({ record, onSaved, onCancel }: { record: Re
         proxy: draftProxy(draft),
         mirrors: mirrors.split(/\s+/).map((m) => m.trim()).filter(Boolean),
         sequential: record.settings.sequential,
+        ftp_active: ftp ? ftpActive : record.settings.ftp_active,
       });
       setSaved(true);
       onSaved();
@@ -35,6 +39,15 @@ export function DownloadSettingsForm({ record, onSaved, onCancel }: { record: Re
   return (
     <div>
       <ConnectionFields draft={draft} inheritLabel="Kural / genel" onChange={setDraft} />
+      {ftp && (
+        <label htmlFor={activeId} className="mt-3 flex items-start gap-2 text-sm">
+          <input id={activeId} type="checkbox" className="mt-1" checked={ftpActive} onChange={(e) => setFtpActive(e.target.checked)} />
+          <span>
+            Pasif kipi kapat (etkin kip)
+            <span className="block text-xs text-muted-foreground">Yalnızca pasif kipi kapalı sunucular için: veri bağlantısını sunucu açar. Proxy ve çoğu güvenlik duvarıyla çalışmaz.</span>
+          </span>
+        </label>
+      )}
       <div className="mt-3">
         <label htmlFor={mirrorsId} className="mb-1 block text-xs font-medium">Aynalar <span className="font-normal text-muted-foreground">(aynı dosyanın başka adresleri, satır başına bir)</span></label>
         <textarea id={mirrorsId} className={area} value={mirrors} spellCheck={false} placeholder="https://ayna.ornek.org/dosya.iso" onChange={(e) => setMirrors(e.target.value)} />

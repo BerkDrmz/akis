@@ -627,6 +627,10 @@ impl Manager {
             "http" => Err(ManagerError::Refused(
                 "Şifresiz HTTP varsayılan olarak kapalı; ayarlardan açılabilir.".into(),
             )),
+            // ftp:// önce şifreli oturum dener; şifresiz sürmek ayrıca izne bağlı (ftp.rs).
+            s if crate::ftp::is_ftp(s) && url.host_str().is_some_and(|h| !h.is_empty()) => {
+                Ok(url.into())
+            }
             s => Err(ManagerError::Refused(format!("Desteklenmeyen şema: {s}"))),
         }
     }
@@ -635,6 +639,7 @@ impl Manager {
     /// bağlantı politikası uygulanır (A13).
     pub fn add(self: &Arc<Self>, req: AddRequest) -> Result<Record, ManagerError> {
         let url = self.check_url(&req.url)?;
+        let url = self.keep_ftp_password(url)?;
         let mut settings = req.settings;
         if req.connections.is_some() {
             settings.connections = req.connections;
@@ -890,6 +895,7 @@ impl Manager {
         opts.server_time = prefs.server_time;
         opts.mirrors = settings.mirrors.clone();
         opts.plan.sequential = settings.sequential;
+        opts.ftp_active = settings.ftp_active;
         let base = self.network();
         let Ok(url) = url::Url::parse(raw) else {
             opts.network = base;

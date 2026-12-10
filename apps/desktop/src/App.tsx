@@ -35,7 +35,7 @@ import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate
 
 const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
-import { engine, errorText, isAddError, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -669,7 +669,7 @@ export default function App() {
       one && one.status !== "running" && { label: one.status === "done" ? "Yeniden indir" : "Baştan indir", icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
       one && one.status !== "done" && one.status !== "running" && { label: "İndirme adresini yenile…", icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
       one && one.status !== "done" && { label: "Bağlantıyı sına…", icon: Stethoscope, onSelect: () => setDiagnose({ url: one.url, id: one.id }) },
-      one && isZip(displayName(one)) && { label: "Arşivin içine bak…", icon: FileArchive, onSelect: () => setZipFor({ url: one.url, name: displayName(one) }) },
+      one && isZip(displayName(one)) && !isFtp(one.url) && { label: "Arşivin içine bak…", icon: FileArchive, onSelect: () => setZipFor({ url: one.url, name: displayName(one) }) },
       "sep",
       one && { label: one.status === "running" ? "Bitince yeniden adlandır…" : "Yeniden adlandır…", icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
       targets.some((x) => x.status !== "running") && { label: `Taşı…${count}`, icon: FolderInput, onSelect: () => moveTo(targets) },
