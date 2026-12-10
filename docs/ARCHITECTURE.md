@@ -334,6 +334,14 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - **F02**: `Preferences::remember_category_folder` (`CategoriesDialog`, CLI `--remember-category-folder`) açıkken bir kategori için açıkça seçilen yeni klasör o kategorinin klasörü olarak kaydedilir ve sonraki indirmelerde kendiliğinden kullanılır.
 - **E01**: Senkronizasyon kuyruğu (`QueueKind::Sync`) başlatılınca bitmiş kayıtların sunucu damgaları (`download::SyncStamp`, ayar tablosunda `sync_stamps`) üzerinden `download::check_remote_change` (`HEAD` + `If-None-Match` / `If-Modified-Since`, 405/501'de yoklama, FTP'de boyut) çalıştırılır; değişmeyenler atlanır, değişen ya da diskte olmayanlar `prepare_redownload` ile güvenle yeniden indirilir.
 
+## Tarayıcı entegrasyonu ve güvenli IPC (0.8.0-dev, M3)
+
+- **Güvenli yerel IPC (`src-tauri/src/ipc.rs`)**: Token dosyası kullanılmaz (§10). macOS ve Linux'ta `0700` klasör altında `0600` izinli Unix soketi + eş UID doğrulaması (`getpeereid` / `SO_PEERCRED`); Windows'ta uzak istemcileri reddeden named pipe. 4 bayt LE uzunluk önekli JSON çerçeveleme (üst sınır 1,5 MiB) ve 1 MiB parçalı toplu liste birleştirici (`BatchBuffer`). Tarayıcıdan gelen indirmeler `Manager::add` üzerinden geçerek site kurallarını (C08), gizli pencere çerez koruması bayrağını (B16) ve isteğe bağlı tarayıcı proxy'sini (D02) uygular.
+- **Native Messaging köprüsü (`src-tauri/src/nmhost.rs`)**: `akis-desktop --native-host` kipi Tauri / WebView kurulmadan çalışır. Çağıran uzantının kökenini izinli listeyle doğrular (§10); Akış kapalıyken indirme veya açma isteği gelirse `akis-desktop /startup` başlatıp en çok 20 sn bekler, ulaşılamazsa `fallback: true` dönerek indirmeyi tarayıcıda bırakır (L11).
+- **Kullanıcı onaylı kurulum ve teşhis (`src-tauri/src/browsers.rs`, `BrowsersDialog.tsx`)**: Açılışta hiçbir tarayıcıya sessizce yazılmaz (§2.18). 16 tarayıcı (Chrome, Edge, Brave, Brave Origin, Opera, Vivaldi, Chromium, Helium, Dia, Arc, Firefox, Zen, LibreWolf, Waterfox, Floorp, Safari) için tek tıkla kurulum/kaldırma, AppImage uyumlu `0700` başlatıcı (`<data_dir>/akis-nmhost`), Linux Snap/Flatpak algılama ve açıklama (L13), 4 adımlı uçtan uca teşhis ve tek tıkla onarım (L12).
+- **En az ayrıcalıklı MV3 uzantı (`extensions/akis-browser/`)**: `build.mjs` Chromium, Firefox 140+ ve Safari 17+ paketlerini üretir. Zorunlu izinler yalnızca `downloads`, `nativeMessaging`, `storage`, `contextMenus`; statik `host_permissions` ve `content_scripts` yoktur (§10). `cookies`, `webRequest`, `scripting`, `tabs` (ve Firefox'ta `proxy`) isteğe bağlıdır. `test.mjs` tüm izin ve yakalama değişmezlerini sınar.
+
+
 
 
 

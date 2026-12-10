@@ -1,0 +1,11 @@
+{
+  "name": "akis-browser-extension",
+  "version": "0.8.0",
+  "private": true,
+  "type": "module",
+  "description": "Akış MV3 tarayıcı uzantısı (Chromium, Firefox 140+, Safari 17+) — en az ayrıcalıklı izinler",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node --test test.mjs"
+  }
+}

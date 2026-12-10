@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Akış</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="dot" id="status-dot" aria-hidden="true"></span>
+        <h1>Akış</h1>
+        <span class="status-text" id="status-text">…</span>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="btn-launch" class="btn-sm" hidden></button>
+        <button type="button" id="btn-fix" class="btn-sm" hidden></button>
+      </div>
+    </header>
+
+    <div id="fix-panel" class="fix-panel" hidden></div>
+
+    <nav class="tabs" role="tablist" aria-label="Akış">
+      <button type="button" role="tab" aria-selected="true" data-tab="downloads" id="tab-downloads"></button>
+      <button type="button" role="tab" aria-selected="false" data-tab="page" id="tab-page"></button>
+      <button type="button" role="tab" aria-selected="false" data-tab="settings" id="tab-settings"></button>
+    </nav>
+
+    <main id="panel-downloads" class="panel"></main>
+    <main id="panel-page" class="panel" hidden></main>
+    <main id="panel-settings" class="panel" hidden></main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

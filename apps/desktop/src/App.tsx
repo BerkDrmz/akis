@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
+import { BrowsersDialog } from "@/components/BrowsersDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
@@ -101,6 +102,7 @@ export default function App() {
 
   const [showNetwork, setShowNetwork] = useState(false);
   const [showGeneral, setShowGeneral] = useState(false);
+  const [showBrowsers, setShowBrowsers] = useState(false);
   const [crashNew, dismissCrash] = useNewCrashReports();
   const [after, setAfter] = useState<AfterPending | null>(null);
   const [showConnections, setShowConnections] = useState(false);
@@ -258,6 +260,9 @@ export default function App() {
       handleDropPayload(p);
     });
     const offDropState = engine.onDropTargetState(setDropTargetOpen);
+    const offBrowserBatch = engine.onBrowserBatch((urls) => {
+      if (urls.length > 0) setAdding({ text: urls.join("\n"), tab: "links" });
+    });
     const off = engine.onEvent((e: EngineEvent) => {
       switch (e.kind) {
         case "prefill":
@@ -319,6 +324,7 @@ export default function App() {
       off.then((f) => f());
       offDrop.then((f) => f());
       offDropState.then((f) => f());
+      offBrowserBatch.then((f) => f());
     };
   }, [reloadCategories]);
 
@@ -1296,6 +1302,7 @@ export default function App() {
       </AnimatePresence>
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
+      <AnimatePresence>{showBrowsers && <BrowsersDialog onClose={() => setShowBrowsers(false)} />}</AnimatePresence>
       <AnimatePresence>
         {showGeneral && (
           <GeneralDialog
@@ -1378,6 +1385,7 @@ export default function App() {
           onClose={() => setSettingsMenu(null)}
           entries={[
             { label: t("Genel ayarlar…", "General settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setShowGeneral(true) },
+            { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
             { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
             { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },
             { label: t("Kategoriler…", "Categories…"), icon: Tags, onSelect: () => setShowCategories(true) },

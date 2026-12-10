@@ -1,0 +1,441 @@
+import { useCallback, useEffect, useId, useState } from "react";
+import { CheckCircle2, ChevronDown, ChevronRight, Globe, Loader2, RefreshCw, ShieldCheck, Sliders, Stethoscope, Trash2, TriangleAlert, Wrench } from "lucide-react";
+import { BrowserLogo } from "@/components/BrowserLogo";
+import { Button } from "@/components/ui/button";
+import { area, Dialog, field } from "@/components/ui/dialog";
+import {
+  engine,
+  errorText,
+  type BrowserConfig,
+  type BrowserDiagnostic,
+  type BrowserStatus,
+  type VideoBtnSize,
+} from "@/lib/engine";
+import { t } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+type Tab = "browsers" | "capture" | "diagnose";
+
+const BTN_SIZES: { id: VideoBtnSize; label: string }[] = [
+  { id: "small", label: "%80" },
+  { id: "medium", label: "%100" },
+  { id: "large", label: "%120" },
+  { id: "auto", label: t("Otomatik", "Auto") },
+];
+
+/**
+ * Ayarlar → Tarayıcılar (M3: L01, L02, L04, L09, L12, L13, D02, §2.18).
+ * - Hiçbir tarayıcıya kendiliğinden manifest yazılmaz; her kurulum/kaldırma kullanıcı onayıyladır.
+ */
+export function BrowsersDialog({ onClose }: { onClose: () => void }) {
+  const [tab, setTab] = useState<Tab>("browsers");
+  const [list, setList] = useState<BrowserStatus[]>([]);
+  const [cfg, setCfg] = useState<BrowserConfig | null>(null);
+  const [showOther, setShowOther] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [diag, setDiag] = useState<BrowserDiagnostic | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [repairing, setRepairing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const ids = {
+    enabled: useId(),
+    inline: useId(),
+    proxy: useId(),
+    minSize: useId(),
+    exts: useId(),
+    excl: useId(),
+    hideFs: useId(),
+    vidRules: useId(),
+    extIds: useId(),
+  };
+
+  const [extsText, setExtsText] = useState("");
+  const [exclText, setExclText] = useState("");
+  const [vidRulesText, setVidRulesText] = useState("");
+  const [extIdsText, setExtIdsText] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const [bs, c] = await Promise.all([engine.browserList(), engine.browserConfig()]);
+      setList(bs);
+      setCfg(c);
+      setExtsText(c.extensions.join(" "));
+      setExclText(c.excluded_sites.join("\n"));
+      setVidRulesText(c.video_site_rules.join("\n"));
+      setExtIdsText(c.extra_chromium_ids.join("\n"));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const saveCfg = async (next: BrowserConfig) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await engine.setBrowserConfig(next);
+      setCfg(saved);
+      setExtsText(saved.extensions.join(" "));
+      setExclText(saved.excluded_sites.join("\n"));
+      setVidRulesText(saved.video_site_rules.join("\n"));
+      setExtIdsText(saved.extra_chromium_ids.join("\n"));
+      setNotice(t("Tarayıcı ayarları kaydedildi.", "Browser settings saved."));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const toggleInstall = async (b: BrowserStatus) => {
+    setBusyId(b.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = b.installed ? await engine.browserUninstall(b.id) : await engine.browserInstall(b.id);
+      setList((cur) => cur.map((x) => (x.id === updated.id ? updated : x)));
+      setNotice(
+        updated.installed
+          ? t(`${updated.name} için köprü kuruldu.`, `Installed bridge for ${updated.name}.`)
+          : t(`${updated.name} köprüsü kaldırıldı.`, `Removed bridge for ${updated.name}.`),
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const runDiagnose = async () => {
+    setTesting(true);
+    setError(null);
+    try {
+      setDiag(await engine.browserDiagnose());
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const runRepair = async () => {
+    setRepairing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const n = await engine.browserRepair();
+      await load();
+      setDiag(await engine.browserDiagnose());
+      setNotice(
+        n > 0
+          ? t(`${n} tarayıcı manifesti onarıldı.`, `Repaired ${n} browser manifest(s).`)
+          : t("Native host başlatıcısı yenilendi.", "Refreshed native host launcher."),
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setRepairing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === "diagnose" && !diag && !testing) {
+      void runDiagnose();
+    }
+  }, [tab, diag, testing]);
+
+  const detected = list.filter((b) => b.detected || b.installed);
+  const others = list.filter((b) => !b.detected && !b.installed);
+
+  const renderBrowserRow = (b: BrowserStatus) => (
+    <li key={b.id} className="grid gap-1 px-3 py-2.5">
+      <div className="flex items-center gap-2.5">
+        <BrowserLogo id={b.id} className="size-5" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-medium">{b.name}</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 text-10h text-muted-foreground capitalize">{b.family}</span>
+            {b.installed && (
+              <span className="inline-flex items-center gap-0.5 text-11 text-success">
+                <CheckCircle2 className="size-3" aria-hidden /> {t("Kurulu", "Installed")}
+              </span>
+            )}
+          </div>
+          {b.manifest_path && (
+            <p className="truncate font-mono text-10h text-muted-foreground" title={b.manifest_path}>
+              {b.manifest_path}
+            </p>
+          )}
+        </div>
+        {b.family !== "safari" && (
+          <Button
+            size="sm"
+            variant={b.installed ? "ghost" : "secondary"}
+            disabled={busyId === b.id}
+            onClick={() => void toggleInstall(b)}
+            className={b.installed ? "text-destructive hover:text-destructive" : undefined}
+          >
+            {busyId === b.id ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            ) : b.installed ? (
+              <>
+                <Trash2 className="size-3.5" aria-hidden /> {t("Kaldır", "Remove")}
+              </>
+            ) : (
+              t("Kur", "Install")
+            )}
+          </Button>
+        )}
+      </div>
+      {b.sandbox_note && <p className="pl-7 text-xs text-muted-foreground">{b.sandbox_note}</p>}
+    </li>
+  );
+
+  return (
+    <Dialog title={t("Tarayıcı entegrasyonu", "Browser integration")} onClose={onClose} className="max-w-2xl">
+      <div role="tablist" aria-label={t("Tarayıcı ayar sekmeleri", "Browser settings tabs")} className="mb-4 flex gap-1 border-b border-border pb-2">
+        {(
+          [
+            ["browsers", t("Tarayıcılar", "Browsers"), Globe],
+            ["capture", t("Yakalama ve Video", "Capture & Video"), Sliders],
+            ["diagnose", t("Test ve Onarım", "Test & Repair"), Stethoscope],
+          ] as const
+        ).map(([id, label, Icon]) => {
+          const on = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => setTab(id)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                on ? "bg-secondary text-secondary-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              )}
+            >
+              <Icon className="size-3.5" aria-hidden />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="max-h-[min(520px,calc(100vh-14rem))] overflow-y-auto pr-1">
+        {tab === "browsers" && (
+          <div className="grid gap-3">
+            <p className="flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+              <span>
+                {t(
+                  "Akış hiçbir tarayıcıya sorulmadan dosya yazmaz. Kur dediğinizde yalnızca seçtiğiniz tarayıcının Native Messaging manifesti yazılır ve tek tıkla kaldırılabilir.",
+                  "Akış never writes to browsers silently. Clicking Install writes only the chosen browser's Native Messaging manifest, and you can remove it in one click.",
+                )}
+              </span>
+            </p>
+            {detected.length > 0 ? (
+              <ul className="divide-y divide-border rounded-lg border border-border">{detected.map(renderBrowserRow)}</ul>
+            ) : (
+              <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                {t("Bilinen bir tarayıcı algılanmadı. Aşağıdan elle seçip kurabilirsiniz.", "No known browser detected. Expand below to install manually.")}
+              </p>
+            )}
+            {others.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowOther((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  {showOther ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
+                  {t(`Diğer desteklenen tarayıcılar (${others.length})`, `Other supported browsers (${others.length})`)}
+                </button>
+                {showOther && <ul className="mt-2 divide-y divide-border rounded-lg border border-border">{others.map(renderBrowserRow)}</ul>}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "capture" && cfg && (
+          <div className="grid gap-4">
+            <label htmlFor={ids.enabled} className="flex items-start gap-2 text-sm">
+              <input id={ids.enabled} type="checkbox" className="mt-1" checked={cfg.enabled} onChange={(e) => void saveCfg({ ...cfg, enabled: e.target.checked })} />
+              <span>
+                {t("Gelişmiş tarayıcı yakalamasını etkinleştir", "Enable browser download capture")}
+                <span className="block text-xs text-muted-foreground">
+                  {t("Alt (macOS'ta Option) + tıklama yakalamayı tek seferlik atlar.", "Hold Alt (Option on macOS) while clicking to bypass capture once.")}
+                </span>
+              </span>
+            </label>
+
+            <label htmlFor={ids.inline} className="flex items-start gap-2 text-sm">
+              <input id={ids.inline} type="checkbox" className="mt-1" checked={cfg.capture_inline} onChange={(e) => void saveCfg({ ...cfg, capture_inline: e.target.checked })} />
+              <span>
+                {t("Tarayıcının açacağı dosyaları da yakala (PDF, ses, video)", "Also capture files opened inline (PDF, audio, video)")}
+                <span className="block text-xs text-muted-foreground">
+                  {t("Google Drive yazdırma sekmeleri ve gömülü PDF görüntüleyicileri hariç tutulur.", "Google Drive print tabs and built-in PDF viewers are excluded.")}
+                </span>
+              </span>
+            </label>
+
+            <label htmlFor={ids.proxy} className="flex items-start gap-2 text-sm">
+              <input id={ids.proxy} type="checkbox" className="mt-1" checked={cfg.use_browser_proxy} onChange={(e) => void saveCfg({ ...cfg, use_browser_proxy: e.target.checked })} />
+              <span>
+                {t("Tarayıcının isteğindeki proxy'yi kullan (VPN uzantıları dahil)", "Use the browser's request proxy (including VPN extensions)")}
+                <span className="block text-xs text-muted-foreground">
+                  {t("Site kurallarınız tarayıcıdan gelen indirmelere de uygulanır.", "Your site rules also apply to downloads coming from browsers.")}
+                </span>
+              </span>
+            </label>
+
+            <div className="grid gap-1.5">
+              <label htmlFor={ids.minSize} className="text-sm">{t("En küçük dosya boyutu (KB)", "Minimum file size (KB)")}</label>
+              <input
+                id={ids.minSize}
+                type="number"
+                min={0}
+                step={64}
+                value={cfg.min_size_kb}
+                onChange={(e) => setCfg({ ...cfg, min_size_kb: Math.max(0, Number(e.target.value) || 0) })}
+                onBlur={() => void saveCfg(cfg)}
+                className={cn(field, "w-40")}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <label htmlFor={ids.exts} className="text-sm">{t("Yakalanacak dosya türleri", "File types to capture")}</label>
+              <textarea
+                id={ids.exts}
+                value={extsText}
+                onChange={(e) => setExtsText(e.target.value)}
+                onBlur={() => void saveCfg({ ...cfg, extensions: extsText.split(/[\s,;]+/).filter(Boolean) })}
+                className={area}
+              />
+            </div>
+
+            <div className="grid gap-1.5">
+              <label htmlFor={ids.excl} className="text-sm">{t("Hariç tutulan siteler ve adresler (satır başına bir tane)", "Excluded sites and URLs (one per line)")}</label>
+              <textarea
+                id={ids.excl}
+                value={exclText}
+                placeholder={t("ornek.com\n*.banka.com", "example.com\n*.bank.com")}
+                onChange={(e) => setExclText(e.target.value)}
+                onBlur={() => void saveCfg({ ...cfg, excluded_sites: exclText.split(/\r?\n/).filter(Boolean) })}
+                className={area}
+              />
+            </div>
+
+            <div className="grid gap-2 border-t border-border pt-3">
+              <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Video üzerindeki indirme düğmesi", "Video download button")}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm">{t("Boyut", "Size")}:</span>
+                <div role="radiogroup" aria-label={t("Video düğmesi boyutu", "Video button size")} className="inline-flex rounded-lg bg-muted p-0.5">
+                  {BTN_SIZES.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={cfg.video_button_size === s.id}
+                      onClick={() => void saveCfg({ ...cfg, video_button_size: s.id })}
+                      className={cn(
+                        "rounded-md px-2.5 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        cfg.video_button_size === s.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label htmlFor={ids.hideFs} className="flex items-center gap-2 text-sm">
+                <input id={ids.hideFs} type="checkbox" checked={cfg.hide_video_fullscreen} onChange={(e) => void saveCfg({ ...cfg, hide_video_fullscreen: e.target.checked })} />
+                {t("Tam ekran videoda düğmeyi gizle", "Hide button in fullscreen video")}
+              </label>
+              <div className="grid gap-1">
+                <label htmlFor={ids.vidRules} className="text-xs text-muted-foreground">{t("Video düğmesi site istisnaları (satır başına bir joker kalıp)", "Video button site exceptions (one wildcard pattern per line)")}</label>
+                <textarea
+                  id={ids.vidRules}
+                  value={vidRulesText}
+                  onChange={(e) => setVidRulesText(e.target.value)}
+                  onBlur={() => void saveCfg({ ...cfg, video_site_rules: vidRulesText.split(/\r?\n/).filter(Boolean) })}
+                  className={area}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-1 border-t border-border pt-3">
+              <label htmlFor={ids.extIds} className="text-xs text-muted-foreground">
+                {t("Ek Chromium uzantı kimlikleri (paketsiz geliştirici yüklemesi için)", "Extra Chromium extension IDs (for unpacked developer loading)")}
+              </label>
+              <textarea
+                id={ids.extIds}
+                value={extIdsText}
+                placeholder="abcdefghijklmnopabcdefghijklmnop"
+                onChange={(e) => setExtIdsText(e.target.value)}
+                onBlur={() => void saveCfg({ ...cfg, extra_chromium_ids: extIdsText.split(/\s+/).filter(Boolean) })}
+                className={cn(area, "min-h-12")}
+              />
+            </div>
+          </div>
+        )}
+
+        {tab === "diagnose" && (
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" disabled={testing} onClick={() => void runDiagnose()}>
+                {testing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <RefreshCw className="size-3.5" aria-hidden />}
+                {t("Tarayıcı entegrasyonunu test et", "Test browser integration")}
+              </Button>
+              <Button size="sm" disabled={repairing} onClick={() => void runRepair()}>
+                {repairing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Wrench className="size-3.5" aria-hidden />}
+                {t("Tek tıkla onar", "One-click repair")}
+              </Button>
+            </div>
+            {diag && (
+              <>
+                <ul className="divide-y divide-border rounded-lg border border-border">
+                  {diag.checks.map((c) => (
+                    <li key={c.id} className="flex items-start gap-2.5 px-3 py-2.5 text-sm">
+                      {c.ok ? (
+                        <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+                      ) : (
+                        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium">{c.label}</p>
+                        <p className="text-xs break-all text-muted-foreground">{c.detail}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <dl className="grid gap-1 rounded-lg bg-muted/50 px-3 py-2 font-mono text-11 text-muted-foreground">
+                  <div>
+                    <dt className="inline font-sans font-medium text-foreground">{t("IPC soketi:", "IPC socket:")} </dt>
+                    <dd className="inline break-all">{diag.socket_path}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline font-sans font-medium text-foreground">{t("Native host:", "Native host:")} </dt>
+                    <dd className="inline break-all">{diag.host_path}</dd>
+                  </div>
+                </dl>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {notice && (
+        <p role="status" className="mt-3 text-xs text-muted-foreground">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </Dialog>
+  );
+}

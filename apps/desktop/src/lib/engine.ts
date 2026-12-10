@@ -624,6 +624,44 @@ export interface ProgressSnapshot {
   after: AfterDownload;
 }
 
+/** Tarayıcı entegrasyonu (M3, `browsers.rs`). */
+export type BrowserFamily = "chromium" | "firefox" | "safari";
+export type VideoBtnSize = "small" | "medium" | "large" | "auto";
+export interface BrowserConfig {
+  enabled: boolean;
+  paused_browsers: string[];
+  extensions: string[];
+  min_size_kb: number;
+  excluded_sites: string[];
+  capture_inline: boolean;
+  use_browser_proxy: boolean;
+  video_button_size: VideoBtnSize;
+  hide_video_fullscreen: boolean;
+  video_site_rules: string[];
+  extra_chromium_ids: string[];
+}
+export interface BrowserStatus {
+  id: string;
+  name: string;
+  family: BrowserFamily;
+  detected: boolean;
+  installed: boolean;
+  manifest_path: string | null;
+  sandbox_note: string | null;
+}
+export interface DiagCheck {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+export interface BrowserDiagnostic {
+  checks: DiagCheck[];
+  can_repair: boolean;
+  host_path: string;
+  socket_path: string;
+}
+
 /** Yüzen bırakma hedefinden gelen veri (A10, `drop_target.rs`). */
 export interface DropPayload {
   text: string | null;
@@ -856,6 +894,14 @@ export const engine = {
   dropTargetTake: () => invoke<DropPayload | null>("drop_target_take"),
   onDropPayload: (cb: (p: DropPayload) => void): Promise<UnlistenFn> => listen<DropPayload>("akis://drop", (m) => cb(m.payload)),
   onDropTargetState: (cb: (open: boolean) => void): Promise<UnlistenFn> => listen<boolean>("akis://drop-target-state", (m) => cb(m.payload)),
+  browserList: () => invoke<BrowserStatus[]>("browser_list"),
+  browserConfig: () => invoke<BrowserConfig>("browser_config_get"),
+  setBrowserConfig: (config: BrowserConfig) => invoke<BrowserConfig>("browser_config_set", { config }),
+  browserInstall: (id: string) => invoke<BrowserStatus>("browser_install", { id }),
+  browserUninstall: (id: string) => invoke<BrowserStatus>("browser_uninstall", { id }),
+  browserDiagnose: () => invoke<BrowserDiagnostic>("browser_diagnose"),
+  browserRepair: () => invoke<number>("browser_repair"),
+  onBrowserBatch: (cb: (urls: string[]) => void): Promise<UnlistenFn> => listen<string[]>("akis://browser-batch", (m) => cb(m.payload)),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
   onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),

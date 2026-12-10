@@ -6,6 +6,7 @@
 mod adding;
 mod appearance;
 mod archive;
+mod browsers;
 mod crash;
 mod done;
 mod drop_target;
@@ -13,10 +14,12 @@ mod explain;
 mod files;
 mod fullscreen;
 mod hotkey;
+mod ipc;
 mod lang;
 mod login;
 #[cfg(target_os = "macos")]
 mod menu;
+mod nmhost;
 mod notify;
 mod panel;
 mod park;
@@ -567,6 +570,10 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(crash::SWITCH) {
         std::process::exit(crash::monitor_main(&args[2..]));
     }
+    // Tarayıcı Native Messaging köprüsü (M3): Tauri / WebView hiç kurulmaz.
+    if args.get(1).map(String::as_str) == Some(nmhost::SWITCH) {
+        std::process::exit(nmhost::main(&args[2..]));
+    }
     perf::mark("main");
     crash::main_stack::remember();
     portable::prepare();
@@ -621,6 +628,8 @@ fn main() {
             progress::restore(app.handle());
             // Yüzen bırakma hedefi penceresi (A10).
             drop_target::restore(app.handle());
+            // Tarayıcı entegrasyonu ayarları (M3; hiçbir tarayıcıya sorulmadan yazılmaz).
+            browsers::restore(app.handle());
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -685,6 +694,8 @@ fn main() {
             // Önceki oturumun önizleme kopyaları.
             manager.clear_previews();
             app.manage(manager);
+            // Güvenli yerel IPC sunucusu (M3, §10): 0600 Unix soketi / Windows named pipe.
+            ipc::spawn(app.handle().clone());
             adding::watch_clipboard(app.handle().clone());
             // Pencere gizli yaratılır (tauri.conf.json); oturum açılışında (`/startup`) ve
             // `/exit`te hiç görünmesin diye burada açılır.
@@ -849,6 +860,13 @@ fn main() {
             drop_target::drop_target_is_open,
             drop_target::drop_target_submit,
             drop_target::drop_target_take,
+            browsers::browser_list,
+            browsers::browser_config_get,
+            browsers::browser_config_set,
+            browsers::browser_install,
+            browsers::browser_uninstall,
+            browsers::browser_diagnose,
+            browsers::browser_repair,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,
