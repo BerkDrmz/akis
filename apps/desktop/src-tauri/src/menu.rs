@@ -102,8 +102,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "Pencere",
         true,
         &[
-            &PredefinedMenuItem::minimize(app, Some("Küçült"))?,
-            &PredefinedMenuItem::maximize(app, Some("Büyüt"))?,
+            &PredefinedMenuItem::minimize(app, Some("Simge Durumuna Küçült"))?,
+            &PredefinedMenuItem::maximize(app, Some("Pencereyi Büyüt"))?,
             &sep()?,
             &PredefinedMenuItem::close_window(app, Some("Pencereyi Kapat"))?,
         ],
