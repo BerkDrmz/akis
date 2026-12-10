@@ -2,17 +2,19 @@
 //! bağlantı başına 3 MB/sn hızlı 48 MB'lık dosya. Adresi ve sertifika parmak izini yazar,
 //! Ctrl-C'ye kadar açık kalır.
 //!
-//! `cargo run -p akis-lab --example ftp`
+//! `cargo run -p akis-lab --example ftp` — `-- --anonim` verilirse giriş istemez; uygulamada
+//! denerken parola anahtar zincirine yazılmasın diye bunu kullanın.
 
 use akis_lab::content;
 use akis_lab::ftp::{FtpFaults, HOME, Tls, start};
 
 #[tokio::main]
 async fn main() {
+    let anon = std::env::args().any(|a| a == "--anonim");
     let lab = start(
         vec![(&format!("{HOME}/pub/deneme.bin"), content(48 << 20))],
         FtpFaults {
-            login: Some(("deneme".into(), "parola".into())),
+            login: (!anon).then(|| ("deneme".into(), "parola".into())),
             tls: Tls::Required,
             rate: 3 << 20,
             ..Default::default()
@@ -36,7 +38,11 @@ async fn main() {
             .to_string()
     };
     println!("{}", lab.url("ftpes", "pub/deneme.bin"));
-    println!("giriş: deneme / parola");
+    if anon {
+        println!("giriş: anonim");
+    } else {
+        println!("giriş: deneme / parola");
+    }
     println!("parmak izi: {fp}");
     tokio::signal::ctrl_c().await.ok();
 }
