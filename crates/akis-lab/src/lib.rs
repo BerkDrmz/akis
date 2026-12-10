@@ -57,6 +57,9 @@ pub struct Faults {
     pub disposition: Option<String>,
     /// Her yanıta eklenen başlıklar (ör. `Repr-Digest`).
     pub extra_headers: Vec<(String, String)>,
+    /// Sonu olmayan akış (canlı radyo gibi): boyut ve aralık yok, gövde `rate` hızında
+    /// durmadan yinelenir; istemci kapatınca biter.
+    pub endless: bool,
 }
 
 /// Sunucuya gelen bir istek.
@@ -297,6 +300,26 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             w.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n", page.len()).as_bytes()).await?;
             w.write_all(page).await?;
             continue;
+        }
+        if f.endless {
+            w.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nConnection: close\r\n\r\n",
+            )
+            .await?;
+            let t0 = tokio::time::Instant::now();
+            let mut this = 0u64;
+            loop {
+                for c in body.chunks(16 * 1024) {
+                    w.write_all(c).await?;
+                    w.flush().await?;
+                    this += c.len() as u64;
+                    sent.fetch_add(c.len() as u64, Ordering::Relaxed);
+                    if f.rate > 0 {
+                        let due = Duration::from_secs_f64(this as f64 / f.rate as f64);
+                        tokio::time::sleep_until(t0 + due).await;
+                    }
+                }
+            }
         }
         let size = body.len() as u64;
         let (start, end, head) = match range {

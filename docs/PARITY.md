@@ -62,7 +62,7 @@ Durum değerleri: `yok`, `kısmi`, `var`, `ertelendi` (kullanıcı kararıyla so
 | B17 | Araç çubuğu: Bağlantı ekle, Torrent ekle (ok menüsüyle), Sürdür, Durdur, Tümünü durdur, Sil, Tamamlananları si… | kısmi | M2 |  | Araç çubuğu: Sürdür, Durdur, Tümünü durdur, Sil, Bitenleri seç; kuyruk görünümünde başlat/durdur ve sıra okları. Eksik: torrent, ayarlar menüsü | |
 | B18 | Listenin altında durum şeridi: gösterilen ve seçili indirme sayısı; boş liste nedenini söylesin ("filtreyi tem… | var | M2 |  | Durum şeridi: gösterilen ve seçili sayı, toplam hız, kuyruk bitti bildirimi; boş liste nedenini söyler (arama, görünüm, hiç yok) | |
 | C01 | İlerleme penceresi: durum, devam edilebilirlik, sunucu, bağlantı haritası çubuğu ve bağlantı tablosu, Duraklat… | yok | M2 |  |  | |
-| C02 | Sonu olmayan akışlar için "Durdur ve sakla". | yok | M2 |  |  | |
+| C02 | Sonu olmayan akışlar için "Durdur ve sakla". | kısmi | M2 |  | Sunucu boyut bildirmeyen (sonu olmayan) süren akışta `Manager::stop_and_keep`: o ana kadar gelen kısım bitmiş dosya olarak yayımlanır (özet, işaret, kategori olağan yoldan); hiç veri gelmediyse yalnızca duraklar. Boyutu bilinen indirmede reddedilir (eksik dosya saklanmaz). Eksik: arayüz düğmesi | `tests/sites.rs` endless_stream_is_stopped_and_kept |
 | C03 | Sunucu konumu: yerel GeoIP tablosu, ülke adı ve bayrağı, RTT (yakın/orta/uzak), proxy/CDN/LAN algılama. | yok | M2 |  |  | |
 | C04 | İlerleme penceresinde hız sınırlayıcı ve "bitince" sekmeleri; sekmeleri gizleme. | yok | M2 |  |  | |
 | C05 | "İndirme tamamlandı" penceresi (ayarla kapatılabilir): Aç, Birlikte aç, Klasör, sürükleme kutusu; birlikte ekl… | yok | M2 |  |  | |

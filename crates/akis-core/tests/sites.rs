@@ -1025,3 +1025,77 @@ fn has_quarantine(p: &std::path::Path) -> bool {
         .status
         .success()
 }
+
+/// C02: sonu olmayan akış "durdur ve sakla" ile durunca gelen kısım bitmiş dosya olur
+/// (gövde baştan yinelendiği için içerik onun öneki). Boyutu bilinen indirmede komut
+/// reddedilir; düz duraklatma akışı duraklatır.
+#[tokio::test(flavor = "multi_thread")]
+async fn endless_stream_is_stopped_and_kept() {
+    let body = content(256 << 10);
+    let lab = start(
+        body.clone(),
+        Faults {
+            endless: true,
+            rate: 2 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let dir = tmp("endless");
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("radyo.mp3"),
+            ..Default::default()
+        })
+        .unwrap();
+    // Yarım MB gelene kadar bekle.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Progress { id, downloaded, .. }) = rx.recv().await
+                && id == rec.id
+                && downloaded >= 512 << 10
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("akış başlamadı");
+    assert!(m.stop_and_keep(rec.id));
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    let got = std::fs::read(done.path.unwrap()).unwrap();
+    assert!(got.len() >= 512 << 10, "{}", got.len());
+    assert_eq!(done.size, Some(got.len() as u64));
+    let mut expected = Vec::new();
+    while expected.len() < got.len() {
+        expected.extend_from_slice(&body);
+    }
+    assert!(got == expected[..got.len()], "içerik gövdenin öneki değil");
+
+    // Boyutu bilinen indirmede reddedilir.
+    let fixed = content(4 * MB);
+    let lab2 = start(
+        fixed.clone(),
+        Faults {
+            rate: MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let rec2 = m
+        .add(AddRequest {
+            url: lab2.url("sabit.bin"),
+            ..Default::default()
+        })
+        .unwrap();
+    until(&mut rx, rec2.id, &[Status::Running]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!m.stop_and_keep(rec2.id));
+    assert!(m.pause(rec2.id));
+    let paused = until(&mut rx, rec2.id, &[Status::Paused]).await;
+    assert_eq!(paused.status, Status::Paused);
+    let _ = std::fs::remove_dir_all(&dir);
+}

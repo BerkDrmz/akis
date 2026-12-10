@@ -304,6 +304,9 @@ pub struct Manager {
     store: Arc<Store>,
     default_dir: PathBuf,
     active: Mutex<HashMap<DownloadId, Arc<AtomicBool>>>,
+    /// Sürenlerin "durdur ve sakla" bayrağı (C02).
+    #[allow(clippy::type_complexity)]
+    keeps: Mutex<HashMap<DownloadId, (Arc<AtomicBool>, Arc<Mutex<download::RunReport>>)>>,
     events: broadcast::Sender<Event>,
     /// Şifresiz HTTP'ye izin (varsayılan kapalı; ayarlardan açılır).
     pub allow_insecure_http: AtomicBool,
@@ -388,6 +391,7 @@ impl Manager {
             store,
             default_dir,
             active: Mutex::default(),
+            keeps: Mutex::default(),
             events,
             allow_insecure_http: AtomicBool::new(false),
             _owner: owner,
@@ -806,6 +810,24 @@ impl Manager {
     }
 
     /// Sürüyorsa durdurur; yan dosya kalır, sonra `resume` ile devam edilir.
+    /// "Durdur ve sakla" (C02): boyutu bilinmeyen (sonu olmayan) süren akışı durdurur, o ana
+    /// kadar geleni bitmiş dosya olarak saklar. Boyut biliniyorsa ya da indirme sürmüyorsa
+    /// `false` (eksik dosya saklanmaz; o indirmeler duraklatılır).
+    pub fn stop_and_keep(&self, id: DownloadId) -> bool {
+        let Some((keep, report)) = self.keeps.lock().unwrap().get(&id).cloned() else {
+            return false;
+        };
+        let endless = report.lock().unwrap().endless;
+        match (endless, self.active.lock().unwrap().get(&id)) {
+            (true, Some(c)) => {
+                keep.store(true, Ordering::SeqCst);
+                c.store(true, Ordering::SeqCst);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn pause(&self, id: DownloadId) -> bool {
         match self.active.lock().unwrap().get(&id) {
             Some(c) => {
@@ -927,6 +949,10 @@ impl Manager {
         let cancel = Arc::new(AtomicBool::new(false));
         self.active.lock().unwrap().insert(id, cancel.clone());
         let opts = self.options(&rec);
+        self.keeps
+            .lock()
+            .unwrap()
+            .insert(id, (opts.keep.clone(), opts.report.clone()));
         let host = url::Url::parse(&rec.url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
@@ -947,6 +973,7 @@ impl Manager {
                 };
                 let _ = me.store.set_status(id, status, None);
                 me.active.lock().unwrap().remove(&id);
+                me.keeps.lock().unwrap().remove(&id);
                 me.emit_record(id);
                 if me.relaunch.lock().unwrap().remove(&id) {
                     let _ = me.resume(id);
@@ -1042,6 +1069,7 @@ impl Manager {
                 me.retried.lock().unwrap().remove(&id);
             }
             me.active.lock().unwrap().remove(&id);
+            me.keeps.lock().unwrap().remove(&id);
             // Geri alma süresindeki kayıt listede görünmez.
             if !me.store.is_deleting(id).unwrap_or(false) {
                 me.emit_record(id);

@@ -110,6 +110,9 @@ pub struct DownloadOptions {
     /// Sunucu bu indirmenin bağlantı sayısını daha önce sorunsuz kaldırdı: kademede ilk
     /// ölçümden sonra basamaksız tam sayıya çıkılır (ceza denetimi sürer).
     pub ramp_jump: bool,
+    /// "Durdur ve sakla" (C02): sonu olmayan akışta `cancel` ile birlikte kurulursa indirme
+    /// duraklamaz, o ana kadar gelen kısım bitmiş dosya olarak yayımlanır.
+    pub keep: Arc<AtomicBool>,
     /// Çalışma sırasında öğrenilenler; yönetici sunucu profiline ve günlüğe yazar.
     pub report: Arc<Mutex<RunReport>>,
 }
@@ -122,6 +125,8 @@ pub struct RunReport {
     /// İlk yanıtın gelme süresi.
     pub ttfb_ms: Option<u64>,
     pub ranges: Option<bool>,
+    /// Sunucu boyut bildirmedi (sonu olmayan akış olabilir); "durdur ve sakla" yalnızca bunda.
+    pub endless: bool,
     /// Sunucu fazlasını reddettiyse aynı anda kaldırdığı bağlantı sayısı.
     pub limit: Option<usize>,
     /// Aynı anda veri alan en çok bağlantı.
@@ -164,6 +169,7 @@ impl DownloadOptions {
             server_time: false,
             ramp: false,
             ramp_jump: false,
+            keep: Arc::default(),
             report: Arc::default(),
         }
     }
@@ -508,6 +514,7 @@ pub async fn run(
         let mut r = opts.report.lock().unwrap();
         r.ttfb_ms = Some(t0.elapsed().as_millis() as u64);
         r.ranges = Some(probe.ranges);
+        r.endless = probe.size.is_none();
         r.protocol = Some(probe.protocol.clone());
     }
     let file_name = opts
@@ -681,7 +688,7 @@ pub async fn run(
                 &opts.headers,
                 &part,
                 &received,
-                &cancel,
+                (&cancel, &opts.keep),
                 &report,
             )
             .await?
@@ -2043,7 +2050,8 @@ async fn single_stream(
     headers: &[(String, String)],
     part: &PartFile,
     received: &AtomicU64,
-    cancel: &AtomicBool,
+    // Duraklatma ve "durdur ve sakla" bayrakları.
+    (cancel, keep): (&AtomicBool, &AtomicBool),
     report: &impl Fn(Progress),
 ) -> Result<u64, DownloadError> {
     let resp = match probe.full_body.take() {
@@ -2063,7 +2071,12 @@ async fn single_stream(
     let mut stream = resp.bytes_stream();
     loop {
         let next = tokio::time::timeout(Duration::from_secs(60), stream.next());
+        // "Durdur ve sakla": gelen kısım dosya olur (hiç veri yoksa yalnızca duraklar).
+        let kept = |offset: u64| keep.load(Ordering::Relaxed) && offset > 0;
         let Some(item) = or_cancel(cancel, next).await else {
+            if kept(offset) {
+                return Ok(offset);
+            }
             return Err(DownloadError::Paused);
         };
         let Some(chunk) =
@@ -2083,6 +2096,9 @@ async fn single_stream(
             name: None,
         });
         if cancel.load(Ordering::Relaxed) {
+            if kept(offset) {
+                return Ok(offset);
+            }
             return Err(DownloadError::Paused);
         }
     }
