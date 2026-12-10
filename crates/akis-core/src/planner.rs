@@ -3,6 +3,8 @@
 //! Her bayt şu kümelerden tam olarak birindedir: tamam, bir segmentte (henüz alınmamış),
 //! atanmamış. Segmentler her zaman sınırlı `[start, end)` aralığıdır.
 
+use serde::{Deserialize, Serialize};
+
 /// Planlayıcı ayarları.
 #[derive(Debug, Clone, Copy)]
 pub struct PlanConfig {
@@ -62,9 +64,19 @@ pub struct Accept {
     pub stop: bool,
 }
 
+/// Etkin bir segmentin anlık durumu (C01 bağlantı haritası ve tablosu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SegView {
+    pub id: SegId,
+    pub start: u64,
+    pub pos: u64,
+    pub end: u64,
+}
+
 #[derive(Debug, Clone)]
 struct Seg {
     id: SegId,
+    start: u64,
     pos: u64,
     end: u64,
 }
@@ -128,6 +140,22 @@ impl Planner {
         self.segs.len()
     }
 
+    /// Etkin segmentlerin anlık görünümü, başlangıç konumuna göre sıralı.
+    pub fn segments(&self) -> Vec<SegView> {
+        let mut out: Vec<SegView> = self
+            .segs
+            .iter()
+            .map(|s| SegView {
+                id: s.id,
+                start: s.start,
+                pos: s.pos,
+                end: s.end,
+            })
+            .collect();
+        out.sort_by_key(|s| (s.start, s.id));
+        out
+    }
+
     fn align_up(&self, v: u64) -> u64 {
         let a = self.cfg.align.max(1);
         v.div_ceil(a) * a
@@ -143,6 +171,7 @@ impl Planner {
         self.next_id += 1;
         self.segs.push(Seg {
             id,
+            start,
             pos: start,
             end,
         });
@@ -552,6 +581,25 @@ mod tests {
             }
         }
         (written, received)
+    }
+
+    #[test]
+    fn segments_snapshot_tracks_progress_and_steal() {
+        let mut p = Planner::new(16 << 20, PlanConfig::default(), &[]);
+        let a = p.initial(2);
+        assert_eq!(a.len(), 2);
+        p.accept(a[0].seg, 1 << 20);
+        // İkinci segment biterse birinci segmentten iş çalınır.
+        p.accept(a[1].seg, a[1].end - a[1].start);
+        let stolen = p.next(|_| 1_000_000.0).expect("iş çalınmalı");
+        let segs = p.segments();
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].start, 0);
+        assert_eq!(segs[0].pos, 1 << 20);
+        assert_eq!(segs[0].end, stolen.start);
+        assert_eq!(segs[1].start, stolen.start);
+        assert_eq!(segs[1].pos, stolen.start);
+        assert_eq!(segs[1].end, stolen.end);
     }
 
     proptest! {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, Columns3, Filter as FilterIcon, FilterX, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -666,6 +666,7 @@ export default function App() {
       file && { label: t("Önizle", "Preview"), icon: Eye, onSelect: () => act(engine.quickLook(file.id)) },
       file && { label: t("Klasörde göster", isMac ? "Show in Finder" : "Show in folder"), icon: FolderOpen, onSelect: () => act(engine.reveal(file.path!)) },
       file && "sep",
+      one && one.status !== "done" && { label: t("İlerleme penceresi", "Progress window"), icon: Activity, onSelect: () => act(engine.progressOpen(one.id)) },
       one && one.status !== "done" && { label: t("İndirilirken önizle", "Preview while downloading"), icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
       one && one.status !== "done" && { label: t("Sırayla indir", "Download in order"), icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
       one && one.status !== "done" && "sep",

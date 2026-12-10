@@ -465,6 +465,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             bps,
             downloaded,
             total,
+            name,
             ..
         } => {
             shell.bps.lock().unwrap().insert(*id, *bps);
@@ -474,14 +475,19 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                 .unwrap()
                 .insert(*id, (*downloaded, *total));
             shell.running.lock().unwrap().insert(*id);
+            crate::progress::on_progress(app, *id, *downloaded, *total, name.as_deref());
         }
         Event::Updated { record } => {
             if record.status == Status::Running {
-                shell.running.lock().unwrap().insert(record.id);
+                let fresh = shell.running.lock().unwrap().insert(record.id);
+                if fresh {
+                    crate::progress::on_started(app, record);
+                }
                 return;
             }
             shell.bps.lock().unwrap().remove(&record.id);
             shell.progress.lock().unwrap().remove(&record.id);
+            crate::progress::on_status(app, record);
             if !shell.running.lock().unwrap().remove(&record.id) {
                 return;
             }
@@ -525,6 +531,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             shell.bps.lock().unwrap().remove(id);
             shell.progress.lock().unwrap().remove(id);
             shell.running.lock().unwrap().remove(id);
+            crate::progress::on_removed(app, *id);
         }
         Event::Queues { queues } => {
             crate::sounds::queues(app, queues);

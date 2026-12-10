@@ -257,6 +257,8 @@ pub enum Event {
         bps: f64,
         connections: usize,
         name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<download::LiveDetail>,
     },
     Removed {
         id: DownloadId,
@@ -321,6 +323,8 @@ pub struct Manager {
     /// Sürenlerin "durdur ve sakla" bayrağı (C02).
     #[allow(clippy::type_complexity)]
     keeps: Mutex<HashMap<DownloadId, (Arc<AtomicBool>, Arc<Mutex<download::RunReport>>)>>,
+    /// Sürenlerin son segment / bağlantı görünümü (C01 ilerleme penceresi).
+    live: Mutex<HashMap<DownloadId, download::LiveDetail>>,
     events: broadcast::Sender<Event>,
     /// Süren ZIP açmanın durdurma bayrağı (A06).
     zip_cancel: AtomicBool,
@@ -408,6 +412,7 @@ impl Manager {
             default_dir,
             active: Mutex::default(),
             keeps: Mutex::default(),
+            live: Mutex::default(),
             zip_cancel: AtomicBool::new(false),
             events,
             allow_insecure_http: AtomicBool::new(false),
@@ -534,6 +539,23 @@ impl Manager {
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// İndirmenin anlık segment ve bağlantı görünümü (C01). Sürmüyorsa yarım dosyanın
+    /// kayıtlı aralıklarını döndürür.
+    pub fn live_detail(&self, id: DownloadId) -> Option<download::LiveDetail> {
+        if let Some(d) = self.live.lock().unwrap().get(&id) {
+            return Some(d.clone());
+        }
+        let rec = self.store.get(id).ok()?;
+        let name = rec.name.as_deref()?;
+        let done_ranges = download::saved_ranges(&rec.dir, name)?;
+        Some(download::LiveDetail {
+            resumable: true,
+            protocol: String::new(),
+            done_ranges,
+            conns: Vec::new(),
+        })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -1020,6 +1042,7 @@ impl Manager {
                 let _ = me.store.set_status(id, status, None);
                 me.active.lock().unwrap().remove(&id);
                 me.keeps.lock().unwrap().remove(&id);
+                me.live.lock().unwrap().remove(&id);
                 me.emit_record(id);
                 if me.relaunch.lock().unwrap().remove(&id) {
                     let _ = me.resume(id);
@@ -1033,6 +1056,9 @@ impl Manager {
                     let mut saved = Instant::now();
                     while rx.changed().await.is_ok() {
                         let p = rx.borrow_and_update().clone();
+                        if let Some(d) = &p.detail {
+                            me.live.lock().unwrap().insert(id, d.clone());
+                        }
                         me.emit(Event::Progress {
                             id,
                             downloaded: p.downloaded,
@@ -1040,6 +1066,7 @@ impl Manager {
                             bps: p.bytes_per_sec,
                             connections: p.connections,
                             name: p.name.clone(),
+                            detail: p.detail.clone(),
                         });
                         if saved.elapsed() >= SAVE_EVERY {
                             let _ = me.store.update_progress(
@@ -1116,6 +1143,7 @@ impl Manager {
             }
             me.active.lock().unwrap().remove(&id);
             me.keeps.lock().unwrap().remove(&id);
+            me.live.lock().unwrap().remove(&id);
             // Geri alma süresindeki kayıt listede görünmez.
             if !me.store.is_deleting(id).unwrap_or(false) {
                 me.emit_record(id);

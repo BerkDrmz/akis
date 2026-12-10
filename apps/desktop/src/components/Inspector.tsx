@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ExternalLink, FolderOpen, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { Activity, ExternalLink, FolderOpen, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import { ErrorCard } from "@/components/ErrorCard";
 import { PreviewCard } from "@/components/PreviewCard";
 import { ServerPlace } from "@/components/ServerPlace";
@@ -185,6 +185,7 @@ function Single({
           </>
         )}
         {stopped && <Button size="sm" variant="ghost" onClick={() => onSettings(it)}><SlidersHorizontal aria-hidden /> {t("Bağlantı ayarları", "Connection settings")}</Button>}
+        {it.status !== "done" && <Button size="sm" variant="ghost" onClick={() => act(engine.progressOpen(it.id))}><Activity aria-hidden /> {t("İlerleme", "Progress")}</Button>}
         <Button size="sm" variant="ghost" onClick={() => onProperties(it)} title="Alt+Enter"><Info aria-hidden /> {t("Özellikler", "Properties")}</Button>
       </div>
 

@@ -29,8 +29,8 @@ use tokio_rustls::TlsConnector;
 
 use crate::checksum;
 use crate::download::{
-    DownloadError, DownloadOptions, LinkInfo, Outcome, Progress, ResumeState, claim_part,
-    save_resume, state_path,
+    DownloadError, DownloadOptions, LinkInfo, LiveConn, LiveDetail, Outcome, Progress, ResumeState,
+    claim_part, save_resume, state_path,
 };
 use crate::explain::Code;
 use crate::name;
@@ -1031,12 +1031,24 @@ pub(crate) async fn run(
             let _ = tx.send(p);
         }
     };
+    let proto = match st.t.mode {
+        Mode::Implicit => "ftps",
+        Mode::Explicit => "ftpes",
+        Mode::Auto => "ftp",
+    }
+    .to_string();
     send(Progress {
         downloaded: 0,
         total: size,
         bytes_per_sec: 0.0,
         connections: 0,
         name: Some(file_name.clone()),
+        detail: Some(LiveDetail {
+            resumable: resumable && size.is_some(),
+            protocol: proto.clone(),
+            done_ranges: resume.clone(),
+            conns: Vec::new(),
+        }),
     });
 
     let size = match (size, resumable) {
@@ -1083,16 +1095,43 @@ pub(crate) async fn run(
                 )
             };
             let reporter = {
-                let (sh, tx, name) = (sh.clone(), progress.clone(), file_name.clone());
+                let (sh, tx, name, protocol) = (
+                    sh.clone(),
+                    progress.clone(),
+                    file_name.clone(),
+                    proto.clone(),
+                );
                 let save_state = (state.clone(), st.t.public.clone(), mtime.clone());
                 ::tokio::spawn(async move {
                     let mut last = (Instant::now(), sh.received.load(Ordering::Relaxed));
                     let mut tick = 0u32;
                     loop {
                         ::tokio::time::sleep(Duration::from_millis(250)).await;
-                        let (done, active, ranges) = {
+                        let (done, active, ranges, segs) = {
                             let p = sh.planner.lock().unwrap();
-                            (p.done_bytes(), p.active_segments(), p.done_ranges())
+                            (
+                                p.done_bytes(),
+                                p.active_segments(),
+                                p.done_ranges(),
+                                p.segments(),
+                            )
+                        };
+                        let conns: Vec<LiveConn> = {
+                            let r = sh.rates.lock().unwrap();
+                            segs.into_iter()
+                                .map(|s| LiveConn {
+                                    id: s.id,
+                                    start: s.start,
+                                    pos: s.pos,
+                                    end: s.end,
+                                    bps: r
+                                        .get(&s.id)
+                                        .map(|(t, n)| {
+                                            *n as f64 / t.elapsed().as_secs_f64().max(1e-3)
+                                        })
+                                        .unwrap_or(0.0),
+                                })
+                                .collect()
                         };
                         let now = (Instant::now(), sh.received.load(Ordering::Relaxed));
                         let bps = (now.1 - last.1) as f64
@@ -1105,6 +1144,12 @@ pub(crate) async fn run(
                                 bytes_per_sec: bps,
                                 connections: active,
                                 name: Some(name.clone()),
+                                detail: Some(LiveDetail {
+                                    resumable: true,
+                                    protocol: protocol.clone(),
+                                    done_ranges: ranges.clone(),
+                                    conns,
+                                }),
                             });
                         }
                         tick += 1;
@@ -1212,6 +1257,18 @@ pub(crate) async fn run(
                         bytes_per_sec: bps,
                         connections: 1,
                         name: Some(file_name.clone()),
+                        detail: Some(LiveDetail {
+                            resumable: false,
+                            protocol: proto.clone(),
+                            done_ranges: if pos > 0 { vec![(0, pos)] } else { Vec::new() },
+                            conns: vec![LiveConn {
+                                id: 0,
+                                start: 0,
+                                pos,
+                                end: size.unwrap_or(pos),
+                                bps,
+                            }],
+                        }),
                     });
                 }
             }
@@ -1261,6 +1318,12 @@ pub(crate) async fn run(
         bytes_per_sec: 0.0,
         connections: 0,
         name: Some(file_name),
+        detail: Some(LiveDetail {
+            resumable,
+            protocol: proto,
+            done_ranges: if size > 0 { vec![(0, size)] } else { Vec::new() },
+            conns: Vec::new(),
+        }),
     });
     Ok(Outcome {
         path: out,

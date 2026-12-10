@@ -4,7 +4,7 @@ import { Copy, FileCheck2, Power, Replace, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type PortableInfo, type Preferences, type Record, type UaMode } from "@/lib/engine";
+import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type PortableInfo, type Preferences, type ProgressSettings, type Record, type UaMode } from "@/lib/engine";
 
 type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard" | "check_updates" | "mark_origin" | "server_time";
 import { displayName } from "@/lib/view";
@@ -165,9 +165,12 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [login, setLogin] = useState<LoginItem | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [portable, setPortable] = useState<PortableInfo | null>(null);
-  // "İndirme tamamlandı" penceresi (C05); ayar masaüstü tarafında.
+  // "İndirme tamamlandı" penceresi (C05) ve "İlerleme penceresi" (C01); ayarlar masaüstü tarafında.
   const [doneWindow, setDoneWindow] = useState<boolean | null>(null);
+  const [progressCfg, setProgressCfg] = useState<ProgressSettings | null>(null);
   const doneId = useId();
+  const progId = useId();
+  const progMinId = useId();
   const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId(), upd: useId(), origin: useId(), mtime: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
@@ -176,6 +179,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
     engine.browserUserAgent().then(setBrowserUa);
     engine.portableInfo().then(setPortable).catch(() => {});
     engine.doneEnabled().then(setDoneWindow).catch(() => {});
+    engine.progressSettings().then(setProgressCfg).catch(() => {});
     // Kullanıcı öğeyi Sistem Ayarları'nda değiştirip dönerse yeniden oku.
     const refresh = () => engine.loginItem().then(setLogin).catch(() => {});
     refresh();
@@ -306,6 +310,46 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
             {hotkeyLost && (
               <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{t("Bu kısayol şu an etkin değil; başka bir uygulama almış olabilir. Başka bir bileşim seçin.", "This shortcut isn't active right now; another app may have taken it. Choose a different combination.")}</p>
             )}
+          </div>
+        )}
+        {progressCfg && (
+          <div className="grid gap-2">
+            <label htmlFor={progId} className="flex items-start gap-2 text-sm">
+              <input
+                id={progId}
+                type="checkbox"
+                className="mt-1"
+                checked={progressCfg.show_on_start}
+                onChange={(e) => {
+                  const next = { ...progressCfg, show_on_start: e.target.checked };
+                  setProgressCfg(next);
+                  engine.setProgressSettings(next).then(setProgressCfg, () => setProgressCfg(progressCfg));
+                }}
+              />
+              <span>
+                {t("İndirme başlayınca ilerleme penceresini göster", "Show progress window when a download starts")}
+                <span className="block text-xs text-muted-foreground">
+                  {t("Canlı bağlantı haritası, bağlantı tablosu ve sunucu bilgisini ayrı pencerede gösterir. Kapatılsa da indirme arka planda sürer.", "Shows the live segment map, connection table and server location in a separate window. Closing it keeps the download running.")}
+                </span>
+              </span>
+            </label>
+            <label htmlFor={progMinId} className={cn("ml-5 flex items-start gap-2 text-sm", !progressCfg.show_on_start && "opacity-50")}>
+              <input
+                id={progMinId}
+                type="checkbox"
+                className="mt-1"
+                disabled={!progressCfg.show_on_start}
+                checked={progressCfg.start_minimized}
+                onChange={(e) => {
+                  const next = { ...progressCfg, start_minimized: e.target.checked };
+                  setProgressCfg(next);
+                  engine.setProgressSettings(next).then(setProgressCfg, () => setProgressCfg(progressCfg));
+                }}
+              />
+              <span>
+                {t("İlerleme penceresini simge durumunda başlat", "Start progress window minimized")}
+              </span>
+            </label>
           </div>
         )}
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Bildirimler", "Notifications")}</h3>

@@ -22,6 +22,7 @@ mod park;
 mod perf;
 mod portable;
 mod preview;
+mod progress;
 mod render;
 mod setup;
 mod shell;
@@ -614,6 +615,8 @@ fn main() {
             appearance::restore(app.handle());
             // "İndirme tamamlandı" penceresinin ayarı (C05).
             done::restore(app.handle());
+            // İlerleme penceresinin ayarı (C01).
+            progress::restore(app.handle());
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -819,6 +822,11 @@ fn main() {
             sounds::sounds_set,
             sounds::sounds_pick,
             sounds::sounds_preview,
+            progress::progress_open,
+            progress::progress_close,
+            progress::progress_snapshot,
+            progress::progress_settings_get,
+            progress::progress_settings_set,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

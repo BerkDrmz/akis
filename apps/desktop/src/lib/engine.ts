@@ -523,9 +523,41 @@ export function headersFromText(t: string): [string, string][] {
 }
 
 /** `akis_core::manager::Event` ile aynı biçim (+ kabuğun `resync` olayı). */
+/** Canlı bağlantı satırı (`akis_core::download::LiveConn`, C01). */
+export interface LiveConn {
+  id: number;
+  start: number;
+  pos: number;
+  end: number;
+  bps: number;
+}
+
+/** Canlı indirme ayrıntısı (`akis_core::download::LiveDetail`, C01). */
+export interface LiveDetail {
+  resumable: boolean;
+  protocol: string;
+  done_ranges: [number, number][];
+  conns: LiveConn[];
+}
+
+/** İlerleme penceresi ayarları (`progress.rs`, C01). */
+export interface ProgressSettings {
+  show_on_start: boolean;
+  start_minimized: boolean;
+}
+
+/** İlerleme penceresi ilk verisi (`progress.rs`, C01). */
+export interface ProgressSnapshot {
+  record: Record;
+  detail: LiveDetail | null;
+  bps: number;
+  connections: number;
+  settings: ProgressSettings;
+}
+
 export type EngineEvent =
   | { kind: "updated"; record: Record }
-  | { kind: "progress"; id: number; downloaded: number; total: number | null; bps: number; connections: number; name: string | null }
+  | { kind: "progress"; id: number; downloaded: number; total: number | null; bps: number; connections: number; name: string | null; detail?: LiveDetail | null }
   | { kind: "removed"; id: number }
   | { kind: "queues"; queues: Queue[] }
   | { kind: "queuedone"; id: number; name: string; launched: number; when_done: AfterQueue }
@@ -734,6 +766,11 @@ export const engine = {
   setSounds: (sounds: Sounds) => invoke<Sounds>("sounds_set", { sounds }),
   pickSound: () => invoke<string | null>("sounds_pick"),
   previewSound: (cue: SoundCue, file: string | null) => invoke<void>("sounds_preview", { cue, file }),
+  progressOpen: (id: number) => invoke<void>("progress_open", { id }),
+  progressClose: (id: number) => invoke<void>("progress_close", { id }),
+  progressSnapshot: (id: number) => invoke<ProgressSnapshot>("progress_snapshot", { id }),
+  progressSettings: () => invoke<ProgressSettings>("progress_settings_get"),
+  setProgressSettings: (settings: ProgressSettings) => invoke<ProgressSettings>("progress_settings_set", { settings }),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
   onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),

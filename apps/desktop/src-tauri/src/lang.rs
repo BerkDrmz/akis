@@ -106,6 +106,7 @@ pub fn apply(app: &AppHandle, m: &Mgr) {
     if let Some(w) = app.get_webview_window(crate::done::LABEL) {
         let _ = w.set_title(t(en, "İndirme tamamlandı", "Download finished"));
     }
+    crate::progress::refresh_language(app, m, en);
 }
 
 #[cfg(test)]

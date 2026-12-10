@@ -180,6 +180,27 @@ impl DownloadOptions {
     }
 }
 
+/// Bir etkin bağlantının anlık durumu (C01 bağlantı tablosu).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveConn {
+    pub id: SegId,
+    pub start: u64,
+    pub pos: u64,
+    pub end: u64,
+    pub bps: f64,
+}
+
+/// Canlı indirme ayrıntısı (C01): devam edilebilirlik, tamamlanan aralıklar ve etkin bağlantılar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveDetail {
+    pub resumable: bool,
+    pub protocol: String,
+    /// Tamamlanmış bayt aralıkları `[başlangıç, bitiş)` (sıralı, kesişmez).
+    pub done_ranges: Vec<(u64, u64)>,
+    /// Şu an veri alan segmentler ve bağlantı hızları.
+    pub conns: Vec<LiveConn>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Progress {
     pub downloaded: u64,
@@ -187,6 +208,7 @@ pub struct Progress {
     pub bytes_per_sec: f64,
     pub connections: usize,
     pub name: Option<String>,
+    pub detail: Option<LiveDetail>,
 }
 
 #[derive(Debug, Clone)]
@@ -501,6 +523,13 @@ pub fn saved_prefix(dir: &Path, name: &str) -> Option<u64> {
     )
 }
 
+/// Yarım dosyanın tamamlanmış bayt aralıkları (devam bilgisinden, C01 harita çubuğu).
+pub fn saved_ranges(dir: &Path, name: &str) -> Option<Vec<(u64, u64)>> {
+    let bytes = std::fs::read(state_path(dir, name)).ok()?;
+    let s: ResumeState = serde_json::from_slice(&bytes).ok()?;
+    Some(s.done)
+}
+
 /// `wanted` adının ya da boşta olan ilk numaralı adın (`ad (1).uzantı` …) geçici dosyası.
 pub(crate) fn claim_part(dir: &Path, wanted: &str) -> Result<(String, PartFile), DownloadError> {
     for n in 0..1000 {
@@ -593,6 +622,12 @@ pub async fn run(
         bytes_per_sec: 0.0,
         connections: 0,
         name: Some(file_name.clone()),
+        detail: Some(LiveDetail {
+            resumable: probe.ranges && probe.size.is_some(),
+            protocol: probe.protocol.clone(),
+            done_ranges: resume.clone(),
+            conns: Vec::new(),
+        }),
     });
 
     let size = match (probe.size, probe.ranges) {
@@ -640,8 +675,13 @@ pub async fn run(
                 ramp_jump: opts.ramp_jump,
             };
             let reporter = {
-                let (planner, received, name) =
-                    (planner.clone(), received.clone(), file_name.clone());
+                let (planner, received, name, rates, protocol) = (
+                    planner.clone(),
+                    received.clone(),
+                    file_name.clone(),
+                    ctx.rates.clone(),
+                    probe.protocol.clone(),
+                );
                 let tx = progress.clone();
                 let state = (
                     state_path.clone(),
@@ -654,9 +694,26 @@ pub async fn run(
                     let mut tick = 0u32;
                     loop {
                         tokio::time::sleep(Duration::from_millis(250)).await;
-                        let (done, active, ranges) = {
+                        let (done, active, ranges, segs) = {
                             let p = planner.lock().unwrap();
-                            (p.done_bytes(), p.active_segments(), p.done_ranges())
+                            (
+                                p.done_bytes(),
+                                p.active_segments(),
+                                p.done_ranges(),
+                                p.segments(),
+                            )
+                        };
+                        let conns: Vec<LiveConn> = {
+                            let r = rates.lock().unwrap();
+                            segs.into_iter()
+                                .map(|s| LiveConn {
+                                    id: s.id,
+                                    start: s.start,
+                                    pos: s.pos,
+                                    end: s.end,
+                                    bps: r.get(&s.id).copied().unwrap_or(0.0),
+                                })
+                                .collect()
                         };
                         let now = (Instant::now(), received.load(Ordering::Relaxed));
                         let bps = (now.1 - last.1) as f64
@@ -669,6 +726,12 @@ pub async fn run(
                                 bytes_per_sec: bps,
                                 connections: active,
                                 name: Some(name.clone()),
+                                detail: Some(LiveDetail {
+                                    resumable: true,
+                                    protocol: protocol.clone(),
+                                    done_ranges: ranges.clone(),
+                                    conns,
+                                }),
                             });
                         }
                         tick += 1;
@@ -792,6 +855,12 @@ pub async fn run(
         bytes_per_sec: 0.0,
         connections: 0,
         name: Some(file_name),
+        detail: Some(LiveDetail {
+            resumable: probe.ranges,
+            protocol: probe.protocol.clone(),
+            done_ranges: if size > 0 { vec![(0, size)] } else { Vec::new() },
+            conns: Vec::new(),
+        }),
     });
     Ok(Outcome {
         path,
@@ -2133,12 +2202,29 @@ async fn single_stream(
         part.write_at(&chunk, offset)?;
         offset += chunk.len() as u64;
         received.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        let bps = offset as f64 / started.elapsed().as_secs_f64().max(1e-3);
         report(Progress {
             downloaded: offset,
             total: probe.size,
-            bytes_per_sec: offset as f64 / started.elapsed().as_secs_f64().max(1e-3),
+            bytes_per_sec: bps,
             connections: 1,
             name: None,
+            detail: Some(LiveDetail {
+                resumable: false,
+                protocol: probe.protocol.clone(),
+                done_ranges: if offset > 0 {
+                    vec![(0, offset)]
+                } else {
+                    Vec::new()
+                },
+                conns: vec![LiveConn {
+                    id: 0,
+                    start: 0,
+                    pos: offset,
+                    end: probe.size.unwrap_or(offset),
+                    bps,
+                }],
+            }),
         });
         if cancel.load(Ordering::Relaxed) {
             if kept(offset) {
