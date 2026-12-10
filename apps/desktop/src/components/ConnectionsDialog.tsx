@@ -206,6 +206,7 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
                 h.protocol,
                 h.ttfb_ms !== null ? `ilk yanıt ${h.ttfb_ms} ms` : null,
                 h.ranges === false ? "parça göndermiyor" : null,
+                h.cdn ? `${h.cdn} CDN` : null,
                 rest ? `${rest} sn dinleniyor` : null,
               ].filter(Boolean);
               return (

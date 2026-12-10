@@ -457,6 +457,20 @@ export interface HostProfile {
   backoff_until: number | null;
   backoff_level: number;
   updated_at: number;
+  /** Son HTTP indirmesinde görülen CDN (C03). */
+  cdn?: string | null;
+}
+
+/** Sunucunun yeri (C03). `country` ISO iki harf; CDN varken şirketin kayıt yeridir. */
+export interface ServerLocation {
+  host: string;
+  ip: string | null;
+  country: string | null;
+  rtt_ms: number | null;
+  distance: "local" | "near" | "medium" | "far" | null;
+  proxy: string | null;
+  cdn: string | null;
+  source: string;
 }
 
 export interface CertCheck {
@@ -709,6 +723,7 @@ export const engine = {
   hosts: () => invoke<HostProfile[]>("list_hosts"),
   forgetHost: (host: string) => invoke<boolean>("forget_host", { host }),
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),
+  serverLocation: (id: number) => invoke<ServerLocation>("server_location", { id }),
   trustCertificate: (host: string, sha256: string) => invoke<void>("trust_certificate", { host, sha256 }),
   takePending: () => invoke<Prefill | null>("take_pending"),
   inspect: (url: string, name?: string | null, settings?: DownloadSettings | null) => invoke<Inspection>("inspect_link", { url, name: name ?? null, settings: settings ?? null }),

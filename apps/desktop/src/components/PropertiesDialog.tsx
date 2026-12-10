@@ -8,6 +8,7 @@ import { Dialog, field } from "@/components/ui/dialog";
 import { algoLabel, ALGOS, engine, errorText, type Check, type LogEntry, type Sum } from "@/lib/engine";
 import { canKeep, displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
+import { ServerPlace } from "@/components/ServerPlace";
 
 export type PropTab = "general" | "connection" | "checksum" | "history";
 
@@ -202,8 +203,9 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
     }
   }
 
-  const facts: [string, string][] = [
+  const facts: [string, React.ReactNode][] = [
     ["Site", hostOf(item.url)],
+    ["Sunucu", <ServerPlace id={item.id} url={item.url} />],
     ["Eklendi", formatDate(item.created_at)],
     ...(item.finished_at ? ([["Bitti", formatDate(item.finished_at)]] as [string, string][]) : []),
   ];

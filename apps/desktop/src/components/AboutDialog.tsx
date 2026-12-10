@@ -53,6 +53,9 @@ function Licenses() {
       <p className="text-xs text-muted-foreground">
         Akış açık kaynak kitaplıklarla yapılır. {list ? `${list.length} paket` : "…"}; her birinin lisans metni kaynağında ve paket deposundadır.
       </p>
+      <p className="text-xs text-muted-foreground">
+        Sunucu konumu: IP Geolocation by DB-IP (db-ip.com), CC BY 4.0. Ülke tablosu programın içindedir; konum için dışarıya istek gönderilmez.
+      </p>
       <label className="relative block">
         <span className="sr-only">Pakette ya da lisansta ara</span>
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />

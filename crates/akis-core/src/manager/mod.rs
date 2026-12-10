@@ -612,6 +612,29 @@ impl Manager {
         }
     }
 
+    /// Sunucunun yeri (C03): ülke, gidiş-dönüş süresi (yakın / orta / uzak), yerel ağ, proxy ve
+    /// CDN. Sunucuya yalnızca TCP bağlantısı açılıp kapatılır (HTTP isteği gitmez); indirmenin
+    /// kendi ağ ayarı (proxy, DNS, bağdaştırıcı) kullanılır. CDN, son indirmenin yanıtından.
+    pub async fn server_location(
+        &self,
+        id: DownloadId,
+    ) -> Result<crate::geo::ServerLocation, ManagerError> {
+        let rec = self.store.get(id)?;
+        let opts = self.options(&rec);
+        let mut loc = crate::geo::locate(&opts.network, &rec.url)
+            .await
+            .map_err(ManagerError::Refused)?;
+        let learned = url::Url::parse(&rec.url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+            .and_then(|h| self.store.host(&h).ok().flatten())
+            .and_then(|p| p.cdn);
+        if loc.proxy.is_none() {
+            loc.cdn = learned.or(loc.cdn);
+        }
+        Ok(loc)
+    }
+
     /// Dosyanın diskte olup olmadığı yeniden denetlenip kayıt yayımlanır (ör. dışarıda
     /// taşındığı fark edilince liste de güncellensin).
     pub fn recheck(&self, id: DownloadId) {
@@ -1162,6 +1185,10 @@ impl Manager {
             });
         p.ttfb_ms = r.ttfb_ms.or(p.ttfb_ms);
         p.protocol = r.protocol.clone().or(p.protocol);
+        // Yoklama yapılan HTTP indirmesi CDN'i yeniden söyler (artık yoksa silinir).
+        if r.protocol.as_deref().is_some_and(|v| v.starts_with("HTTP")) {
+            p.cdn = r.cdn.clone();
+        }
         p.ranges = r.ranges.or(p.ranges);
         if let Some(l) = r.limit {
             p.max_connections = Some(l);

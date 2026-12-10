@@ -41,6 +41,7 @@ const USAGE: &str = "kullanım:
   akis hosts [forget SUNUCU]    öğrenilen sunucu profilleri (bağlantı sınırı, geri çekilme)
   akis zip URL [SIRA…] [-o KLASÖR]   ZIP'in içindekiler (arşiv inmez); sıra numaraları
            verilirse yalnızca o dosyaları indirip açar, CRC-32 ile doğrular
+  akis where URL|ID             sunucunun yeri: ülke, yakın/orta/uzak, yerel ağ, proxy, CDN
   akis cert URL [--trust]       sitenin sertifikası; --trust yalnızca bu parmak izine güvenir
   akis prefs [set] [--connections N] [--allow-more on|off] [--ignore-mtime on|off]
              [--duplicates ask|number|replace|reuse] [--category-folders on|off]
@@ -979,6 +980,60 @@ async fn main() {
                         eprintln!("{} dosya açıldı, CRC-32 doğrulandı", done.len());
                         0
                     }
+                }
+            }
+        }
+        Some("where") => {
+            let target = a
+                .positional
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| die("bir adres ya da indirme numarası verin"));
+            let m = open(&a);
+            apply_overrides(&m, &a);
+            let found = match target.parse::<i64>() {
+                Ok(id) => m.server_location(id).await.map_err(|e| e.to_string()),
+                Err(_) => akis_core::geo::locate(&m.network(), &target)
+                    .await
+                    .map(|mut l| {
+                        if l.proxy.is_none() {
+                            let learned = m
+                                .store()
+                                .host(&l.host.to_ascii_lowercase())
+                                .ok()
+                                .flatten()
+                                .and_then(|p| p.cdn);
+                            l.cdn = learned.or(l.cdn);
+                        }
+                        l
+                    }),
+            };
+            match found {
+                Err(e) => fail(e),
+                Ok(l) if a.json => {
+                    print_json(&l);
+                    0
+                }
+                Ok(l) => {
+                    let mut parts = vec![l.ip.clone().unwrap_or_else(|| "?".into())];
+                    // CDN'de ülke şirketin kayıt yeridir, sunucunun değil.
+                    if let (Some(c), None) = (&l.country, &l.cdn) {
+                        parts.push(c.clone());
+                    }
+                    parts.push(match (l.distance, l.rtt_ms) {
+                        (Some(d), Some(ms)) => format!("{} ({ms} ms)", d.label()),
+                        (Some(d), None) => format!("{}, süre ölçülemedi", d.label()),
+                        _ => "süre ölçülemedi".into(),
+                    });
+                    if let Some(c) = &l.cdn {
+                        parts.push(format!("CDN: {c}"));
+                    }
+                    match &l.proxy {
+                        Some(p) => println!("{} → proxy {p}: {}", l.host, parts.join(" · ")),
+                        None => println!("{} → {}", l.host, parts.join(" · ")),
+                    }
+                    eprintln!("konum verisi: {} (IP Geolocation by DB-IP)", l.source);
+                    0
                 }
             }
         }

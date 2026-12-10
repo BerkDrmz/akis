@@ -79,7 +79,7 @@ impl Network {
             })?
     }
 
-    fn proxy_for(&self, host: &str) -> Option<String> {
+    pub(crate) fn proxy_for(&self, host: &str) -> Option<String> {
         let cfg = self.config();
         let Proxy::Manual { url } = &cfg.proxy else {
             return None;
@@ -126,7 +126,7 @@ impl Network {
         Err(last)
     }
 
-    async fn socket_to(&self, addr: SocketAddr) -> io::Result<TcpStream> {
+    pub(crate) async fn socket_to(&self, addr: SocketAddr) -> io::Result<TcpStream> {
         let sock = if addr.is_ipv4() {
             TcpSocket::new_v4()?
         } else {

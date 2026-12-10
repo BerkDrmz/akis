@@ -140,6 +140,8 @@ pub struct RunReport {
     /// Yavaş veya susan olduğu için yeniden açılan bağlantılar.
     pub reopened: usize,
     pub mirrors: Vec<MirrorReport>,
+    /// Yanıt başlıklarından görülen CDN (C03).
+    pub cdn: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -399,6 +401,8 @@ struct Probe {
     protocol: String,
     /// Sunucunun bildirdiği dosya özetleri (B11).
     digests: Vec<(checksum::Algo, String)>,
+    /// Yanıt başlıklarından CDN (C03).
+    cdn: Option<&'static str>,
     /// Sunucu aralığı yok sayıp 200 ile tüm dosyayı göndermeye başladıysa o yanıt;
     /// ikinci istek açmak yerine buradan okunur.
     full_body: Option<reqwest::Response>,
@@ -544,6 +548,7 @@ pub async fn run(
         r.ranges = Some(probe.ranges);
         r.endless = probe.size.is_none();
         r.protocol = Some(probe.protocol.clone());
+        r.cdn = probe.cdn.map(str::to_string);
     }
     let wanted = opts
         .name
@@ -989,6 +994,7 @@ async fn probe(
         .and_then(|v| name::from_content_disposition(&v));
     let content_type = text(header::CONTENT_TYPE);
     let digests = checksum::server_digests(h, status == StatusCode::OK);
+    let cdn = crate::geo::cdn_from_headers(h);
     let protocol = match resp.version() {
         reqwest::Version::HTTP_09 => "HTTP/0.9",
         reqwest::Version::HTTP_10 => "HTTP/1.0",
@@ -1019,6 +1025,7 @@ async fn probe(
         name,
         content_type,
         digests,
+        cdn,
         head_body,
         full_body,
     })

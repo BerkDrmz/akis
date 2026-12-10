@@ -7,6 +7,7 @@ pub mod download;
 pub mod ef2;
 pub mod explain;
 pub mod ftp;
+pub mod geo;
 pub mod links;
 pub mod logs;
 pub mod manager;

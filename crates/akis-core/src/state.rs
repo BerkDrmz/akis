@@ -178,6 +178,9 @@ pub struct HostProfile {
     /// Üst üste ret sayısı (üstel geri çekilme basamağı).
     pub backoff_level: u32,
     pub updated_at: i64,
+    /// Son HTTP indirmesinde yanıt başlıklarından görülen CDN (C03).
+    #[serde(default)]
+    pub cdn: Option<String>,
 }
 
 /// Yeni kayıt için girdi.
@@ -300,6 +303,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE downloads ADD COLUMN error_code TEXT;",
     // 9: sunucunun sorunsuz kaldırdığı bağlantı sayısı.
     "ALTER TABLE hosts ADD COLUMN proven_connections INTEGER;",
+    // 10: sunucunun arkasındaki CDN (C03).
+    "ALTER TABLE hosts ADD COLUMN cdn TEXT;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -380,7 +385,7 @@ fn queue(row: &Row<'_>) -> rusqlite::Result<Queue> {
     })
 }
 
-const HOST_COLUMNS: &str = "host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections";
+const HOST_COLUMNS: &str = "host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections, cdn";
 
 fn host_profile(row: &Row<'_>) -> rusqlite::Result<HostProfile> {
     Ok(HostProfile {
@@ -393,6 +398,7 @@ fn host_profile(row: &Row<'_>) -> rusqlite::Result<HostProfile> {
         backoff_level: row.get::<_, i64>(6)? as u32,
         updated_at: row.get(7)?,
         proven_connections: row.get::<_, Option<i64>>(8)?.map(|v| v as usize),
+        cdn: row.get(9)?,
     })
 }
 
@@ -872,13 +878,13 @@ impl Store {
     pub fn put_host(&self, p: &HostProfile) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                "INSERT INTO hosts (host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO hosts (host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections, cdn)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(host) DO UPDATE SET max_connections = excluded.max_connections,
                    proven_connections = excluded.proven_connections,
                    ttfb_ms = excluded.ttfb_ms, protocol = excluded.protocol, ranges = excluded.ranges,
                    backoff_until = excluded.backoff_until, backoff_level = excluded.backoff_level,
-                   updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at, cdn = excluded.cdn",
                 params![
                     p.host.to_ascii_lowercase(),
                     p.max_connections.map(|v| v as i64),
@@ -888,7 +894,8 @@ impl Store {
                     p.backoff_until,
                     p.backoff_level as i64,
                     now_ms(),
-                    p.proven_connections.map(|v| v as i64)
+                    p.proven_connections.map(|v| v as i64),
+                    p.cdn
                 ],
             )
         })?;

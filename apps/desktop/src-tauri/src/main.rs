@@ -361,6 +361,15 @@ async fn check_certificate(m: State<'_, Mgr>, url: String) -> Result<CertCheck, 
     akis_core::net::certificate(&n, &url).await
 }
 
+/// Sunucunun yeri (C03): ülke, uzaklık, yerel ağ, proxy, CDN. Yalnızca TCP bağlantısı açılır.
+#[tauri::command]
+async fn server_location(
+    m: State<'_, Mgr>,
+    id: i64,
+) -> Result<akis_core::geo::ServerLocation, String> {
+    m.server_location(id).await.map_err(err)
+}
+
 /// Kullanıcı onayladı: yalnızca bu parmak izi, yalnızca bu site için.
 #[tauri::command]
 fn trust_certificate(m: State<'_, Mgr>, host: String, sha256: String) -> Result<(), String> {
@@ -737,6 +746,7 @@ fn main() {
             forget_host,
             check_certificate,
             trust_certificate,
+            server_location,
             take_pending,
             adding::inspect_link,
             adding::check_target,

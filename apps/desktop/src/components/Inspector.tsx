@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ExternalLink, FolderOpen, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import { ErrorCard } from "@/components/ErrorCard";
 import { PreviewCard } from "@/components/PreviewCard";
+import { ServerPlace } from "@/components/ServerPlace";
 import { Button } from "@/components/ui/button";
 import { field } from "@/components/ui/dialog";
 import { engine, errorText, type Category, type FixKind, type Queue } from "@/lib/engine";
@@ -144,8 +145,9 @@ function Single({
     }
   }
 
-  const facts: [string, string][] = [
+  const facts: [string, React.ReactNode][] = [
     ["Site", hostOf(it.url)],
+    ["Sunucu", <ServerPlace id={it.id} url={it.url} />],
     ["Boyut", it.size ? formatBytes(it.size) : "bilinmiyor"],
     ["Klasör", it.dir],
     ["Eklendi", formatDate(it.created_at)],
