@@ -196,6 +196,8 @@ export type DuplicatePolicy = "ask" | "number" | "replace" | "reuse";
 export interface AddError {
   message: string;
   duplicate: Record | null;
+  /** H01/H02: Bağlantıyı çözen site modülü ya da Debrid hesabı. */
+  resolved_by?: string | null;
 }
 
 export const isAddError = (e: unknown): e is AddError => typeof e === "object" && e !== null && "message" in e;
@@ -367,6 +369,37 @@ export interface GrabAddSummary {
   added: number;
   skipped: number;
   errors: string[];
+}
+
+/** Debrid hesapları ve site modülleri (H01–H02, `hosts.rs`). */
+export type DebridProvider = "real_debrid" | "all_debrid" | "premiumize" | "tor_box" | "mega_debrid";
+
+export interface DebridAccount {
+  id: string;
+  provider: DebridProvider;
+  label: string;
+  username: string | null;
+  enabled: boolean;
+  priority: number;
+}
+
+export interface DeviceAuthStart {
+  provider: DebridProvider;
+  user_code: string;
+  device_code: string;
+  verification_url: string;
+  expires_in: number;
+  interval: number;
+  check_code: string | null;
+}
+
+export interface ResolvedLink {
+  url: string;
+  filename: string | null;
+  size: number | null;
+  headers: [string, string][];
+  resolved_by: string;
+  note: string | null;
 }
 
 /** Arşiv çıkarma, test ve onarma (G10, `extract.rs`). */
@@ -592,6 +625,8 @@ export interface Inspection {
   target: TargetCheck;
   login: string | null;
   duplicate: Record | null;
+  /** H01/H02: Bağlantıyı çözen site modülü ya da Debrid hesabı. */
+  resolved_by?: string | null;
 }
 export interface InspectError {
   message: string;
@@ -630,6 +665,7 @@ export interface Recent {
 }
 export interface Login {
   origin: string;
+  path_prefix?: string | null;
   user: string;
 }
 export interface Unsupported {
@@ -1088,8 +1124,22 @@ export const engine = {
   rememberRecent: (url: string | null, dir: string | null) => invoke<Recent>("remember_recent", { url, dir }),
   clearRecent: () => invoke<void>("clear_recent"),
   logins: () => invoke<Login[]>("list_logins"),
-  saveLogin: (url: string, user: string, password: string) => invoke<Login>("save_login", { url, user, password }),
-  forgetLogin: (origin: string) => invoke<void>("forget_login", { origin }),
+  saveLogin: (url: string, user: string, password: string, pathPrefix?: string | null) =>
+    invoke<Login>("save_login", { url, user, password, pathPrefix: pathPrefix ?? null }),
+  forgetLogin: (origin: string, pathPrefix?: string | null) =>
+    invoke<void>("forget_login", { origin, pathPrefix: pathPrefix ?? null }),
+  portableVaultUnlock: (passphrase: string) => invoke<boolean>("portable_vault_unlock", { passphrase }),
+  debridAccounts: () => invoke<DebridAccount[]>("debrid_accounts"),
+  debridSave: (provider: DebridProvider, label: string, apiKey: string, username?: string | null) =>
+    invoke<DebridAccount>("debrid_save", { provider, label, apiKey, username: username ?? null }),
+  debridSetEnabled: (id: string, enabled: boolean) => invoke<DebridAccount[]>("debrid_set_enabled", { id, enabled }),
+  debridDelete: (id: string) => invoke<DebridAccount[]>("debrid_delete", { id }),
+  debridDeviceStart: (provider: DebridProvider) => invoke<DeviceAuthStart>("debrid_device_start", { provider }),
+  debridDevicePoll: (start: DeviceAuthStart) => invoke<DebridAccount | null>("debrid_device_poll", { start }),
+  debridOpenAuthUrl: (provider: DebridProvider, url: string) => invoke<void>("debrid_open_auth_url", { provider, url }),
+  debridSendMagnet: (magnet: string) => invoke<string>("debrid_send_magnet", { magnet }),
+  resolveLink: (url: string, cookie?: string | null, directBypass = false) =>
+    invoke<ResolvedLink | null>("resolve_link", { url, cookie: cookie ?? null, directBypass }),
   extractLinks: (text: string) => invoke<Extracted>("extract_links", { text }),
   expandTemplate: (template: string, wildcard: Wildcard | null) => invoke<string[]>("expand_template", { template, wildcard }),
   addMany: (entries: ListEntry[], options: BulkOptions) => invoke<AddSummary>("add_many", { entries, options }),

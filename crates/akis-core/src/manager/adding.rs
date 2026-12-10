@@ -31,12 +31,53 @@ pub struct Recent {
     pub dirs: Vec<PathBuf>,
 }
 
-/// Girişi kayıtlı site; parola anahtar deposunda.
+/// Girişi kayıtlı site (H03: isteğe bağlı yol kapsamlı); parola anahtar deposunda.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Login {
-    /// `https://ornek.com[:port]`
+    /// `https://ornek.com[:port]` veya `ftp[s|es]://ornek.com[:port]`
     pub origin: String,
+    /// İsteğe bağlı yol kapsamı (ör. `/ozel/klasor`); yoksa tüm kök için geçerlidir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_prefix: Option<String>,
     pub user: String,
+}
+
+impl Login {
+    /// Anahtar deposundaki benzersiz anahtar (yol kapsamı yoksa geriye dönük uyumlu `origin`).
+    pub fn secret_key(&self) -> String {
+        match &self.path_prefix {
+            Some(p) if !p.is_empty() => format!("{}{}", self.origin, p),
+            _ => self.origin.clone(),
+        }
+    }
+}
+
+fn normalize_path_prefix(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.is_empty() || s == "/" {
+        return None;
+    }
+    let with_slash = if s.starts_with('/') {
+        s.to_string()
+    } else {
+        format!("/{s}")
+    };
+    let trimmed = with_slash.trim_end_matches('/');
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn path_matches_prefix(url_path: &str, prefix: Option<&str>) -> bool {
+    let Some(p) = prefix else {
+        return true;
+    };
+    if url_path == p {
+        return true;
+    }
+    url_path.starts_with(p) && url_path.as_bytes().get(p.len()) == Some(&b'/')
 }
 
 /// Seçilen klasör ve ad için denetim.
@@ -66,6 +107,9 @@ pub struct Inspection {
     pub login: Option<String>,
     /// Aynı adres listede varsa o kayıt.
     pub duplicate: Option<Box<Record>>,
+    /// H01/H02: Bağlantıyı çözen site modülü ya da Debrid hesabı (dosya bilgisi penceresinde gösterilir).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_by: Option<String>,
 }
 
 /// Okunan liste: indirilebilir öğeler ve desteklenmeyen bağlantılar.
@@ -168,14 +212,34 @@ impl Manager {
         settings: DownloadSettings,
         name: Option<String>,
     ) -> Result<Inspection, ManagerError> {
-        let url = self.check_url(url)?;
+        let mut settings = settings;
+        let orig_url = self.check_url(url)?;
         settings.validate()?;
-        let mut opts = self.options_for(&url, self.default_dir.clone(), &settings);
+        let mut resolved_by = None;
+        let mut effective_url = orig_url.clone();
+        let has_debrid = self.debrid_accounts().iter().any(|a| a.enabled);
+        if super::hosts::detect_hoster(&orig_url).is_some() || has_debrid {
+            let cookie = header(&settings, "cookie");
+            if let Ok(Some(res)) = self
+                .resolve_link(&orig_url, cookie.as_deref(), false)
+                .await
+            {
+                effective_url = res.url;
+                resolved_by = Some(res.resolved_by);
+                for (k, v) in res.headers {
+                    settings
+                        .headers
+                        .retain(|(ek, _)| !ek.eq_ignore_ascii_case(&k));
+                    settings.headers.push((k, v));
+                }
+            }
+        }
+        let mut opts = self.options_for(&effective_url, self.default_dir.clone(), &settings);
         opts.name = name.as_deref().and_then(crate::name::sanitize);
         let info = match download::inspect(&opts).await {
             Ok(i) => i,
             Err(DownloadError::Status(401)) => {
-                return Err(ManagerError::LoginRequired(self.login_for(&url)));
+                return Err(ManagerError::LoginRequired(self.login_for(&effective_url)));
             }
             Err(e) => return Err(e.into()),
         };
@@ -191,15 +255,16 @@ impl Manager {
         Ok(Inspection {
             category: cat.map(|c| c.id.clone()),
             target,
-            login: self.login_for(&url),
+            login: self.login_for(&effective_url),
             duplicate: self
                 .store
-                .find_by_url(&url)?
+                .find_by_url(&orig_url)?
                 .into_iter()
                 .next()
                 .map(Box::new),
             dir,
             info,
+            resolved_by,
         })
     }
 
@@ -273,51 +338,82 @@ impl Manager {
         secrets::origin(&u).ok_or_else(|| ManagerError::Refused("Adreste site yok.".into()))
     }
 
-    /// Bu sitenin kayıtlı kullanıcı adı.
-    pub fn login_for(&self, url: &str) -> Option<String> {
-        let origin = url::Url::parse(url)
-            .ok()
-            .as_ref()
-            .and_then(secrets::origin)?;
+    /// Bu adres için en uzun eşleşen yol kapsamlı kayıtlı giriş (H03).
+    fn best_login_for(&self, u: &url::Url) -> Option<Login> {
+        let origin = secrets::origin(u)?;
+        let path = u.path();
         self.logins()
             .into_iter()
-            .find(|l| l.origin == origin)
-            .map(|l| l.user)
+            .filter(|l| l.origin == origin && path_matches_prefix(path, l.path_prefix.as_deref()))
+            .max_by_key(|l| l.path_prefix.as_ref().map_or(0, |p| p.len()))
+    }
+
+    /// Bu sitenin kayıtlı kullanıcı adı.
+    pub fn login_for(&self, url: &str) -> Option<String> {
+        let u = url::Url::parse(url).ok()?;
+        self.best_login_for(&u).map(|l| l.user)
     }
 
     /// Siteye giriş kaydeder: parola anahtar deposuna, kullanıcı adı listeye.
     pub fn save_login(&self, url: &str, user: &str, password: &str) -> Result<Login, ManagerError> {
+        self.save_login_scoped(url, None, user, password)
+    }
+
+    /// H03: İsteğe bağlı yol kapsamıyla site girişi kaydeder (HTTP/HTTPS ve FTP).
+    pub fn save_login_scoped(
+        &self,
+        url: &str,
+        path_prefix: Option<&str>,
+        user: &str,
+        password: &str,
+    ) -> Result<Login, ManagerError> {
         let origin = Self::origin_of(url)?;
+        let scope = normalize_path_prefix(path_prefix);
         let user = user.trim();
         if user.is_empty() || user.contains(':') {
             return Err(ManagerError::Refused(
                 "Kullanıcı adı boş olamaz ve “:” içeremez.".into(),
             ));
         }
+        let login = Login {
+            origin: origin.clone(),
+            path_prefix: scope.clone(),
+            user: user.to_string(),
+        };
         self.secrets
             .read()
             .unwrap()
-            .set(&origin, password)
+            .set(&login.secret_key(), password)
             .map_err(|e| {
                 ManagerError::Refused(format!("Parola anahtar deposuna yazılamadı: {e}"))
             })?;
-        let login = Login {
-            origin: origin.clone(),
-            user: user.to_string(),
-        };
         let mut list = self.logins();
-        list.retain(|l| l.origin != origin);
+        list.retain(|l| !(l.origin == origin && l.path_prefix == scope));
         list.push(login.clone());
-        list.sort_by(|a, b| a.origin.cmp(&b.origin));
+        list.sort_by(|a, b| a.origin.cmp(&b.origin).then(a.path_prefix.cmp(&b.path_prefix)));
         self.store.set_setting(LOGINS_KEY, &list)?;
         Ok(login)
     }
 
     pub fn forget_login(&self, origin: &str) -> Result<(), ManagerError> {
+        self.forget_login_scoped(origin, None)
+    }
+
+    /// H03: Belirli kök ve yol kapsamındaki site girişini siler.
+    pub fn forget_login_scoped(
+        &self,
+        origin: &str,
+        path_prefix: Option<&str>,
+    ) -> Result<(), ManagerError> {
+        let scope = normalize_path_prefix(path_prefix);
+        let key = match &scope {
+            Some(p) => format!("{origin}{p}"),
+            None => origin.to_string(),
+        };
         let mut list = self.logins();
-        list.retain(|l| l.origin != origin);
+        list.retain(|l| !(l.origin == origin && l.path_prefix == scope));
         self.store.set_setting(LOGINS_KEY, &list)?;
-        self.secrets.read().unwrap().delete(origin).map_err(|e| {
+        self.secrets.read().unwrap().delete(&key).map_err(|e| {
             ManagerError::Refused(format!("Parola anahtar deposundan silinemedi: {e}"))
         })
     }
@@ -346,15 +442,20 @@ impl Manager {
         Ok(u.into())
     }
 
-    /// İstek için `Authorization` değeri (yalnızca HTTPS ve girişi kayıtlı köke).
+    /// İstek için `Authorization` değeri (yalnızca HTTPS ve FTP/FTPS; en uzun yol kapsamıyla).
     pub(super) fn authorization(&self, url: &url::Url) -> Option<String> {
         // FTP'de başlık gönderilmez: ftp.rs kullanıcı adı ve parolayı buradan alır.
         if url.scheme() != "https" && !crate::ftp::is_ftp(url.scheme()) {
             return None;
         }
-        let origin = secrets::origin(url)?;
-        let login = self.logins().into_iter().find(|l| l.origin == origin)?;
-        let password = self.secrets.read().unwrap().get(&origin).ok().flatten()?;
+        let login = self.best_login_for(url)?;
+        let password = self
+            .secrets
+            .read()
+            .unwrap()
+            .get(&login.secret_key())
+            .ok()
+            .flatten()?;
         Some(secrets::basic_auth(&login.user, &password))
     }
 

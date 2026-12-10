@@ -4,6 +4,7 @@ import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, K
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
+import { AccountsDialog } from "@/components/AccountsDialog";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
@@ -105,6 +106,7 @@ export default function App() {
   const [showNetwork, setShowNetwork] = useState(false);
   const [showGeneral, setShowGeneral] = useState(false);
   const [showBrowsers, setShowBrowsers] = useState(false);
+  const [showAccounts, setShowAccounts] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
@@ -1356,6 +1358,7 @@ export default function App() {
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
       <AnimatePresence>{showBrowsers && <BrowsersDialog onClose={() => setShowBrowsers(false)} />}</AnimatePresence>
+      <AnimatePresence>{showAccounts && <AccountsDialog onClose={() => setShowAccounts(false)} />}</AnimatePresence>
       <AnimatePresence>
         {grabber && (
           <LinkGrabberDialog
@@ -1469,6 +1472,7 @@ export default function App() {
           onClose={() => setSettingsMenu(null)}
           entries={[
             { label: t("Genel ayarlar…", "General settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setShowGeneral(true) },
+            { label: t("Hesaplar ve site girişleri…", "Accounts & site logins…"), icon: ShieldCheck, onSelect: () => setShowAccounts(true) },
             { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
             { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
             { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },

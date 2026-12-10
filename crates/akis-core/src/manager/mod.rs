@@ -11,6 +11,7 @@ mod files;
 pub mod cnl;
 pub mod extract;
 pub mod grabber;
+pub mod hosts;
 mod preview;
 mod queues;
 mod transfer;

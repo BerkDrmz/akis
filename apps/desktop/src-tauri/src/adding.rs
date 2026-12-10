@@ -12,6 +12,9 @@ use std::time::Duration;
 use akis_core::ef2::{ListEntry, MAX_LIST_BYTES};
 use akis_core::links::{self, Extracted, Wildcard};
 use akis_core::manager::grabber::{GrabCheck, GrabOptions, GrabResult};
+use akis_core::manager::hosts::{
+    self, DebridAccount, DebridProvider, DeviceAuthStart, ResolvedLink,
+};
 use akis_core::manager::{AddRequest, Login, Recent, TargetCheck};
 use akis_core::{
     AddSummary, BulkOptions, DownloadId, DownloadSettings, ImportedList, Inspection, ManagerError,
@@ -100,15 +103,114 @@ pub fn list_logins(m: State<'_, Mgr>) -> Vec<Login> {
 pub fn save_login(
     m: State<'_, Mgr>,
     url: String,
+    path_prefix: Option<String>,
     user: String,
     password: String,
 ) -> Result<Login, String> {
-    m.save_login(&url, &user, &password).map_err(err)
+    m.save_login_scoped(&url, path_prefix.as_deref(), &user, &password)
+        .map_err(err)
 }
 
 #[tauri::command]
-pub fn forget_login(m: State<'_, Mgr>, origin: String) -> Result<(), String> {
-    m.forget_login(&origin).map_err(err)
+pub fn forget_login(
+    m: State<'_, Mgr>,
+    origin: String,
+    path_prefix: Option<String>,
+) -> Result<(), String> {
+    m.forget_login_scoped(&origin, path_prefix.as_deref())
+        .map_err(err)
+}
+
+/// H03: Taşınabilir kipte `<akis-data>/kasa.enc` şifreli kasasını parola ile açar.
+#[tauri::command]
+pub fn portable_vault_unlock(m: State<'_, Mgr>, passphrase: String) -> Result<bool, String> {
+    let Some(dir) = akis_core::portable_dir() else {
+        return Err("Taşınabilir kip etkin değil.".into());
+    };
+    let vault = akis_core::secrets::EncryptedVault::open(dir.join("kasa.enc"), passphrase)?;
+    m.set_secret_store(std::sync::Arc::new(vault));
+    Ok(true)
+}
+
+/// H02: Kayıtlı Debrid hesapları (sır içermez).
+#[tauri::command]
+pub fn debrid_accounts(m: State<'_, Mgr>) -> Vec<DebridAccount> {
+    m.debrid_accounts()
+}
+
+#[tauri::command]
+pub fn debrid_save(
+    m: State<'_, Mgr>,
+    provider: DebridProvider,
+    label: String,
+    api_key: String,
+    username: Option<String>,
+) -> Result<DebridAccount, String> {
+    m.save_debrid_account(provider, &label, &api_key, username, true)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn debrid_set_enabled(
+    m: State<'_, Mgr>,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<DebridAccount>, String> {
+    m.set_debrid_enabled(&id, enabled).map_err(err)
+}
+
+#[tauri::command]
+pub fn debrid_delete(m: State<'_, Mgr>, id: String) -> Result<Vec<DebridAccount>, String> {
+    m.delete_debrid_account(&id).map_err(err)
+}
+
+#[tauri::command]
+pub async fn debrid_device_start(
+    m: State<'_, Mgr>,
+    provider: DebridProvider,
+) -> Result<DeviceAuthStart, String> {
+    m.start_debrid_device_auth(provider).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn debrid_device_poll(
+    m: State<'_, Mgr>,
+    start: DeviceAuthStart,
+) -> Result<Option<DebridAccount>, String> {
+    m.poll_debrid_device_auth(&start).await.map_err(err)
+}
+
+/// H02: Kodla oturum açmada yalnızca servisin kendi doğrulanmış HTTPS sayfasını açar.
+#[tauri::command]
+pub fn debrid_open_auth_url(provider: DebridProvider, url: String) -> Result<(), String> {
+    let safe = hosts::validate_official_auth_url(provider, &url)?;
+    #[cfg(target_os = "macos")]
+    let res = std::process::Command::new("open").arg(&safe).spawn();
+    #[cfg(target_os = "windows")]
+    let res = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &safe])
+        .spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let res = std::process::Command::new("xdg-open").arg(&safe).spawn();
+    res.map(|_| ()).map_err(err)
+}
+
+#[tauri::command]
+pub async fn debrid_send_magnet(m: State<'_, Mgr>, magnet: String) -> Result<String, String> {
+    m.send_magnet_to_debrid(&magnet).await.map_err(err)
+}
+
+/// H01/H02: Bağlantıyı site modülü veya Debrid ile çözer (`direct_bypass` Debrid'i atlar).
+#[tauri::command]
+pub async fn resolve_link(
+    m: State<'_, Mgr>,
+    url: String,
+    cookie: Option<String>,
+    direct_bypass: bool,
+) -> Result<Option<ResolvedLink>, String> {
+    m.resolve_link(&url, cookie.as_deref(), direct_bypass)
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]

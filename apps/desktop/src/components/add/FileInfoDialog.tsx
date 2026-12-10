@@ -42,6 +42,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   const [skipNext, setSkipNext] = useState(false);
   const [confirmMkdir, setConfirmMkdir] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [directBypass, setDirectBypass] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const ids = { name: useId(), cat: useId(), dir: useId(), note: useId(), user: useId(), pass: useId(), later: useId(), skip: useId() };
@@ -109,8 +110,9 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
         cat = list[list.length - 1]?.id ?? null;
         onCategoriesChanged();
       }
+      const effectiveUrl = stage.kind === "ready" && stage.ins.resolved_by && !directBypass ? stage.ins.info.url : url;
       const req: AddRequest = {
-        url,
+        url: effectiveUrl,
         name: name.trim() || null,
         dir: dir || null,
         category: cat,
@@ -202,6 +204,9 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
                   </button>
                 )}
                 <span className="truncate" title={url}>{host}</span>
+                {ins?.resolved_by && !directBypass && (
+                  <Pill tone="good">{ins.resolved_by}</Pill>
+                )}
               </div>
             </>
           )}
@@ -242,6 +247,17 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
         {(stage.kind === "ready" || stage.kind === "failed") && (
           <>
             {ins?.info.html && <Note>{t("Sunucu dosya yerine bir web sayfası gönderiyor. Bağlantının süresi dolmuş ya da giriş gerekiyor olabilir.", "The server is sending a web page instead of a file. The link may have expired or may require sign-in.")}</Note>}
+            {ins?.resolved_by && (
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input type="checkbox" checked={directBypass} onChange={(e) => setDirectBypass(e.target.checked)} />
+                <span>
+                  {t(
+                    `${ins.resolved_by} yerine bağlantıyı doğrudan indir`,
+                    `Download directly instead of using ${ins.resolved_by}`,
+                  )}
+                </span>
+              </label>
+            )}
             {ins?.duplicate && <Note tone="info">{t("Bu bağlantı listede zaten var; eklerken ne yapılacağı sorulur.", "This link is already in the list; you'll be asked what to do when adding it.")}</Note>}
 
             <Row label={t("Kategori", "Category")} htmlFor={ids.cat}>
