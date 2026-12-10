@@ -14,7 +14,7 @@ export function CategoriesDialog({ onClose }: { onClose: () => void }) {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const ids = { name: useId(), ext: useId(), sites: useId(), dir: useId(), folders: useId() };
+  const ids = { name: useId(), ext: useId(), sites: useId(), dir: useId(), folders: useId(), remember: useId() };
 
   useEffect(() => {
     engine.categories().then(setList);
@@ -62,23 +62,43 @@ export function CategoriesDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title={t("Kategoriler", "Categories")} onClose={onClose} className="max-w-xl">
       {prefs && (
-        <label htmlFor={ids.folders} className="mb-4 flex items-start gap-2 text-sm">
-          <input
-            id={ids.folders}
-            type="checkbox"
-            className="mt-1"
-            checked={prefs.category_folders}
-            onChange={async (e) => {
-              const p = { ...prefs, category_folders: e.target.checked };
-              await engine.setPreferences(p);
-              setPrefs(p);
-            }}
-          />
-          <span>
-            {t("Kategorinin klasörü varsa oraya kaydet", "Save to the category folder when it has one")}
-            <span className="block text-xs text-muted-foreground">{t("Kapalıyken her şey genel indirme klasörüne gider.", "When off, everything goes to the general download folder.")}</span>
-          </span>
-        </label>
+        <div className="mb-4 grid gap-2.5">
+          <label htmlFor={ids.folders} className="flex items-start gap-2 text-sm">
+            <input
+              id={ids.folders}
+              type="checkbox"
+              className="mt-1"
+              checked={prefs.category_folders}
+              onChange={async (e) => {
+                const p = { ...prefs, category_folders: e.target.checked };
+                await engine.setPreferences(p);
+                setPrefs(p);
+              }}
+            />
+            <span>
+              {t("Kategorinin klasörü varsa oraya kaydet", "Save to the category folder when it has one")}
+              <span className="block text-xs text-muted-foreground">{t("Kapalıyken her şey genel indirme klasörüne gider.", "When off, everything goes to the general download folder.")}</span>
+            </span>
+          </label>
+          <label htmlFor={ids.remember} className={`flex items-start gap-2 pl-6 text-sm ${prefs.category_folders ? "" : "opacity-50"}`}>
+            <input
+              id={ids.remember}
+              type="checkbox"
+              className="mt-1"
+              disabled={!prefs.category_folders}
+              checked={prefs.remember_category_folder}
+              onChange={async (e) => {
+                const p = { ...prefs, remember_category_folder: e.target.checked };
+                await engine.setPreferences(p);
+                setPrefs(p);
+              }}
+            />
+            <span>
+              {t("Son seçilen klasör kategorinin klasörü olsun", "Use the last chosen folder as the category folder")}
+              <span className="block text-xs text-muted-foreground">{t("Dosya bilgisi penceresinde bir kategori için başka klasör seçtiğinizde o kategori bu klasörü hatırlar.", "When you pick another folder for a category in the file info window, that category remembers it for later downloads.")}</span>
+            </span>
+          </label>
+        </div>
       )}
       <p className="mb-2 text-xs text-muted-foreground">{t("Önce sitesi tutan, sonra uzantısı tutan ilk kategori seçilir; hiçbiri tutmazsa Genel. Sıra önemlidir.", "The first category whose site matches is chosen, then the first whose extension matches; if none match, General. Order matters.")}</p>
       <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">

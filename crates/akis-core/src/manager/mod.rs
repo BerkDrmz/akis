@@ -105,6 +105,8 @@ pub struct Preferences {
     pub duplicates: DuplicatePolicy,
     /// Kategorinin klasörü varsa oraya kaydet; kapalıysa her şey genel klasöre (F02).
     pub category_folders: bool,
+    /// Bir indirmede seçilen klasör o kategorinin yeni klasörü olsun (F02, varsayılan kapalı).
+    pub remember_category_folder: bool,
     /// Masaüstü: pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01).
     pub close_to_tray: bool,
     /// Masaüstü bildirimleri (pencere öndeyken gösterilmez).
@@ -209,6 +211,7 @@ impl Default for Preferences {
             ignore_mtime: false,
             duplicates: DuplicatePolicy::Ask,
             category_folders: true,
+            remember_category_folder: false,
             close_to_tray: true,
             notify_done: true,
             notify_failed: true,
@@ -745,11 +748,26 @@ impl Manager {
         };
         let dir = req
             .dir
+            .clone()
             .or_else(|| {
                 cat.filter(|_| prefs.category_folders)
                     .and_then(|c| c.dir.clone())
             })
             .unwrap_or_else(|| self.default_dir.clone());
+        // F02: "Son seçilen klasör kategorinin klasörü olsun" açıksa, kullanıcının açıkça seçtiği
+        // klasörü o kategorinin yeni klasörü olarak kaydet.
+        if prefs.category_folders
+            && prefs.remember_category_folder
+            && let (Some(chosen), Some(matched)) = (&req.dir, cat)
+            && matched.dir.as_ref() != Some(chosen)
+            && (chosen != &self.default_dir || matched.dir.is_some())
+        {
+            let mut updated = cats.clone();
+            if let Some(slot) = updated.iter_mut().find(|c| c.id == matched.id) {
+                slot.dir = Some(chosen.clone());
+                let _ = self.set_categories(updated);
+            }
+        }
         let queue_id = req.queue_id.or(req.queue.then_some(MAIN_QUEUE));
         if let Some(q) = queue_id {
             self.store.queue(q)?;

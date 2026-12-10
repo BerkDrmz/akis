@@ -235,6 +235,8 @@ export interface Preferences {
   ignore_mtime: boolean;
   duplicates: DuplicatePolicy;
   category_folders: boolean;
+  /** Son seçilen klasör kategorinin klasörü olsun (F02). */
+  remember_category_folder: boolean;
   close_to_tray: boolean;
   notify_done: boolean;
   notify_failed: boolean;

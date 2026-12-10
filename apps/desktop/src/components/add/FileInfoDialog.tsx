@@ -125,6 +125,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
       await engine.rememberRecent(url, dir || null);
       try {
         const r = await engine.add(req);
+        if (pickedDir.current) onCategoriesChanged();
         onAdded(r);
       } catch (e) {
         if (isAddError(e) && e.duplicate) onAdded(null, { existing: e.duplicate, req });

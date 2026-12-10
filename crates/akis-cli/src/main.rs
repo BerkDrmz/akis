@@ -1105,6 +1105,7 @@ async fn main() {
                         "ignore-mtime" => p.ignore_mtime = on_off(v),
                         "duplicates" => p.duplicates = dup_policy(v),
                         "category-folders" => p.category_folders = on_off(v),
+                        "remember-category-folder" => p.remember_category_folder = on_off(v),
                         "mark-origin" => p.mark_origin = on_off(v),
                         "server-time" => p.server_time = on_off(v),
                         _ => {}
