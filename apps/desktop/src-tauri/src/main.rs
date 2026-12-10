@@ -12,6 +12,7 @@ mod crash;
 mod done;
 mod drop_target;
 mod explain;
+mod extract_ui;
 mod files;
 mod fullscreen;
 mod hotkey;
@@ -632,6 +633,7 @@ fn main() {
             // Tarayıcı entegrasyonu ayarları (M3; hiçbir tarayıcıya sorulmadan yazılmaz).
             browsers::restore(app.handle());
             cnl::restore(app.handle());
+            extract_ui::restore(app.handle());
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -877,6 +879,13 @@ fn main() {
             cnl::cnl_pending,
             cnl::cnl_decide,
             cnl::cnl_remove_site,
+            extract_ui::archive_settings_get,
+            extract_ui::archive_settings_set,
+            extract_ui::archive_detect_7zip,
+            extract_ui::archive_pick_7zip,
+            extract_ui::archive_extract_download,
+            extract_ui::archive_test_download,
+            extract_ui::archive_repair_zip,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

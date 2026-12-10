@@ -9,6 +9,7 @@ mod archive;
 mod diagnose;
 mod files;
 pub mod cnl;
+pub mod extract;
 pub mod grabber;
 mod preview;
 mod queues;

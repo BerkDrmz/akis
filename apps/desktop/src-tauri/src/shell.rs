@@ -508,6 +508,9 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             match record.status {
                 Status::Done => {
                     crate::sounds::cue(app, crate::sounds::Cue::Done);
+                    if let Some(p) = &record.path {
+                        crate::extract_ui::on_finished(app, record.id, p);
+                    }
                     // "İndirme tamamlandı" penceresi (C05) gösterdiyse ya da grubunu
                     // bekliyorsa aynı şey bildirimle bir daha söylenmez.
                     if !crate::done::finished(app, m, record) && prefs.notify_done {

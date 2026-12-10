@@ -369,6 +369,55 @@ export interface GrabAddSummary {
   errors: string[];
 }
 
+/** Arşiv çıkarma, test ve onarma (G10, `extract.rs`). */
+export type ArchiveKind = "zip" | "tar" | "tar_gz" | "tar_xz" | "single_gz" | "single_xz" | "seven_zip" | "rar";
+export type ExtractTarget = "subfolder_if_multiple" | "always_subfolder" | "direct";
+
+export interface ArchiveSettings {
+  auto_extract: boolean;
+  trash_after_extract: boolean;
+  auto_test: boolean;
+  max_test_bytes: number;
+  target: ExtractTarget;
+  in_place: boolean;
+  seven_zip_path: string | null;
+  passwords: string[];
+}
+
+export interface ExtractOutcome {
+  kind: ArchiveKind;
+  output_dir: string;
+  extracted_files: number;
+  used_password: string | null;
+  trashed_archives: string[];
+}
+
+export interface DamagedZipEntry {
+  name: string;
+  local_header_offset: number;
+  compressed_size: number;
+  uncompressed_size: number;
+  expected_crc32: number;
+  method: number;
+  reason: string;
+}
+
+export interface ArchiveTestReport {
+  ok: boolean;
+  skipped_too_large: boolean;
+  kind: ArchiveKind;
+  checked_entries: number;
+  damaged_entries: DamagedZipEntry[];
+  used_password: string | null;
+  message: string;
+}
+
+export interface ZipRepairReport {
+  repaired: number;
+  failed: string[];
+  total_damaged: number;
+}
+
 /** Click'n'Load yerel sunucusu (G09, port 9666). */
 export type CnlDecision = "allow" | "block" | "not_now";
 
@@ -995,6 +1044,15 @@ export const engine = {
   cnlPending: () => invoke<CnlSubmission[]>("cnl_pending"),
   cnlDecide: (id: number, decision: CnlDecision) => invoke<CnlSubmission | null>("cnl_decide", { id, decision }),
   cnlRemoveSite: (site: string) => invoke<CnlStatus>("cnl_remove_site", { site }),
+  archiveSettings: () => invoke<ArchiveSettings>("archive_settings_get"),
+  setArchiveSettings: (settings: ArchiveSettings) => invoke<ArchiveSettings>("archive_settings_set", { settings }),
+  detect7Zip: () => invoke<string | null>("archive_detect_7zip"),
+  pick7Zip: () => invoke<string | null>("archive_pick_7zip"),
+  extractDownload: (id: number, password?: string | null) =>
+    invoke<ExtractOutcome>("archive_extract_download", { id, password: password ?? null }),
+  testDownloadArchive: (id: number, password?: string | null) =>
+    invoke<ArchiveTestReport>("archive_test_download", { id, password: password ?? null }),
+  repairDamagedZip: (id: number) => invoke<ZipRepairReport>("archive_repair_zip", { id }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

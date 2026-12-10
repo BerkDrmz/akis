@@ -73,6 +73,7 @@ async function dropPoint(pos: { x: number; y: number }): Promise<[number, number
 }
 
 const LIST_FILE = /\.(ef2|txt|lst)$/i;
+const ARCHIVE_FILE = /\.(zip|tar|tar\.gz|tgz|tar\.xz|txz|gz|xz|7z|rar|r\d{2}|001)$/i;
 
 export default function App() {
   const [items, setItems] = useState<Item[]>([]);
@@ -739,6 +740,44 @@ export default function App() {
       file && { label: t("Birlikte aç…", "Open with…"), icon: AppWindow, onSelect: () => act(engine.openWith(file.id)) },
       file && { label: t("Önizle", "Preview"), icon: Eye, onSelect: () => act(engine.quickLook(file.id)) },
       file && { label: t("Klasörde göster", isMac ? "Show in Finder" : "Show in folder"), icon: FolderOpen, onSelect: () => act(engine.reveal(file.path!)) },
+      file && ARCHIVE_FILE.test(displayName(file)) && {
+        label: t("Arşivi çıkar", "Extract archive"),
+        icon: FileArchive,
+        onSelect: () =>
+          act(
+            engine.extractDownload(file.id).then((out) =>
+              setInfo(t(`${out.extracted_files} dosya çıkarıldı.`, `Extracted ${out.extracted_files} files.`)),
+            ),
+          ),
+      },
+      file && ARCHIVE_FILE.test(displayName(file)) && {
+        label: t("Arşivi test et", "Test archive"),
+        icon: ShieldCheck,
+        onSelect: () =>
+          act(
+            engine.testDownloadArchive(file.id).then((rep) => {
+              if (rep.ok) setInfo(rep.message);
+              else setError(rep.message);
+            }),
+          ),
+      },
+      file && isZip(displayName(file)) && {
+        label: t("Hasarlı ZIP'i onar", "Repair damaged ZIP"),
+        icon: RefreshCw,
+        onSelect: () =>
+          act(
+            engine.repairDamagedZip(file.id).then((rep) =>
+              setInfo(
+                rep.total_damaged === 0
+                  ? t("ZIP sağlam, hasarlı giriş bulunamadı.", "ZIP is healthy, no damaged entries found.")
+                  : t(
+                      `${rep.repaired}/${rep.total_damaged} hasarlı ZIP girişi onarıldı.`,
+                      `Repaired ${rep.repaired}/${rep.total_damaged} damaged ZIP entries.`,
+                    ),
+              ),
+            ),
+          ),
+      },
       file && "sep",
       one && one.status !== "done" && { label: t("İlerleme penceresi", "Progress window"), icon: Activity, onSelect: () => act(engine.progressOpen(one.id)) },
       one && one.status !== "done" && { label: t("İndirilirken önizle", "Preview while downloading"), icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
