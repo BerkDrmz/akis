@@ -296,7 +296,7 @@ export type UpdateStatus =
   | { state: "failed"; message: string };
 
 /** Menü çubuğu ve Yardım düğmesi eylemleri (P12). */
-export type MenuAction = "about" | "general" | "sidebar" | "guide" | "shortcuts" | "troubleshoot" | "report" | "updates";
+export type MenuAction = "about" | "general" | "sidebar" | "drop_target" | "guide" | "shortcuts" | "troubleshoot" | "report" | "updates";
 
 /** Sesler (O07, `sounds.rs`). */
 export type SoundCue = "done" | "failed" | "queue_started" | "queue_stopped";
@@ -620,6 +620,12 @@ export interface ProgressSnapshot {
   after: AfterDownload;
 }
 
+/** Yüzen bırakma hedefinden gelen veri (A10, `drop_target.rs`). */
+export interface DropPayload {
+  text: string | null;
+  file: string | null;
+}
+
 export type EngineEvent =
   | { kind: "updated"; record: Record }
   | { kind: "progress"; id: number; downloaded: number; total: number | null; bps: number; connections: number; name: string | null; detail?: LiveDetail | null }
@@ -838,6 +844,14 @@ export const engine = {
   progressSetTabs: (id: number, showTabs: boolean) => invoke<ProgressSettings>("progress_set_tabs", { id, showTabs }),
   progressSettings: () => invoke<ProgressSettings>("progress_settings_get"),
   setProgressSettings: (settings: ProgressSettings) => invoke<ProgressSettings>("progress_settings_set", { settings }),
+  dropTargetOpen: () => invoke<void>("drop_target_open"),
+  dropTargetClose: () => invoke<void>("drop_target_close"),
+  dropTargetToggle: () => invoke<boolean>("drop_target_toggle"),
+  dropTargetIsOpen: () => invoke<boolean>("drop_target_is_open"),
+  dropTargetSubmit: (text: string | null, file: string | null) => invoke<void>("drop_target_submit", { text, file }),
+  dropTargetTake: () => invoke<DropPayload | null>("drop_target_take"),
+  onDropPayload: (cb: (p: DropPayload) => void): Promise<UnlistenFn> => listen<DropPayload>("akis://drop", (m) => cb(m.payload)),
+  onDropTargetState: (cb: (open: boolean) => void): Promise<UnlistenFn> => listen<boolean>("akis://drop-target-state", (m) => cb(m.payload)),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
   onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),

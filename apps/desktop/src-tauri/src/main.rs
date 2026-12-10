@@ -8,6 +8,7 @@ mod appearance;
 mod archive;
 mod crash;
 mod done;
+mod drop_target;
 mod explain;
 mod files;
 mod fullscreen;
@@ -618,6 +619,8 @@ fn main() {
             done::restore(app.handle());
             // İlerleme penceresinin ayarı (C01).
             progress::restore(app.handle());
+            // Yüzen bırakma hedefi penceresi (A10).
+            drop_target::restore(app.handle());
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
@@ -687,6 +690,7 @@ fn main() {
             // `/exit`te hiç görünmesin diye burada açılır.
             if !cmd.startup && !cmd.exit {
                 shell::show_main(app.handle());
+                drop_target::maybe_reopen(app.handle());
             }
             perf::mark("setup");
             if !cmd.is_empty() {
@@ -839,6 +843,12 @@ fn main() {
             progress::progress_set_tabs,
             progress::progress_settings_get,
             progress::progress_settings_set,
+            drop_target::drop_target_open,
+            drop_target::drop_target_close,
+            drop_target::drop_target_toggle,
+            drop_target::drop_target_is_open,
+            drop_target::drop_target_submit,
+            drop_target::drop_target_take,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,
@@ -857,6 +867,7 @@ fn main() {
         .expect("Akış başlatılamadı")
         .run(|app, event| {
             winstate::on_event(app, &event);
+            drop_target::on_event(app, &event);
             match event {
                 // Pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01); çıkış menüden.
                 tauri::RunEvent::WindowEvent {

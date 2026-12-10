@@ -24,6 +24,7 @@ const ACTIONS: &[&str] = &[
     "about",
     "general",
     "sidebar",
+    "drop_target",
     "guide",
     "shortcuts",
     "troubleshoot",
@@ -98,6 +99,12 @@ pub fn build(app: &AppHandle, en: bool) -> tauri::Result<Menu<Wry>> {
                 "sidebar",
                 t(en, "Kenar Çubuğunu Göster / Gizle", "Show / Hide Sidebar"),
                 Some("Alt+CmdOrCtrl+S"),
+            )?,
+            &item(
+                app,
+                "drop_target",
+                t(en, "Bırakma Hedefi Penceresi", "Floating Drop Target"),
+                Some("Alt+CmdOrCtrl+D"),
             )?,
             &sep()?,
             &zoom(
@@ -181,6 +188,10 @@ pub fn on_event(app: &AppHandle, id: &str) {
         Some("zoom-in") => return crate::appearance::zoom_step(app, 1),
         Some("zoom-out") => return crate::appearance::zoom_step(app, -1),
         Some("zoom-reset") => return crate::appearance::zoom_step(app, 0),
+        Some("drop_target") => {
+            crate::drop_target::toggle(app);
+            return;
+        }
         _ => {}
     }
     let Some(action) = id.strip_prefix(PREFIX).filter(|a| ACTIONS.contains(a)) else {

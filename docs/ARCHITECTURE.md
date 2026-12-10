@@ -317,6 +317,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `components/ui/icon-select.tsx`: `ContextMenu` tabanlı, klavyeyle (`F4` / `Alt+↓` / oklar) yönetilen ikonlu açılır liste; ana pencere üst çubuğunda başlatma / kuyruk seçicisi olarak kullanılır. `FilterPopover` seçenekleri de durum, kategori, kuyruk, site, klasör ve tarih ikonlarıyla gösterilir.
 - 12 yerleşik kategorinin tümü `components/add/parts.tsx` `ICONS` haritasıyla kenar çubuğunda (`Sidebar.tsx`) ve süzgeçlerde kendi simgesini taşır. Ana liste, süzgeç, arama, görünüm/kuyruk/kategori boş durumları ile site kuralları ve geçmiş boş durumları simge ve açıklama sunar.
 
+## Yüzen bırakma hedefi penceresi (0.8.0-dev, A10)
+
+- Masaüstü `src-tauri/src/drop_target.rs`: `drop-target` etiketiyle ayrı, her zaman üstte, görev çubuğuna girmeyen küçük WebView penceresi (`drop.html` → `src/drop/DropTarget.tsx`, `capabilities/default.json` içinde yetkili). Açık/kapalı durumu ve son konumu `birakma.json` (`0600`) içinde tutulur; kayıtlı konum artık hiçbir ekranın iş alanında değilse sağ üst köşeye yerleştirilir.
+- Pencere üstüne tarayıcıdan sürüklenen metin / `text/uri-list` bağlantıları ya da `.ef2`/`.txt`/`.lst` liste dosyaları bırakılınca `drop_target_submit` yükü `DropTargetState.pending` içine yazar, ana pencereyi öne getirir (`shell::show_main`) ve `akis://drop` olayı yollar (`drop_target_take` park edilmiş pencere açılışında da veriyi kaçırmaz).
+- Açma/kapatma: ana pencere üst çubuğu düğmesi, macOS `Görünüm → Bırakma Hedefi Penceresi` (`menu.rs`) ve `⌥⌘D` / `Ctrl+Alt+D` kısayolu.
+
+
 
 
 

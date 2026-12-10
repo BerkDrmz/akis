@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Keyboard, BookOpen, MessageSquareWarning, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -37,7 +37,7 @@ const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
 import { IconSelect } from "@/components/ui/icon-select";
 import { ICONS } from "@/components/add/parts";
-import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -122,6 +122,7 @@ export default function App() {
   const [showCrash, setShowCrash] = useState(false);
   const [about, setAbout] = useState<AboutTab | null>(null);
   const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
+  const [dropTargetOpen, setDropTargetOpen] = useState(false);
   const onMenu = useCallback((a: MenuAction) => {
     switch (a) {
       case "about":
@@ -130,6 +131,9 @@ export default function App() {
         return setShowGeneral(true);
       case "sidebar":
         return setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+      case "drop_target":
+        void engine.dropTargetToggle();
+        return;
       case "guide":
         return setHelp({ doc: "kilavuz", topic: null });
       case "troubleshoot":
@@ -235,6 +239,23 @@ export default function App() {
     engine.undoWindowMs().then((ms) => (undoMs.current = ms));
     engine.takePending().then((p) => p && applyPrefill(p));
     engine.afterQueuePending().then(setAfter);
+    engine.dropTargetIsOpen().then(setDropTargetOpen, () => {});
+    const handleDropPayload = (p: DropPayload) => {
+      if (p.file) {
+        engine
+          .readListFile(p.file)
+          .then((list) => setAdding({ list, tab: "file" }))
+          .catch((e) => setError(errorText(e)));
+      } else if (p.text && p.text.trim()) {
+        setAdding({ text: p.text });
+      }
+    };
+    engine.dropTargetTake().then((p) => p && handleDropPayload(p), () => {});
+    const offDrop = engine.onDropPayload((p) => {
+      void engine.dropTargetTake();
+      handleDropPayload(p);
+    });
+    const offDropState = engine.onDropTargetState(setDropTargetOpen);
     const off = engine.onEvent((e: EngineEvent) => {
       switch (e.kind) {
         case "prefill":
@@ -294,6 +315,8 @@ export default function App() {
     });
     return () => {
       off.then((f) => f());
+      offDrop.then((f) => f());
+      offDropState.then((f) => f());
     };
   }, [reloadCategories]);
 
@@ -325,6 +348,9 @@ export default function App() {
       if (e.altKey && e.code === "KeyS") {
         e.preventDefault();
         setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+      } else if (e.altKey && e.code === "KeyD") {
+        e.preventDefault();
+        void engine.dropTargetToggle();
       } else if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") {
         // Arayüz boyutu (O01). macOS'ta menü de aynı kısayola sahip; olay burada tüketilince
         // menü ikinci kez çalışmaz.
@@ -868,6 +894,16 @@ export default function App() {
         </form>
         <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t(`Toplu ekle, şablon, liste dosyası (${modKey}N / ${modKey}B)`, `Bulk add, pattern, list file (${modKey}N / ${modKey}B)`)}>
           <ListPlus />
+        </Button>
+        <Button
+          variant={dropTargetOpen ? "secondary" : "ghost"}
+          size="icon"
+          aria-pressed={dropTargetOpen}
+          onClick={() => void engine.dropTargetToggle()}
+          aria-label={t("Bırakma hedefi penceresi", "Floating drop target")}
+          title={t(`Yüzen bırakma hedefi penceresi (${isMac ? "⌥⌘D" : "Ctrl+Alt+D"})`, `Floating drop target window (${isMac ? "⌥⌘D" : "Ctrl+Alt+D"})`)}
+        >
+          <Target />
         </Button>
         <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label={t("Bağlantılar ve site kuralları", "Connections and site rules")} title={t("Bağlantılar ve site kuralları", "Connections and site rules")}>
           <SlidersHorizontal />

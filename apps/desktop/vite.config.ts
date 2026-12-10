@@ -20,6 +20,7 @@ export default defineConfig({
         panel: path.resolve(import.meta.dirname, "panel.html"),
         done: path.resolve(import.meta.dirname, "done.html"),
         progress: path.resolve(import.meta.dirname, "progress.html"),
+        drop: path.resolve(import.meta.dirname, "drop.html"),
       },
     },
   },
