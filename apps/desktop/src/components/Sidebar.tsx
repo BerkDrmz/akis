@@ -52,7 +52,7 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
   };
   const heading = (text: string, action?: ReactNode) => (
     <div className="mt-4 mb-1 flex items-center px-2">
-      <h2 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{text}</h2>
+      <h2 className="text-11 font-semibold tracking-wide text-muted-foreground uppercase">{text}</h2>
       <span className="ml-auto">{action}</span>
     </div>
   );

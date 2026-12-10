@@ -25,7 +25,7 @@ function platform() {
 function Privacy() {
   const g = useMemo(() => parseGuide(privacy), []);
   return (
-    <div className="grid gap-3 text-[13px] leading-relaxed text-muted-foreground">
+    <div className="grid gap-3 text-13 leading-relaxed text-muted-foreground">
       <Blocks blocks={g.intro} onAction={() => {}} />
       {g.topics.map((t) => (
         <section key={t.id} className="grid gap-2">
@@ -61,7 +61,7 @@ function Licenses() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Paket ya da lisans"
-          className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-13 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
       </label>
       <ul className="max-h-72 overflow-y-auto rounded-md border border-border text-xs" aria-label="Paketler">

@@ -3,10 +3,13 @@ import { createRoot } from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import { Panel } from "./Panel";
 import { followRender, useLightEffects } from "@/lib/render";
+import { startAppearance, useAppearance } from "@/lib/appearance";
 import "../index.css";
 
 function Root() {
-  const light = useLightEffects();
+  // İki kanca da her çizimde çağrılır (kısa devre kanca sırasını bozardı).
+  const hafif = useLightEffects();
+  const light = useAppearance().reduce_motion || hafif;
   useEffect(followRender, []);
   return (
     <MotionConfig reducedMotion={light ? "always" : "user"}>
@@ -15,6 +18,7 @@ function Root() {
   );
 }
 
+await startAppearance();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Root />

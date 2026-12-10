@@ -136,6 +136,7 @@ pub fn ensure_main(app: &AppHandle) -> Option<WebviewWindow> {
             let _ = w.maximize();
         }
     }
+    crate::appearance::apply_saved(&w);
     park.parked.store(false, Ordering::SeqCst);
     park.window_generation.fetch_add(1, Ordering::SeqCst);
     // Küçültme kancası yeni pencerenin adresini öğrenir (ana iş parçacığında).

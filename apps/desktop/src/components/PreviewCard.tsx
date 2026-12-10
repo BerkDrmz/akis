@@ -65,7 +65,7 @@ function Finished({ it, act }: { it: Item; act: (p: Promise<unknown>) => void })
           </motion.span>
         )}
       </AnimatePresence>
-      <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-lg bg-background/80 px-2 py-1 text-[11px] text-muted-foreground opacity-0 shadow-sm backdrop-blur transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+      <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-lg bg-background/80 px-2 py-1 text-11 text-muted-foreground opacity-0 shadow-sm backdrop-blur transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
         <Eye className="size-3" aria-hidden /> {isMac ? "Hızlı Bakış" : "Aç"}
         <span aria-hidden>·</span>
         <Hand className="size-3" aria-hidden /> Sürükleyin
@@ -86,7 +86,7 @@ function Missing({ it, act }: { it: Item; act: (p: Promise<unknown>) => void }) 
       </span>
       <div>
         <p className="text-xs font-medium">Dosya diskte yok</p>
-        <p className="text-[11px] text-muted-foreground">Taşınmış ya da silinmiş olabilir.</p>
+        <p className="text-11 text-muted-foreground">Taşınmış ya da silinmiş olabilir.</p>
       </div>
       <Button size="sm" variant="secondary" className="h-7 text-xs" onClick={() => act(engine.redownload(it.id))}>
         <RotateCcw aria-hidden /> Yeniden indir
@@ -134,7 +134,7 @@ function Unfinished({ it }: { it: Item }) {
             Sırayla indir
             <Toggle id={seqId} on={on} onChange={toggle} />
           </label>
-          <p className="text-[11px] leading-snug text-muted-foreground">
+          <p className="text-11 leading-snug text-muted-foreground">
             {on ? "Bağlantılar dosyayı baştan sona alır; inen kısım oynatılabilir." : "Açarsanız dosya baştan sona alınır ve inerken açılabilir."}
           </p>
         </div>
@@ -147,7 +147,7 @@ function Unfinished({ it }: { it: Item }) {
           <motion.p
             key={note.text}
             role={note.bad ? "alert" : "status"}
-            className={cn("text-[11px] leading-snug", note.bad ? "text-destructive" : "text-muted-foreground")}
+            className={cn("text-11 leading-snug", note.bad ? "text-destructive" : "text-muted-foreground")}
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
@@ -156,7 +156,7 @@ function Unfinished({ it }: { it: Item }) {
           </motion.p>
         )}
       </AnimatePresence>
-      {on && !note && <p className="text-[11px] leading-snug text-muted-foreground">Bazı MP4'ler dizinini sonda taşır; onlar bitmeden açılmayabilir. MKV, WebM ve MP3 genelde açılır.</p>}
+      {on && !note && <p className="text-11 leading-snug text-muted-foreground">Bazı MP4'ler dizinini sonda taşır; onlar bitmeden açılmayabilir. MKV, WebM ve MP3 genelde açılır.</p>}
     </div>
   );
 }

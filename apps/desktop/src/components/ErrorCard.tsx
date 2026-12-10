@@ -62,7 +62,7 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
           <Icon className="size-3.5" aria-hidden />
         </span>
         <div className="min-w-0">
-          <h3 className="text-[13px] leading-snug font-semibold">{x.title}</h3>
+          <h3 className="text-13 leading-snug font-semibold">{x.title}</h3>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{x.why}</p>
         </div>
       </div>
@@ -81,7 +81,7 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
               aria-expanded={open}
               aria-controls={detailId}
               onClick={() => setOpen((o) => !o)}
-              className="flex items-center gap-1 rounded text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex items-center gap-1 rounded text-11 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} aria-hidden /> Ayrıntı
             </button>
@@ -89,7 +89,7 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
           <button
             type="button"
             onClick={() => openHelp(topicFor(x.code))}
-            className="ml-auto flex items-center gap-1 rounded text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="ml-auto flex items-center gap-1 rounded text-11 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <LifeBuoy className="size-3" aria-hidden /> Sorun giderme
           </button>
@@ -103,7 +103,7 @@ export function ErrorCard({ x, raw, soft, onFix }: { x: Explanation; raw: string
                 animate={{ height: "auto", opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
                 transition={{ duration: 0.16 }}
-                className="overflow-hidden pt-1 font-mono text-[11px] leading-relaxed break-words text-muted-foreground select-text"
+                className="overflow-hidden pt-1 font-mono text-11 leading-relaxed break-words text-muted-foreground select-text"
               >
                 {raw}
               </motion.p>

@@ -16,6 +16,23 @@
   --color-success: oklch(0.6 0.15 150);
   --color-ring: oklch(0.55 0.17 250 / 0.5);
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  /* Yazı boyutu (O01): `--yazi` arayüzden gelir (1 = %100). */
+  --text-xs: calc(0.75rem * var(--yazi, 1));
+  --text-sm: calc(0.875rem * var(--yazi, 1));
+  --text-base: calc(1rem * var(--yazi, 1));
+  --text-lg: calc(1.125rem * var(--yazi, 1));
+  --text-xl: calc(1.25rem * var(--yazi, 1));
+  --text-2xl: calc(1.5rem * var(--yazi, 1));
+  --text-10h: calc(10.5px * var(--yazi, 1));
+  --text-11: calc(11px * var(--yazi, 1));
+  --text-11h: calc(11.5px * var(--yazi, 1));
+  --text-12: calc(12px * var(--yazi, 1));
+  --text-12h: calc(12.5px * var(--yazi, 1));
+  --text-13: calc(13px * var(--yazi, 1));
+  --text-15: calc(15px * var(--yazi, 1));
+  --text-17: calc(17px * var(--yazi, 1));
+  --text-22: calc(22px * var(--yazi, 1));
+  --text-26: calc(26px * var(--yazi, 1));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -42,12 +59,20 @@ body {
   user-select: none;
 }
 input { user-select: text; }
+/* Kenar yumuşatma (O01): varsayılan ince gri tonlu; açıkken sistemin (macOS'ta etkili). */
+html[data-sistem-yumusatma] body { -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
 /* Yazılımsal çizim (P08): bulanıklık ve sürekli canlandırmalar her karede işlemciyi yorar. */
+html[data-az-hareket] *, html[data-az-hareket] *::before, html[data-az-hareket] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
 html[data-hafif] *, html[data-hafif] *::before, html[data-hafif] *::after {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;

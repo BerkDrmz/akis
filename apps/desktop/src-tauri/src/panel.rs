@@ -152,6 +152,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(not(target_os = "macos"))]
     let b = b.decorations(false);
     let w = b.build()?;
+    crate::appearance::apply_saved(&w);
     #[cfg(target_os = "macos")]
     bare_window(&w);
     let app2 = app.clone();

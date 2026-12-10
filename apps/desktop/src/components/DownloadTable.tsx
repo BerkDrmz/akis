@@ -7,8 +7,10 @@ import { displayName, statusText, type Item, type Sort } from "@/lib/view";
 import { dragOut } from "@/lib/drag";
 import { cn } from "@/lib/utils";
 import { useExplanations } from "@/lib/explain";
+import { useAppearance } from "@/lib/appearance";
 
-const ROW = 34;
+/** Satır yüksekliği %100 yazı boyutunda; büyük yazıda birlikte büyür (O01). */
+const ROW_BASE = 34;
 /** Görünür alanın üstünde ve altında hazır tutulan satır sayısı. */
 const OVERSCAN = 8;
 /** Satırın yatay iç boşluğu: solda 12, sağda "Sütunlar" düğmesine 36. */
@@ -101,6 +103,7 @@ export function fitWidth(root: HTMLElement | null, id: ColumnId, min: number): n
 
 /** Sanallaştırılmış indirme listesi (B01, B02, B12): 10.000 satırda da yalnızca görünenler çizilir. */
 export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, onColumnsDialog, filters, onFilter, sort, onSort, selected, onSelect, focus, onActivate, onDoubleClick, onProperties, onRename, onMenu, onDelete, onTogglePause, onReorder }: Props) {
+  const ROW = Math.round(ROW_BASE * Math.max(1, useAppearance().text / 100));
   const scroller = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -541,7 +544,7 @@ function Cell({ c, it, ctx, pct, statusShown }: { c: Col; it: Item; ctx: Ctx; pc
             <span data-fit className={cn("block truncate text-xs", it.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(it)}</span>
           ) : (
             <div className="grid min-w-0 flex-1 gap-0.5">
-              <span data-fit className="truncate text-[11px] leading-none text-muted-foreground">{statusText(it)}</span>
+              <span data-fit className="truncate text-11 leading-none text-muted-foreground">{statusText(it)}</span>
               <div className="h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
                 <div className={cn("h-full rounded-full transition-[width] duration-300", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
               </div>

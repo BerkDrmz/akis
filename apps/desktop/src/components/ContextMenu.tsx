@@ -153,7 +153,7 @@ function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number
         exit={{ opacity: 0, scale: 0.98 }}
         transition={{ duration: 0.12, ease: [0.2, 0.9, 0.3, 1] }}
         style={{ left: pos.left, top: pos.top, transformOrigin: pos.origin, maxHeight: `calc(100vh - ${PAD * 2}px)` }}
-        className="fixed z-[60] min-w-56 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/85 p-1 text-[13px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
+        className="fixed z-[60] min-w-56 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/85 p-1 text-13 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
       >
         {entries.map((e, i) =>
           e === "sep" ? (
@@ -200,7 +200,7 @@ function Row({ index, item, active, open, onHover, onChoose }: { index: number; 
   const Icon = item.icon;
   let trail: ReactNode = null;
   if (item.submenu) trail = <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />;
-  else if (item.hint) trail = <kbd className="font-sans text-[11px] tracking-wide text-muted-foreground">{item.hint}</kbd>;
+  else if (item.hint) trail = <kbd className="font-sans text-11 tracking-wide text-muted-foreground">{item.hint}</kbd>;
   return (
     <div
       role={item.toggle ? "menuitemcheckbox" : item.checked !== undefined ? "menuitemradio" : "menuitem"}

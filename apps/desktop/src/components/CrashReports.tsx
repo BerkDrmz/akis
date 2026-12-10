@@ -60,7 +60,7 @@ function ReportView({ report, canSend, onDeleted }: { report: CrashReport; canSe
       <pre
         tabIndex={0}
         aria-label="Rapor içeriği"
-        className="max-h-72 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground/90 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="max-h-72 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-11 leading-relaxed whitespace-pre-wrap text-foreground/90 outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {text ?? "…"}
       </pre>

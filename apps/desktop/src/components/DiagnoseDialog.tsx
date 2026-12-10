@@ -118,7 +118,7 @@ export function DiagnoseDialog({ url: initial, onFix, onClose }: { url: string; 
                 verdict.tone === "ok" && "bg-success/8 ring-success/20",
               )}
             >
-              <p className="text-[13px] font-semibold">{verdict.title}</p>
+              <p className="text-13 font-semibold">{verdict.title}</p>
               {verdict.text && <p className="text-xs leading-relaxed text-muted-foreground">{verdict.text}</p>}
               {verdict.fix && (
                 <div>
@@ -142,7 +142,7 @@ export function DiagnoseDialog({ url: initial, onFix, onClose }: { url: string; 
                 <StateIcon state={state} />
               </span>
               <div className="min-w-0">
-                <p className={cn("text-[13px] leading-5", state === "pending" || state === "skip" ? "text-muted-foreground" : "font-medium")}>
+                <p className={cn("text-13 leading-5", state === "pending" || state === "skip" ? "text-muted-foreground" : "font-medium")}>
                   {o.label}
                   <span className="sr-only">: {SR[state]}</span>
                 </p>
@@ -170,7 +170,7 @@ export function DiagnoseDialog({ url: initial, onFix, onClose }: { url: string; 
       </ol>
 
       {error && <p role="alert" className="mt-3 text-xs text-destructive">{error}</p>}
-      <p className="mt-4 border-t border-border pt-3 text-[11px] leading-relaxed text-muted-foreground">
+      <p className="mt-4 border-t border-border pt-3 text-11 leading-relaxed text-muted-foreground">
         İndirmeyle aynı ayarlarla (proxy, DNS, site kuralı) tek bir küçük istek gönderilir; dosyaya bir şey yazılmaz. Sistem DNS'i adı çözemezse engel mi diye ad Cloudflare'in şifreli DNS'ine de sorulur.
       </p>
     </Dialog>

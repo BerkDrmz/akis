@@ -51,7 +51,7 @@ export function Blocks({ blocks, onAction }: { blocks: Block[]; onAction: (a: st
           case "p":
             return <p key={k}><Text inl={b.inl} onAction={onAction} /></p>;
           case "h3":
-            return <h4 key={k} className="pt-1 text-[13px] font-semibold text-foreground">{b.text}</h4>;
+            return <h4 key={k} className="pt-1 text-13 font-semibold text-foreground">{b.text}</h4>;
           case "ul":
           case "ol": {
             const L = b.t === "ul" ? "ul" : "ol";
@@ -108,7 +108,7 @@ export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; to
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && found[0] && select(found[0].id)}
               placeholder="Ara"
-              className="h-8 w-full rounded-md border border-border bg-background pr-2 pl-8 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-8 w-full rounded-md border border-border bg-background pr-2 pl-8 text-13 outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </label>
           <ul className="-mx-1 grid min-h-0 content-start gap-px overflow-y-auto px-1">
@@ -119,7 +119,7 @@ export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; to
                   aria-current={t.id === shown.id ? "page" : undefined}
                   onClick={() => select(t.id)}
                   className={cn(
-                    "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[13px] leading-snug outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-13 leading-snug outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                     t.id === shown.id
                       ? "bg-background font-medium text-foreground shadow-sm ring-1 ring-border"
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -141,7 +141,7 @@ export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; to
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.14 }}
             aria-labelledby={`yardim-${shown.id}`}
-            className="grid gap-3 px-6 pt-5 pb-8 pr-12 text-[13px] leading-relaxed text-muted-foreground"
+            className="grid gap-3 px-6 pt-5 pb-8 pr-12 text-13 leading-relaxed text-muted-foreground"
           >
             <h3 id={`yardim-${shown.id}`} className="text-lg font-semibold tracking-tight text-foreground">{shown.title}</h3>
             <Blocks blocks={shown.blocks} onAction={act} />

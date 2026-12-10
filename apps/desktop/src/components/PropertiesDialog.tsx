@@ -103,7 +103,7 @@ export function PropertiesDialog({ item, tab: initial = "general", focusName, fo
       <header className="flex items-start gap-4 border-b border-border px-6 pt-6 pb-5">
         <FileGlyph category={item.category} />
         <div className="min-w-0 flex-1 pr-8">
-          <p className="truncate text-[15px] font-semibold tracking-tight" title={name}>{name}</p>
+          <p className="truncate text-15 font-semibold tracking-tight" title={name}>{name}</p>
           <p className={cn("mt-0.5 truncate text-xs", item.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{statusText(item)}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {item.size !== null && <Pill>{formatBytes(item.size)}</Pill>}
@@ -258,7 +258,7 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
         )}
       </div>
 
-      <dl className="grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-1.5 border-t border-border pt-4 text-[13px]">
+      <dl className="grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-1.5 border-t border-border pt-4 text-13">
         {facts.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-muted-foreground">{k}</dt>
@@ -298,10 +298,10 @@ function ChecksumRow({ c }: { c: Check }) {
     <li className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
       {c.ok ? <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden /> : <ShieldX className="size-4 shrink-0 text-amber-500" aria-hidden />}
       <div className="min-w-0 flex-1">
-        <p className="text-[13px]">
+        <p className="text-13">
           {algoLabel(c.algo)} <span className="text-muted-foreground">· {c.source === "server" ? "sunucunun bildirdiği" : "sizin verdiğiniz"}</span>
         </p>
-        <p className="truncate font-mono text-[11px] text-muted-foreground" title={c.expected}>{c.expected}</p>
+        <p className="truncate font-mono text-11 text-muted-foreground" title={c.expected}>{c.expected}</p>
       </div>
       <Pill tone={c.ok ? "good" : "warn"}>{c.ok ? "Aynı" : "Uyuşmuyor"}</Pill>
     </li>
@@ -358,7 +358,7 @@ function Checksums({ item }: { item: Item }) {
       {item.checks.some((c) => !c.ok && c.source === "server") && <Note>Dosyanın özeti sunucunun bildirdiğiyle uyuşmuyor; dosya bozuk inmiş ya da sunucudaki değer eski olabilir. Sağ tıkta "Yeniden indir" ile eski dosya korunarak yeniden indirilir.</Note>}
 
       <form onSubmit={verify} className="grid gap-1.5">
-        <label htmlFor={pasteId} className="text-[13px] font-medium">Yayımlanan özeti doğrula</label>
+        <label htmlFor={pasteId} className="text-13 font-medium">Yayımlanan özeti doğrula</label>
         <div className="flex gap-2">
           <input id={pasteId} className={cn(field, "font-mono text-xs")} value={value} spellCheck={false} placeholder="MD5, SHA-1, SHA-256, SHA-512 ya da CRC32 değeri" onChange={(e) => { setValue(e.target.value); setResult(null); }} />
           <Button type="submit" variant="secondary" disabled={!value.trim() || verifying}>
@@ -374,7 +374,7 @@ function Checksums({ item }: { item: Item }) {
 
       <div className="grid gap-2 border-t border-border pt-4">
         <div className="flex items-center">
-          <p className="text-[13px] font-medium">Dosyanın özetleri</p>
+          <p className="text-13 font-medium">Dosyanın özetleri</p>
           <Button className="ml-auto" size="sm" variant="ghost" onClick={compute} disabled={busy}>
             {busy && <Loader2 className="animate-spin" aria-hidden />}
             {sums ? "Yeniden hesapla" : "Hesapla"}
@@ -385,7 +385,7 @@ function Checksums({ item }: { item: Item }) {
             {sums.map((s) => (
               <li key={s.algo} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-2">
                 <span className="text-xs text-muted-foreground">{s.label}</span>
-                <code className="truncate font-mono text-[11px] select-text" title={s.value}>{s.value}</code>
+                <code className="truncate font-mono text-11 select-text" title={s.value}>{s.value}</code>
                 <CopyButton text={s.value} label={`${s.label} değerini kopyala`} />
               </li>
             ))}
@@ -406,12 +406,12 @@ function History({ log }: { log: LogEntry[] }) {
         const good = e.kind === "done" || e.kind === "checksum";
         return (
           <li key={i} className="grid grid-cols-[7.5rem_1rem_1fr] gap-2 py-1.5">
-            <span className="pt-px text-right text-[11px] text-muted-foreground tabular-nums">{time.format(e.at)}</span>
+            <span className="pt-px text-right text-11 text-muted-foreground tabular-nums">{time.format(e.at)}</span>
             <span className="relative flex justify-center">
               <span className={cn("mt-1.5 size-1.5 rounded-full", bad ? "bg-amber-500" : good ? "bg-success" : "bg-muted-foreground/60")} aria-hidden />
               {i < list.length - 1 && <span className="absolute top-4 -bottom-3 w-px bg-border" aria-hidden />}
             </span>
-            <span className="min-w-0 text-[13px]">
+            <span className="min-w-0 text-13">
               {KINDS[e.kind] ?? e.kind}
               {e.detail && e.kind !== "added" && <span className="block truncate text-xs text-muted-foreground select-text" title={e.detail}>{e.detail}</span>}
             </span>

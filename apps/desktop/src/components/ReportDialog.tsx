@@ -37,7 +37,7 @@ export function ReportDialog({ onClose, onCrashReports }: { onClose: () => void;
         </label>
         <details className="group rounded-md border border-border">
           <summary className="cursor-pointer px-3 py-2 text-xs text-muted-foreground select-none">Eklenecek bilgiler</summary>
-          <pre className="max-h-48 overflow-auto border-t border-border px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">{info ?? "Hazırlanıyor…"}</pre>
+          <pre className="max-h-48 overflow-auto border-t border-border px-3 py-2 font-mono text-11 leading-relaxed whitespace-pre-wrap text-muted-foreground">{info ?? "Hazırlanıyor…"}</pre>
         </details>
         <p className="text-xs text-muted-foreground">
           Akış çöktüyse ya da donduysa raporu daha ayrıntılıdır:{" "}

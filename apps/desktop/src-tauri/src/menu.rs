@@ -38,6 +38,11 @@ fn item(
     MenuItem::with_id(app, format!("{PREFIX}{action}"), text, true, accel)
 }
 
+/// Arayüz boyutu (O01): arayüze gitmeden burada uygulanır.
+fn zoom(app: &AppHandle, id: &str, text: &str, accel: &str) -> tauri::Result<MenuItem<Wry>> {
+    MenuItem::with_id(app, format!("{PREFIX}{id}"), text, true, Some(accel))
+}
+
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let sep = || PredefinedMenuItem::separator(app);
     let akis = Submenu::with_items(
@@ -84,6 +89,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 Some("Alt+CmdOrCtrl+S"),
             )?,
             &sep()?,
+            &zoom(app, "zoom-reset", "Gerçek Boyut", "CmdOrCtrl+0")?,
+            &zoom(app, "zoom-in", "Büyüt", "CmdOrCtrl+=")?,
+            &zoom(app, "zoom-out", "Küçült", "CmdOrCtrl+-")?,
+            &sep()?,
             &PredefinedMenuItem::fullscreen(app, Some("Tam Ekran"))?,
         ],
     )?;
@@ -118,6 +127,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
 /// Menü seçimi: Akış'a özgü öğeyse pencereyi öne getirip arayüze iletir.
 pub fn on_event(app: &AppHandle, id: &str) {
+    match id.strip_prefix(PREFIX) {
+        Some("zoom-in") => return crate::appearance::zoom_step(app, 1),
+        Some("zoom-out") => return crate::appearance::zoom_step(app, -1),
+        Some("zoom-reset") => return crate::appearance::zoom_step(app, 0),
+        _ => {}
+    }
     let Some(action) = id.strip_prefix(PREFIX).filter(|a| ACTIONS.contains(a)) else {
         return;
     };

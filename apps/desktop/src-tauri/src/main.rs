@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adding;
+mod appearance;
 mod crash;
 mod explain;
 mod files;
@@ -579,6 +580,8 @@ fn main() {
             render::log_mode();
             // Pencere gösterilmeden eski yerine konur (P11).
             winstate::restore(app.handle());
+            // Renk kipi ve arayüz boyutu pencere görünmeden uygulanır (O01).
+            appearance::restore(app.handle());
             // Türkçe menü çubuğu ve Yardım menüsü (P12).
             #[cfg(target_os = "macos")]
             match menu::build(app.handle()) {
@@ -763,6 +766,8 @@ fn main() {
             crash::reveal_crash_report,
             crash::reveal_logs,
             crash::problem_report,
+            appearance::appearance,
+            appearance::set_appearance,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

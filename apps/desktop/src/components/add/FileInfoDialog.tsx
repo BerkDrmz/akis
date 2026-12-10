@@ -180,7 +180,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
                 onChange={(e) => setName(e.target.value)}
                 placeholder={nameFromUrl(url).name}
                 spellCheck={false}
-                className="-mx-2 w-[calc(100%+1rem)] truncate rounded-lg bg-transparent px-2 py-0.5 text-[17px] font-semibold tracking-tight outline-none hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                className="-mx-2 w-[calc(100%+1rem)] truncate rounded-lg bg-transparent px-2 py-0.5 text-17 font-semibold tracking-tight outline-none hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
               />
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 {ins && <span className="font-medium text-foreground tabular-nums">{ins.info.size !== null ? formatBytes(ins.info.size) : "Boyut bilinmiyor"}</span>}

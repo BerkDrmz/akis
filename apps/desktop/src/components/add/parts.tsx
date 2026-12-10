@@ -67,7 +67,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
-              "relative h-7 rounded-lg px-3 text-[13px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "relative h-7 rounded-lg px-3 text-13 font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -145,7 +145,7 @@ export function FolderField({ value, recent, onChange, id }: { value: string; re
             transition={{ duration: 0.12 }}
             className="absolute top-10 right-0 left-0 z-20 max-h-64 overflow-y-auto rounded-xl border border-border bg-background p-1 shadow-xl"
           >
-            <li className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Son klasörler</li>
+            <li className="px-2.5 pt-1.5 pb-1 text-11 font-medium tracking-wide text-muted-foreground uppercase">Son klasörler</li>
             {others.map((d) => (
               <li key={d} role="none">
                 <button
@@ -195,7 +195,7 @@ export function Pill({ tone = "muted", children, title }: { tone?: "muted" | "go
     <span
       title={title}
       className={cn(
-        "inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium",
+        "inline-flex h-5 items-center gap-1 rounded-full px-2 text-11 font-medium",
         tone === "good" && "bg-success/12 text-success",
         tone === "warn" && "bg-amber-500/12 text-amber-600 dark:text-amber-400",
         tone === "muted" && "bg-muted text-muted-foreground",
@@ -227,7 +227,7 @@ export function Note({ tone = "warn", children }: { tone?: "warn" | "error" | "i
 export function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[5.5rem_1fr] items-center gap-3">
-      <label htmlFor={htmlFor} className="text-[13px] text-muted-foreground">{label}</label>
+      <label htmlFor={htmlFor} className="text-13 text-muted-foreground">{label}</label>
       <div className="min-w-0">{children}</div>
     </div>
   );

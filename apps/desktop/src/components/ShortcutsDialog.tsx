@@ -33,6 +33,8 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { keys: [["mod", "N"]], what: "Bağlantı ekle penceresi" },
       { keys: [["mod", "F"]], what: "Listede ara" },
       { keys: [["alt", "mod", "S"]], what: "Kenar çubuğunu göster / gizle" },
+      { keys: [["mod", "+"], ["mod", "−"]], what: "Arayüzü büyüt / küçült" },
+      { keys: [["mod", "0"]], what: "Arayüzü gerçek boyuta döndür" },
       { keys: [["mod", ","]], what: "Genel ayarlar" },
       { keys: [["mod", "/"]], what: "Klavye kısayolları" },
       { keys: [["mod", "W"]], what: "Pencereyi kapat", only: "mac" },
@@ -67,7 +69,7 @@ function Keys({ seq }: { seq: string[] }) {
   return (
     <span className="inline-flex items-center gap-0.5">
       {seq.map((k, i) => (
-        <kbd key={i} className="min-w-6 rounded-md border border-border bg-muted px-1.5 py-0.5 text-center font-sans text-[11.5px] font-medium text-foreground shadow-[inset_0_-1px_0_var(--color-border)]">
+        <kbd key={i} className="min-w-6 rounded-md border border-border bg-muted px-1.5 py-0.5 text-center font-sans text-11h font-medium text-foreground shadow-[inset_0_-1px_0_var(--color-border)]">
           {keyName(k)}
         </kbd>
       ))}
@@ -106,7 +108,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
                 ))}
               {g.title === "Genel" && (
                 <>
-                  <dt>{toggle ? <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-sans text-[11.5px] font-medium text-foreground">{display(toggle)}</kbd> : <span className="text-xs text-muted-foreground">tanımlı değil</span>}</dt>
+                  <dt>{toggle ? <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-sans text-11h font-medium text-foreground">{display(toggle)}</kbd> : <span className="text-xs text-muted-foreground">tanımlı değil</span>}</dt>
                   <dd className="text-muted-foreground">Pencereyi göster / gizle, her uygulamadayken (Genel ayarlarda değişir)</dd>
                 </>
               )}

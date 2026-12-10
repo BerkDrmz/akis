@@ -14,6 +14,7 @@ import { UpdateSection } from "@/components/UpdateControls";
 import { CrashSection } from "@/components/CrashReports";
 import { RenderSection } from "@/components/RenderSettings";
 import { openSetup } from "@/lib/setup";
+import { AppearanceSection } from "@/components/AppearanceSection";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
@@ -214,7 +215,8 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
             macOS Akış'ı geçici bir yoldan çalıştırıyor; yanındaki <span className="font-mono">akis-data</span> klasörü görülemez. Taşınabilir kip için Akış'ı Finder'da başka bir klasöre taşıyıp oradan açın.
           </p>
         )}
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Başlangıç ve pencere</h3>
+        <AppearanceSection />
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Başlangıç ve pencere</h3>
         {login && prefs && (
           <div className="grid gap-2">
             <label htmlFor={ids.login} className="flex items-start gap-2 text-sm">
@@ -366,7 +368,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
                 <input
                   id={ids.uaValue}
                   spellCheck={false}
-                  className="h-8 rounded-md border border-border bg-transparent px-2 font-mono text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-8 rounded-md border border-border bg-transparent px-2 font-mono text-11 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   placeholder="Mozilla/5.0 …"
                   value={prefs.user_agent.value}
                   onChange={(e) => setPrefs({ ...prefs, user_agent: { mode: "custom", value: e.target.value } })}
@@ -374,7 +376,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
                 />
               </>
             ) : (
-              <p className="truncate font-mono text-[11px] text-muted-foreground" title={prefs.user_agent.mode === "browser" ? browserUa : undefined}>
+              <p className="truncate font-mono text-11 text-muted-foreground" title={prefs.user_agent.mode === "browser" ? browserUa : undefined}>
                 {prefs.user_agent.mode === "browser" ? browserUa : "Akis/<sürüm>"}
               </p>
             )}

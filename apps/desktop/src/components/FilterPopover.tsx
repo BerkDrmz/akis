@@ -14,7 +14,7 @@ const SIZE_PRESETS: { label: string; min: number | null; max: number | null }[] 
   { label: "> 1 GB", min: 1000 * MB, max: null },
 ];
 
-const inputCls = "h-8 w-full rounded-lg border border-border bg-background/60 px-2.5 text-[13px] outline-none placeholder:text-muted-foreground/70 focus-visible:ring-2 focus-visible:ring-ring";
+const inputCls = "h-8 w-full rounded-lg border border-border bg-background/60 px-2.5 text-13 outline-none placeholder:text-muted-foreground/70 focus-visible:ring-2 focus-visible:ring-ring";
 
 /**
  * Sütun süzgeci (B03): başlığın altında açılır, değişiklik hemen uygulanır. Escape ya da
@@ -64,7 +64,7 @@ export function FilterPopover({ id, x, y, value, items, ctx, onChange, onClose }
       exit={{ opacity: 0, y: -2, scale: 0.99 }}
       transition={{ duration: 0.14, ease: [0.2, 0.9, 0.3, 1] }}
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-[60] w-64 rounded-xl border border-border/80 bg-background/90 p-2.5 text-[13px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
+      className="fixed z-[60] w-64 rounded-xl border border-border/80 bg-background/90 p-2.5 text-13 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
     >
       <div className="mb-2 flex items-center justify-between px-0.5">
         <h3 id={titleId} className="text-xs font-semibold">{def.long ?? def.label} süzgeci</h3>

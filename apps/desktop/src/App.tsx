@@ -24,6 +24,7 @@ import { CrashReportsDialog, useNewCrashReports } from "@/components/CrashReport
 import { HelpDialog, type HelpAction } from "@/components/HelpDialog";
 import { onOpenHelp, type HelpOpen } from "@/lib/help";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
+import { zoomStep } from "@/lib/appearance";
 import { ReportDialog } from "@/components/ReportDialog";
 import { AboutDialog, type AboutTab } from "@/components/AboutDialog";
 import type { MenuAction } from "@/lib/engine";
@@ -289,6 +290,17 @@ export default function App() {
       if (e.altKey && e.code === "KeyS") {
         e.preventDefault();
         setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+      } else if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") {
+        // Arayüz boyutu (O01). macOS'ta menü de aynı kısayola sahip; olay burada tüketilince
+        // menü ikinci kez çalışmaz.
+        e.preventDefault();
+        zoomStep(1);
+      } else if (e.key === "-" || e.code === "NumpadSubtract") {
+        e.preventDefault();
+        zoomStep(-1);
+      } else if (e.key === "0" || e.code === "Numpad0") {
+        e.preventDefault();
+        zoomStep(0);
       } else if (e.key === "/") {
         e.preventDefault();
         setShowShortcuts(true);

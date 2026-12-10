@@ -186,6 +186,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## Görünüm (0.8.0-dev, M2)
+
+- `src-tauri/src/appearance.rs`, veri klasöründe `gorunum.json` (ekrana ve kişiye özgü; ayar aktarımına girmez). Renk kipi (sisteme uy, açık, koyu) uygulamanın teması olarak verilir: pencere çerçevesi ve web görünümünün `prefers-color-scheme` değeri ondan gelir, CSS tek bir `@media` kuralıyla iki kipi çizer. Açılışta pencere görünmeden uygulanır; yanlış renkte kare görünmez. Menü çubuğu paneli de aynı kipte.
+- Arayüz boyutu %100–200 ana pencerenin web görünümü yakınlaştırmasıdır; park edilip yeniden kurulan pencereye de uygulanır. ⌘+ / ⌘− / ⌘0 (Ctrl ile) arayüzde, macOS'ta Görünüm menüsünde de; olay arayüzde tüketildiği için iki kez işlemez.
+- Yazı tipi, yazı boyutu, kenar yumuşatma ve hareket CSS'te (`src/lib/appearance.ts`): `--font-sans`, `--yazi` (tüm `text-*` boyutları onunla çarpılır; sabit piksel boyutlar da `text-13` gibi tema boyutlarıdır), `html[data-sistem-yumusatma]`, `html[data-az-hareket]`. Liste satır yüksekliği yazıyla büyür. Kullanıcının yazdığı yazı tipi adı Rust'ta süzülür (tırnak, ters bölü, noktalı virgül, ayraç, denetim karakteri yok; 64 karakter).
+- İlk çizim kayıtlı görünümü en çok 800 ms bekler; okunamazsa varsayılanla açılır.
+
 ## Yardım menüsü (0.8.0-dev, M2)
 
 - macOS menü çubuğu `src-tauri/src/menu.rs`: Tauri'nin İngilizce hazır menüsü yerine Türkçe Akış, Düzen, Görünüm, Pencere, Yardım. Hazır öğeler (kes, kopyala, gizle, çık) sistemin; Akış'a özgü öğeler `akis:<eylem>` kimliğiyle ana pencereyi öne getirip `akis://menu` olayını yollar. Pencere ve Yardım menüleri Tauri'nin kimlikleriyle kurulur (macOS pencere listesi ve yardım araması). Windows ve Linux'ta menü çubuğu yok; aynı öğeler araç çubuğundaki Yardım düğmesinde.

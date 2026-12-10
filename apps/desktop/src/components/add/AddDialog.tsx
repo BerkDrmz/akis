@@ -43,8 +43,8 @@ function LinkRows({ urls, unsupported, checked, onToggle }: { urls: string[]; un
             <li key={u}>
               <label className="flex cursor-default items-center gap-2.5 px-3 py-1 hover:bg-accent/50" title={u}>
                 <input type="checkbox" checked={checked.has(u)} onChange={() => onToggle(u)} />
-                <span className="min-w-0 truncate text-[13px]">{name}</span>
-                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{host}</span>
+                <span className="min-w-0 truncate text-13">{name}</span>
+                <span className="ml-auto shrink-0 text-11 text-muted-foreground">{host}</span>
               </label>
             </li>
           );
@@ -53,8 +53,8 @@ function LinkRows({ urls, unsupported, checked, onToggle }: { urls: string[]; un
         {unsupported.slice(0, 50).map((u) => (
           <li key={u.link} className="flex items-center gap-2.5 px-3 py-1 opacity-60" title={u.link}>
             <input type="checkbox" disabled aria-label="Eklenemez" />
-            <span className="min-w-0 truncate font-mono text-[12px]">{u.link}</span>
-            <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{u.reason}</span>
+            <span className="min-w-0 truncate font-mono text-12">{u.link}</span>
+            <span className="ml-auto shrink-0 text-11 text-muted-foreground">{u.reason}</span>
           </li>
         ))}
       </ul>
@@ -194,7 +194,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
     <Dialog title="Bağlantı ekle" onClose={onClose} bare className="max-w-[40rem] p-0">
       <form onSubmit={submit}>
         <div className="flex items-center gap-3 px-6 pt-5 pb-4">
-          <h2 className="text-[17px] font-semibold tracking-tight" aria-hidden>Ekle</h2>
+          <h2 className="text-17 font-semibold tracking-tight" aria-hidden>Ekle</h2>
           <Segmented
             label="Ekleme biçimi"
             value={tab}
@@ -223,23 +223,23 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                       spellCheck={false}
                       rows={5}
                       placeholder={"Bağlantıları yapıştır ya da buraya bırak.\nDüz liste, forum iletisi, HTML — içindeki adresler bulunur."}
-                      className="block w-full resize-none rounded-xl border border-border bg-muted/30 px-4 py-3 font-mono text-[12.5px] leading-relaxed outline-none placeholder:font-sans placeholder:text-[13px] focus-visible:border-primary/50 focus-visible:bg-background focus-visible:ring-4 focus-visible:ring-ring/25"
+                      className="block w-full resize-none rounded-xl border border-border bg-muted/30 px-4 py-3 font-mono text-12h leading-relaxed outline-none placeholder:font-sans placeholder:text-13 focus-visible:border-primary/50 focus-visible:bg-background focus-visible:ring-4 focus-visible:ring-ring/25"
                     />
                     {fromClipboard && (
-                      <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 text-[11px] text-muted-foreground ring-1 ring-border">
+                      <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 text-11 text-muted-foreground ring-1 ring-border">
                         <ClipboardPaste className="size-3" aria-hidden /> Panodan
                       </span>
                     )}
                   </div>
                   {!text.trim() && recentUrls.length > 0 && (
                     <div className="grid gap-1">
-                      <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase"><History className="size-3" aria-hidden /> Son eklenenler</p>
+                      <p className="flex items-center gap-1.5 text-11 font-medium tracking-wide text-muted-foreground uppercase"><History className="size-3" aria-hidden /> Son eklenenler</p>
                       <ul className="grid">
                         {recentUrls.slice(0, 5).map((u) => (
                           <li key={u}>
-                            <button type="button" onClick={() => setText(u)} title={u} className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[13px] hover:bg-accent/60">
+                            <button type="button" onClick={() => setText(u)} title={u} className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-13 hover:bg-accent/60">
                               <span className="truncate">{nameFromUrl(u).name}</span>
-                              <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{nameFromUrl(u).host}</span>
+                              <span className="ml-auto shrink-0 text-11 text-muted-foreground">{nameFromUrl(u).host}</span>
                             </button>
                           </li>
                         ))}
@@ -253,8 +253,8 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
               {tab === "template" && (
                 <>
                   <div>
-                    <label htmlFor={ids.tpl} className="mb-1.5 block text-[13px] text-muted-foreground">Adres şablonu</label>
-                    <input id={ids.tpl} autoFocus spellCheck={false} className={cn(field, "h-10 rounded-xl font-mono text-[12.5px]")} value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="https://site.com/galeri/foto[001-120].jpg" />
+                    <label htmlFor={ids.tpl} className="mb-1.5 block text-13 text-muted-foreground">Adres şablonu</label>
+                    <input id={ids.tpl} autoFocus spellCheck={false} className={cn(field, "h-10 rounded-xl font-mono text-12h")} value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="https://site.com/galeri/foto[001-120].jpg" />
                     <p className="mt-1.5 text-xs text-muted-foreground">
                       <code className="font-mono">[1-10]</code> sayı, <code className="font-mono">[001-120]</code> sıfır dolgulu, <code className="font-mono">[a-z]</code> harf aralığı; <code className="font-mono">*</code> için aralığı aşağıda ver.
                     </p>
@@ -278,11 +278,11 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                   {expanded.error && template.trim() && <Note tone="error">{expanded.error}</Note>}
                   {expanded.urls.length > 0 && (
                     <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
-                      <p className="mb-1.5 text-[13px]">
-                        <motion.span key={expanded.urls.length} initial={{ opacity: 0.4 }} animate={{ opacity: 1 }} className="text-[22px] font-semibold tracking-tight tabular-nums">{expanded.urls.length.toLocaleString("tr-TR")}</motion.span>
+                      <p className="mb-1.5 text-13">
+                        <motion.span key={expanded.urls.length} initial={{ opacity: 0.4 }} animate={{ opacity: 1 }} className="text-22 font-semibold tracking-tight tabular-nums">{expanded.urls.length.toLocaleString("tr-TR")}</motion.span>
                         <span className="ml-1.5 text-muted-foreground">adres</span>
                       </p>
-                      <ul className="grid gap-0.5 font-mono text-[11.5px] text-muted-foreground">
+                      <ul className="grid gap-0.5 font-mono text-11h text-muted-foreground">
                         {preview.map((u, i) => (
                           <li key={`${u}${i}`} className="truncate">{u}</li>
                         ))}
@@ -335,7 +335,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                     <input id={ids.pass} type="password" className={cn(field, "rounded-lg")} autoComplete="current-password" value={auth.pass} onChange={(e) => setAuth({ ...auth, pass: e.target.value })} />
                   </div>
                   <Button type="button" variant="secondary" disabled={!auth.user.trim() || !auth.pass} onClick={saveAuth}>Kaydet</Button>
-                  <p className="col-span-3 text-[11px] text-muted-foreground">Anahtar Zinciri'nde saklanır; yalnızca {nameFromUrl(entries[0].url).host} sitesine HTTPS ile gönderilir.</p>
+                  <p className="col-span-3 text-11 text-muted-foreground">Anahtar Zinciri'nde saklanır; yalnızca {nameFromUrl(entries[0].url).host} sitesine HTTPS ile gönderilir.</p>
                 </div>
               )}
             </div>

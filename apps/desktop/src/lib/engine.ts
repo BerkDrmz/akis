@@ -286,6 +286,21 @@ export type UpdateStatus =
 /** Menü çubuğu ve Yardım düğmesi eylemleri (P12). */
 export type MenuAction = "about" | "general" | "sidebar" | "guide" | "shortcuts" | "troubleshoot" | "report" | "updates";
 
+/** Görünüm (O01, `appearance.rs`). */
+export type ColorScheme = "system" | "light" | "dark";
+export type FontChoice = "system" | "rounded" | "serif" | "mono" | "custom";
+export type Appearance = {
+  scheme: ColorScheme;
+  /** Arayüz boyutu, yüzde (100–200). */
+  zoom: number;
+  font: FontChoice;
+  font_name: string;
+  /** Yazı boyutu, yüzde (85–140). */
+  text: number;
+  system_smoothing: boolean;
+  reduce_motion: boolean;
+};
+
 /** İlk açılış penceresi (P10). */
 export type SetupTool = { id: "yt-dlp" | "ffmpeg" | "gallery-dl" | "js"; name: string; path: string | null; allowed: boolean };
 export type SetupBrowser = { id: string; name: string; remind: boolean };
@@ -628,6 +643,9 @@ export const engine = {
   renderReady: (renderer?: string, software?: boolean) => invoke<RenderInfo>("render_ready", { renderer, software }),
   renderInfo: () => invoke<RenderInfo>("render_info"),
   /** Kenar çubuğu, seçili görünüm, sıralama (P11); biçimi `lib/uistate.ts` belirler. */
+  appearance: () => invoke<Appearance>("appearance"),
+  setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
+  onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),
   uiState: () => invoke<unknown>("ui_state"),
   setUiState: (state: unknown) => invoke<void>("set_ui_state", { state }),
   setupInfo: () => invoke<SetupInfo>("setup_info"),

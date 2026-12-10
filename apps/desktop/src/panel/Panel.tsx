@@ -127,7 +127,7 @@ export function Panel() {
         <span className="grid size-7 place-items-center rounded-[9px] bg-primary text-primary-foreground shadow-sm shadow-primary/30" aria-hidden>
           <ArrowDownToLine className="size-4" strokeWidth={2.2} />
         </span>
-        <h1 className="flex-1 text-[13px] font-semibold tracking-tight">Akış</h1>
+        <h1 className="flex-1 text-13 font-semibold tracking-tight">Akış</h1>
         {running.length > 0 && (
           <IconButton label="Tümünü durdur" onClick={() => engine.pauseAll()}>
             <Pause />
@@ -170,7 +170,7 @@ export function Panel() {
           <button
             type="button"
             onClick={() => engine.panelOpenMain()}
-            className="flex h-8 w-full items-center justify-center rounded-lg text-[12px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-8 w-full items-center justify-center rounded-lg text-12 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {more > 0 ? `${more} indirme daha · Tümünü Akış'ta gör` : "Tümünü Akış'ta gör"}
           </button>
@@ -191,10 +191,10 @@ function Summary({ running, queued, bps, pct, left, loaded }: { running: number;
     .join(" · ");
   return (
     <div className="mx-4 mb-2 shrink-0" aria-live="polite">
-      <div className={cn("text-[26px] leading-tight font-semibold tracking-tight tabular-nums", running === 0 && "text-muted-foreground/70")}>
+      <div className={cn("text-26 leading-tight font-semibold tracking-tight tabular-nums", running === 0 && "text-muted-foreground/70")}>
         {running > 0 ? speed(bps) : "Boşta"}
       </div>
-      <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground tabular-nums">{sub}</div>
+      <div className="mt-0.5 truncate text-11h text-muted-foreground tabular-nums">{sub}</div>
       {running > 0 && <Bar pct={pct} busy={pct === null} className="mt-2.5 h-1" label="Toplam ilerleme" />}
     </div>
   );
@@ -227,7 +227,7 @@ function Bar({ pct, busy, className, label }: { pct: number | null; busy?: boole
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-2 first:mt-0">
-      <h2 className="px-2.5 pt-1 pb-1 text-[10.5px] font-semibold tracking-wide text-muted-foreground/80 uppercase">{title}</h2>
+      <h2 className="px-2.5 pt-1 pb-1 text-10h font-semibold tracking-wide text-muted-foreground/80 uppercase">{title}</h2>
       <ul className="flex flex-col">
         <AnimatePresence initial={false}>{children}</AnimatePresence>
       </ul>
@@ -282,13 +282,13 @@ function ActiveRow({ r, live }: { r: Record; live?: Live }) {
         <Glyph r={r} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="truncate text-[13px] font-medium" title={name}>
+            <span className="truncate text-13 font-medium" title={name}>
               {name}
             </span>
-            {!isQueued && pct !== null && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">%{pct}</span>}
+            {!isQueued && pct !== null && <span className="ml-auto shrink-0 text-11 text-muted-foreground tabular-nums">%{pct}</span>}
           </div>
           {!isQueued && <Bar pct={pct} busy={pct === null} className="mt-1.5 h-[3px]" label={`${name} ilerlemesi`} />}
-          <div className="mt-1 truncate text-[11px] text-muted-foreground tabular-nums">{meta}</div>
+          <div className="mt-1 truncate text-11 text-muted-foreground tabular-nums">{meta}</div>
         </div>
       </div>
       {isQueued ? (
@@ -320,8 +320,8 @@ function RecentRow({ r }: { r: Record }) {
         >
           <Glyph r={r} badge={badge} />
           <div className="min-w-0 flex-1">
-            <div className={cn("truncate text-[13px] font-medium", r.missing && "text-muted-foreground")}>{name}</div>
-            <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">
+            <div className={cn("truncate text-13 font-medium", r.missing && "text-muted-foreground")}>{name}</div>
+            <div className="mt-0.5 truncate text-11 text-muted-foreground tabular-nums">
               {r.missing ? "Dosya taşınmış ya da silinmiş" : [r.size ? formatBytes(r.size) : null, when].filter(Boolean).join(" · ")}
             </div>
           </div>
@@ -347,8 +347,8 @@ function RecentRow({ r }: { r: Record }) {
       >
         <Glyph r={r} badge={failed ? <TriangleAlert className="size-3.5 text-destructive" aria-hidden /> : <Pause className="size-3 text-muted-foreground" aria-hidden />} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium">{name}</div>
-          <div className={cn("mt-0.5 truncate text-[11px] tabular-nums", failed ? "text-destructive" : "text-muted-foreground")}>
+          <div className="truncate text-13 font-medium">{name}</div>
+          <div className={cn("mt-0.5 truncate text-11 tabular-nums", failed ? "text-destructive" : "text-muted-foreground")}>
             {why} · {when}
           </div>
         </div>
@@ -396,13 +396,13 @@ function Empty() {
         <ArrowDownToLine className="size-5" strokeWidth={1.8} />
       </span>
       <div>
-        <p className="text-[13px] font-medium">Henüz indirme yok</p>
-        <p className="mt-1 text-[11.5px] text-muted-foreground">Bağlantı eklemek için Akış'ı açın.</p>
+        <p className="text-13 font-medium">Henüz indirme yok</p>
+        <p className="mt-1 text-11h text-muted-foreground">Bağlantı eklemek için Akış'ı açın.</p>
       </div>
       <button
         type="button"
         onClick={() => engine.panelOpenMain()}
-        className="h-8 rounded-lg bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="h-8 rounded-lg bg-primary px-3.5 text-12 font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         Akış'ı aç
       </button>
