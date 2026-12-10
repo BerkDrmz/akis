@@ -344,9 +344,7 @@ pub async fn extract(
         if !e.supported {
             return Err(refused(format!("{}: bu girdi açılamıyor", e.path)));
         }
-        let path = or_cancel(cancel, entry(&remote, size, e, dir, opts, progress))
-            .await
-            .ok_or(DownloadError::Paused)??;
+        let path = entry(&remote, size, e, dir, (opts, cancel), progress).await?;
         out.push(Extracted {
             index: i,
             path,
@@ -361,10 +359,12 @@ async fn entry(
     size: u64,
     e: &ZipEntry,
     dir: &Path,
-    opts: &DownloadOptions,
+    (opts, cancel): (&DownloadOptions, &AtomicBool),
     progress: &(dyn Fn(usize, u64) + Sync),
 ) -> Result<PathBuf, DownloadError> {
-    let local = remote.read(e.offset, (e.offset + 29).min(size - 1)).await?;
+    let local = or_cancel(cancel, remote.read(e.offset, (e.offset + 29).min(size - 1)))
+        .await
+        .ok_or(DownloadError::Paused)??;
     if local.len() < 30 || u32_at(&local, 0) != LOCAL {
         return Err(refused("arşivde girdinin başı bulunamadı"));
     }
@@ -375,7 +375,8 @@ async fn entry(
     let wanted = name::sanitize(&e.path).unwrap_or_else(|| "dosya".into());
     let (name, part) = claim_part(dir, &wanted)?;
     part.set_len(0)?;
-    let result = async {
+    // Vazgeçilirse de yarım dosya silinsin diye durdurma bu bloğun içinde.
+    let work = async {
         let mut sink = Sink {
             part: &part,
             written: 0,
@@ -425,8 +426,10 @@ async fn entry(
             time: None,
         };
         Ok(storage::publish(part.path(), dir, &name, &finish)?)
-    }
-    .await;
+    };
+    let result = or_cancel(cancel, work)
+        .await
+        .unwrap_or(Err(DownloadError::Paused));
     if result.is_err() {
         let _ = std::fs::remove_file(part.path());
     }

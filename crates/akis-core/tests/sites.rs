@@ -1268,6 +1268,28 @@ async fn zip_preview_lists_and_extracts_only_chosen_files() {
             .to_string_lossy()
             .ends_with(".akis.part")
     }));
+    // Vazgeçilince yarım dosya kalmaz.
+    let slow = start(
+        make_zip(&[("yavas.bin", &content(2 * MB), false)]),
+        Faults {
+            rate: 256 << 10,
+            ..Default::default()
+        },
+    )
+    .await;
+    let (m2, slow_url) = (m.clone(), slow.url("yavas.zip"));
+    let job = tokio::spawn(async move { m2.zip_extract(&slow_url, &[0], None, &|_, _| {}).await });
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    m.cancel_zip();
+    let err = job.await.unwrap().unwrap_err();
+    assert!(
+        matches!(err, ManagerError::Download(DownloadError::Paused)),
+        "{err}"
+    );
+    assert!(std::fs::read_dir(&dir).unwrap().all(|e| {
+        let n = e.unwrap().file_name().to_string_lossy().into_owned();
+        n != "yavas.bin" && !n.ends_with(".akis.part")
+    }));
     // Aralık desteklemeyen sunucu: açık bir hata, indirme yok.
     let plain = start(
         make_zip(&[("a.txt", b"a", false)]),
