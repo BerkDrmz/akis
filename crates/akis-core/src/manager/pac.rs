@@ -1707,16 +1707,17 @@ fn pac_available(source: &str) -> bool {
 /// Hata davranışı (günlüğe uyarı yazılır):
 /// - Betik hatası ya da okunamayan yerel dosya: bağlantı kapalı tutulur, [`PAC_FAIL_CLOSED_PROXY`]
 ///   döner. Kullanıcı PAC seçtiyse trafiği sessizce doğrudan göndermek güvenli değil.
-/// - Uzak PAC henüz indirilmemiş (önbellekte yok): eski davranış korunur, `None` (doğrudan).
-///   Uygulama açılışta uzak PAC'ı yüklemediği ve sistem PAC'ı da böyle okunduğu için burada
-///   kapatmak her yeniden başlatmada tüm bağlantıları keserdi.
+/// - Uzak PAC henüz indirilmemiş (önbellekte yok): yine kapalı. Betiği açılışta ve ayar
+///   değişince [`Manager::run_pac_keeper`] proxy'siz indirir; her indirme de başlamadan önce
+///   [`Manager::ensure_pac_loaded`] ile bekler. İndirilemiyorsa trafik sessizce doğrudan gitmez.
+///   (Sistem PAC'ı `system_proxy_for_host` içinde yalnızca yüklüyse kullanılır.)
 pub fn resolve_pac_for_url(source: &str, url: &str, host: &str) -> Option<String> {
     let key = source.trim();
     if !pac_available(key) {
         warn_limited(&format!(
-            "PAC betiği henüz indirilmedi, doğrudan bağlanılıyor: {key}"
+            "PAC betiği henüz indirilmedi, bağlantı engellendi: {key}"
         ));
-        return None;
+        return Some(PAC_FAIL_CLOSED_PROXY.to_string());
     }
     match try_resolve_pac_for_url(key, url, host) {
         Ok(p) => p,
@@ -1886,20 +1887,134 @@ pub fn apply_proxy_credentials(proxy_url: &str, user: &str, pass: &str) -> Resul
     Ok(u.to_string())
 }
 
+/// Uzak (`http(s)://`) PAC kaynağı mı; yerel dosya her istekte diskten okunur, indirilmez.
+fn is_remote_pac(source: &str) -> bool {
+    let s = source.trim();
+    s.starts_with("http://") || s.starts_with("https://")
+}
+
+/// PAC indirme isteğinin üst süresi (açılışta ve indirme başlamadan önce beklenir).
+const PAC_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+/// Yüklü PAC'ın tazelenme aralığı (kurum betiği değişebilir).
+const PAC_REFRESH: Duration = Duration::from_secs(60 * 60);
+/// Başarısız indirmeden sonra yeniden deneme aralığı.
+const PAC_RETRY: Duration = Duration::from_secs(30);
+
 impl super::Manager {
+    /// Seçili ağ ayarının uzak PAC kaynağı (`Proxy::Pac`), yoksa `None`.
+    pub fn configured_remote_pac(&self) -> Option<String> {
+        match &self.network().config().proxy {
+            crate::net::Proxy::Pac { url } if is_remote_pac(url) => Some(url.trim().to_string()),
+            _ => None,
+        }
+    }
+
+    /// Uzak PAC betiğini indirir, denetler ve önbelleğe yazar. İstek proxy'siz gider (aynı DNS
+    /// ve bağdaştırıcıyla): PAC'ın kendisinden geçseydi, betik yüklenmeden hiç indirilemezdi.
+    pub async fn load_remote_pac(&self, source: &str) -> Result<String, String> {
+        let client = self
+            .network()
+            .with_proxy(crate::net::Proxy::None)
+            .client(source.trim().starts_with("http://"))
+            .map_err(|e| e.to_string())?;
+        tokio::time::timeout(PAC_FETCH_TIMEOUT, fetch_and_cache_pac(&client, source))
+            .await
+            .map_err(|_| {
+                format!(
+                    "PAC dosyası {} sn içinde indirilemedi: {}",
+                    PAC_FETCH_TIMEOUT.as_secs(),
+                    source.trim()
+                )
+            })?
+    }
+
+    /// Seçili uzak PAC önbellekte yoksa indirir (indirme başlamadan önce çağrılır). Hata olursa
+    /// bağlantı kapalı kalır; neden günlüğe yazılır ve döndürülür.
+    pub async fn ensure_pac_loaded(&self) -> Result<(), String> {
+        let Some(src) = self.configured_remote_pac() else {
+            return Ok(());
+        };
+        if pac_available(&src) {
+            return Ok(());
+        }
+        self.load_remote_pac(&src)
+            .await
+            .map(|_| ())
+            .inspect_err(|e| {
+                warn_limited(&format!("PAC yüklenemedi, bağlantı engellendi: {e}"));
+            })
+    }
+
+    /// Açılışta bir kez çağrılır (Tokio içinden): seçili uzak PAC'ı ve sistem PAC'ını hemen
+    /// yükler, sonra saatte bir tazeler; başarısız olursa 30 sn'de bir yeniden dener. Ağ ayarı
+    /// değişince yeni kaynak birkaç saniye içinde fark edilir.
+    pub fn run_pac_keeper(self: &Arc<Self>) {
+        if self
+            .pac_keeper
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            const TICK: Duration = Duration::from_secs(5);
+            // Kaynak → (son deneme, başarılı mı).
+            let mut state: HashMap<String, (Instant, bool)> = HashMap::new();
+            let mut system_checked: Option<Instant> = None;
+            let mut system_pac: Option<String> = None;
+            loop {
+                let Some(m) = me.upgrade() else { return };
+                let mut sources: Vec<String> = m.configured_remote_pac().into_iter().collect();
+                if matches!(m.network().config().proxy, crate::net::Proxy::System) {
+                    // `scutil --proxy` bir süreç açar; dakikada bir yeter.
+                    if system_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                        system_checked = Some(Instant::now());
+                        system_pac = tokio::task::spawn_blocking(detect_system_proxy)
+                            .await
+                            .ok()
+                            .and_then(|i| i.pac_url)
+                            .filter(|u| is_remote_pac(u));
+                    }
+                    sources.extend(system_pac.clone());
+                }
+                for src in sources {
+                    let due = match state.get(&src) {
+                        None => true,
+                        Some((at, true)) => at.elapsed() >= PAC_REFRESH,
+                        Some((at, false)) => at.elapsed() >= PAC_RETRY,
+                    };
+                    if !due {
+                        continue;
+                    }
+                    let ok = match m.load_remote_pac(&src).await {
+                        Ok(_) => true,
+                        Err(e) => {
+                            warn_limited(&format!("PAC yüklenemedi: {e}"));
+                            false
+                        }
+                    };
+                    state.insert(src, (Instant::now(), ok));
+                }
+                drop(m);
+                tokio::time::sleep(TICK).await;
+            }
+        });
+    }
+
     /// Verilen PAC kaynağı (dosya yolu veya HTTP(S) URL) üzerinde hedef adresi değerlendirir.
     pub async fn test_pac_source(
         &self,
         pac_src: &str,
         target_url: &str,
     ) -> Result<Vec<PacDirective>, super::ManagerError> {
-        let client = self
-            .network()
-            .client(pac_src.trim().starts_with("http://"))
-            .map_err(|e| super::ManagerError::Refused(e.to_string()))?;
-        let script = fetch_and_cache_pac(&client, pac_src)
-            .await
-            .map_err(super::ManagerError::Refused)?;
+        let script = if is_remote_pac(pac_src) {
+            self.load_remote_pac(pac_src).await
+        } else {
+            load_pac_script_sync(pac_src)
+                .ok_or_else(|| format!("Yerel PAC dosyası okunamadı: {}", pac_src.trim()))
+                .and_then(|t| validate_pac(&t).map(|_| t))
+        }
+        .map_err(super::ManagerError::Refused)?;
         let host = Url::parse(target_url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))

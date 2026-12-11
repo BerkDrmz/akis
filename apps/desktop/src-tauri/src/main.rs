@@ -700,7 +700,11 @@ fn main() {
             );
             // Zamanlayıcı: "açılışta başlat" kuyrukları ve saatli başlatma/durdurma (E03).
             let m3 = manager.clone();
-            tauri::async_runtime::spawn(async move { m3.run_scheduler() });
+            tauri::async_runtime::spawn(async move {
+                m3.run_scheduler();
+                // Seçili uzak PAC ve sistem PAC'ı açılışta yüklenir, saatte bir tazelenir (D01).
+                m3.run_pac_keeper();
+            });
             // Önceki oturumun önizleme kopyaları.
             manager.clear_previews();
             let m_auto = manager.clone();

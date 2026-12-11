@@ -624,11 +624,19 @@ pub async fn network_pick_pac_file(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 pub async fn network_load_pac(m: State<'_, Mgr>, url: String) -> Result<usize, String> {
-    let client = m
-        .network()
-        .client(url.trim().starts_with("http://"))
-        .map_err(err)?;
-    let script = fetch_and_cache_pac(&client, &url).await?;
+    let u = url.trim();
+    // Uzak PAC proxy'siz indirilir: seçili PAC'ın kendisinden geçseydi, yüklenmemiş betik
+    // bağlantıyı kapalı tuttuğu için hiç indirilemezdi.
+    let script = if u.starts_with("http://") || u.starts_with("https://") {
+        m.load_remote_pac(u).await?
+    } else {
+        let client = m
+            .network()
+            .with_proxy(akis_core::net::Proxy::None)
+            .client(false)
+            .map_err(err)?;
+        fetch_and_cache_pac(&client, u).await?
+    };
     Ok(script.len())
 }
 

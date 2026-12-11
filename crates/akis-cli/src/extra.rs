@@ -841,7 +841,10 @@ async fn cmd_serve(a: &Args) -> i32 {
     }
 
     let m_sched = m.clone();
-    tokio::spawn(async move { m_sched.run_scheduler() });
+    tokio::spawn(async move {
+        m_sched.run_scheduler();
+        m_sched.run_pac_keeper();
+    });
 
     if a.json {
         println!(

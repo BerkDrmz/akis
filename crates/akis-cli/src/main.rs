@@ -743,6 +743,7 @@ async fn main() {
             }
             let mut rx = m.subscribe();
             m.run_scheduler();
+            m.run_pac_keeper();
             eprintln!("zamanlayıcı çalışıyor; çıkmak için Ctrl-C");
             loop {
                 tokio::select! {

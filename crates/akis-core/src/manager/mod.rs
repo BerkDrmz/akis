@@ -399,6 +399,8 @@ pub struct Manager {
     /// Uyanık tutmak isteyen bir kuyruk sürerken dolu (E04).
     awake: Mutex<Option<crate::power::KeepAwake>>,
     scheduler: AtomicBool,
+    /// Uzak PAC yükleyicisi bir kez başlar (`run_pac_keeper`).
+    pac_keeper: AtomicBool,
     /// Site parolaları (A01); testlerde bellekteki depo.
     secrets: RwLock<Arc<dyn crate::secrets::SecretStore>>,
     /// C11 canlı hız sınırlayıcı havuzu (anlık hız değişimi için).
@@ -481,6 +483,7 @@ impl Manager {
             sync_checking: Mutex::default(),
             awake: Mutex::default(),
             scheduler: AtomicBool::new(false),
+            pac_keeper: AtomicBool::new(false),
             // Bellekteki veritabanı (testler) gerçek anahtar deposuna dokunmaz.
             secrets: RwLock::new(if store_is_file {
                 Arc::new(crate::secrets::SystemKeyring)
@@ -1198,6 +1201,26 @@ impl Manager {
                 Some(h) => me.rest_site(id, h, &cancel).await,
                 None => true,
             };
+            // Seçili uzak PAC henüz yüklenmediyse önce o yüklenir. Yüklenemezse bağlantı kapalı
+            // kalır: indirme sunucuya hiç gitmeden, nedeniyle birlikte hata verir (D01).
+            if let Err(e) = me.ensure_pac_loaded().await {
+                let _ = me.store.set_failure(
+                    id,
+                    Status::Failed,
+                    Some(&format!(
+                        "{e}. Proxy ayarı PAC olduğu için doğrudan bağlanılmadı."
+                    )),
+                    Some(crate::explain::Code::Proxy),
+                );
+                me.active.lock().unwrap().remove(&id);
+                me.keeps.lock().unwrap().remove(&id);
+                me.live.lock().unwrap().remove(&id);
+                me.limiters.lock().unwrap().remove(&id);
+                me.requeue.lock().unwrap().remove(&id);
+                me.relaunch.lock().unwrap().remove(&id);
+                me.emit_record(id);
+                return;
+            }
             if !rested || !me.wait_quota(id, &cancel).await {
                 let requeue = me.requeue.lock().unwrap().remove(&id);
                 let status = if requeue {
