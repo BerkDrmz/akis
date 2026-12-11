@@ -246,3 +246,88 @@ export interface SendOutcome {
 }
 
 export type UrlTargetKind = "magnet" | "gallery" | "video" | "web_page" | "direct_file";
+
+/** §13 #11–#13: Kural motoru, bildirim kanalları ve antivirüs tipleri. */
+export interface PipelineCondition {
+  host: string | null;
+  extensions: string[];
+  min_bytes: number | null;
+  max_bytes: number | null;
+  category: string | null;
+  source_contains: string | null;
+  url_regex: string | null;
+  start_hour: number | null;
+  end_hour: number | null;
+}
+
+export type PipelineAction =
+  | { kind: "verify_checksum" }
+  | { kind: "scan_antivirus" }
+  | { kind: "extract_archive"; trash_after: boolean }
+  | { kind: "rename_move"; dest_dir: string; name_template: string | null }
+  | { kind: "notify"; channel_id: string; message_template: string | null }
+  | { kind: "run_script"; program: string; args: string[]; approved: boolean; timeout_secs: number };
+
+export interface PipelineRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  condition: PipelineCondition;
+  actions: PipelineAction[];
+}
+
+export type NotifyChannelKind = "webhook" | "ntfy" | "telegram" | "discord" | "smtp";
+
+export interface NotifyChannel {
+  id: string;
+  name: string;
+  kind: NotifyChannelKind;
+  endpoint: string;
+  target: string | null;
+  has_secret: boolean;
+}
+
+export interface AntivirusConfig {
+  enabled: boolean;
+  custom_scanner_path: string | null;
+  extra_args: string[];
+  quarantine_infected: boolean;
+}
+
+export interface AvScanReport {
+  verdict: "clean" | "infected" | "unavailable" | "error";
+  scanner: string;
+  detail: string;
+}
+
+export interface PipelineStepResult {
+  action: string;
+  ok: boolean;
+  dry_run: boolean;
+  detail: string;
+}
+
+export interface PipelineRunReport {
+  rule_id: string;
+  rule_name: string;
+  matched: boolean;
+  steps: PipelineStepResult[];
+}
+
+export interface PipelineLogEntry {
+  at: number;
+  download_id: number;
+  file_name: string;
+  rule_name: string;
+  action: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface PipelineStateSnapshot {
+  rules: PipelineRule[];
+  channels: NotifyChannel[];
+  antivirus: AntivirusConfig;
+  detected_scanner: string | null;
+  logs: PipelineLogEntry[];
+}

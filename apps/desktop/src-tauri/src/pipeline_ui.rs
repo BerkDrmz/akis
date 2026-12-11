@@ -1,0 +1,177 @@
+//! Kural motoru, "tamamlanınca" işlem hattı, antivirüs ve bildirim kanalları masaüstü köprüsü (§6, §13 #11–#13).
+
+use akis_core::manager::pipeline::{
+    AntivirusConfig, AvScanReport, NotifyChannel, PipelineLogEntry, PipelineRule,
+    PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
+};
+use akis_core::{DownloadId, Record};
+use serde::Serialize;
+use tauri::{AppHandle, Manager as _, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::lang::{self, t};
+use crate::{Mgr, downloads_dir, err};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PipelineStateSnapshot {
+    pub rules: Vec<PipelineRule>,
+    pub channels: Vec<NotifyChannel>,
+    pub antivirus: AntivirusConfig,
+    pub detected_scanner: Option<String>,
+    pub logs: Vec<PipelineLogEntry>,
+}
+
+fn snapshot(m: &Mgr) -> PipelineStateSnapshot {
+    let av = m.antivirus_config();
+    let detected = find_antivirus_scanner(&av).map(|p| p.to_string_lossy().into_owned());
+    PipelineStateSnapshot {
+        rules: m.pipeline_rules(),
+        channels: m.notify_channels(),
+        antivirus: av,
+        detected_scanner: detected,
+        logs: m.pipeline_logs(),
+    }
+}
+
+/// İndirme bitince etkin işlem hattı kurallarını arka planda çalıştırır (`shell.rs`).
+pub fn on_finished(app: &AppHandle, record: Record) {
+    let Some(mgr_state) = app.try_state::<Mgr>() else {
+        return;
+    };
+    let m = mgr_state.inner().clone();
+    if m.pipeline_rules().iter().all(|r| !r.enabled) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let _ = m.run_pipeline_for_record(&record, false, None).await;
+    });
+}
+
+#[tauri::command]
+pub fn pipeline_state(m: State<'_, Mgr>) -> PipelineStateSnapshot {
+    snapshot(&m)
+}
+
+#[tauri::command]
+pub fn pipeline_save_rules(
+    m: State<'_, Mgr>,
+    rules: Vec<PipelineRule>,
+) -> Result<PipelineStateSnapshot, String> {
+    m.set_pipeline_rules(rules).map_err(err)?;
+    Ok(snapshot(&m))
+}
+
+#[tauri::command]
+pub fn pipeline_save_channel(
+    m: State<'_, Mgr>,
+    channel: NotifyChannel,
+    secret: Option<String>,
+) -> Result<PipelineStateSnapshot, String> {
+    m.save_notify_channel(channel, secret.as_deref())
+        .map_err(err)?;
+    Ok(snapshot(&m))
+}
+
+#[tauri::command]
+pub fn pipeline_delete_channel(
+    m: State<'_, Mgr>,
+    id: String,
+) -> Result<PipelineStateSnapshot, String> {
+    m.delete_notify_channel(&id).map_err(err)?;
+    Ok(snapshot(&m))
+}
+
+#[tauri::command]
+pub async fn pipeline_test_channel(m: State<'_, Mgr>, id: String) -> Result<String, String> {
+    m.send_channel_notification(
+        &id,
+        "Akış — Test",
+        "Bildirim kanalı bağlantısı başarıyla doğrulandı.",
+    )
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+pub fn pipeline_save_antivirus(
+    m: State<'_, Mgr>,
+    config: AntivirusConfig,
+) -> Result<PipelineStateSnapshot, String> {
+    m.set_antivirus_config(config).map_err(err)?;
+    Ok(snapshot(&m))
+}
+
+#[tauri::command]
+pub async fn pipeline_pick_scanner(app: AppHandle) -> Option<String> {
+    let en = lang::is_en(&app);
+    app.dialog()
+        .file()
+        .set_title(t(en, "Antivirüs tarayıcısı seç", "Select antivirus scanner"))
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn pipeline_scan_download(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+) -> Result<AvScanReport, String> {
+    let rec = m
+        .list()
+        .map_err(err)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("İndirme bulunamadı.")?;
+    let path = rec.path.ok_or("İndirmenin dosya yolu yok.")?;
+    let cfg = m.antivirus_config();
+    tokio::task::spawn_blocking(move || scan_file_antivirus(&path, &cfg))
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn pipeline_dry_run(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    url: String,
+    filename: Option<String>,
+    category: Option<String>,
+    size_bytes: Option<u64>,
+) -> Result<Vec<PipelineRunReport>, String> {
+    let base_dir = downloads_dir(&app);
+    let name = filename
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "ornek.bin".into());
+    let rec = Record {
+        id: 0,
+        url,
+        dir: base_dir.clone(),
+        name: Some(name.clone()),
+        status: akis_core::Status::Done,
+        size: size_bytes,
+        downloaded: size_bytes.unwrap_or(0),
+        connections: 1,
+        expected_sha256: None,
+        sha256: None,
+        path: Some(base_dir.join(&name)),
+        error: None,
+        error_code: None,
+        created_at: 0,
+        updated_at: 0,
+        finished_at: Some(0),
+        settings: Default::default(),
+        needs_link: false,
+        queue_id: None,
+        queue_pos: None,
+        category,
+        note: None,
+        missing: false,
+        checks: Vec::new(),
+        pending_name: None,
+        replaces: None,
+        started_at: Some(0),
+        active_ms: 0,
+    };
+    Ok(m.run_pipeline_for_record(&rec, true, None).await)
+}

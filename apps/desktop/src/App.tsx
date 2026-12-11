@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
 import { AccountsDialog } from "@/components/AccountsDialog";
 import { AutomationDialog } from "@/components/AutomationDialog";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
+import { PipelineDialog } from "@/components/PipelineDialog";
 import { RemoteDialog } from "@/components/RemoteDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
 import { VideoDialog, type MediaDialogTab } from "@/components/VideoDialog";
@@ -115,6 +116,7 @@ export default function App() {
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
   const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab } | null>(null);
   const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
+  const [showPipeline, setShowPipeline] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
@@ -829,6 +831,17 @@ export default function App() {
       one && { label: one.status === "running" ? t("Bitince yeniden adlandır…", "Rename when finished…") : t("Yeniden adlandır…", "Rename…"), icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
       targets.some((x) => x.status !== "running") && { label: `${t("Taşı…", "Move…")}${count}`, icon: FolderInput, hint: isMac ? "⇧⌘M" : "Ctrl+M", onSelect: () => moveTo(targets) },
       file && { label: t("Sağlamayı doğrula…", "Verify checksum…"), icon: ShieldCheck, onSelect: () => setPropsOpen({ id: file.id, tab: "checksum" }) },
+      file && {
+        label: t("Antivirüs ile tara", "Scan with antivirus"),
+        icon: ShieldCheck,
+        onSelect: () =>
+          act(
+            engine.pipelineScanDownload(file.id).then((rep) => {
+              if (rep.verdict === "clean") setInfo(`${rep.scanner}: ${rep.detail}`);
+              else setError(`[${rep.verdict}] ${rep.scanner}: ${rep.detail}`);
+            }),
+          ),
+      },
       {
         label: t("Kuyruğa ekle", "Add to queue"),
         icon: ListOrdered,
@@ -1413,6 +1426,7 @@ export default function App() {
       <AnimatePresence>
         {remoteDialog && <RemoteDialog initialTarget={remoteDialog.target} onClose={() => setRemoteDialog(null)} />}
       </AnimatePresence>
+      <AnimatePresence>{showPipeline && <PipelineDialog onClose={() => setShowPipeline(false)} />}</AnimatePresence>
       <AnimatePresence>
         {grabber && (
           <LinkGrabberDialog
@@ -1530,6 +1544,7 @@ export default function App() {
             { label: t("Otomasyon, aria2 ve MCP…", "Automation, aria2 & MCP…"), icon: Activity, onSelect: () => setShowAutomation(true) },
             { label: t("Video, ses ve yardımcı araçlar…", "Video, audio & helper tools…"), icon: Film, onSelect: () => setVideoDialog({}) },
             { label: t("Uzaktan kontrol ve Cihaza Gönder…", "Remote control & Send to device…"), icon: Smartphone, onSelect: () => setRemoteDialog({}) },
+            { label: t("Kural motoru, bildirim ve antivirüs…", "Rule pipeline, notifications & AV…"), icon: Workflow, onSelect: () => setShowPipeline(true) },
             { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
             { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
             { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },

@@ -3,12 +3,18 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { applyLanguage } from "@/lib/i18n";
 import type {
   ActiveLiveRecording,
+  AntivirusConfig,
+  AvScanReport,
   DiscoveryState,
   GalleryRecord,
   GalleryRunOutcome,
   GalleryStartRequest,
   LiveFinishedEvent,
+  NotifyChannel,
   PairingCodeInfo,
+  PipelineRule,
+  PipelineRunReport,
+  PipelineStateSnapshot,
   PlaylistPage,
   RemoteConfig,
   RemoteStatus,
@@ -1336,6 +1342,22 @@ export const engine = {
   remotePairPeer: (baseUrl: string, code: string) => invoke<RemoteStatus>("remote_pair_peer", { baseUrl, code }),
   remoteRemovePeer: (peerId: string) => invoke<RemoteStatus>("remote_remove_peer", { peerId }),
   remoteSendToPeer: (peerId: string, target: string) => invoke<SendOutcome>("remote_send_to_peer", { peerId, target }),
+  pipelineState: () => invoke<PipelineStateSnapshot>("pipeline_state"),
+  pipelineSaveRules: (rules: PipelineRule[]) => invoke<PipelineStateSnapshot>("pipeline_save_rules", { rules }),
+  pipelineSaveChannel: (channel: NotifyChannel, secret?: string | null) =>
+    invoke<PipelineStateSnapshot>("pipeline_save_channel", { channel, secret: secret ?? null }),
+  pipelineDeleteChannel: (id: string) => invoke<PipelineStateSnapshot>("pipeline_delete_channel", { id }),
+  pipelineTestChannel: (id: string) => invoke<string>("pipeline_test_channel", { id }),
+  pipelineSaveAntivirus: (config: AntivirusConfig) => invoke<PipelineStateSnapshot>("pipeline_save_antivirus", { config }),
+  pipelinePickScanner: () => invoke<string | null>("pipeline_pick_scanner"),
+  pipelineScanDownload: (id: number) => invoke<AvScanReport>("pipeline_scan_download", { id }),
+  pipelineDryRun: (url: string, filename?: string | null, category?: string | null, sizeBytes?: number | null) =>
+    invoke<PipelineRunReport[]>("pipeline_dry_run", {
+      url,
+      filename: filename ?? null,
+      category: category ?? null,
+      sizeBytes: sizeBytes ?? null,
+    }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

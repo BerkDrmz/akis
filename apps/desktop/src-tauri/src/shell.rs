@@ -511,6 +511,7 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
                     if let Some(p) = &record.path {
                         crate::extract_ui::on_finished(app, record.id, p);
                     }
+                    crate::pipeline_ui::on_finished(app, record.clone());
                     // "İndirme tamamlandı" penceresi (C05) gösterdiyse ya da grubunu
                     // bekliyorsa aynı şey bildirimle bir daha söylenmez.
                     if !crate::done::finished(app, m, record) && prefs.notify_done {

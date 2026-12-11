@@ -27,6 +27,7 @@ mod notify;
 mod panel;
 mod park;
 mod perf;
+mod pipeline_ui;
 mod portable;
 mod preview;
 mod progress;
@@ -966,6 +967,15 @@ fn main() {
             remote_ui::remote_pair_peer,
             remote_ui::remote_remove_peer,
             remote_ui::remote_send_to_peer,
+            pipeline_ui::pipeline_state,
+            pipeline_ui::pipeline_save_rules,
+            pipeline_ui::pipeline_save_channel,
+            pipeline_ui::pipeline_delete_channel,
+            pipeline_ui::pipeline_test_channel,
+            pipeline_ui::pipeline_save_antivirus,
+            pipeline_ui::pipeline_pick_scanner,
+            pipeline_ui::pipeline_scan_download,
+            pipeline_ui::pipeline_dry_run,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

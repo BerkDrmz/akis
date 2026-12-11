@@ -6,17 +6,17 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 |---|---|---|---|---|
 | 1 | P0 | HTTP/2 ve HTTP/3 (QUIC) | yok | |
 | 2 | P0 | Fazla indirmesiz planlayıcı | var | planner proptest, `tests/engine.rs` (≤ %1) |
-| 3 | P0 | Metalink 4 ve RFC 6249 | yok | |
+| 3 | P0 | Metalink 4 ve RFC 6249 | kısmi | `aria2.rs` RFC 5854/v3 Metalink XML ayrıştırıcı (`addMetalink`), ayna ve SHA-256 desteği (`tests/m5_aria2.rs`); `Link`/`Digest` başlığı keşfi eklenebilir |
 | 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | var | 10 sn geri alma, sonra sistem çöpü; `tests/queues.rs` delete_undo_and_trash |
-| 5 | P0 | macOS yerelliği | kısmi | `UNUserNotificationCenter` bildirimleri (Aç, Klasörde göster, Yeniden dene), `IOPMAssertion`, `SMAppService` ile oturum açılışında gizli başlatma, pencere kapalıyken Dock simgesini gizleme ve küçültünce menü çubuğuna gizleme (isteğe bağlı), menü çubuğu simgesinden canlı indirme paneli. Bildirimler yalnızca geliştirici sertifikasıyla imzalı pakette çalışır; ad-hoc derlemede macOS izin vermez (Genel penceresi bunu söyler). Eksik: Developer ID imza ve noter onayı, universal2, `NSMenu` |
-| 6 | P0 | Onaylı tarayıcı entegrasyonu | yok | |
-| 7 | P0 | Güvenli IPC | yok | |
+| 5 | P0 | macOS yerelliği | kısmi | `UNUserNotificationCenter` bildirimleri (Aç, Klasörde göster, Yeniden dene), `IOPMAssertion`, `SMAppService` ile oturum açılışında gizli başlatma, pencere kapalıyken Dock simgesini gizleme ve küçültünce menü çubuğuna gizleme (isteğe bağlı), menü çubuğu simgesinden canlı indirme paneli, yerelleştirilmiş `NSMenu` (`menu.rs`). Eksik: Developer ID imza ve noter onayı |
+| 6 | P0 | Onaylı tarayıcı entegrasyonu | var | Kullanıcı onaylı 16 tarayıcı kurulumu, 4 adımlı teşhis & tek tıkla onarım, en az ayrıcalıklı MV3 uzantı (`browsers.rs`, `BrowsersDialog.tsx`, `extensions/akis-browser/test.mjs` 7/7) |
+| 7 | P0 | Güvenli IPC | var | Dosyada token yok; `0700`/`0600` Unix soketi + `getpeereid`/`SO_PEERCRED` UID denetimi, Windows uzak istemcisiz named pipe (`ipc.rs`, `nmhost.rs` birim testleri) |
 | 8 | P0 | SQLite durum deposu (WAL) | var | `state.rs` birim, `tests/manager.rs` (çökme, yeniden açılış, sahiplik kilidi) |
 | 9 | P0 | Kaynak etiketleri | kısmi | macOS: karantina + `kMDItemWhereFroms` (indirme adresi; `storage.rs` testi plutil ile çözer). Linux: `user.xdg.origin.url`. Eksik: Referer/kaynak sayfa etiketi, Windows Zone.Identifier |
 | 10 | P0 | Hata açıklayıcı ve ağ teşhisi | var | Her hatanın kalıcı kodu (31 kod, `explain.rs`), Türkçe neden ve tek tık çözümler; "Neden indiremiyorum?" teşhisi 8 adım (ağ, proxy, DNS + DoH karşılaştırması, bağlantı, TLS, HTTPS incelemesi / antivirüs, saat, sunucu yanıtı). `tests/explain.rs`, `explain.rs` birim, CLI `akis why` / `akis diagnose` |
-| 11 | P1 | Kural motoru ve "tamamlanınca" işlem hattı | yok | |
-| 12 | P1 | Antivirüs taraması | yok | |
-| 13 | P1 | Bildirim kanalları | yok | |
+| 11 | P1 | Kural motoru ve "tamamlanınca" işlem hattı | var | `manager/pipeline.rs` + `pipeline_ui.rs` + `PipelineDialog.tsx`: koşullar (alan adı, uzantı, boyut, kategori, kaynak, regex, saat penceresi), şablonlu taşıma (`{date}`/`{host}`/`{title}`/`{repo}`), arşiv çıkarma, doğrulama, onaylı betik, deneme kipi (dry-run) ve kalıcı eylem günlüğü (`tests/p1_pipeline.rs`) |
+| 12 | P1 | Antivirüs taraması | var | `pipeline.rs::scan_file_antivirus` + sağ tık menüsü + `PipelineDialog`: ClamAV (`clamdscan`/`clamscan`), Windows Defender (`MpCmdRun`) ve özel tarayıcı, macOS karantina korunumu (`tests/p1_pipeline.rs` temiz/enfekte tarayıcı) |
+| 13 | P1 | Bildirim kanalları | var | `pipeline.rs::send_channel_notification` + `PipelineDialog`: Webhook, ntfy, Telegram, Discord ve SMTP (sırlar `SecretStore`'da; `tests/p1_pipeline.rs`) |
 | 14 | P1 | Öncelik sınıfları ve adil paylaşım | yok | |
 | 15 | P1 | Ölçülü bağlantı farkındalığı | yok | |
 | 16 | P1 | Yeni protokoller | yok | |
@@ -30,7 +30,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 24 | P1 | macOS ekosistemi | yok | |
 | 25 | P1 | Windows ekosistemi | yok | |
 | 26 | P1 | Linux ekosistemi | yok | |
-| 27 | P1 | Zengin MCP ve REST | yok | |
+| 27 | P1 | Zengin MCP ve REST | var | `api.rs` + `mcp.rs` + `docs/automation-api.schema.json`: 16 §9 MCP aracı (`stdio` + Streamable HTTP `/mcp`) ve JSON Şemalı REST API (`tests/m5_api.rs`, `tests/m5_mcp.rs`) |
 | 28 | P1 | Tedarik zinciri şeffaflığı | yok | |
 | 29 | P2 | WASM eklenti sistemi | yok | |
 | 30 | P2 | Başka yöneticilerden içe aktarma | yok | |
