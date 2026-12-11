@@ -5,10 +5,14 @@ import SwiftUI
 /// VoiceOver erişilebilirlik etiketleri, geri alınabilir silme ve N03 masaüstü eşleştirme (§13 #33).
 public struct AkisRootView: View {
     @StateObject private var store = AkisDownloadStore()
+    private let remoteClient = AkisRemoteClient()
     @State private var showAddSheet = false
     @State private var urlInput = ""
     @State private var queueOnly = false
     @State private var searchText = ""
+    @State private var pairUriInput = ""
+    @State private var remoteStatus: String?
+    @State private var remoteRecords: [AkisRemoteRecord] = []
 
     public init() {}
 
@@ -88,10 +92,83 @@ public struct AkisRootView: View {
             }
 
             NavigationStack {
-                List(store.peers) { peer in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(peer.name).font(.headline)
-                        Text(peer.baseURL).font(.caption).foregroundStyle(.secondary)
+                List {
+                    Section("Masaüstü Eşleştir (akis://pair)") {
+                        HStack {
+                            TextField("akis://pair?host=…&code=123456", text: $pairUriInput)
+                                .autocorrectionDisabled()
+                            Button("Eşleştir") {
+                                guard let payload = AkisPairPayload.parse(uri: pairUriInput.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                                    remoteStatus = "Geçersiz eşleştirme URI'si"
+                                    return
+                                }
+                                let client = remoteClient
+                                Task {
+                                    do {
+                                        let peer = try await client.pair(payload: payload, deviceName: "iPhone")
+                                        store.addPeer(peer)
+                                        pairUriInput = ""
+                                        remoteStatus = "Eşleştirildi: \(peer.name)"
+                                    } catch {
+                                        remoteStatus = "Hata: \(error)"
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                        if let remoteStatus {
+                            Text(remoteStatus)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Section("Eşleşmiş Cihazlar (\(store.peers.count))") {
+                        ForEach(store.peers) { peer in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(peer.name).font(.headline)
+                                    Text(peer.baseURL).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Yenile") {
+                                    let client = remoteClient
+                                    Task {
+                                        do {
+                                            remoteRecords = try await client.listDownloads(peer: peer)
+                                            remoteStatus = "\(remoteRecords.count) uzak indirme"
+                                        } catch {
+                                            remoteStatus = "Hata: \(error)"
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    let client = remoteClient
+                                    Task {
+                                        try? await client.forgetSelf(peer: peer)
+                                        store.removePeer(id: peer.id)
+                                    }
+                                } label: {
+                                    Label(String(localized: "action.delete", bundle: .module), systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+
+                    if !remoteRecords.isEmpty {
+                        Section("Uzak Masaüstü İndirmeleri (\(remoteRecords.count))") {
+                            ForEach(remoteRecords) { rec in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(rec.name ?? rec.url).font(.subheadline).lineLimit(1)
+                                    Text(rec.status).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
                 }
                 .navigationTitle(String(localized: "tab.devices", bundle: .module))
