@@ -54,12 +54,13 @@ If only the date of the file on the server changes and the content stays the sam
 
 ## It doesn't catch downloads from the browser {#tarayici}
 
-Akış doesn't have a browser extension yet; browser downloads don't come to Akış automatically. For now:
+Akış includes a least-privilege native extension for Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Safari, and more. If browser downloads are not caught:
 
-- Copy the link and paste it into the link box at the top of Akış (**⌘L** / **Ctrl+L** jumps to the box).
-- If **General → Watch the clipboard** is on, Akış suggests file links you copy to the clipboard. This setting is optional and off by default.
-- Drag and drop a link, or a list of links (`.txt`, IDM `.ef2`), onto the Akış window.
-- For sites that require sign-in, give a username and password with **Add site sign-in** on the error card. If the site wants a browser session, you can put the `Cookie:` line from your browser under **Request headers** in the download's connection settings; the cookie is used only for that download.
+1. Open **Settings → Browser integration**, install the bridge for your browser, and run the 4-step check in the **Test & Repair** tab.
+2. In the extension popup, verify that capture is not paused for this browser and the site is not in the exclusion list.
+3. If the extension is unlisted, the file is smaller than the minimum size, or you held **Alt/Option** while clicking, Akış leaves the download in the browser on purpose (check **Recent decisions** in the popup).
+4. For sites requiring login, grant the optional **Cookies** permission in the extension settings or save credentials under **Accounts & site logins**.
+5. On Linux, sandboxed Snap/Flatpak browsers may block native messaging; use **General → Watch the clipboard** or drag-and-drop as a fallback.
 
 [General settings](akis:general)
 
@@ -75,7 +76,13 @@ Akış doesn't have a browser extension yet; browser downloads don't come to Ak�
 
 ## Magnet and torrent {#magnet}
 
-Akış doesn't download torrents yet. Magnet links appear in the "can't be added" list in the add window, with the reason; they aren't slow, they simply never start. The link of a `.torrent` file downloads like any ordinary file, but the torrent inside it is not downloaded. Torrent support will come in a later version; until then, use a torrent client for these links.
+Akış handles `magnet:?` links and `.torrent` files in the **BitTorrent & RSS** window (click the magnet toolbar button or paste a `magnet:?` link into the address bar). If a magnet is slow:
+
+1. Check **BitTorrent → Settings & Security** to ensure **DHT**, **uTP**, and incoming connections are not unnecessarily disabled.
+2. Open the **Trackers** tab to add a working tracker or click **Reannounce**.
+3. If an IP blocklist is loaded, verify that legitimate peers are not filtered out.
+4. Enable **Sequential download** to prioritize the first and last pieces for media preview.
+5. If you have a Debrid account, you can also send magnets straight to Debrid from **Accounts & site logins**.
 
 ## Akış uses a lot of memory {#bellek}
 

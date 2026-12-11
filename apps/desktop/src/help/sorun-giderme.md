@@ -54,12 +54,13 @@ Sunucudaki dosyanın yalnızca tarihi değişip içeriği aynı kalıyorsa (baz�
 
 ## Tarayıcıdaki indirmeleri yakalamıyor {#tarayici}
 
-Akış'ın tarayıcı uzantısı henüz yok; tarayıcı indirmeleri Akış'a kendiliğinden gelmez. Şimdilik:
+Akış, Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Safari ve diğer desteklenen tarayıcılar için en az ayrıcalıklı yerel uzantı sunar. Yakalama çalışmıyorsa:
 
-- Bağlantıyı kopyalayın, Akış'ın üstündeki bağlantı kutusuna yapıştırın (**⌘L** / **Ctrl+L** kutuya gider).
-- **Genel → Panoyu izle** açıksa panoya kopyaladığınız dosya bağlantılarını Akış kendisi önerir. Bu ayar isteğe bağlıdır ve varsayılan olarak kapalıdır.
-- Bağlantıyı ya da bir bağlantı listesini (`.txt`, IDM `.ef2`) Akış penceresine sürükleyip bırakın.
-- Giriş gerektiren sitelerde hata kartındaki **Site girişi ekle** ile kullanıcı adı ve parola verin. Site tarayıcı oturumu istiyorsa indirmenin bağlantı ayarlarındaki **İstek başlıkları**na tarayıcıdaki `Cookie:` satırını yazabilirsiniz; çerez yalnızca o indirmede kullanılır.
+1. **Ayarlar → Tarayıcı entegrasyonu** penceresini açıp tarayıcınız için **Kur** düğmesine bastığınızdan emin olun; ardından **Test ve Onarım** sekmesinden 4 adımlı teşhisi çalıştırın.
+2. Uzantının araç çubuğu panelinde "Bu tarayıcıdan yakalamayı duraklat" veya "Bu siteden asla alma" seçeneğinin açık olmadığını kontrol edin.
+3. Dosya uzantısı yakalama listesinde değilse, boyut en küçük sınırın altındaysa ya da tıklarken **Alt/Option** basılı tuttuysanız Akış indirmeyi bilinçli olarak tarayıcıda bırakır (nedeni uzantı panelindeki **Son kararlar**da yazar).
+4. Oturum gerektiren sitelerde uzantı ayarlarından isteğe bağlı **Çerez izni**ni verin veya Akış'ta **Hesaplar ve site girişleri**ni kullanın.
+5. Linux'ta Snap/Flatpak tarayıcıları sanal alan kısıtı nedeniyle yerel sokete erişemeyebilir; bu durumda **Genel → Panoyu izle** veya sürükle-bırak kullanabilirsiniz.
 
 [Genel ayarlar](akis:general)
 
@@ -75,7 +76,13 @@ Akış'ın tarayıcı uzantısı henüz yok; tarayıcı indirmeleri Akış'a ken
 
 ## Magnet ve torrent {#magnet}
 
-Akış henüz torrent indirmiyor. Magnet bağlantıları ekleme penceresinde "eklenemez" listesinde nedeniyle görünür; bu yüzden yavaş değil, hiç başlamazlar. Bir `.torrent` dosyasının bağlantısı sıradan bir dosya gibi iner, ama içindeki torrent indirilmez. Torrent desteği sonraki bir sürümde gelecek; o zamana dek bu bağlantılar için bir torrent istemcisi kullanın.
+Akış, `magnet:?` bağlantıları ve `.torrent` dosyalarını **BitTorrent ve RSS** penceresinden indirir (üst çubuktaki mıknatıs simgesi veya adres kutusuna `magnet:?` yapıştırma). Magnet yavaş kalıyorsa:
+
+1. **BitTorrent → Ayarlar ve Güvenlik** sekmesinde **DHT**, **uTP** ve **gelen bağlantı** seçeneklerinin gereksiz yere kapalı olmadığını kontrol edin.
+2. **Tracker'lar** sekmesinden güncel bir tracker ekleyin veya **Yeniden duyur** düğmesine basın.
+3. IP engel listesi (blocklist) etkinse hedefin yanlışlıkla engellenmediğinden emin olun.
+4. Video dosyasını indirilirken izlemek için **Sıralı indirme**yi açın (ilk ve son parça önceliklendirilir).
+5. Debrid hesabınız varsa magnet'i **Hesaplar → Debrid** üzerinden bulut sunucuya da gönderebilirsiniz.
 
 ## Akış çok bellek kullanıyor {#bellek}
 
