@@ -13,6 +13,10 @@ use url::Url;
 
 use super::cnl::is_public_ip;
 use super::{Manager, ManagerError, now_ms};
+pub use super::wasm_vm::{
+    DEFAULT_WASM_FUEL, MAX_WASM_PAGES, WASM_PAGE_SIZE, WasmExecResult, WasmSandbox, WasmTrap,
+    execute_wasm_plugin, run_wasm_url_rewriter,
+};
 
 const PLUGINS_KEY: &str = "installed_plugins";
 const MAX_WASM_BYTES: usize = 16 * 1024 * 1024;

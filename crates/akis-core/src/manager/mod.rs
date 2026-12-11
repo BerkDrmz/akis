@@ -39,6 +39,7 @@ pub mod torrent;
 pub mod torrent_rss;
 pub mod torrent_stream;
 pub mod video;
+pub mod wasm_vm;
 pub mod zsync;
 mod preview;
 mod queues;
