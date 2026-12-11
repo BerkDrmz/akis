@@ -13,6 +13,7 @@ import {
   type Record as DownloadRecord,
 } from "@/lib/engine";
 import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain";
+import { throttleApi, type QuotaStatus, type ThrottleConfig } from "@/lib/engineExtra";
 import { plural, t } from "@/lib/i18n";
 import { cn, formatBytes, formatEta } from "@/lib/utils";
 import { canKeep, canPause, canResume, displayName, hostOf, toItem } from "@/lib/view";
@@ -53,7 +54,7 @@ const AFTER_OPTIONS: { value: AfterDownload; label: string; countdown?: boolean 
   { value: "shutdown", label: t("Bilgisayarı kapat", "Shut down computer"), countdown: true },
 ];
 
-type TabId = "connections" | "after";
+type TabId = "connections" | "limit" | "after";
 
 /**
  * İlerleme penceresi (C01, C04): indirme durumu, devam edilebilirlik, sunucu konumu (C03),
@@ -70,6 +71,9 @@ export function Progress() {
   const [after, setAfter] = useState<AfterDownload>("nothing");
   const [hibernate, setHibernate] = useState(false);
   const [tab, setTab] = useState<TabId>("connections");
+  const [throttle, setThrottle] = useState<ThrottleConfig | null>(null);
+  const [quota, setQuota] = useState<QuotaStatus | null>(null);
+  const [limitKbs, setLimitKbs] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const minId = useId();
@@ -94,6 +98,12 @@ export function Progress() {
   useEffect(() => {
     void loadExplanations();
     engine.canHibernate().then(setHibernate).catch(() => {});
+    throttleApi.get().then((cfg) => {
+      setThrottle(cfg);
+      const cur = cfg.per_download_bps[String(id)] ?? 0;
+      setLimitKbs(cur > 0 ? String(Math.round(cur / 1024)) : "");
+    }).catch(() => {});
+    throttleApi.quota().then(setQuota).catch(() => {});
     load();
     const off = engine.onEvent((e) => {
       if (e.kind === "progress" && e.id === id) {
@@ -351,6 +361,21 @@ export function Progress() {
               <button
                 type="button"
                 role="tab"
+                aria-selected={tab === "limit"}
+                onClick={() => setTab("limit")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  tab === "limit" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t("Hız sınırı", "Speed limit")}
+                {((throttle?.per_download_bps[String(id)] ?? 0) > 0 || (throttle?.enabled && (throttle.global_bps > 0 || throttle.only_this_download === id))) && (
+                  <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={tab === "after"}
                 onClick={() => setTab("after")}
                 className={cn(
@@ -459,6 +484,84 @@ export function Progress() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {settings.show_tabs && tab === "limit" && (
+          <div role="tabpanel" className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="font-medium" htmlFor="dl-limit-kbs">
+                {t("Bu indirme sınırı (KB/sn)", "Limit for this download (KB/s)")}
+              </label>
+              <input
+                id="dl-limit-kbs"
+                type="number"
+                min={0}
+                step={64}
+                value={limitKbs}
+                onChange={(e) => setLimitKbs(e.target.value)}
+                placeholder={t("0 = sınırsız", "0 = unlimited")}
+                className="h-7 w-28 rounded-md border border-border bg-transparent px-2 text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  const kb = Math.max(0, Number(limitKbs) || 0);
+                  throttleApi.setDownloadLimit(id, kb * 1024).then(setThrottle, (e) => setError(errorText(e)));
+                }}
+              >
+                {t("Uygula", "Apply")}
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                [0, t("Sınırsız", "Unlimited")],
+                [512, "512 KB/s"],
+                [2048, "2 MB/s"],
+                [5120, "5 MB/s"],
+                [10240, "10 MB/s"],
+              ].map(([kb, lbl]) => (
+                <button
+                  key={String(kb)}
+                  type="button"
+                  onClick={() => {
+                    const n = Number(kb);
+                    setLimitKbs(n > 0 ? String(n) : "");
+                    throttleApi.setDownloadLimit(id, n * 1024).then(setThrottle, (e) => setError(errorText(e)));
+                  }}
+                  className="rounded-md border border-border px-2 py-0.5 text-11 hover:bg-muted"
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            {throttle && (
+              <label className="flex items-center gap-2 text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={throttle.enabled && throttle.only_this_download === id}
+                  onChange={(e) => {
+                    const next: ThrottleConfig = {
+                      ...throttle,
+                      enabled: e.target.checked ? true : throttle.enabled,
+                      only_this_download: e.target.checked ? id : null,
+                    };
+                    throttleApi.set(next).then(setThrottle, (err) => setError(errorText(err)));
+                  }}
+                />
+                {t("Yalnızca bu indirmeye öncelik ver (diğerlerini 64 KB/sn'ye kıs)", "Focus on this download only (throttle others to 64 KB/s)")}
+              </label>
+            )}
+            {quota && quota.enabled && (
+              <p className="text-11 text-muted-foreground">
+                {t(
+                  `Kota (${quota.window_hours} saat): ${formatBytes(quota.used_bytes)} / ${formatBytes(quota.max_bytes)}`,
+                  `Quota (${quota.window_hours}h): ${formatBytes(quota.used_bytes)} / ${formatBytes(quota.max_bytes)}`,
+                )}
+              </p>
+            )}
           </div>
         )}
 

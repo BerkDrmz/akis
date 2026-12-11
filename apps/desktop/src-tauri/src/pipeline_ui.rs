@@ -12,6 +12,7 @@ use akis_core::manager::pipeline::{
 };
 use akis_core::manager::stats::{StatsSummary, StatsWindow, TimelineEvent};
 use akis_core::manager::sync::{SyncReport, SyncStatus};
+use akis_core::manager::throttle::{QuotaStatus, ThrottleConfig};
 use akis_core::{AddRequest, DownloadId, DownloadSettings, Record};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State};
@@ -428,4 +429,31 @@ pub fn ecosystem_set_finder_tag(
         .ok_or("İndirme bulunamadı.")?;
     let path = rec.path.ok_or("Dosya yolu yok.")?;
     set_macos_finder_tags(&path, &[(tag.as_str(), color)])
+}
+
+#[tauri::command]
+pub fn throttle_config_get(m: State<'_, Mgr>) -> ThrottleConfig {
+    m.throttle_config()
+}
+
+#[tauri::command]
+pub fn throttle_config_set(
+    m: State<'_, Mgr>,
+    config: ThrottleConfig,
+) -> Result<ThrottleConfig, String> {
+    m.set_throttle_config(config).map_err(err)
+}
+
+#[tauri::command]
+pub fn throttle_set_download_limit(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+    bps: u64,
+) -> Result<ThrottleConfig, String> {
+    m.set_download_speed_limit(id, bps).map_err(err)
+}
+
+#[tauri::command]
+pub fn quota_status(m: State<'_, Mgr>) -> QuotaStatus {
+    m.quota_status()
 }

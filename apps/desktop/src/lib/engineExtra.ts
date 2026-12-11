@@ -27,3 +27,43 @@ export const syncApi = {
   importEncrypted: (passphrase: string, force: boolean) =>
     invoke<SyncReport | null>("sync_import_encrypted", { passphrase, force }),
 };
+
+/** C04 / C11 / C12: Hız sınırlayıcı ve veri kotası köprüsü. */
+export type ThrottleWindow = {
+  name: string;
+  start_hour: number;
+  end_hour: number;
+  limit_bps: number;
+};
+
+export type QuotaConfig = {
+  enabled: boolean;
+  window_hours: number;
+  max_bytes: number;
+};
+
+export type ThrottleConfig = {
+  enabled: boolean;
+  global_bps: number;
+  per_download_bps: Record<string, number>;
+  per_queue_bps: Record<string, number>;
+  only_this_download: number | null;
+  windows: ThrottleWindow[];
+  quota: QuotaConfig | null;
+};
+
+export type QuotaStatus = {
+  enabled: boolean;
+  window_hours: number;
+  max_bytes: number;
+  used_bytes: number;
+  remaining_bytes: number;
+  exceeded: boolean;
+};
+
+export const throttleApi = {
+  get: () => invoke<ThrottleConfig>("throttle_config_get"),
+  set: (config: ThrottleConfig) => invoke<ThrottleConfig>("throttle_config_set", { config }),
+  setDownloadLimit: (id: number, bps: number) => invoke<ThrottleConfig>("throttle_set_download_limit", { id, bps }),
+  quota: () => invoke<QuotaStatus>("quota_status"),
+};
