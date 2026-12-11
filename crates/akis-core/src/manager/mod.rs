@@ -20,6 +20,7 @@ pub mod integrity;
 pub mod mcp;
 pub mod pipeline;
 pub mod remote;
+pub mod stats;
 pub mod streams;
 pub mod tools;
 pub mod torrent;

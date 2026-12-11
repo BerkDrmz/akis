@@ -5,7 +5,7 @@ import { DownloadSettingsForm } from "@/components/DownloadDialogs";
 import { FileGlyph, FolderField, Note, Pill, Row, Segmented, typeLabel } from "@/components/add/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
-import { algoLabel, ALGOS, engine, errorText, type Check, type LogEntry, type Sum } from "@/lib/engine";
+import { algoLabel, ALGOS, engine, errorText, type Check, type LogEntry, type Sum, type TimelineEvent } from "@/lib/engine";
 import { canKeep, displayName, formatDate, hostOf, statusText, type Item } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { ServerPlace } from "@/components/ServerPlace";
@@ -91,8 +91,10 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 export function PropertiesDialog({ item, tab: initial = "general", focusName, focusLink, onClose }: Props) {
   const [tab, setTab] = useState<PropTab>(initial);
   const [log, setLog] = useState<LogEntry[]>([]);
+  const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   useEffect(() => {
     engine.history(item.id).then(setLog, () => setLog([]));
+    engine.downloadTimeline(item.id).then(setTimeline, () => setTimeline([]));
   }, [item.id, item.updated_at, item.status]);
   const last = useMemo(() => lastAttempt(log), [log]);
   const name = displayName(item);
@@ -132,7 +134,7 @@ export function PropertiesDialog({ item, tab: initial = "general", focusName, fo
             {tab === "general" && <General item={item} last={last} focusName={focusName} focusLink={focusLink} onClose={onClose} />}
             {tab === "connection" && <Connection item={item} />}
             {tab === "checksum" && <Checksums item={item} />}
-            {tab === "history" && <History log={log} />}
+            {tab === "history" && <History timeline={timeline} />}
           </motion.div>
         </AnimatePresence>
       </div>
@@ -402,29 +404,48 @@ function Checksums({ item }: { item: Item }) {
   );
 }
 
-function History({ log }: { log: LogEntry[] }) {
-  if (!log.length)
+function fmtDelta(ms: number | null): string | null {
+  if (ms == null || ms <= 0) return null;
+  if (ms < 1000) return `+${ms} ms`;
+  const secs = ms / 1000;
+  if (secs < 60) return `+${secs.toFixed(1)} s`;
+  const mins = Math.floor(secs / 60);
+  const rem = Math.round(secs % 60);
+  return `+${mins}m ${rem}s`;
+}
+
+function History({ timeline }: { timeline: TimelineEvent[] }) {
+  if (!timeline.length)
     return (
       <div className="grid justify-items-center gap-1 rounded-lg border border-dashed border-border px-4 py-6 text-center text-muted-foreground">
         <p className="text-sm font-medium text-foreground/80">{t("Henüz geçmiş kaydı yok", "No history entries yet")}</p>
-        <p className="max-w-xs text-xs">{t("İndirme başladığında bağlantı denemeleri, yönlendirmeler ve durum değişiklikleri burada görünür.", "Connection attempts, redirects, and status changes appear here once the download starts.")}</p>
+        <p className="max-w-xs text-xs">{t("İndirme başladığında bağlantı denemeleri, yönlendirmeler, işlem hattı adımları ve durum değişiklikleri burada görünür.", "Connection attempts, redirects, pipeline actions, and status changes appear here once the download starts.")}</p>
       </div>
     );
-  const list = [...log].reverse();
+  const list = [...timeline].reverse();
   return (
     <ol className="relative grid max-h-80 gap-0 overflow-y-auto pr-1">
       {list.map((e, i) => {
-        const bad = e.kind === "failed" || e.kind === "checksum_mismatch" || e.kind.endsWith("_failed") || e.kind === "needs_link";
-        const good = e.kind === "done" || e.kind === "checksum";
+        const bad = e.tone === "warn";
+        const good = e.tone === "good";
+        const delta = fmtDelta(e.delta_ms);
         return (
-          <li key={i} className="grid grid-cols-[7.5rem_1rem_1fr] gap-2 py-1.5">
-            <span className="pt-px text-right text-11 text-muted-foreground tabular-nums">{time.format(e.at)}</span>
+          <li key={`${e.at}-${i}`} className="grid grid-cols-[7.5rem_1rem_1fr] gap-2 py-1.5">
+            <span className="pt-px text-right text-11 text-muted-foreground tabular-nums">
+              {time.format(e.at)}
+              {delta && <span className="block text-[10px] opacity-70">{delta}</span>}
+            </span>
             <span className="relative flex justify-center">
               <span className={cn("mt-1.5 size-1.5 rounded-full", bad ? "bg-amber-500" : good ? "bg-success" : "bg-muted-foreground/60")} aria-hidden />
               {i < list.length - 1 && <span className="absolute top-4 -bottom-3 w-px bg-border" aria-hidden />}
             </span>
             <span className="min-w-0 text-13">
               {KINDS[e.kind] ?? e.kind}
+              {e.source === "pipeline" && (
+                <span className="ml-1.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
+                  {t("kural", "rule")}
+                </span>
+              )}
               {e.detail && e.kind !== "added" && <span className="block truncate text-xs text-muted-foreground select-text" title={e.detail}>{e.detail}</span>}
             </span>
           </li>

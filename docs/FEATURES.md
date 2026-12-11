@@ -23,9 +23,9 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 17 | P1 | BitTorrent v2 ve hybrid (BEP 52), webseed (BEP 19), NAT-PMP/PCP. | yok | |
 | 18 | P1 | İçerik özetiyle kopya tespiti | var | `manager/integrity.rs::index_and_find_content_duplicates` + sağ tık menüsü: tamamlanan dosyaları SHA-256 ile dizinler, farklı/aynı URL ayrımıyla kopyaları tespit eder (`tests/p1_integrity.rs`) |
 | 19 | P1 | Yan dosyadan otomatik özet bulma | var | `manager/integrity.rs::discover_sidecar_integrity` + sağ tık menüsü: `.sha256`/`.sha256sum`/`SHA256SUMS(.txt)` (GNU/BSD biçimleri) ve `.minisig`/`.asc`/`.sig` otomatik keşfi ve SHA-256 doğrulama (`tests/p1_integrity.rs`) |
-| 20 | P1 | İstatistik paneli | yok | |
-| 21 | P1 | İndirme başına olay zaman çizelgesi | yok | |
-| 22 | P1 | Komut paleti | yok | |
+| 20 | P1 | İstatistik paneli | var | `manager/stats.rs` + `StatsDialog.tsx`: son 24 saat / 7 gün / 30 gün / tüm zamanlar toplam veri, ortalama hız, başarı oranı, kategori dağılımı, en hızlı ve en yavaş sunucular (`tests/p1_stats.rs`) |
+| 21 | P1 | İndirme başına olay zaman çizelgesi | var | `stats.rs::download_timeline` + `PropertiesDialog.tsx` Geçmiş sekmesi: çekirdek olayları + kural/işlem hattı eylemlerini birleştiren ve adımlar arası süre farkını (`delta_ms`) gösteren zaman çizelgesi (`tests/p1_stats.rs`) |
+| 22 | P1 | Komut paleti | var | `CommandPalette.tsx` + `App.tsx` + `ShortcutsDialog.tsx`: `⌘K` / `Ctrl+K` ile tüm pencereler, ayarlar, kuyruklar ve eylemlere klavyeden anında arama (`tsc -b`, Vite) |
 | 23 | P1 | HLS/DASH indirilirken önizleme | yok | |
 | 24 | P1 | macOS ekosistemi | yok | |
 | 25 | P1 | Windows ekosistemi | yok | |

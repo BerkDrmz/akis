@@ -5,6 +5,7 @@ use akis_core::manager::pipeline::{
     AntivirusConfig, AvScanReport, NotifyChannel, PipelineLogEntry, PipelineRule,
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
 };
+use akis_core::manager::stats::{StatsSummary, StatsWindow, TimelineEvent};
 use akis_core::{DownloadId, Record};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State};
@@ -224,4 +225,17 @@ pub async fn integrity_verify_sidecar(
     m.discover_sidecar_integrity(&rec.url, &path)
         .await
         .map_err(err)
+}
+
+#[tauri::command]
+pub fn stats_summary(m: State<'_, Mgr>, window: StatsWindow) -> Result<StatsSummary, String> {
+    m.stats_summary(window).map_err(err)
+}
+
+#[tauri::command]
+pub fn download_timeline(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+) -> Result<Vec<TimelineEvent>, String> {
+    m.download_timeline(id).map_err(err)
 }

@@ -351,3 +351,46 @@ export interface SidecarDiscoveryReport {
   signature_status: "not_found" | "found_unverified" | "verified" | "failed";
   detail: string;
 }
+
+/** §13 #20–#21: İstatistik paneli ve olay zaman çizelgesi tipleri. */
+export type StatsWindow = "day" | "week" | "month" | "all";
+
+export interface HostStat {
+  host: string;
+  downloads: number;
+  completed: number;
+  failed: number;
+  bytes: number;
+  avg_bps: number;
+}
+
+export interface CategoryStat {
+  category: string;
+  count: number;
+  bytes: number;
+}
+
+export interface StatsSummary {
+  window: StatsWindow;
+  total_downloads: number;
+  completed: number;
+  failed: number;
+  active: number;
+  success_rate_pct: number;
+  total_bytes: number;
+  total_active_secs: number;
+  avg_bps: number;
+  fastest_hosts: HostStat[];
+  slowest_hosts: HostStat[];
+  top_hosts_by_bytes: HostStat[];
+  categories: CategoryStat[];
+}
+
+export interface TimelineEvent {
+  at: number;
+  kind: string;
+  detail: string | null;
+  source: "core" | "pipeline" | string;
+  tone: "good" | "warn" | "info" | string;
+  delta_ms: number | null;
+}

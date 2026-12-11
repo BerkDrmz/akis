@@ -21,7 +21,10 @@ import type {
   RemoteStatus,
   SendOutcome,
   SidecarDiscoveryReport,
+  StatsSummary,
+  StatsWindow,
   StreamDownloadOutcome,
+  TimelineEvent,
   ToolKind,
   ToolsConfig,
   ToolStatus,
@@ -1362,6 +1365,8 @@ export const engine = {
     }),
   integrityFindDuplicates: (id: number) => invoke<ContentDuplicate[]>("integrity_find_duplicates", { id }),
   integrityVerifySidecar: (id: number) => invoke<SidecarDiscoveryReport>("integrity_verify_sidecar", { id }),
+  statsSummary: (window: StatsWindow) => invoke<StatsSummary>("stats_summary", { window }),
+  downloadTimeline: (id: number) => invoke<TimelineEvent[]>("download_timeline", { id }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

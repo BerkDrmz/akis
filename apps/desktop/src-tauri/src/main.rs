@@ -978,6 +978,8 @@ fn main() {
             pipeline_ui::pipeline_dry_run,
             pipeline_ui::integrity_find_duplicates,
             pipeline_ui::integrity_verify_sidecar,
+            pipeline_ui::stats_summary,
+            pipeline_ui::download_timeline,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

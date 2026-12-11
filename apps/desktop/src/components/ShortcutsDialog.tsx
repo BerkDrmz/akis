@@ -31,6 +31,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     title: t("Genel", "General"),
     rows: [
       { keys: [["mod", "L"]], what: t("Bağlantı kutusuna git", "Go to the link field") },
+      { keys: [["mod", "K"]], what: t("Komut paleti (tüm eylem ve pencereler)", "Command palette (all actions and windows)") },
       { keys: [["mod", "N"]], what: t("Bağlantı ekle penceresi", "Add link window") },
       { keys: [["shift", "mod", "G"]], what: t("Bağlantı toplayıcı (paket, klasör, HF, GitHub, Drive)", "Link grabber (packages, folders, HF, GitHub, Drive)") },
       { keys: [["mod", "B"]], what: t("Panodan toplu ekle", "Bulk add from clipboard") },

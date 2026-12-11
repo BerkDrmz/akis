@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, BarChart3, Command, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
 import { AccountsDialog } from "@/components/AccountsDialog";
 import { AutomationDialog } from "@/components/AutomationDialog";
+import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
 import { PipelineDialog } from "@/components/PipelineDialog";
 import { RemoteDialog } from "@/components/RemoteDialog";
+import { StatsDialog } from "@/components/StatsDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
 import { VideoDialog, type MediaDialogTab } from "@/components/VideoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -117,6 +119,8 @@ export default function App() {
   const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab } | null>(null);
   const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
   const [showPipeline, setShowPipeline] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
@@ -410,6 +414,9 @@ export default function App() {
       } else if (k === "b" && !e.altKey) {
         e.preventDefault();
         setAdding({ tab: "links" });
+      } else if (k === "k" && !e.altKey) {
+        e.preventDefault();
+        setShowPalette((o) => !o);
       } else if (k === "g" && e.shiftKey && !e.altKey) {
         e.preventDefault();
         setGrabber({});
@@ -1453,6 +1460,40 @@ export default function App() {
         {remoteDialog && <RemoteDialog initialTarget={remoteDialog.target} onClose={() => setRemoteDialog(null)} />}
       </AnimatePresence>
       <AnimatePresence>{showPipeline && <PipelineDialog onClose={() => setShowPipeline(false)} />}</AnimatePresence>
+      <AnimatePresence>{showStats && <StatsDialog onClose={() => setShowStats(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {showPalette && (
+          <CommandPalette
+            onClose={() => setShowPalette(false)}
+            commands={([
+              { id: "add", label: t("Yeni indirme / Toplu ekle", "New download / Bulk add"), group: t("Ekle", "Add"), hint: `${modKey}N`, run: () => setAdding({}) },
+              { id: "grab", label: t("Bağlantı toplayıcı", "Link grabber"), group: t("Araçlar", "Tools"), hint: isMac ? "⇧⌘G" : "Ctrl+Shift+G", run: () => setGrabber({}) },
+              { id: "video", label: t("Video, ses ve canlı yayın", "Video, audio & live streams"), group: t("Medya", "Media"), keywords: "yt-dlp hls dash", run: () => setVideoDialog({ tab: "video" }) },
+              { id: "gallery", label: t("Resim galerisi indir", "Download image gallery"), group: t("Medya", "Media"), keywords: "gallery-dl flickr imgur pixiv", run: () => setVideoDialog({ tab: "gallery" }) },
+              { id: "torrent", label: t("BitTorrent, Magnet ve RSS", "BitTorrent, Magnet & RSS"), group: t("Araçlar", "Tools"), keywords: "magnet torrent rss", run: () => setTorrentDialog({}) },
+              { id: "stats", label: t("İstatistikler (Gün/Hafta/Ay)", "Statistics dashboard"), group: t("Görünüm", "View"), keywords: "speed hosts success rate", run: () => setShowStats(true) },
+              { id: "pipeline", label: t("Kural motoru, bildirimler ve antivirüs", "Rule pipeline, notifications & AV"), group: t("Otomasyon", "Automation"), keywords: "ntfy telegram discord webhook clamav", run: () => setShowPipeline(true) },
+              { id: "remote", label: t("Uzaktan kontrol ve Cihaza Gönder", "Remote control & Send to device"), group: t("Ağ", "Network"), keywords: "lan qr pair docker", run: () => setRemoteDialog({}) },
+              { id: "automation", label: t("Otomasyon API, aria2 ve MCP", "Automation API, aria2 & MCP"), group: t("Otomasyon", "Automation"), keywords: "rpc token mcp", run: () => setShowAutomation(true) },
+              { id: "accounts", label: t("Hesaplar, Debrid ve site girişleri", "Accounts, Debrid & site logins"), group: t("Ayarlar", "Settings"), run: () => setShowAccounts(true) },
+              { id: "browsers", label: t("Tarayıcı entegrasyonu", "Browser integration"), group: t("Ayarlar", "Settings"), run: () => setShowBrowsers(true) },
+              { id: "connections", label: t("Bağlantılar ve site kuralları", "Connections & site rules"), group: t("Ayarlar", "Settings"), run: () => setShowConnections(true) },
+              { id: "network", label: t("Ağ, proxy ve DNS ayarları", "Network, proxy & DNS"), group: t("Ayarlar", "Settings"), run: () => setShowNetwork(true) },
+              { id: "general", label: t("Genel ayarlar ve temalar", "General settings & themes"), group: t("Ayarlar", "Settings"), hint: `${modKey},`, run: () => setShowGeneral(true) },
+              { id: "pause-all", label: t("Tüm indirmeleri duraklat", "Pause all downloads"), group: t("Denetim", "Control"), run: () => act(engine.pauseAll()) },
+              { id: "diagnose", label: t("Neden indiremiyorum? (Ağ teşhisi)", "Network diagnostics"), group: t("Yardım", "Help"), run: () => setDiagnose({ url: "", id: null }) },
+              ...queues.map((q): PaletteCommand => ({
+                id: `q-${q.id}`,
+                label: q.running
+                  ? t(`Kuyruğu durdur: ${queueName(q)}`, `Stop queue: ${queueName(q)}`)
+                  : t(`Kuyruğu başlat: ${queueName(q)}`, `Start queue: ${queueName(q)}`),
+                group: t("Kuyruklar", "Queues"),
+                run: () => act(q.running ? engine.stopQueue(q.id) : engine.startQueue(q.id)),
+              })),
+            ] as PaletteCommand[])}
+          />
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {grabber && (
           <LinkGrabberDialog
@@ -1571,6 +1612,8 @@ export default function App() {
             { label: t("Video, ses ve yardımcı araçlar…", "Video, audio & helper tools…"), icon: Film, onSelect: () => setVideoDialog({}) },
             { label: t("Uzaktan kontrol ve Cihaza Gönder…", "Remote control & Send to device…"), icon: Smartphone, onSelect: () => setRemoteDialog({}) },
             { label: t("Kural motoru, bildirim ve antivirüs…", "Rule pipeline, notifications & AV…"), icon: Workflow, onSelect: () => setShowPipeline(true) },
+            { label: t("İstatistikler…", "Statistics…"), icon: BarChart3, onSelect: () => setShowStats(true) },
+            { label: t("Komut paleti…", "Command palette…"), icon: Command, hint: `${modKey}K`, onSelect: () => setShowPalette(true) },
             { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
             { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
             { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },
