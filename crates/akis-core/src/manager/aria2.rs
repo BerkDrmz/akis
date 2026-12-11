@@ -327,17 +327,28 @@ impl Manager {
         allow_lan: bool,
         secret: String,
     ) -> std::io::Result<Aria2ServerHandle> {
+        let bind_ip: IpAddr = if allow_lan {
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+        } else {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        };
+        self.start_aria2_rpc_on(bind_ip, port, secret).await
+    }
+
+    /// Belirli bir adreste dinler (ör. `akis serve --listen` ile aynı adres). Yerel ağa yalnızca
+    /// istenen adres açılır; `0.0.0.0` yalnızca açıkça verilirse kullanılır.
+    pub async fn start_aria2_rpc_on(
+        self: &Arc<Self>,
+        bind_ip: IpAddr,
+        port: u16,
+        secret: String,
+    ) -> std::io::Result<Aria2ServerHandle> {
         if secret.trim().is_empty() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "aria2 gizli anahtarı zorunludur",
             ));
         }
-        let bind_ip: IpAddr = if allow_lan {
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-        } else {
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
-        };
         let listener = TcpListener::bind((bind_ip, port)).await?;
         let addr = listener.local_addr()?;
         let (tx, mut rx) = watch::channel(false);

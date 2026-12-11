@@ -205,6 +205,23 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+/// Düz HTTP yalnızca bu bilgisayardaki alıcıya: adres ayrıştırılır, ana makine gerçekten
+/// `localhost` ya da geri döngü IP'si olmalı (`http://127.0.0.1.ornek.com` geçmez).
+pub fn is_loopback_http(endpoint: &str) -> bool {
+    let Ok(u) = Url::parse(endpoint) else {
+        return false;
+    };
+    if u.scheme() != "http" {
+        return false;
+    }
+    match u.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 fn current_utc_hour() -> u8 {
     ((now_unix() / 3600).rem_euclid(24)) as u8
 }
@@ -457,7 +474,7 @@ pub fn find_antivirus_scanner(cfg: &AntivirusConfig) -> Option<PathBuf> {
 }
 
 /// §13 #12: Dosyayı ClamAV / Windows Defender veya kullanıcının seçtiği tarayıcıyla tarar.
-/// Çıkış kodu 0 → temiz, 1 → tehdit bulundu, diğerleri → hata.
+/// Çıkış kodu 0 → temiz, 1 → tehdit bulundu (Defender'da 2), diğerleri → hata.
 pub fn scan_file_antivirus(file: &Path, cfg: &AntivirusConfig) -> AvScanReport {
     let Some(scanner) = find_antivirus_scanner(cfg) else {
         return AvScanReport {
@@ -490,6 +507,11 @@ pub fn scan_file_antivirus(file: &Path, cfg: &AntivirusConfig) -> AvScanReport {
         cmd.args(["--no-summary"]).arg(file);
     }
 
+    let infected_code = if name.to_ascii_lowercase().contains("mpcmdrun") {
+        2
+    } else {
+        1
+    };
     match cmd.output() {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -505,20 +527,16 @@ pub fn scan_file_antivirus(file: &Path, cfg: &AntivirusConfig) -> AvScanReport {
                         detail
                     },
                 },
-                Some(1) | Some(2)
-                    if detail.to_ascii_lowercase().contains("found")
-                        || out.status.code() == Some(1) =>
-                {
-                    AvScanReport {
-                        verdict: AvVerdict::Infected,
-                        scanner: name,
-                        detail: if detail.is_empty() {
-                            "Tehdit algılandı!".into()
-                        } else {
-                            detail
-                        },
-                    }
-                }
+                // ClamAV ve çoğu tarayıcı: 1 = tehdit, 2 = hata. Windows Defender (MpCmdRun): 2 = tehdit.
+                Some(c) if c == infected_code => AvScanReport {
+                    verdict: AvVerdict::Infected,
+                    scanner: name,
+                    detail: if detail.is_empty() {
+                        "Tehdit algılandı!".into()
+                    } else {
+                        detail
+                    },
+                },
                 code => AvScanReport {
                     verdict: AvVerdict::Error,
                     scanner: name,
@@ -655,8 +673,7 @@ impl Manager {
         let allow_http = self
             .allow_insecure_http
             .load(std::sync::atomic::Ordering::Relaxed)
-            || ch.endpoint.starts_with("http://127.0.0.1")
-            || ch.endpoint.starts_with("http://localhost");
+            || is_loopback_http(&ch.endpoint);
         let client = self.network().client_with(allow_http, &[], None)?;
 
         let req = match ch.kind {
@@ -757,8 +774,14 @@ impl Manager {
         let rules = self.pipeline_rules();
         let mut reports = Vec::new();
         let mut current_path = rec.path.clone();
+        // Antivirüs tehdit bulursa ya da tarayamazsa bu dosya için başka adım çalışmaz
+        // (taşıma, açma, betik, "temiz" bildirimi...).
+        let mut halted = false;
 
         for rule in rules {
+            if halted {
+                break;
+            }
             if !rule.enabled {
                 continue;
             }
@@ -776,8 +799,11 @@ impl Manager {
             }
             let mut steps = Vec::new();
             for action in &rule.actions {
+                if halted {
+                    break;
+                }
                 let step = self
-                    .execute_pipeline_action(rec, &mut current_path, action, dry_run)
+                    .execute_pipeline_action(rec, &mut current_path, action, dry_run, &mut halted)
                     .await;
                 if !dry_run {
                     let fname = current_path
@@ -815,6 +841,7 @@ impl Manager {
         current_path: &mut Option<PathBuf>,
         action: &PipelineAction,
         dry_run: bool,
+        halted: &mut bool,
     ) -> PipelineStepResult {
         match action {
             PipelineAction::VerifyChecksum => {
@@ -865,18 +892,42 @@ impl Manager {
                         detail: "Taranacak dosya yolu yok.".into(),
                     };
                 };
-                let rep = tokio::task::spawn_blocking(move || scan_file_antivirus(&path, &cfg))
+                let quarantine = cfg.quarantine_infected;
+                let scanned = path.clone();
+                let rep = tokio::task::spawn_blocking(move || scan_file_antivirus(&scanned, &cfg))
                     .await
                     .unwrap_or(AvScanReport {
                         verdict: AvVerdict::Error,
                         scanner: "scanner".into(),
                         detail: "tarama görevi iptal".into(),
                     });
+                let mut detail = format!("[{:?}] {}: {}", rep.verdict, rep.scanner, rep.detail);
+                match rep.verdict {
+                    AvVerdict::Infected => {
+                        *halted = true;
+                        if quarantine {
+                            let trash = self.trash_fn.read().unwrap().clone();
+                            match trash(&path) {
+                                Ok(()) => {
+                                    *current_path = None;
+                                    detail.push_str(" · Dosya çöpe taşındı.");
+                                }
+                                Err(e) => detail.push_str(&format!(" · Çöpe taşınamadı: {e}")),
+                            }
+                        }
+                        detail.push_str(" · Sonraki adımlar çalıştırılmadı.");
+                    }
+                    AvVerdict::Error => {
+                        *halted = true;
+                        detail.push_str(" · Tarama tamamlanamadı; sonraki adımlar çalıştırılmadı.");
+                    }
+                    AvVerdict::Clean | AvVerdict::Unavailable => {}
+                }
                 PipelineStepResult {
                     action: "scan_antivirus".into(),
                     ok: rep.verdict == AvVerdict::Clean,
                     dry_run: false,
-                    detail: format!("[{:?}] {}: {}", rep.verdict, rep.scanner, rep.detail),
+                    detail,
                 }
             }
             PipelineAction::ExtractArchive { trash_after } => {
@@ -1125,40 +1176,117 @@ async fn send_smtp_mail(
     title: &str,
     message: &str,
 ) -> Result<String, ManagerError> {
-    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    use tokio::io::{AsyncWriteExt as _, BufReader};
     use tokio::net::TcpStream;
 
+    // Alıcı adresi SMTP komutuna girer: satır sonu ya da köşeli ayraç komut sızdırabilir.
     let to = ch
         .target
         .as_deref()
-        .filter(|s| s.contains('@'))
+        .map(str::trim)
+        .filter(|s| s.contains('@') && !s.contains(['\r', '\n', '<', '>', ' ']))
         .ok_or_else(|| ManagerError::Refused("SMTP alıcı adresi geçersiz.".into()))?;
+    let refused = |m: String| ManagerError::Refused(m);
     let stream = tokio::time::timeout(NOTIFY_TIMEOUT, TcpStream::connect(ch.endpoint.trim()))
         .await
-        .map_err(|_| ManagerError::Refused("SMTP bağlantısı zaman aşımı.".into()))?
-        .map_err(|e| ManagerError::Refused(format!("SMTP bağlanamadı: {e}")))?;
+        .map_err(|_| refused("SMTP bağlantısı zaman aşımı.".into()))?
+        .map_err(|e| refused(format!("SMTP bağlanamadı: {e}")))?;
     let (r, mut w) = stream.into_split();
     let mut reader = BufReader::new(r);
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line).await;
 
-    for cmd in [
-        "EHLO akis.local\r\n".to_string(),
-        "MAIL FROM:<akis@localhost>\r\n".to_string(),
-        format!("RCPT TO:<{to}>\r\n"),
-        "DATA\r\n".to_string(),
+    let expect = async |reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
+                        step: &str,
+                        ok: &[u16]|
+           -> Result<(), ManagerError> {
+        let (code, text) = tokio::time::timeout(NOTIFY_TIMEOUT, smtp_reply(reader))
+            .await
+            .map_err(|_| refused(format!("SMTP yanıtı gelmedi ({step}).")))??;
+        if ok.contains(&code) {
+            Ok(())
+        } else {
+            Err(refused(format!(
+                "SMTP sunucusu reddetti ({step}): {code} {text}"
+            )))
+        }
+    };
+
+    expect(&mut reader, "bağlantı", &[220]).await?;
+    for (cmd, step, ok) in [
+        ("EHLO akis.local\r\n".to_string(), "EHLO", &[250][..]),
+        (
+            "MAIL FROM:<akis@localhost>\r\n".to_string(),
+            "MAIL FROM",
+            &[250][..],
+        ),
+        (format!("RCPT TO:<{to}>\r\n"), "RCPT TO", &[250, 251][..]),
+        ("DATA\r\n".to_string(), "DATA", &[354][..]),
     ] {
         w.write_all(cmd.as_bytes())
             .await
-            .map_err(|e| ManagerError::Refused(e.to_string()))?;
-        line.clear();
-        let _ = reader.read_line(&mut line).await;
+            .map_err(|e| refused(e.to_string()))?;
+        expect(&mut reader, step, ok).await?;
     }
-    let body = format!(
-        "Subject: {title}\r\nFrom: akis@localhost\r\nTo: {to}\r\n\r\n{message}\r\n.\r\nQUIT\r\n"
-    );
-    w.write_all(body.as_bytes())
+    w.write_all(smtp_message(to, title, message).as_bytes())
         .await
-        .map_err(|e| ManagerError::Refused(e.to_string()))?;
+        .map_err(|e| refused(e.to_string()))?;
+    expect(&mut reader, "ileti", &[250]).await?;
+    let _ = w.write_all(b"QUIT\r\n").await;
     Ok(format!("SMTP iletisi gönderildi → {to}"))
+}
+
+/// Çok satırlı SMTP yanıtı (`250-…` … `250 …`): kod ve son satırın metni.
+async fn smtp_reply<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+) -> Result<(u16, String), ManagerError> {
+    use tokio::io::AsyncBufReadExt as _;
+    let mut line = String::new();
+    for _ in 0..64 {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .await
+            .map_err(|e| ManagerError::Refused(format!("SMTP okunamadı: {e}")))?;
+        if n == 0 {
+            return Err(ManagerError::Refused("SMTP bağlantısı kapandı.".into()));
+        }
+        let t = line.trim_end();
+        let code = t
+            .get(..3)
+            .and_then(|c| c.parse::<u16>().ok())
+            .ok_or_else(|| ManagerError::Refused(format!("SMTP yanıtı anlaşılamadı: {t}")))?;
+        if t.as_bytes().get(3) != Some(&b'-') {
+            return Ok((code, t.get(4..).unwrap_or("").to_string()));
+        }
+    }
+    Err(ManagerError::Refused("SMTP yanıtı çok uzun.".into()))
+}
+
+/// İleti gövdesi: konu RFC 2047 ile kodlanır, satır sonları CRLF olur, "." ile başlayan satır
+/// ikilenir (gövde erken bitmesin) ve `CRLF.CRLF` ile kapanır.
+fn smtp_message(to: &str, title: &str, message: &str) -> String {
+    let subject: String = title.chars().filter(|c| !c.is_control()).collect();
+    let subject = if subject.is_ascii() {
+        subject
+    } else {
+        format!(
+            "=?UTF-8?B?{}?=",
+            crate::links::base64_encode(subject.as_bytes())
+        )
+    };
+    let mut body = String::new();
+    for l in message
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+    {
+        if l.starts_with('.') {
+            body.push('.');
+        }
+        body.push_str(l);
+        body.push_str("\r\n");
+    }
+    format!(
+        "Subject: {subject}\r\nFrom: akis@localhost\r\nTo: {to}\r\nMIME-Version: 1.0\r\n\
+         Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{body}.\r\n"
+    )
 }

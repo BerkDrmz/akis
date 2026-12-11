@@ -823,7 +823,15 @@ async fn cmd_serve(a: &Args) -> i32 {
             .unwrap_or(akis_core::manager::aria2::DEFAULT_ARIA2_PORT);
         let secret = env_or(a.aria2_secret.as_deref(), "AKIS_ARIA2_SECRET")
             .unwrap_or_else(|| m.ensure_aria2_secret().unwrap_or_default());
-        match m.start_aria2_rpc(a_port, true, secret).await {
+        // aria2 de ana sunucuyla aynı adreste dinler; `--listen 127.0.0.1` verilince dışa açılmaz.
+        let bind: std::net::IpAddr = if listen.eq_ignore_ascii_case("localhost") {
+            std::net::Ipv4Addr::LOCALHOST.into()
+        } else {
+            listen
+                .parse()
+                .unwrap_or_else(|_| die(&format!("geçersiz dinleme adresi: {listen}")))
+        };
+        match m.start_aria2_rpc_on(bind, a_port, secret).await {
             Ok(h) => {
                 eprintln!("aria2 JSON-RPC dinliyor: http://{}/jsonrpc", h.addr);
                 aria2_srv = Some(h);
@@ -849,8 +857,13 @@ async fn cmd_serve(a: &Args) -> i32 {
         );
     } else {
         eprintln!(
-            "Akış headless sunucu dinliyor: http://{} (yalnızca LAN)\nParmak izi: {}\nİlk eşleştirme kodu (5 dk): {}\nQR URI: {}{}\nDurdurmak için Ctrl-C.",
+            "Akış headless sunucu dinliyor: http://{} ({})\nParmak izi: {}\nİlk eşleştirme kodu (5 dk): {}\nQR URI: {}{}\nDurdurmak için Ctrl-C.",
             srv.addr,
+            if srv.addr.ip().is_loopback() {
+                "yalnızca bu bilgisayar"
+            } else {
+                "yerel ağa açık"
+            },
             srv.fingerprint,
             pair.code,
             pair.qr_uri,

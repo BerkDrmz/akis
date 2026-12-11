@@ -1,0 +1,67 @@
+# Uçtan uca doğrulama: 2026-12-11
+
+Kapsam: `7bff838..bc6c928` arasındaki yaklaşık 60 commit. Yalnızca yerel deneme sunucuları
+(127.0.0.1), geçici `HOME` / veritabanı / indirme klasörü kullanıldı. İnternete, Anahtar
+Zinciri'ne ve sistem ayarlarına dokunulmadı. Masaüstü pencereleri ekranda henüz denenmedi.
+
+Durumlar: **ÇALIŞIYOR**, **KISMEN**, **BAĞLI DEĞİL** (kod ve testi var, kullanıcının ulaşabileceği
+yol yok), **YOK** (iddia edilen işlev kodda yok).
+
+## Düzeltilenler (aynı gün)
+
+- **aria2:** `akis serve --aria2` artık `--listen` adresinde dinliyor (`start_aria2_rpc_on`); `127.0.0.1` verilince dışa açılmıyor. Çıktı "yalnızca bu bilgisayar" / "yerel ağa açık" diye doğru yazıyor.
+- **Antivirüs:** tehdit ya da tarama hatasında o dosya için sonraki adımlar ve kurallar çalışmıyor; `quarantine_infected` açıksa dosya çöpe gidiyor; ClamAV'da 2 hata, Defender'da 2 tehdit sayılıyor.
+- **Webhook:** düz HTTP yalnızca ayrıştırılmış adresin ana makinesi `localhost` ya da geri döngü IP'siyse (`is_loopback_http`).
+- **SMTP:** her yanıt kodu denetleniyor (çok satırlı yanıtlar dahil); alıcıda satır sonu / köşeli ayraç reddediliyor; konu RFC 2047 ile kodlanıyor ve satır sonları atılıyor; "." ile başlayan satırlar ikileniyor. STARTTLS ve AUTH hâlâ yok.
+- Testler: `crates/akis-core/tests/pipeline_safety.rs`.
+- PARITY (K01–K06, K08, C12, I09, D01) ve FEATURES (#12, #13, #16, #17, #27, #29, #30, #31) bu rapora göre güncellendi.
+
+## 1. PARITY'de "var" görünen ama gerçekte olmayan / bağlı olmayanlar
+
+| Madde | Durum | Bulgu |
+|---|---|---|
+| K01–K08 BitTorrent | **YOK** | Eşler arası protokol (peer wire), DHT, UDP izleyici yok. `torrent-get` yalnızca kayıt açıyor, hiçbir bayt inmiyor (`manager/torrent.rs:314`, `:420`). `dht_enabled` yalnızca bayrak. Her kayda genel UDP izleyiciler ekleniyor ama kullanılmıyor. |
+| #17 WebSeed (BEP 19), BEP 52 v2 | **BAĞLI DEĞİL** | `fetch_webseed_range`, `create_bep52_torrent`, `parse_bep52_torrent` yalnızca testlerde. Saf v2 torrent'te `torrent-info` dosya listesini boş gösteriyor (`bencode.rs:335`). |
+| #16 WebDAV / S3 / SFTP / SMB | **BAĞLI DEĞİL** | `akis get dav:// s3:// sftp:// smb://` → "Desteklenmeyen şema". `protocols.rs` yalnızca testlerden çağrılıyor. SMB'de indirme işlevi hiç yok. WebDAV/S3 dosyayı tamamen belleğe alıyor (devam, ilerleme yok). SigV4 imzası AWS test vektörüyle doğru. |
+| #29 İmzalı WASM eklentileri | **BAĞLI DEĞİL** | Sanal alan iyi çalışıyor (yakıt, bellek, yetenek sınırları denendi). Ama eklenti kurma yolu yok; `verify_signed_plugin` yalnızca testlerden çağrılıyor; `wasm-run` imza denetlemiyor. |
+| C12 Veri kotası | **KISMEN** | Sayıyor ama durdurmuyor: kota aşıldıktan sonra 24 MB indirme sorunsuz tamamlandı. MB yerine MiB sayıyor. |
+| #31 Torrent akış sunucusu | Denenemedi | Torrent inmediği için akıtacak veri yok. |
+| K04 RSS, K06 engel listesi | KISMEN | Ayrıştırma testli; eklenen torrent yine inmiyor. |
+| M03 kapsamlı belirteçler | KISMEN | read/write/admin ayrımı doğru çalışıyor ama kullanıcının belirteç üretebileceği bir yol (CLI, API, arayüz) yok. |
+
+## 2. Güvenlik
+
+1. ~~**`akis serve --aria2` her zaman `0.0.0.0`'a bağlanıyor**, `--listen 127.0.0.1` verilse bile (`extra.rs:773` → `start_aria2_rpc(.., true, ..)`, `aria2.rs:333`).~~ Düzeltildi.
+2. ~~**Antivirüs sonucu hattı durdurmuyor:** `Infected` sonrası taşıma ve bildirim sürüyor (`pipeline.rs` ~706). `quarantine_infected` hiç okunmuyor. ClamAV'ın hata kodu 2 ("not found") virüs sayılıyor.~~ Düzeltildi.
+3. ~~**Webhook düz HTTP denetimi önekle yapılıyor:** `starts_with("http://127.0.0.1")`, `http://127.0.0.1.ornek.com` adresine Bearer belirteci açık gidebilir (koddan çıkarıldı).~~ Düzeltildi.
+4. **Eşleştirmedeki "parmak izi" TLS sertifikası değil**, rastgele bir dizi; taşıma düz HTTP (`remote.rs:397`).
+5. **CLI geçici veritabanıyla da gerçek Anahtar Zinciri'ni kullanıyor** (`Manager::new`, `manager/mod.rs:483`); `api on`, `aria2 on`, `pair-with` uygulamanın gerçek kayıtlarına yazar.
+
+## 3. Doğruluk hataları
+
+- **SMTP:** ~~sunucu 550/503 dönse de "gönderildi" diyor~~ (düzeltildi); STARTTLS ve AUTH yok (gerçek sağlayıcıyla çalışmaz); konu RFC 2047 kodlanmıyor.
+- **HLS (`download_hls_stream`):** SAMPLE-AES şifreli baytları olduğu gibi yazıyor; fMP4 `#EXT-X-MAP` ve `#EXT-X-BYTERANGE` yok sayılıyor (dosya iki kez birleştiriliyor); canlı liste VOD gibi alınıp "tamam" deniyor; ayrı ses akışı yok sayılıyor. Düz VOD ve AES-128 (açık/örtük IV, anahtar değişimi) doğru.
+- **PAC:** dize içinde `//` geçen satır (`"http://cdn.*"`) yorum sanılıp kuralı bozuyor, tüm betik `DIRECT` dönüyor (`pac.rs:208-212`). `dnsResolve`, `dnsDomainLevels`, `host ==` desteklenmiyor ve sessizce yanlış sayılıyor.
+- **İçe aktarıcılar (#30):** tarayıcı CSV'sinde `tab_url` sütunu `url`'den önce gelirse sayfa adresi alınıyor; tırnaklı virgül kesiliyor; yeni JSON `.crawljob` sessizce 0; eski `.crawljob`'da `filename=` tüm adreslere uygulanıyor; aria2 RPC/Motrix `uris[].uri` biçimi atlanıyor; masaüstü içe aktarmada `dir` doğrulanmıyor ve hatalar yutuluyor (`pipeline_ui.rs` ~322).
+- **Kural hattı saat koşulu UTC** (`current_utc_hour`); "22–06" Türkiye'de 01–09 oluyor.
+- **`akis protocols HTTPS`:** güvenilen sertifikalı yerel sunucuda başarısız (`protocol_cache.rs` ~165, güven listesini taşımayan istemci).
+- **Uzaktan gönderim:** alıcı yeniden başlayınca devam bilgisi kayboluyor (bellekte tutuluyor, `remote.rs:992`).
+- Küçükler: `torrent-create --piece-kb 1` sessizce 16 KB; saf v2'de `info_hash` alanı yanıltıcı; `akis get` `AKIS_DOWNLOADS`'u okumuyor (dosya çalışma klasörüne iniyor); `--allow-http` yardımda yok; MCP araç sayısı 21 (belgede 16); `update-helpers` güncellemiyor yalnızca denetliyor; WebDAV adları yüzde kodlu kalıyor; S3 uç nokta yol önekini siliyor; `get` ilerleme satırındaki hız yanlış.
+- #18 içerik kopyası ve #19 SHA256SUMS yalnızca masaüstü yolunda; CLI'dan çalışmıyor (masaüstünde denenmedi).
+
+## 4. Doğrulanıp çalışanlar
+
+- HTTPS çoklu bağlantılı indirme, sertifika parmak izi onayı, sunucu özetiyle SHA-256 doğrulaması.
+- Yarıda öldürülen indirmenin kaldığı yerden devamı.
+- **Hız sınırı (C11):** 2000 KB/sn'de 1941, 1000 KB/sn'de 1024 KB/sn ölçüldü; kapatınca 20 MB/sn.
+- Metalink 4 (bozuk özet doğru reddediliyor), `stats`, `where`, `why`, `diagnose`.
+- **Yerel API (M03):** OpenAPI 3.1, 401/403 ayrımı, `Origin` reddi, WebSocket olayları.
+- aria2 JSON-RPC (gizli anahtar zorunlu), MCP (21 araç, indirme ekleme denendi).
+- Eşleştirme (tek kullanımlık kod), 4 MiB parçalı gönderim + SHA-256, yol atlatma temizliği, `unpair`.
+- Şifreli ayar eşitleme: düz metin sızmıyor, yanlış parola ve bozuk dosya reddediliyor.
+- Torrent oluşturma (v1) ve magnet ayrıştırma: info hash bağımsız hesapla aynı.
+- WASM sanal alan sınırları, S3 SigV4 imzası, `zsync-manifest`, `stats`, `metered`, `wake-schedule` (yalnızca listeliyor ve komutu yazıyor).
+- yt-dlp / gallery-dl / ffmpeg yokken temiz hata.
+- Kural hattı kuru çalıştırması; webhook, ntfy, Discord ve Telegram istek biçimleri.
+
+Yeniden üretme betikleri: `/private/tmp/claude-501/s/867517176547/scratchpad/e2e/{http,torrent,api,misc}/`.
