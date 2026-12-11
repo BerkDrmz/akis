@@ -633,3 +633,36 @@ pub fn merge_live_parts(parts: &[PathBuf], output: &Path) -> Result<u64, String>
     out.flush().map_err(|e| e.to_string())?;
     Ok(total)
 }
+
+/// §13 #23: Sürmekte olan HLS akışının o ana kadar inmiş ardışık parçalarını (`.akis.segs/*.seg`)
+/// oynatılabilir geçici bir `.ts` önizleme dosyasında birleştirir; asıl parçaları bozmaz.
+pub fn preview_hls_segments(out_path: &Path, preview_path: &Path) -> Result<u64, String> {
+    let part_dir = out_path.with_extension("akis.segs");
+    if !part_dir.is_dir() {
+        return Err("Önizlenecek HLS parça klasörü bulunamadı.".into());
+    }
+    let mut segs: Vec<(u64, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(&part_dir).map_err(|e| e.to_string())?.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("seg")
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+            && let Ok(seq) = stem.parse::<u64>()
+        {
+            segs.push((seq, p));
+        }
+    }
+    if segs.is_empty() {
+        return Err("Henüz önizlenecek parça inmedi.".into());
+    }
+    segs.sort_by_key(|(seq, _)| *seq);
+    // Baştan itibaren kesintisiz (ardışık) parçaları al.
+    let mut contiguous = Vec::new();
+    let start_seq = segs[0].0;
+    for (expected, (seq, p)) in (start_seq..).zip(segs) {
+        if seq != expected {
+            break;
+        }
+        contiguous.push(p);
+    }
+    merge_live_parts(&contiguous, preview_path)
+}

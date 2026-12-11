@@ -394,3 +394,27 @@ export interface TimelineEvent {
   tone: "good" | "warn" | "info" | string;
   delta_ms: number | null;
 }
+
+/** §13 #15 & #30: Ölçülü bağlantı ve başka yöneticiden içe aktarma tipleri. */
+export type MeteredPolicy =
+  | { mode: "allow_all" }
+  | { mode: "pause_all" }
+  | { mode: "small_files_only"; max_mb: number };
+
+export interface MeteredConfig {
+  policy: MeteredPolicy;
+  skip_helper_updates: boolean;
+  manual_override: boolean | null;
+}
+
+export interface MeteredStatus {
+  is_metered: boolean;
+  source: string;
+  reason: string;
+}
+
+export interface ManagerImportBatch {
+  source: "aria2_session" | "j_downloader_crawljob" | "motrix_json" | "browser_history" | string;
+  tasks: { url: string; name: string | null; dir: string | null; package: string | null }[];
+  skipped: number;
+}

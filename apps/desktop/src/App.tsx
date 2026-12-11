@@ -1482,6 +1482,28 @@ export default function App() {
               { id: "general", label: t("Genel ayarlar ve temalar", "General settings & themes"), group: t("Ayarlar", "Settings"), hint: `${modKey},`, run: () => setShowGeneral(true) },
               { id: "pause-all", label: t("Tüm indirmeleri duraklat", "Pause all downloads"), group: t("Denetim", "Control"), run: () => act(engine.pauseAll()) },
               { id: "diagnose", label: t("Neden indiremiyorum? (Ağ teşhisi)", "Network diagnostics"), group: t("Yardım", "Help"), run: () => setDiagnose({ url: "", id: null }) },
+              {
+                id: "import-manager",
+                label: t("Başka yöneticiden içe aktar (aria2 / JD / Motrix / Tarayıcı)", "Import from aria2 / JDownloader / Motrix / Browser"),
+                group: t("İçe Aktar", "Import"),
+                keywords: "aria2 jdownloader crawljob motrix history",
+                run: () =>
+                  act(
+                    engine.importManagerFile(true).then((b) => {
+                      if (b) setInfo(t(`${b.tasks.length} görev içe aktarıldı (${b.source}).`, `Imported ${b.tasks.length} tasks (${b.source}).`));
+                    }),
+                  ),
+              },
+              {
+                id: "metered-check",
+                label: t("Ölçülü bağlantı (Hotspot) durumunu denetle", "Check metered connection (Hotspot) status"),
+                group: t("Ağ", "Network"),
+                keywords: "metered hotspot low data",
+                run: () =>
+                  act(
+                    engine.meteredStatus().then((ms) => setInfo(`${ms.is_metered ? t("Ölçülü bağlantı", "Metered") : t("Normal ağ", "Unmetered")}: ${ms.reason}`)),
+                  ),
+              },
               ...queues.map((q): PaletteCommand => ({
                 id: `q-${q.id}`,
                 label: q.running

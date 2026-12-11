@@ -11,6 +11,9 @@ import type {
   GalleryRunOutcome,
   GalleryStartRequest,
   LiveFinishedEvent,
+  ManagerImportBatch,
+  MeteredConfig,
+  MeteredStatus,
   NotifyChannel,
   PairingCodeInfo,
   PipelineRule,
@@ -1367,6 +1370,12 @@ export const engine = {
   integrityVerifySidecar: (id: number) => invoke<SidecarDiscoveryReport>("integrity_verify_sidecar", { id }),
   statsSummary: (window: StatsWindow) => invoke<StatsSummary>("stats_summary", { window }),
   downloadTimeline: (id: number) => invoke<TimelineEvent[]>("download_timeline", { id }),
+  meteredStatus: () => invoke<MeteredStatus>("metered_status"),
+  meteredConfig: () => invoke<MeteredConfig>("metered_config_get"),
+  setMeteredConfig: (config: MeteredConfig) => invoke<MeteredConfig>("metered_config_set", { config }),
+  videoDownloadSubtitlesOnly: (url: string, langs: string[], dir?: string | null) =>
+    invoke<string>("video_download_subtitles_only", { url, langs, dir: dir ?? null }),
+  importManagerFile: (queue = true) => invoke<ManagerImportBatch | null>("import_manager_file", { queue }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

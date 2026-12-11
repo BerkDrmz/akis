@@ -776,6 +776,27 @@ export function VideoDialog({
 
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={onClose}>{t("Kapat", "Close")}</Button>
+              {info && info.subtitles.length > 0 && !info.drm_protected && (
+                <Button
+                  variant="secondary"
+                  disabled={downloading}
+                  onClick={async () => {
+                    setDownloading(true);
+                    setError(null);
+                    try {
+                      const outDir = await engine.videoDownloadSubtitlesOnly(url.trim(), subLangs, dir || null);
+                      setNotice(t(`Altyazılar SRT olarak kaydedildi: ${outDir}`, `Subtitles saved as SRT: ${outDir}`));
+                    } catch (e) {
+                      setError(errorText(e));
+                    } finally {
+                      setDownloading(false);
+                    }
+                  }}
+                >
+                  <Subtitles className="mr-1.5 h-3.5 w-3.5" />
+                  {t("Yalnızca altyazı", "Subtitles only")}
+                </Button>
+              )}
               <Button
                 onClick={() => void startDownload()}
                 disabled={downloading || !url.trim() || !!info?.drm_protected}

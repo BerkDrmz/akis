@@ -1,12 +1,16 @@
 //! Kural motoru, "tamamlanınca" işlem hattı, antivirüs ve bildirim kanalları masaüstü köprüsü (§6, §13 #11–#13).
 
+use std::path::PathBuf;
+
+use akis_core::manager::importers::{ManagerImportBatch, import_from_manager_text};
 use akis_core::manager::integrity::{ContentDuplicate, SidecarDiscoveryReport};
+use akis_core::manager::metered::{MeteredConfig, MeteredStatus};
 use akis_core::manager::pipeline::{
     AntivirusConfig, AvScanReport, NotifyChannel, PipelineLogEntry, PipelineRule,
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
 };
 use akis_core::manager::stats::{StatsSummary, StatsWindow, TimelineEvent};
-use akis_core::{DownloadId, Record};
+use akis_core::{AddRequest, DownloadId, DownloadSettings, Record};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_dialog::DialogExt;
@@ -238,4 +242,94 @@ pub fn download_timeline(
     id: DownloadId,
 ) -> Result<Vec<TimelineEvent>, String> {
     m.download_timeline(id).map_err(err)
+}
+
+#[tauri::command]
+pub fn metered_status(m: State<'_, Mgr>) -> MeteredStatus {
+    m.metered_status()
+}
+
+#[tauri::command]
+pub fn metered_config_get(m: State<'_, Mgr>) -> MeteredConfig {
+    m.metered_config()
+}
+
+#[tauri::command]
+pub fn metered_config_set(
+    m: State<'_, Mgr>,
+    config: MeteredConfig,
+) -> Result<MeteredConfig, String> {
+    m.set_metered_config(config).map_err(err)
+}
+
+#[tauri::command]
+pub async fn video_download_subtitles_only(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    url: String,
+    langs: Vec<String>,
+    dir: Option<PathBuf>,
+) -> Result<String, String> {
+    let dest = dir.unwrap_or_else(|| downloads_dir(&app));
+    let out = m
+        .download_subtitles_only(&url, &langs, Some(dest))
+        .await
+        .map_err(err)?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn import_manager_file(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    queue: bool,
+) -> Result<Option<ManagerImportBatch>, String> {
+    let en = lang::is_en(&app);
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title(t(
+            en,
+            "aria2 / JDownloader / Motrix / Tarayıcı dosyası seç",
+            "Select aria2 / JDownloader / Motrix / Browser export",
+        ))
+        .add_filter(
+            t(en, "Yönetici dışa aktarımı", "Manager export"),
+            &["session", "crawljob", "json", "csv", "txt"],
+        )
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(&picked).map_err(err)?;
+    let fname = picked
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("import.txt");
+    let batch = import_from_manager_text(fname, &text)?;
+    for task in &batch.tasks {
+        if task.url.to_ascii_lowercase().starts_with("magnet:?") {
+            let _ = m.add_magnet(&task.url, Default::default());
+        } else {
+            let settings = DownloadSettings {
+                headers: task.headers.clone(),
+                ..Default::default()
+            };
+            let _ = m.add(AddRequest {
+                url: task.url.clone(),
+                dir: task.dir.as_ref().map(PathBuf::from),
+                name: task.name.clone(),
+                connections: None,
+                expected_sha256: None,
+                settings,
+                queue,
+                queue_id: None,
+                category: None,
+                note: task.package.clone(),
+                on_duplicate: None,
+            });
+        }
+    }
+    Ok(Some(batch))
 }

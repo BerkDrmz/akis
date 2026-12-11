@@ -18,7 +18,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 12 | P1 | Antivirüs taraması | var | `pipeline.rs::scan_file_antivirus` + sağ tık menüsü + `PipelineDialog`: ClamAV (`clamdscan`/`clamscan`), Windows Defender (`MpCmdRun`) ve özel tarayıcı, macOS karantina korunumu (`tests/p1_pipeline.rs` temiz/enfekte tarayıcı) |
 | 13 | P1 | Bildirim kanalları | var | `pipeline.rs::send_channel_notification` + `PipelineDialog`: Webhook, ntfy, Telegram, Discord ve SMTP (sırlar `SecretStore`'da; `tests/p1_pipeline.rs`) |
 | 14 | P1 | Öncelik sınıfları ve adil paylaşım | yok | |
-| 15 | P1 | Ölçülü bağlantı farkındalığı | yok | |
+| 15 | P1 | Ölçülü bağlantı farkındalığı | var | `manager/metered.rs` + `pipeline_ui.rs` + Komut Paleti: macOS/Linux ölçülü/hotspot algılama + elle geçersiz kılma, `AllowAll`/`PauseAll`/`SmallFilesOnly` politikaları ve ölçülü bağlantıda yardımcı araç güncelleme atlama (`tests/p1_metered_importers.rs`) |
 | 16 | P1 | Yeni protokoller | yok | |
 | 17 | P1 | BitTorrent v2 ve hybrid (BEP 52), webseed (BEP 19), NAT-PMP/PCP. | yok | |
 | 18 | P1 | İçerik özetiyle kopya tespiti | var | `manager/integrity.rs::index_and_find_content_duplicates` + sağ tık menüsü: tamamlanan dosyaları SHA-256 ile dizinler, farklı/aynı URL ayrımıyla kopyaları tespit eder (`tests/p1_integrity.rs`) |
@@ -26,14 +26,14 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 20 | P1 | İstatistik paneli | var | `manager/stats.rs` + `StatsDialog.tsx`: son 24 saat / 7 gün / 30 gün / tüm zamanlar toplam veri, ortalama hız, başarı oranı, kategori dağılımı, en hızlı ve en yavaş sunucular (`tests/p1_stats.rs`) |
 | 21 | P1 | İndirme başına olay zaman çizelgesi | var | `stats.rs::download_timeline` + `PropertiesDialog.tsx` Geçmiş sekmesi: çekirdek olayları + kural/işlem hattı eylemlerini birleştiren ve adımlar arası süre farkını (`delta_ms`) gösteren zaman çizelgesi (`tests/p1_stats.rs`) |
 | 22 | P1 | Komut paleti | var | `CommandPalette.tsx` + `App.tsx` + `ShortcutsDialog.tsx`: `⌘K` / `Ctrl+K` ile tüm pencereler, ayarlar, kuyruklar ve eylemlere klavyeden anında arama (`tsc -b`, Vite) |
-| 23 | P1 | HLS/DASH indirilirken önizleme | yok | |
+| 23 | P1 | HLS/DASH indirilirken önizleme | var | `streams.rs::preview_hls_segments` (kesintisiz inen `.seg` parçalarından canlı `.ts` önizleme) + `video.rs::download_subtitles_only` / `write_subtitles_only_srt` + `VideoDialog` "Yalnızca altyazı" düğmesi (`tests/p1_metered_importers.rs`) |
 | 24 | P1 | macOS ekosistemi | yok | |
 | 25 | P1 | Windows ekosistemi | yok | |
 | 26 | P1 | Linux ekosistemi | yok | |
 | 27 | P1 | Zengin MCP ve REST | var | `api.rs` + `mcp.rs` + `docs/automation-api.schema.json`: 16 §9 MCP aracı (`stdio` + Streamable HTTP `/mcp`) ve JSON Şemalı REST API (`tests/m5_api.rs`, `tests/m5_mcp.rs`) |
 | 28 | P1 | Tedarik zinciri şeffaflığı | yok | |
 | 29 | P2 | WASM eklenti sistemi | yok | |
-| 30 | P2 | Başka yöneticilerden içe aktarma | yok | |
+| 30 | P2 | Başka yöneticilerden içe aktarma | var | `manager/importers.rs` + `pipeline_ui::import_manager_file` + Komut Paleti: aria2 `.session`, JDownloader `.crawljob` (paket/klasör/arşiv parolaları), Motrix JSON ve tarayıcı indirme geçmişi JSON/CSV içe aktarımı (`tests/p1_metered_importers.rs`) |
 | 31 | P2 | Torrent akış sunucusu | yok | |
 | 32 | P2 | Ayarların şifreli eşitlenmesi | yok | |
 | 33 | P2 | iOS uygulaması | yok | |

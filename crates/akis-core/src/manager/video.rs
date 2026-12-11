@@ -949,4 +949,75 @@ impl Manager {
         .map_err(|e| ManagerError::Refused(e.to_string()))?
         .map_err(ManagerError::Refused)
     }
+
+    /// §13 #23: Video veya ses indirmeden yalnızca seçilen altyazıları indirip SRT'ye çevirir.
+    pub async fn download_subtitles_only(
+        &self,
+        url: &str,
+        langs: &[String],
+        dir: Option<PathBuf>,
+    ) -> Result<PathBuf, ManagerError> {
+        let tools_cfg = self.tools_config();
+        let mdir = self.tools_managed_dir();
+        let (ytdlp, _) = find_tool(ToolKind::YtDlp, &tools_cfg, Some(&mdir))
+            .ok_or_else(|| ManagerError::Refused("yt-dlp bulunamadı.".into()))?;
+        let out_dir = dir.unwrap_or_else(|| self.default_dir.clone());
+        let _ = fs::create_dir_all(&out_dir);
+        let url_owned = url.trim().to_string();
+        let lang_arg = if langs.is_empty() {
+            "all".to_string()
+        } else {
+            langs.join(",")
+        };
+        let template = out_dir.join("%(title).120s.%(ext)s");
+        tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+            let _g = ToolUseGuard::acquire(ToolKind::YtDlp);
+            let out = safe_tool_command(&ytdlp, &out_dir)
+                .args([
+                    "--skip-download",
+                    "--no-playlist",
+                    "--write-subs",
+                    "--write-auto-subs",
+                    "--convert-subs",
+                    "srt",
+                    "--sub-langs",
+                    &lang_arg,
+                    "-o",
+                ])
+                .arg(&template)
+                .arg("--")
+                .arg(&url_owned)
+                .output()
+                .map_err(|e| format!("yt-dlp hatası: {e}"))?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            }
+            Ok(out_dir)
+        })
+        .await
+        .map_err(|e| ManagerError::Refused(e.to_string()))?
+        .map_err(ManagerError::Refused)
+    }
+}
+
+/// §13 #23: WebVTT altyazı metinlerini doğrudan SRT dosyaları olarak diske yazar.
+pub fn write_subtitles_only_srt(
+    base_name: &str,
+    tracks: &[(&str, &str)],
+    out_dir: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    let mut created = Vec::new();
+    for (lang, vtt) in tracks {
+        let srt = vtt_to_srt(vtt);
+        let safe_base = shorten_title_for_path(base_name, out_dir, "srt");
+        let safe_lang: String = lang
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let p = out_dir.join(format!("{safe_base}.{safe_lang}.srt"));
+        fs::write(&p, srt).map_err(|e| e.to_string())?;
+        created.push(p);
+    }
+    Ok(created)
 }
