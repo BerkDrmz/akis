@@ -1,0 +1,283 @@
+package app.akis.android.ui
+
+import android.annotation.SuppressLint
+import android.net.http.SslCertificate
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.akis.android.R
+import app.akis.android.core.*
+import java.io.ByteArrayInputStream
+import java.net.URLEncoder
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * Q02: Uygulama içi tarayıcı.
+ * - HLS/DASH akış algılama ("Video bulundu") + DRM "Korumalı" etiketi
+ * - Kilit simgesinden bağlantı & TLS sertifika ayrıntıları alt sayfası
+ * - Çoklu sekme + gizli sekme (çerez/geçmiş/önbellek saklamadan)
+ * - Reklam/izleyici engelleyici, arama motoru, ana sayfa, geçmiş/çerez temizleme
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BrowserScreen(
+    adBlock: AdBlockEngine,
+    searchEngine: SearchEngine,
+    homepage: String,
+    onDownloadRequested: (url: String, title: String, incognito: Boolean) -> Unit,
+) {
+    var tabs by remember { mutableStateOf(listOf(BrowserTab(1L, homepage, "Ana sayfa", incognito = false))) }
+    var activeTabId by remember { mutableStateOf(1L) }
+    val currentTab = tabs.find { it.id == activeTabId } ?: tabs.first()
+
+    var addressInput by remember(activeTabId, currentTab.url) { mutableStateOf(currentTab.url) }
+    var currentCert by remember { mutableStateOf<CertInfo?>(null) }
+    var showCertSheet by remember { mutableStateOf(false) }
+    var showMediaSheet by remember { mutableStateOf(false) }
+    var showTabsSheet by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    fun navigateTo(raw: String) {
+        val trimmed = raw.trim()
+        val dest = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else if (trimmed.contains('.') && !trimmed.contains(' ')) {
+            "https://$trimmed"
+        } else {
+            searchEngine.queryTemplate.format(URLEncoder.encode(trimmed, "UTF-8"))
+        }
+        tabs = tabs.map { if (it.id == currentTab.id) it.copy(url = dest, detectedMedia = emptyList()) else it }
+        webViewRef?.loadUrl(dest)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        // Üst adres çubuğu + kilit simgesi + sekme düğmesi + gizli sekme rozeti
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = { showCertSheet = true }) {
+                Icon(
+                    if (currentTab.url.startsWith("https://", true)) Icons.Default.Lock else Icons.Default.LockOpen,
+                    contentDescription = "Bağlantı ve sertifika ayrıntıları",
+                )
+            }
+            OutlinedTextField(
+                value = addressInput,
+                onValueChange = { addressInput = it },
+                singleLine = true,
+                placeholder = { Text(if (currentTab.incognito) "Gizli sekme…" else "Adres veya arama…") },
+                modifier = Modifier.weight(1f),
+                trailingIcon = {
+                    IconButton(onClick = { navigateTo(addressInput) }) {
+                        Icon(Icons.Default.ArrowForward, contentDescription = "Git")
+                    }
+                },
+            )
+            IconButton(onClick = { showTabsSheet = true }) {
+                BadgedBox(badge = { Badge { Text("${tabs.size}") } }) {
+                    Icon(
+                        if (currentTab.incognito) Icons.Default.VisibilityOff else Icons.Default.Tab,
+                        contentDescription = "Sekmeler",
+                    )
+                }
+            }
+        }
+
+        // Q02: Sayfada HLS/DASH video bulununca öneri çubuğu
+        if (currentTab.detectedMedia.isNotEmpty()) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        stringResource(R.string.video_found, currentTab.detectedMedia.size),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    FilledTonalButton(onClick = { showMediaSheet = true }) {
+                        Text("Seç ve indir")
+                    }
+                }
+            }
+        }
+
+        // WebView
+        AndroidView(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            factory = { ctx ->
+                @SuppressLint("SetJavaScriptEnabled")
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = !currentTab.incognito
+                    if (currentTab.incognito) {
+                        CookieManager.getInstance().setAcceptCookie(false)
+                    }
+                    setDownloadListener { dlUrl, _, _, _, _ ->
+                        onDownloadRequested(dlUrl, title ?: "", currentTab.incognito)
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            val reqUrl = request?.url?.toString() ?: return null
+                            if (adBlock.shouldBlock(reqUrl)) {
+                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                            }
+                            val media = MediaSniffer.inspectRequest(
+                                rawUrl = reqUrl,
+                                contentType = request.requestHeaders["Accept"] ?: "",
+                                pageTitle = currentTab.title,
+                            )
+                            if (media != null) {
+                                view?.post {
+                                    tabs = tabs.map { t ->
+                                        if (t.id == currentTab.id && t.detectedMedia.none { it.url == media.url }) {
+                                            t.copy(detectedMedia = t.detectedMedia + media)
+                                        } else t
+                                    }
+                                }
+                            }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            val cert: SslCertificate? = view?.certificate
+                            val u = url ?: currentTab.url
+                            currentCert = CertInfo(
+                                host = runCatching { java.net.URI(u).host ?: u }.getOrDefault(u),
+                                isHttps = u.startsWith("https://", true),
+                                issuedTo = cert?.issuedTo?.cName,
+                                issuedBy = cert?.issuedBy?.oName ?: cert?.issuedBy?.cName,
+                                validFromMillis = cert?.validNotBeforeDate?.time,
+                                validUntilMillis = cert?.validNotAfterDate?.time,
+                            )
+                            tabs = tabs.map {
+                                if (it.id == currentTab.id) it.copy(url = u, title = view?.title ?: u) else it
+                            }
+                        }
+                    }
+                    loadUrl(currentTab.url)
+                    webViewRef = this
+                }
+            },
+        )
+    }
+
+    // Q02: Kilit simgesinden bağlantı & sertifika ayrıntıları
+    if (showCertSheet) {
+        val df = DateFormat.getDateInstance(DateFormat.MEDIUM)
+        ModalBottomSheet(onDismissRequest = { showCertSheet = false }) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Bağlantı ve Sertifika", style = MaterialTheme.typography.titleMedium)
+                val c = currentCert
+                if (c == null) {
+                    Text("Henüz sayfa yüklenmedi.")
+                } else {
+                    Text("Sunucu: ${c.host}")
+                    Text("Şifreleme: ${if (c.isHttps) "HTTPS (TLS)" else "Şifresiz HTTP"}")
+                    c.issuedTo?.let { Text("Verilen: $it") }
+                    c.issuedBy?.let { Text("Sertifika makamı: $it") }
+                    c.validUntilMillis?.let { Text("Geçerlilik sonu: ${df.format(Date(it))}") }
+                }
+                Text("Engellenen reklam/izleyici: ${adBlock.blockedCount()} (${adBlock.ruleCount()} kural)")
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Q02: Bulunan HLS/DASH videoları listesi
+    if (showMediaSheet) {
+        ModalBottomSheet(onDismissRequest = { showMediaSheet = false }) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Bu sayfadaki medya akışları", style = MaterialTheme.typography.titleMedium)
+                for (m in currentTab.detectedMedia) {
+                    ListItem(
+                        headlineContent = { Text(m.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = {
+                            Text(if (m.drmProtected) "${m.kind.name} · ${stringResource(R.string.drm_protected)}" else m.kind.name)
+                        },
+                        trailingContent = {
+                            if (!m.drmProtected) {
+                                Button(onClick = {
+                                    showMediaSheet = false
+                                    onDownloadRequested(m.url, m.title, currentTab.incognito)
+                                }) { Text("İndir") }
+                            }
+                        },
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Q02: Sekmeler (normal + gizli sekme + geçmiş/çerez temizleme)
+    if (showTabsSheet) {
+        ModalBottomSheet(onDismissRequest = { showTabsSheet = false }) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val id = (tabs.maxOfOrNull { it.id } ?: 0L) + 1L
+                        tabs = tabs + BrowserTab(id, homepage, "Yeni sekme", incognito = false)
+                        activeTabId = id
+                        showTabsSheet = false
+                    }, modifier = Modifier.weight(1f)) { Text("Yeni sekme") }
+                    OutlinedButton(onClick = {
+                        val id = (tabs.maxOfOrNull { it.id } ?: 0L) + 1L
+                        tabs = tabs + BrowserTab(id, homepage, "Gizli sekme", incognito = true)
+                        activeTabId = id
+                        showTabsSheet = false
+                    }, modifier = Modifier.weight(1f)) { Text("Gizli sekme") }
+                }
+                for (tab in tabs) {
+                    ListItem(
+                        headlineContent = { Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(if (tab.incognito) "Gizli · ${tab.url}" else tab.url, maxLines = 1) },
+                        trailingContent = {
+                            Row {
+                                TextButton(onClick = {
+                                    activeTabId = tab.id
+                                    webViewRef?.loadUrl(tab.url)
+                                    showTabsSheet = false
+                                }) { Text("Aç") }
+                                if (tabs.size > 1) {
+                                    IconButton(onClick = {
+                                        tabs = tabs.filterNot { it.id == tab.id }
+                                        if (activeTabId == tab.id) activeTabId = tabs.first().id
+                                    }) { Icon(Icons.Default.Close, contentDescription = "Sekmeyi kapat") }
+                                }
+                            }
+                        },
+                    )
+                }
+                TextButton(onClick = {
+                    CookieManager.getInstance().removeAllCookies(null)
+                    WebStorage.getInstance().deleteAllData()
+                    webViewRef?.clearHistory()
+                    webViewRef?.clearCache(true)
+                    showTabsSheet = false
+                }) { Text("Geçmişi ve çerezleri temizle") }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}

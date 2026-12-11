@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Akış</string>
+    <string name="tab_downloads">İndirmeler</string>
+    <string name="tab_browser">Tarayıcı</string>
+    <string name="tab_queues">Kuyruklar</string>
+    <string name="tab_settings">Ayarlar</string>
+    <string name="add_download">İndirme ekle</string>
+    <string name="search_hint">İndirmelerde ara…</string>
+    <string name="undo">Geri al</string>
+    <string name="deleted_count">%1$d öğe kaldırıldı</string>
+    <string name="video_found">Video bulundu (%1$d)</string>
+    <string name="drm_protected">Korumalı (DRM)</string>
+    <string name="sign_in_title">Oturum açma gerekli (401)</string>
+    <string name="exact_alarm_required">Zamanlanmış kuyruklar için tam alarm izni gerekli</string>
+    <string name="store_blocked_source">Bu kaynak mağaza sürümünde kısıtlıdır. Masaüstü Akış ile eşleştirip orada indirerek bitmiş dosyayı telefonunuza aktarabilirsiniz.</string>
+    <string name="pair_computer">Bilgisayarla Eşleştir ve Gönder</string>
+    <string name="forget_device">Bu cihazı unut</string>
+</resources>
