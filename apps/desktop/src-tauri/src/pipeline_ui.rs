@@ -1,5 +1,6 @@
 //! Kural motoru, "tamamlanınca" işlem hattı, antivirüs ve bildirim kanalları masaüstü köprüsü (§6, §13 #11–#13).
 
+use akis_core::manager::integrity::{ContentDuplicate, SidecarDiscoveryReport};
 use akis_core::manager::pipeline::{
     AntivirusConfig, AvScanReport, NotifyChannel, PipelineLogEntry, PipelineRule,
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
@@ -39,6 +40,15 @@ pub fn on_finished(app: &AppHandle, record: Record) {
         return;
     };
     let m = mgr_state.inner().clone();
+    // §13 #18: Tamamlanan dosyayı içerik özeti dizinine ekle.
+    if let Some(ref p) = record.path {
+        let nm = record
+            .name
+            .as_deref()
+            .or_else(|| p.file_name().and_then(|s| s.to_str()))
+            .unwrap_or("dosya");
+        let _ = m.index_and_find_content_duplicates(record.id, &record.url, nm, p);
+    }
     if m.pipeline_rules().iter().all(|r| !r.enabled) {
         return;
     }
@@ -174,4 +184,44 @@ pub async fn pipeline_dry_run(
         active_ms: 0,
     };
     Ok(m.run_pipeline_for_record(&rec, true, None).await)
+}
+
+#[tauri::command]
+pub fn integrity_find_duplicates(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+) -> Result<Vec<ContentDuplicate>, String> {
+    let rec = m
+        .list()
+        .map_err(err)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("İndirme bulunamadı.")?;
+    let path = rec.path.ok_or("Dosya yolu yok.")?;
+    let name = rec
+        .name
+        .as_deref()
+        .or_else(|| path.file_name().and_then(|s| s.to_str()))
+        .unwrap_or("dosya");
+    let (_, dups) = m
+        .index_and_find_content_duplicates(rec.id, &rec.url, name, &path)
+        .map_err(err)?;
+    Ok(dups)
+}
+
+#[tauri::command]
+pub async fn integrity_verify_sidecar(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+) -> Result<SidecarDiscoveryReport, String> {
+    let rec = m
+        .list()
+        .map_err(err)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("İndirme bulunamadı.")?;
+    let path = rec.path.ok_or("Dosya yolu yok.")?;
+    m.discover_sidecar_integrity(&rec.url, &path)
+        .await
+        .map_err(err)
 }

@@ -16,6 +16,7 @@ pub mod extract;
 pub mod gallery;
 pub mod grabber;
 pub mod hosts;
+pub mod integrity;
 pub mod mcp;
 pub mod pipeline;
 pub mod remote;

@@ -842,6 +842,32 @@ export default function App() {
             }),
           ),
       },
+      file && {
+        label: t("Yan dosya özeti / imza bul", "Discover sidecar checksum / signature"),
+        icon: ShieldCheck,
+        onSelect: () =>
+          act(
+            engine.integrityVerifySidecar(file.id).then((rep) => {
+              if (rep.checksum_matched === false) setError(rep.detail);
+              else setInfo(rep.signature_url ? `${rep.detail} · ${t("İmza bulundu", "Signature found")}` : rep.detail);
+            }),
+          ),
+      },
+      file && {
+        label: t("İçerik kopyalarını kontrol et (SHA-256)", "Check content duplicates (SHA-256)"),
+        icon: Copy,
+        onSelect: () =>
+          act(
+            engine.integrityFindDuplicates(file.id).then((dups) => {
+              if (dups.length === 0) {
+                setInfo(t("Aynı SHA-256 içeriğine sahip başka dosya bulunamadı.", "No content-identical duplicates found."));
+              } else {
+                const names = dups.map((d) => `${d.other_name} (${d.same_url ? t("aynı adres", "same URL") : t("farklı adres", "different URL")})`).join(", ");
+                setInfo(t(`Aynı içerik bulundu: ${names}`, `Identical content found: ${names}`));
+              }
+            }),
+          ),
+      },
       {
         label: t("Kuyruğa ekle", "Add to queue"),
         icon: ListOrdered,

@@ -331,3 +331,23 @@ export interface PipelineStateSnapshot {
   detected_scanner: string | null;
   logs: PipelineLogEntry[];
 }
+
+/** §13 #18–#19: İçerik kopyası ve yan dosya özet/imza tipleri. */
+export interface ContentDuplicate {
+  other_id: number;
+  other_name: string;
+  other_url: string;
+  other_path: string;
+  sha256: string;
+  same_url: boolean;
+}
+
+export interface SidecarDiscoveryReport {
+  actual_sha256: string;
+  checksum_source_url: string | null;
+  expected_sha256: string | null;
+  checksum_matched: boolean | null;
+  signature_url: string | null;
+  signature_status: "not_found" | "found_unverified" | "verified" | "failed";
+  detail: string;
+}

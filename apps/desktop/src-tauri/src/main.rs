@@ -976,6 +976,8 @@ fn main() {
             pipeline_ui::pipeline_pick_scanner,
             pipeline_ui::pipeline_scan_download,
             pipeline_ui::pipeline_dry_run,
+            pipeline_ui::integrity_find_duplicates,
+            pipeline_ui::integrity_verify_sidecar,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

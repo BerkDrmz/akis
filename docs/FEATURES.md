@@ -21,8 +21,8 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 15 | P1 | Ölçülü bağlantı farkındalığı | yok | |
 | 16 | P1 | Yeni protokoller | yok | |
 | 17 | P1 | BitTorrent v2 ve hybrid (BEP 52), webseed (BEP 19), NAT-PMP/PCP. | yok | |
-| 18 | P1 | İçerik özetiyle kopya tespiti | yok | |
-| 19 | P1 | Yan dosyadan otomatik özet bulma | yok | |
+| 18 | P1 | İçerik özetiyle kopya tespiti | var | `manager/integrity.rs::index_and_find_content_duplicates` + sağ tık menüsü: tamamlanan dosyaları SHA-256 ile dizinler, farklı/aynı URL ayrımıyla kopyaları tespit eder (`tests/p1_integrity.rs`) |
+| 19 | P1 | Yan dosyadan otomatik özet bulma | var | `manager/integrity.rs::discover_sidecar_integrity` + sağ tık menüsü: `.sha256`/`.sha256sum`/`SHA256SUMS(.txt)` (GNU/BSD biçimleri) ve `.minisig`/`.asc`/`.sig` otomatik keşfi ve SHA-256 doğrulama (`tests/p1_integrity.rs`) |
 | 20 | P1 | İstatistik paneli | yok | |
 | 21 | P1 | İndirme başına olay zaman çizelgesi | yok | |
 | 22 | P1 | Komut paleti | yok | |

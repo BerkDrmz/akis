@@ -5,6 +5,7 @@ import type {
   ActiveLiveRecording,
   AntivirusConfig,
   AvScanReport,
+  ContentDuplicate,
   DiscoveryState,
   GalleryRecord,
   GalleryRunOutcome,
@@ -19,6 +20,7 @@ import type {
   RemoteConfig,
   RemoteStatus,
   SendOutcome,
+  SidecarDiscoveryReport,
   StreamDownloadOutcome,
   ToolKind,
   ToolsConfig,
@@ -1358,6 +1360,8 @@ export const engine = {
       category: category ?? null,
       sizeBytes: sizeBytes ?? null,
     }),
+  integrityFindDuplicates: (id: number) => invoke<ContentDuplicate[]>("integrity_find_duplicates", { id }),
+  integrityVerifySidecar: (id: number) => invoke<SidecarDiscoveryReport>("integrity_verify_sidecar", { id }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
