@@ -1110,7 +1110,8 @@ fn cmd_quota(a: &Args) -> i32 {
             cfg.quota = Some(akis_core::manager::throttle::QuotaConfig {
                 enabled: true,
                 window_hours: hours,
-                max_bytes: mb * 1024 * 1024,
+                // Ondalık MB (1 000 000 bayt): masaüstü ve `human` ile aynı birim.
+                max_bytes: mb.saturating_mul(1_000_000),
             });
         }
         if let Err(e) = m.set_throttle_config(cfg) {

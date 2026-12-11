@@ -166,9 +166,16 @@ impl Manager {
             .host_str()
             .ok_or_else(|| ManagerError::Refused("Adreste sunucu adı yok.".into()))?
             .to_string();
-        let client = self
-            .network()
-            .client(parsed.scheme() == "http")
+        // İndirmeyle aynı ağ ayarları: site proxy'si ve kullanıcının bu site için onayladığı
+        // sertifikalar. Yoksa güvenilen yerel sunucuda yoklama sertifika hatasıyla düşer.
+        let opts = self.options_for(
+            parsed.as_str(),
+            self.default_dir.clone(),
+            &crate::DownloadSettings::default(),
+        );
+        let client = opts
+            .network
+            .client_with(parsed.scheme() == "http", &opts.trusted_certs, None)
             .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let resp = client
             .head(url)

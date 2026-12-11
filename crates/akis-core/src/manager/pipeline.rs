@@ -222,24 +222,16 @@ pub fn is_loopback_http(endpoint: &str) -> bool {
     }
 }
 
-fn current_utc_hour() -> u8 {
-    ((now_unix() / 3600).rem_euclid(24)) as u8
+/// Saat koşulu kullanıcının yerel saatine göre (kuyruk zamanlayıcısı gibi); "22–06" Türkiye'de
+/// gece 22'den sabah 6'ya demektir, UTC değil.
+fn current_local_hour() -> u8 {
+    jiff::ZonedDateTime::now().hour().clamp(0, 23) as u8
 }
 
-fn format_utc_date() -> String {
-    // Basit dış bağımlılıksız YYYY-MM-DD (Howard Hinnant sivil takvim formülü).
-    let days = now_unix().div_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let yr = if m <= 2 { y + 1 } else { y };
-    format!("{yr:04}-{m:02}-{d:02}")
+/// `{date}` şablonu: yerel tarih (YYYY-MM-DD). UTC olsaydı gece yarısından sonra bir gün geri kalırdı.
+fn format_local_date() -> String {
+    let d = jiff::ZonedDateTime::now();
+    format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
 }
 
 /// Saat aralığı eşleşmesi (gece yarısını aşan pencereleri de destekler, ör. 22 → 6).
@@ -355,7 +347,7 @@ pub fn condition_matches(
         }
     }
 
-    let hr = hour_override.unwrap_or_else(current_utc_hour);
+    let hr = hour_override.unwrap_or_else(current_local_hour);
     hour_in_range(hr, cond.start_hour, cond.end_hour)
 }
 
@@ -425,7 +417,7 @@ pub fn expand_template(tpl: &str, rec: &Record) -> String {
         .as_deref()
         .map(safe_token_segment)
         .unwrap_or_else(|| "Genel".into());
-    let date = format_utc_date();
+    let date = format_local_date();
 
     let mut out = tpl
         .replace("{date}", &date)

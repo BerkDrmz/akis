@@ -33,7 +33,8 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
         if (c.quota) {
           setQEnabled(c.quota.enabled);
           setQHours(String(c.quota.window_hours));
-          setQMb(String(Math.round(c.quota.max_bytes / (1024 * 1024))));
+          // MB ondalık (1 MB = 1 000 000 bayt): formatBytes ile aynı birim.
+          setQMb(String(Math.round(c.quota.max_bytes / 1_000_000)));
         }
       })
       .catch((e) => setError(errorText(e)));
@@ -168,7 +169,7 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
                   ? {
                       enabled: true,
                       window_hours: Math.max(1, Number(qHours) || 24),
-                      max_bytes: Math.max(1, Number(qMb) || 1024) * 1024 * 1024,
+                      max_bytes: Math.max(1, Number(qMb) || 1000) * 1_000_000,
                     }
                   : null,
               };

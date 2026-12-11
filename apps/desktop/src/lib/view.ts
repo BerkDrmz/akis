@@ -112,7 +112,7 @@ export function statusText(it: Item): string {
   const sizeText = `${formatBytes(it.downloaded)}${total ? ` / ${formatBytes(total)}` : ""}`;
   if (it.status === "done") return it.missing ? t("Dosya diskte yok", "File missing from disk") : t("Tamamlandı", "Completed");
   if (it.needs_link) return t("Yeni bağlantı bekliyor", "Waiting for a new link");
-  if (it.status === "queued") return it.error_code ? t("Yeniden denenecek", "Will retry") : it.error ? t("Site dinleniyor", "Site cooling down") : it.downloaded ? `${t("Sırada", "Queued")} · ${sizeText}` : t("Sırada", "Queued");
+  if (it.status === "queued") return it.error_code ? t("Yeniden denenecek", "Will retry") : isQuotaWait(it) ? t("Veri kotası doldu", "Data quota reached") : it.error ? t("Site dinleniyor", "Site cooling down") : it.downloaded ? `${t("Sırada", "Queued")} · ${sizeText}` : t("Sırada", "Queued");
   if (it.status === "paused") return `${it.error ? t("Yarıda kaldı", "Interrupted") : t("Duraklatıldı", "Paused")} · ${sizeText}`;
   if (it.status === "failed") return explanationOf(it.error_code)?.title ?? it.error ?? t("Hata", "Error");
   return sizeText;
@@ -129,6 +129,8 @@ export function formatDate(ms: number) {
     : d.toLocaleDateString(locale(), { day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
+/** Veri kotası (C12) dolunca kayıt "sırada" bekler; çekirdeğin durum metni bununla başlar. */
+export const isQuotaWait = (it: Pick<Record, "status" | "error">) => it.status === "queued" && !!it.error?.startsWith("Veri kotası doldu");
 /** Site dinlendirilirken kayıt "sırada" görünür ama görevi sürer. */
 export const isResting = (it: Item) => it.status === "queued" && !!it.error;
 export const canPause = (it: Item) => it.status === "running" || isResting(it);

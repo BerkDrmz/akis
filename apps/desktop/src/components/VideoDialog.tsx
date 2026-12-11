@@ -258,7 +258,9 @@ export function VideoDialog({
           t(
             `HLS akışı indirildi (${res.segments_downloaded}/${res.segments_total} parça, ${formatBytes(res.bytes_written)}): ${res.path}`,
             `HLS stream downloaded (${res.segments_downloaded}/${res.segments_total} segments, ${formatBytes(res.bytes_written)}): ${res.path}`,
-          ),
+          ) +
+            (res.audio_path ? ` · ${t("Ses", "Audio")}: ${res.audio_path}` : "") +
+            (res.notes?.length ? ` · ${res.notes.join(" · ")}` : ""),
         );
         return;
       }

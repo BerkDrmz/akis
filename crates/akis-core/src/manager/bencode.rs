@@ -338,7 +338,7 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
     }
     let root = decode_bencode(bytes)?;
     let info_raw = extract_raw_info_slice(bytes)?;
-    let info_hash = hex::encode(sha1_digest(info_raw));
+    let mut info_hash = hex::encode(sha1_digest(info_raw));
     let info = root.get("info").ok_or("info alanı eksik")?;
     let info_hash_v2 = if info.get("meta version").and_then(|v| v.as_i64()) == Some(2) {
         Some(hex::encode(Sha256::digest(info_raw)))
@@ -367,8 +367,36 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
 
     let mut files = Vec::new();
     let mut total_size = 0u64;
-    let is_multi_file = info.get("files").is_some();
-    if let Some(flist) = info.get("files").and_then(|v| v.as_list()) {
+    let mut is_multi_file = info.get("files").is_some();
+    // Saf v2 (BEP 52): `files` / `length` yok, dosyalar `file tree` içinde. Melez torrent'te
+    // v1 listesi zaten var ve aynı dosyaları anlatır.
+    let v2_tree = info
+        .get("file tree")
+        .and_then(BValue::as_dict)
+        .filter(|_| info.get("files").is_none() && info.get("length").is_none());
+    if let Some(tree) = v2_tree {
+        let mut out = Vec::new();
+        crate::manager::bt_extra::walk_file_tree(tree, &mut Vec::new(), &mut out)?;
+        if out.is_empty() {
+            return Err("Torrent `file tree` içinde dosya yok.".into());
+        }
+        is_multi_file = !(out.len() == 1 && out[0].rel_path == name);
+        for (idx, f) in out.into_iter().enumerate() {
+            total_size = total_size.saturating_add(f.size);
+            files.push(TorrentMetaFile {
+                index: idx,
+                rel_path: f.rel_path,
+                size: f.size,
+            });
+        }
+        // Saf v2'de eşler torrent'i SHA-256 özetinin ilk 20 baytıyla tanır (magnet `btmh` ile
+        // aynı); v1 SHA-1'i hiçbir yerde geçmez, göstermek yanıltır.
+        if pieces_bytes.is_empty()
+            && let Some(v2) = &info_hash_v2
+        {
+            info_hash = v2[..40].to_string();
+        }
+    } else if let Some(flist) = info.get("files").and_then(|v| v.as_list()) {
         for (idx, f) in flist.iter().enumerate() {
             let len = f
                 .get("length")
@@ -586,9 +614,17 @@ pub fn create_torrent(
         }
     }
 
-    let piece_length = piece_length_opt
-        .filter(|&p| p >= 16 * 1024 && p.is_power_of_two())
-        .unwrap_or_else(|| auto_piece_length(total_size));
+    // Geçersiz boyut sessizce değiştirilmez; kullanıcı istediği şeyin olmadığını bilmeli.
+    let piece_length = match piece_length_opt {
+        Some(p) if (16 * 1024..=64 * 1024 * 1024).contains(&p) && p.is_power_of_two() => p,
+        Some(p) => {
+            return Err(format!(
+                "Parça boyutu {} KiB olamaz: 16 KiB ile 64 MiB arasında 2'nin kuvveti olmalı (16, 32, 64, … 65536).",
+                p / 1024
+            ));
+        }
+        None => auto_piece_length(total_size),
+    };
 
     // Parça SHA-1 özetlerini sırayla hesapla (dosyalar arası sürekli akış)
     let mut pieces = Vec::new();

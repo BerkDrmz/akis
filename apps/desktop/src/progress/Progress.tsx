@@ -16,7 +16,7 @@ import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain"
 import { throttleApi, type QuotaStatus, type ThrottleConfig } from "@/lib/engineExtra";
 import { plural, t } from "@/lib/i18n";
 import { cn, formatBytes, formatEta } from "@/lib/utils";
-import { canKeep, canPause, canResume, displayName, hostOf, toItem } from "@/lib/view";
+import { canKeep, canPause, canResume, displayName, hostOf, isQuotaWait, toItem } from "@/lib/view";
 
 function protocolLabel(proto: string): string {
   switch (proto.toLowerCase()) {
@@ -476,7 +476,9 @@ export function Progress() {
                     ? t("Sunucuya bağlanılıyor…", "Connecting to server…")
                     : record.status === "paused"
                       ? t("İndirme duraklatıldı. Sürdür düğmesiyle kaldığı yerden devam eder.", "Download is paused. Click Resume to continue where it left off.")
-                      : record.status === "queued"
+                      : isQuotaWait(record)
+                        ? t(record.error ?? "Veri kotası doldu.", "Data quota reached; resumes automatically when the quota window frees up.")
+                        : record.status === "queued"
                         ? t("Sırasını bekliyor.", "Waiting in queue.")
                         : failed
                           ? t("Etkin bağlantı yok.", "No active connections.")
@@ -557,8 +559,8 @@ export function Progress() {
             {quota && quota.enabled && (
               <p className="text-11 text-muted-foreground">
                 {t(
-                  `Kota (${quota.window_hours} saat): ${formatBytes(quota.used_bytes)} / ${formatBytes(quota.max_bytes)}`,
-                  `Quota (${quota.window_hours}h): ${formatBytes(quota.used_bytes)} / ${formatBytes(quota.max_bytes)}`,
+                  `Kota (${quota.window_hours} saat): ${formatBytes(quota.used_bytes)} / ${formatBytes(quota.max_bytes)}${quota.exceeded ? " · doldu, indirmeler bekliyor" : ""}`,
+                  `Quota (${quota.window_hours}h): ${formatBytes(quota.used_bytes)} / ${formatBytes(quota.max_bytes)}${quota.exceeded ? " · reached, downloads are waiting" : ""}`,
                 )}
               </p>
             )}

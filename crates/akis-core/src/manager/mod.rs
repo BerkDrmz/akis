@@ -403,6 +403,8 @@ pub struct Manager {
     secrets: RwLock<Arc<dyn crate::secrets::SecretStore>>,
     /// C11 canlı hız sınırlayıcı havuzu (anlık hız değişimi için).
     limiters: Mutex<LimiterMap>,
+    /// C12 süren indirmelerin ortak kota sayacı.
+    quota_meter: Arc<throttle::QuotaMeter>,
 }
 
 impl Manager {
@@ -486,6 +488,7 @@ impl Manager {
                 Arc::new(crate::secrets::MemoryStore::default())
             }),
             limiters: Mutex::default(),
+            quota_meter: Arc::default(),
         });
         if owns {
             me.purge_deleted(i64::MAX);
@@ -1167,12 +1170,16 @@ impl Manager {
             rec.queue_id,
             throttle::current_local_hour(),
         );
-        let bucket = Arc::new(throttle::TokenBucket::new(init_bps));
+        let bucket = Arc::new(throttle::TokenBucket::with_quota(
+            init_bps,
+            self.quota_meter.clone(),
+            cancel.clone(),
+        ));
         self.limiters
             .lock()
             .unwrap()
             .insert(id, (rec.queue_id, bucket.clone()));
-        opts.limiter = Some(bucket);
+        opts.limiter = Some(bucket.clone());
         self.keeps
             .lock()
             .unwrap()
@@ -1185,10 +1192,13 @@ impl Manager {
         let (tx, mut rx) = watch::channel(Progress::default());
         let me = self.clone();
         tokio::spawn(async move {
-            // Site istekleri geri çeviriyorsa sırası gelene kadar dinlenir (§4.2).
-            if let Some(h) = &host
-                && !me.rest_site(id, h, &cancel).await
-            {
+            // Site istekleri geri çeviriyorsa sırası gelene kadar dinlenir (§4.2); veri kotası
+            // doluysa pencere kayana kadar bekler (C12).
+            let rested = match &host {
+                Some(h) => me.rest_site(id, h, &cancel).await,
+                None => true,
+            };
+            if !rested || !me.wait_quota(id, &cancel).await {
                 let requeue = me.requeue.lock().unwrap().remove(&id);
                 let status = if requeue {
                     Status::Queued
@@ -1226,6 +1236,8 @@ impl Manager {
                             detail: p.detail.clone(),
                         });
                         if saved.elapsed() >= SAVE_EVERY {
+                            // Süren aktarım kota defterine saniyede bir yazılır (C12).
+                            me.flush_quota();
                             let _ = me.store.update_progress(
                                 id,
                                 p.downloaded,
@@ -1255,6 +1267,15 @@ impl Manager {
             }
             me.log_report(id, &report);
             let requeue = me.requeue.lock().unwrap().remove(&id);
+            // Sınırlayıcıdan geçmeyen aktarım (FTP) kotaya bitince sayılır.
+            if let Ok(o) = &result
+                && bucket.quota_counted() == 0
+            {
+                let _ = me.record_quota_bytes(o.size.saturating_sub(rec.downloaded));
+            }
+            me.flush_quota();
+            let quota_paused =
+                !requeue && bucket.quota_hit() && matches!(result, Err(DownloadError::Paused));
             let _ = match &result {
                 Ok(o) => {
                     let r = me.store.finish(id, &o.path, o.size, &o.sha256, &o.checks);
@@ -1267,7 +1288,6 @@ impl Manager {
                         },
                     );
                     me.reclassify(id, &o.path);
-                    let _ = me.record_quota_bytes(o.size);
                     // Kaynak + Referer üstverisi (#9): gizli indirmelerde (B16) diske Referer yazılmaz.
                     if me.preferences().mark_origin && !rec.settings.private {
                         let referer = rec
@@ -1290,6 +1310,12 @@ impl Manager {
                 Err(DownloadError::Paused) if requeue => {
                     me.store.set_status(id, Status::Queued, None)
                 }
+                // Kota doldu: hata değil; kayıt nedeniyle "sırada" bekler, aşağıda yeniden başlar.
+                Err(DownloadError::Paused) if quota_paused => me.store.set_status(
+                    id,
+                    Status::Queued,
+                    Some(&throttle::quota_wait_message(&me.quota_status())),
+                ),
                 Err(DownloadError::Paused) => me.store.set_status(id, Status::Paused, None),
                 // Yarıda kalmış indirmenin adresi artık dosyayı vermiyor: süresi dolmuş
                 // bağlantı. Yeni adres beklenir (C10).
@@ -1332,7 +1358,7 @@ impl Manager {
             if !me.store.is_deleting(id).unwrap_or(false) {
                 me.emit_record(id);
             }
-            if me.relaunch.lock().unwrap().remove(&id)
+            if (me.relaunch.lock().unwrap().remove(&id) || quota_paused)
                 && matches!(result, Err(DownloadError::Paused))
             {
                 let _ = me.resume(id);

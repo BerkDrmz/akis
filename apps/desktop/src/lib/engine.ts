@@ -11,7 +11,7 @@ import type {
   GalleryRunOutcome,
   GalleryStartRequest,
   LiveFinishedEvent,
-  ManagerImportBatch,
+  ManagerImportReport,
   MeteredConfig,
   MeteredStatus,
   NotifyChannel,
@@ -1376,7 +1376,7 @@ export const engine = {
   setMeteredConfig: (config: MeteredConfig) => invoke<MeteredConfig>("metered_config_set", { config }),
   videoDownloadSubtitlesOnly: (url: string, langs: string[], dir?: string | null) =>
     invoke<string>("video_download_subtitles_only", { url, langs, dir: dir ?? null }),
-  importManagerFile: (queue = true) => invoke<ManagerImportBatch | null>("import_manager_file", { queue }),
+  importManagerFile: (queue = true) => invoke<ManagerImportReport | null>("import_manager_file", { queue }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

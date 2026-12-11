@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use akis_core::manager::ecosystem::{FinderTagColor, open_quick_look, set_macos_finder_tags};
-use akis_core::manager::importers::{ManagerImportBatch, import_from_manager_text};
+use akis_core::manager::importers::{
+    ImportIssue, ImportIssueKind, ManagerImportBatch, import_from_manager_text, vet_import_dir,
+};
 use akis_core::manager::integrity::{ContentDuplicate, SidecarDiscoveryReport};
 use akis_core::manager::metered::{MeteredConfig, MeteredStatus};
 use akis_core::manager::pac::{SystemProxyInfo, detect_system_proxy, fetch_and_cache_pac};
@@ -20,6 +22,7 @@ use akis_core::manager::protocol_cache::HostProtocolProfile;
 use akis_core::manager::stats::{StatsSummary, StatsWindow, TimelineEvent};
 use akis_core::manager::sync::{SyncReport, SyncStatus};
 use akis_core::manager::throttle::{QuotaStatus, ThrottleConfig};
+use akis_core::manager::torrent::TorrentAddOptions;
 use akis_core::{AddRequest, DownloadId, DownloadSettings, Record};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State};
@@ -288,12 +291,82 @@ pub async fn video_download_subtitles_only(
     Ok(out.to_string_lossy().into_owned())
 }
 
+/// İçe aktarma sonucu: ayrıştırılan toplu iş + gerçekten eklenen / eklenemeyen sayıları ve nedenler.
+#[derive(Debug, Clone, Serialize)]
+pub struct ManagerImportReport {
+    #[serde(flatten)]
+    pub batch: ManagerImportBatch,
+    /// Listeye eklenen kayıt sayısı.
+    pub added: usize,
+    /// Ayrıştırılan ama eklenemeyen kayıt sayısı (`skipped` ayrıştırmada atlananlardır).
+    pub failed: usize,
+    /// Klasörü reddedilip varsayılan indirme klasörüne düşürülen kayıt sayısı.
+    pub dir_fallbacks: usize,
+    pub default_dir: String,
+    /// Kullanıcıya gösterilecek nedenler (seçili dilde, sınırlı sayıda).
+    pub problems: Vec<String>,
+}
+
+const MAX_IMPORT_PROBLEMS: usize = 20;
+
+fn import_issue_text(en: bool, issue: &ImportIssue) -> String {
+    let label = match issue.kind {
+        ImportIssueKind::UnsupportedUrl => t(en, "Desteklenmeyen adres", "Unsupported address"),
+        ImportIssueKind::MissingUrl => t(en, "İndirme adresi yok", "No download address"),
+        ImportIssueKind::LimitReached => t(
+            en,
+            "Kayıt sınırı aşıldı, alınmayan kayıt",
+            "Entry limit reached, entries not taken",
+        ),
+        ImportIssueKind::FilenameIgnored => t(
+            en,
+            "Birden çok adresli blokta dosya adı uygulanmadı",
+            "File name not applied to a block with several addresses",
+        ),
+    };
+    format!("{label}: {}", issue.detail)
+}
+
+/// İçe aktarılan dosyayı metne çevirir (UTF-8, BOM'lu UTF-16 da olur).
+fn read_import_text(en: bool, path: &std::path::Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(err)?;
+    let utf16 = |le: bool| {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes(*c)
+                } else {
+                    u16::from_be_bytes(*c)
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return Ok(utf16(true));
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return Ok(utf16(false));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        t(
+            en,
+            "Dosya metin değil ya da UTF-8 değil.",
+            "The file is not text or not UTF-8.",
+        )
+        .to_string()
+    })
+}
+
 #[tauri::command]
 pub async fn import_manager_file(
     app: AppHandle,
     m: State<'_, Mgr>,
     queue: bool,
-) -> Result<Option<ManagerImportBatch>, String> {
+) -> Result<Option<ManagerImportReport>, String> {
     let en = lang::is_en(&app);
     let Some(picked) = app
         .dialog()
@@ -312,23 +385,69 @@ pub async fn import_manager_file(
     else {
         return Ok(None);
     };
-    let text = std::fs::read_to_string(&picked).map_err(err)?;
+    let text = read_import_text(en, &picked)?;
     let fname = picked
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("import.txt");
-    let batch = import_from_manager_text(fname, &text)?;
+    let batch = import_from_manager_text(fname, &text).map_err(|e| e.message(en))?;
+
+    let default_dir = downloads_dir(&app);
+    let mut problems: Vec<String> = batch
+        .issues
+        .iter()
+        .map(|i| import_issue_text(en, i))
+        .collect();
+    // Aynı klasör her kayıtta yeniden denetlenmesin (yazma denemesi dosya açar).
+    let mut vetted: HashMap<String, Option<PathBuf>> = HashMap::new();
+    let (mut added, mut failed, mut dir_fallbacks) = (0usize, 0usize, 0usize);
     for task in &batch.tasks {
-        if task.url.to_ascii_lowercase().starts_with("magnet:?") {
-            let _ = m.add_magnet(&task.url, Default::default());
+        let dir = match task.dir.as_deref() {
+            None => None,
+            Some(raw) => {
+                if let Some(v) = vetted.get(raw) {
+                    if v.is_none() {
+                        dir_fallbacks += 1;
+                    }
+                    v.clone()
+                } else {
+                    let v = match vet_import_dir(raw, &default_dir) {
+                        Ok(p) => Some(p),
+                        Err(why) => {
+                            dir_fallbacks += 1;
+                            problems.push(format!(
+                                "{}: {raw} ({}) → {}",
+                                t(en, "Klasör kullanılmadı", "Folder not used"),
+                                why.message(en),
+                                t(en, "varsayılan klasör", "default folder"),
+                            ));
+                            None
+                        }
+                    };
+                    vetted.insert(raw.to_string(), v.clone());
+                    v
+                }
+            }
+        };
+        let res = if task.url.to_ascii_lowercase().starts_with("magnet:?") {
+            m.add_magnet(
+                &task.url,
+                TorrentAddOptions {
+                    save_dir: dir,
+                    ..Default::default()
+                },
+            )
+            .map(|_| ())
+            .map_err(err)
         } else {
             let settings = DownloadSettings {
                 headers: task.headers.clone(),
                 ..Default::default()
             };
-            let _ = m.add(AddRequest {
+            m.add(AddRequest {
                 url: task.url.clone(),
-                dir: task.dir.as_ref().map(PathBuf::from),
+                // Reddedilen klasörde `None`: kullanıcının varsayılan (ya da kategori) klasörü.
+                dir,
                 name: task.name.clone(),
                 connections: None,
                 expected_sha256: None,
@@ -338,10 +457,31 @@ pub async fn import_manager_file(
                 category: None,
                 note: task.package.clone(),
                 on_duplicate: None,
-            });
+            })
+            .map(|_| ())
+            .map_err(err)
+        };
+        match res {
+            Ok(()) => added += 1,
+            Err(e) => {
+                failed += 1;
+                problems.push(format!("{}: {e}", task.url));
+            }
         }
     }
-    Ok(Some(batch))
+    if problems.len() > MAX_IMPORT_PROBLEMS {
+        let more = problems.len() - MAX_IMPORT_PROBLEMS;
+        problems.truncate(MAX_IMPORT_PROBLEMS);
+        problems.push(format!("… +{more}"));
+    }
+    Ok(Some(ManagerImportReport {
+        batch,
+        added,
+        failed,
+        dir_fallbacks,
+        default_dir: default_dir.to_string_lossy().into_owned(),
+        problems,
+    }))
 }
 
 #[tauri::command]

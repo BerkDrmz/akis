@@ -144,10 +144,17 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
     setError(null);
     try {
       const c = current();
-      if (c.proxy.mode === "pac" && c.proxy.url) {
-        await networkExtraApi.loadPac(c.proxy.url).catch(() => {});
-      }
       await engine.setNetwork(c);
+      // PAC betiği yüklenemez ya da desteklenmeyen bir şey içerirse ayar kaydedilir ama pencere
+      // kapanmaz: kullanıcı nedenini görmeli (betik hatalıyken bağlantılar kapalı kalır).
+      if (c.proxy.mode === "pac" && c.proxy.url) {
+        try {
+          await networkExtraApi.loadPac(c.proxy.url);
+        } catch (e) {
+          setError(t(`Ayar kaydedildi ama PAC betiği kullanılamıyor: ${String(e)}`, `Settings saved, but the PAC script can't be used: ${String(e)}`));
+          return;
+        }
+      }
       onClose();
     } catch (e) {
       setError(String(e));

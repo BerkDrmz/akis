@@ -16,6 +16,15 @@ yol yok), **YOK** (iddia edilen işlev kodda yok).
 - Testler: `crates/akis-core/tests/pipeline_safety.rs`.
 - PARITY (K01–K06, K08, C12, I09, D01) ve FEATURES (#12, #13, #16, #17, #27, #29, #30, #31) bu rapora göre güncellendi.
 
+## Düzeltilenler: sessiz hatalar (aynı gün, ikinci tur)
+
+- **C12 kota:** dolunca yeni indirme başlamıyor, süren indirme parça düzeyinde duraklayıp nedeniyle "sırada" bekliyor, pencere kayınca sürüyor. MB = 1 000 000 bayt (arayüzle aynı). `tests/fix_quota.rs`.
+- **PAC:** simgeleyici + küçük yorumlayıcı; dize içi `//`, blok yorum, `dnsResolve`, `dnsDomainLevels`, `==`/`!=`, `timeRange`/`dateRange`/`weekdayRange`, `myIpAddress`. Desteklenmeyen yapı açık hata; betik hatasında bağlantı kapalı kalır (ulaşılamayan `.invalid` proxy). `"DIRECT; PROXY …"` artık ilk girişe uyuyor. Ağ ayarlarında Kaydet, PAC hatasını gösteriyor. Kalan: uzak PAC açılışta kendiliğinden yüklenmiyor. `tests/fix_pac.rs`.
+- **HLS:** SAMPLE-AES / DRM hiç bayt yazmadan reddediliyor; fMP4 `EXT-X-MAP` + `EXT-X-BYTERANGE` doğru; canlı liste "Canlı kaydet"e yönlendiriliyor (canlı kayıttaki boş dosya / yutulan hata da düzeldi); ayrı ses indiriliyor, FFmpeg varsa birleştiriliyor, yoksa not düşülüyor. `tests/fix_hls.rs`.
+- **İçe aktarıcılar:** RFC 4180 CSV ve addan sütun seçimi, JDownloader JSON, aria2/Motrix `uris[].uri`, `filename` yalnızca kendi adresine, tanınmayan biçimde açık hata, içe aktarılan klasör denetimi, eklenen/atlanan sayı ve nedenler. `tests/fix_importers.rs`.
+- **Küçükler** (`tests/fix_small.rs`): kural saat koşulu ve `{date}` yerel saatte; `akis protocols` HTTPS güvenilen sertifikayı ve site proxy'sini kullanıyor; saf v2 torrent dosya listesi ve v2 kimliği; `--piece-kb` geçersizse hata; `akis get` `-o` yoksa `AKIS_DOWNLOADS`'a iniyor.
+- `get` ilerlemesindeki "çok yüksek hız" hata değil: yerelde 1 ms'den kısa sürede inen dosyanın ortalaması.
+
 ## 1. PARITY'de "var" görünen ama gerçekte olmayan / bağlı olmayanlar
 
 | Madde | Durum | Bulgu |

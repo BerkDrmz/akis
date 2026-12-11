@@ -1575,7 +1575,21 @@ export default function App() {
                 run: () =>
                   act(
                     engine.importManagerFile(true).then((b) => {
-                      if (b) setInfo(t(`${b.tasks.length} görev içe aktarıldı (${b.source}).`, `Imported ${b.tasks.length} tasks (${b.source}).`));
+                      if (!b) return;
+                      const r = b;
+                      const added = r.added;
+                      const skipped = r.skipped + r.failed;
+                      const parts = [t(`${added} görev eklendi, ${skipped} atlandı (${r.source}).`, `Added ${added} tasks, skipped ${skipped} (${r.source}).`)];
+                      if (r.dir_fallbacks) {
+                        parts.push(
+                          t(
+                            `${r.dir_fallbacks} görevin klasörü güvenli değildi, varsayılan klasöre yazılacak: ${r.default_dir}`,
+                            `${r.dir_fallbacks} tasks had an unsafe folder and will use the default folder: ${r.default_dir}`,
+                          ),
+                        );
+                      }
+                      if (r.problems.length) parts.push(`${t("Nedenler", "Reasons")}: ${r.problems.slice(0, 5).join(" · ")}`);
+                      setInfo(parts.join(" "));
                     }),
                   ),
               },

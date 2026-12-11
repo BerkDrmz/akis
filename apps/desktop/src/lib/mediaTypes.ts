@@ -133,12 +133,17 @@ export interface StreamDownloadOutcome {
   segments_total: number;
   segments_downloaded: number;
   bytes_written: number;
+  /** Ses ayrı akıştaysa ve birleştirilemediyse ses dosyası. */
+  audio_path?: string | null;
+  /** Kullanıcıya gösterilecek uyarılar (ör. ses ayrı kaldı). */
+  notes?: string[];
 }
 
 export interface LiveRecordOutcome {
   path: string;
   kept_ts_fallback: boolean;
   segments_recorded: number;
+  segments_skipped?: number;
   duration_secs: number | null;
 }
 
@@ -417,4 +422,19 @@ export interface ManagerImportBatch {
   source: "aria2_session" | "j_downloader_crawljob" | "motrix_json" | "browser_history" | string;
   tasks: { url: string; name: string | null; dir: string | null; package: string | null }[];
   skipped: number;
+}
+
+export interface ImportIssue {
+  kind: "unsupported_url" | "missing_url" | "limit_reached" | "filename_ignored";
+  detail: string;
+}
+
+/** `import_manager_file` sonucu: toplu iş + eklenen / eklenemeyen sayılar ve seçili dilde nedenler. */
+export interface ManagerImportReport extends ManagerImportBatch {
+  issues: ImportIssue[];
+  added: number;
+  failed: number;
+  dir_fallbacks: number;
+  default_dir: string;
+  problems: string[];
 }

@@ -95,7 +95,8 @@ bağlantı ayarı (get, set, rules add):
   --mirror URL (tekrarlanabilir; yalnızca get/set)   --direct (proxy'siz)   --via PROXY
   --sequential (baştan sona sırayla; indirilirken önizleme için, yalnızca get/set)
   --ftp-active (FTP'de pasif kip kapalı: veri bağlantısını sunucu açar; yalnızca get/set)
-ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)";
+ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)
+  -o yoksa indirme klasörü AKIS_DOWNLOADS, o da yoksa çalışma klasörüdür";
 
 /// Kuyruk bitince işi (E05). Bilgisayarı uyutan veya kapatan işler 60 sn geri sayımla; Ctrl-C vazgeçer.
 async fn after_queue(action: &AfterQueue) {
@@ -312,9 +313,11 @@ pub(crate) fn open(a: &Args) -> Arc<Manager> {
         eprintln!("hata: {e}");
         std::process::exit(1)
     });
+    // `-o` > `AKIS_DOWNLOADS` (masaüstü ve `serve` ile aynı) > çalışma klasörü.
     let dir = a
         .out
         .clone()
+        .or_else(|| std::env::var_os("AKIS_DOWNLOADS").map(PathBuf::from))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     let m = Manager::new(Arc::new(store), dir).unwrap_or_else(|e| {
         eprintln!("hata: {e}");

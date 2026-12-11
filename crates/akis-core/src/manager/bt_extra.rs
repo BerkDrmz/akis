@@ -209,7 +209,7 @@ pub fn create_bep52_torrent(
     Ok(encode_bencode(&BValue::Dict(top)))
 }
 
-fn walk_file_tree(
+pub(crate) fn walk_file_tree(
     node: &BTreeMap<Vec<u8>, BValue>,
     prefix: &mut Vec<String>,
     out: &mut Vec<Bep52File>,
