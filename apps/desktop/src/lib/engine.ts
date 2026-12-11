@@ -1045,7 +1045,7 @@ export type DnsServer = { kind: "cloudflare" } | { kind: "google" } | { kind: "q
 
 /** `akis_core::net::NetworkConfig` ile aynı biçim. */
 export interface NetworkConfig {
-  proxy: { mode: "none" } | { mode: "system" } | { mode: "manual"; url: string };
+  proxy: { mode: "none" } | { mode: "system" } | { mode: "pac"; url: string } | { mode: "manual"; url: string };
   no_proxy: string;
   dns: { mode: "system" } | { mode: "doh"; server: DnsServer } | { mode: "dot"; server: DnsServer };
   interface: string | null;

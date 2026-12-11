@@ -23,6 +23,7 @@ pub mod integrity;
 pub mod mcp;
 pub mod metalink;
 pub mod metered;
+pub mod pac;
 pub mod pipeline;
 pub mod plugins;
 pub mod priority;

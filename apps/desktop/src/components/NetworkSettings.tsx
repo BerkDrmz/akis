@@ -1,8 +1,9 @@
 import { useEffect, useId, useState } from "react";
 import { motion } from "motion/react";
-import { CheckCircle2, Loader2, TriangleAlert, X } from "lucide-react";
+import { CheckCircle2, FolderOpen, Loader2, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { engine, type NetworkConfig, type TestReport } from "@/lib/engine";
+import { networkExtraApi } from "@/lib/engineExtra";
 import { useUiBusy } from "@/lib/busy";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
@@ -14,23 +15,18 @@ const DNS_CHOICES: { value: string; label: string }[] = [
   { value: "doh:cloudflare", label: "Cloudflare (DNS over HTTPS)" },
   { value: "doh:google", label: "Google (DNS over HTTPS)" },
   { value: "doh:quad9", label: "Quad9 (DNS over HTTPS)" },
+  { value: "doh:custom", label: t("Özel DoH sunucusu…", "Custom DoH server…") },
   { value: "dot:cloudflare", label: "Cloudflare (DNS over TLS)" },
   { value: "dot:google", label: "Google (DNS over TLS)" },
   { value: "dot:quad9", label: "Quad9 (DNS over TLS)" },
+  { value: "dot:custom", label: t("Özel DoT sunucusu…", "Custom DoT server…") },
 ];
 
 function dnsValue(d: NetworkConfig["dns"]): string {
   if (d.mode === "system") return "system";
-  return d.server.kind === "custom" ? "system" : `${d.mode}:${d.server.kind}`;
+  return `${d.mode}:${d.server.kind}`;
 }
 
-function dnsFrom(v: string): NetworkConfig["dns"] {
-  if (v === "system") return { mode: "system" };
-  const [mode, kind] = v.split(":") as ["doh" | "dot", "cloudflare" | "google" | "quad9"];
-  return { mode, server: { kind } };
-}
-
-/** Cloudflare `cdn-cgi/trace` yanıtından okunabilir satırlar. */
 function summarize(r: TestReport): string {
   const kv = Object.fromEntries(r.body.split("\n").map((l) => l.split("=") as [string, string]));
   const parts = [`HTTP ${r.status}`, `${r.millis} ms`];
@@ -41,19 +37,29 @@ function summarize(r: TestReport): string {
 
 const field = "h-9 w-full rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; /** "Neden indiremiyorum?" teşhisini açar. */ onDiagnose?: () => void }) {
+export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; onDiagnose?: () => void }) {
   const [cfg, setCfg] = useState<NetworkConfig | null>(null);
   useUiBusy();
   const [interfaces, setInterfaces] = useState<string[]>([]);
   const [manualUrl, setManualUrl] = useState("");
+  const [pacUrl, setPacUrl] = useState("");
+  const [customIp, setCustomIp] = useState("9.9.9.9");
+  const [customName, setCustomName] = useState("dns.quad9.net");
+  const [customPath, setCustomPath] = useState("/dns-query");
   const [test, setTest] = useState<{ state: "idle" | "running" | "ok" | "error"; text?: string }>({ state: "idle" });
   const [error, setError] = useState<string | null>(null);
-  const ids = { proxy: useId(), url: useId(), bypass: useId(), dns: useId(), iface: useId() };
+  const ids = { proxy: useId(), url: useId(), pac: useId(), bypass: useId(), dns: useId(), iface: useId() };
 
   useEffect(() => {
     engine.getNetwork().then((c) => {
       setCfg(c);
       if (c.proxy.mode === "manual") setManualUrl(c.proxy.url);
+      if (c.proxy.mode === "pac") setPacUrl(c.proxy.url);
+      if (c.dns.mode !== "system" && c.dns.server.kind === "custom") {
+        setCustomIp(c.dns.server.ip);
+        setCustomName(c.dns.server.name);
+        setCustomPath(c.dns.server.path ?? "/dns-query");
+      }
     });
     engine.interfaces().then(setInterfaces).catch(() => setInterfaces([]));
   }, []);
@@ -66,21 +72,67 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
 
   if (!cfg) return null;
 
-  const current = (): NetworkConfig => ({
-    ...cfg,
-    proxy: cfg.proxy.mode === "manual" ? { mode: "manual", url: manualUrl.trim() } : cfg.proxy,
-  });
+  const current = (): NetworkConfig => {
+    const proxy =
+      cfg.proxy.mode === "manual"
+        ? ({ mode: "manual", url: manualUrl.trim() } as const)
+        : cfg.proxy.mode === "pac"
+          ? ({ mode: "pac", url: pacUrl.trim() } as const)
+          : cfg.proxy;
+    const dns: NetworkConfig["dns"] =
+      cfg.dns.mode !== "system" && cfg.dns.server.kind === "custom"
+        ? {
+            mode: cfg.dns.mode,
+            server: {
+              kind: "custom",
+              ip: customIp.trim(),
+              name: customName.trim(),
+              path: cfg.dns.mode === "doh" ? customPath.trim() || "/dns-query" : null,
+            },
+          }
+        : cfg.dns;
+    return { ...cfg, proxy, dns };
+  };
 
   const setProxyMode = (mode: ProxyMode) => {
     setTest({ state: "idle" });
-    setCfg({ ...cfg, proxy: mode === "manual" ? { mode, url: manualUrl } : { mode } });
+    if (mode === "manual") setCfg({ ...cfg, proxy: { mode, url: manualUrl } });
+    else if (mode === "pac") setCfg({ ...cfg, proxy: { mode, url: pacUrl } });
+    else setCfg({ ...cfg, proxy: { mode } });
   };
+
+  async function importFromSystem() {
+    setError(null);
+    try {
+      const sys = await networkExtraApi.detectSystemProxy();
+      if (sys.pac_url) {
+        setPacUrl(sys.pac_url);
+        setCfg((c) => (c ? { ...c, proxy: { mode: "pac", url: sys.pac_url! }, no_proxy: sys.no_proxy } : c));
+        setTest({ state: "ok", text: t(`Sistem PAC bulundu: ${sys.pac_url}`, `System PAC detected: ${sys.pac_url}`) });
+        return;
+      }
+      const p = sys.https_proxy ?? sys.http_proxy ?? sys.socks_proxy;
+      if (p) {
+        setManualUrl(p);
+        setCfg((c) => (c ? { ...c, proxy: { mode: "manual", url: p }, no_proxy: sys.no_proxy } : c));
+        setTest({ state: "ok", text: t(`Sistem proxy'si alındı: ${p}`, `Imported system proxy: ${p}`) });
+      } else {
+        setTest({ state: "ok", text: t("Sistemde etkin proxy tanımlı değil.", "No active system proxy detected.") });
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  }
 
   async function runTest() {
     setError(null);
     setTest({ state: "running" });
     try {
-      setTest({ state: "ok", text: summarize(await engine.testNetwork(current())) });
+      const c = current();
+      if (c.proxy.mode === "pac" && c.proxy.url) {
+        await networkExtraApi.loadPac(c.proxy.url);
+      }
+      setTest({ state: "ok", text: summarize(await engine.testNetwork(c)) });
     } catch (e) {
       setTest({ state: "error", text: String(e) });
     }
@@ -89,7 +141,11 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
   async function save() {
     setError(null);
     try {
-      await engine.setNetwork(current());
+      const c = current();
+      if (c.proxy.mode === "pac" && c.proxy.url) {
+        await networkExtraApi.loadPac(c.proxy.url).catch(() => {});
+      }
+      await engine.setNetwork(c);
       onClose();
     } catch (e) {
       setError(String(e));
@@ -99,8 +155,11 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
   const modes: { mode: ProxyMode; label: string }[] = [
     { mode: "system", label: t("Sistem", "System") },
     { mode: "none", label: t("Yok", "None") },
+    { mode: "pac", label: "PAC" },
     { mode: "manual", label: t("Elle", "Manual") },
   ];
+
+  const isCustomDns = cfg.dns.mode !== "system" && cfg.dns.server.kind === "custom";
 
   return (
     <motion.div
@@ -114,7 +173,7 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
         role="dialog"
         aria-modal="true"
         aria-labelledby="net-title"
-        className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-2xl"
+        className="max-h-[calc(100vh-3rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl"
         initial={{ y: -12, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.18 }}
@@ -125,11 +184,18 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
         </div>
 
         <fieldset className="mb-4">
-          <legend id={ids.proxy} className="mb-1.5 text-sm font-medium">Proxy</legend>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <legend id={ids.proxy} className="text-sm font-medium">Proxy</legend>
+            <Button type="button" variant="ghost" size="sm" onClick={() => void importFromSystem()}>
+              <RefreshCw className="size-3.5" aria-hidden />
+              {t("Sistemden al", "Import from system")}
+            </Button>
+          </div>
           <div role="radiogroup" aria-labelledby={ids.proxy} className="inline-flex rounded-md border border-border p-0.5">
             {modes.map((m) => (
               <button
                 key={m.mode}
+                type="button"
                 role="radio"
                 aria-checked={cfg.proxy.mode === m.mode}
                 onClick={() => setProxyMode(m.mode)}
@@ -140,14 +206,40 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
             ))}
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            {cfg.proxy.mode === "system" && t("İşletim sisteminin proxy ayarı kullanılır (PAC betikleri henüz desteklenmiyor).", "The operating system's proxy setting is used (PAC scripts are not supported yet).")}
+            {cfg.proxy.mode === "system" && t("İşletim sisteminin proxy ve PAC ayarı kullanılır.", "The operating system's proxy and PAC settings are used.")}
             {cfg.proxy.mode === "none" && t("Hiçbir proxy kullanılmaz; ortam değişkenleri de yok sayılır.", "No proxy is used; environment variables are ignored too.")}
-            {cfg.proxy.mode === "manual" && t("socks5h:// adı proxy'de çözer; DNS sızıntısını önler.", "socks5h:// resolves names on the proxy; this prevents DNS leaks.")}
+            {cfg.proxy.mode === "pac" && t("PAC betiği (http(s):// adresi veya yerel .pac dosyası) istek başına değerlendirilir.", "PAC script (http(s):// URL or local .pac file) is evaluated per request.")}
+            {cfg.proxy.mode === "manual" && t("socks5h:// adı proxy'de çözer; kimlik bilgisi için http://kullanici:parola@sunucu:port yazabilirsiniz (ayar dışa aktarımında gizlenir).", "socks5h:// resolves names on the proxy; you may use http://user:pass@host:port for authentication (stripped on settings export).")}
           </p>
+          {cfg.proxy.mode === "pac" && (
+            <div className="mt-2 flex gap-2">
+              <label htmlFor={ids.pac} className="sr-only">{t("PAC adresi veya dosyası", "PAC URL or file")}</label>
+              <input
+                id={ids.pac}
+                className={field}
+                value={pacUrl}
+                spellCheck={false}
+                placeholder={t("https://sirket.local/proxy.pac veya /yol/proxy.pac", "https://corp.local/proxy.pac or /path/proxy.pac")}
+                onChange={(e) => setPacUrl(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  void networkExtraApi.pickPacFile().then((p) => {
+                    if (p) setPacUrl(p);
+                  });
+                }}
+                aria-label={t("PAC dosyası seç", "Pick PAC file")}
+              >
+                <FolderOpen className="size-4" aria-hidden />
+              </Button>
+            </div>
+          )}
           {cfg.proxy.mode === "manual" && (
             <div className="mt-2 grid gap-2">
               <label htmlFor={ids.url} className="sr-only">{t("Proxy adresi", "Proxy address")}</label>
-              <input id={ids.url} className={field} value={manualUrl} spellCheck={false} placeholder={t("socks5h://127.0.0.1:1080 veya http://proxy:3128", "socks5h://127.0.0.1:1080 or http://proxy:3128")} onChange={(e) => setManualUrl(e.target.value)} />
+              <input id={ids.url} className={field} value={manualUrl} spellCheck={false} placeholder={t("socks5h://127.0.0.1:1080 veya http://kullanici:parola@proxy:3128", "socks5h://127.0.0.1:1080 or http://user:pass@proxy:3128")} onChange={(e) => setManualUrl(e.target.value)} />
               <label htmlFor={ids.bypass} className="text-xs text-muted-foreground">{t("Proxy'siz gidilecek adresler (virgülle)", "Addresses that bypass the proxy (comma-separated)")}</label>
               <input id={ids.bypass} className={field} value={cfg.no_proxy} spellCheck={false} placeholder={t("localhost,.sirket.local", "localhost,.company.local")} onChange={(e) => setCfg({ ...cfg, no_proxy: e.target.value })} />
             </div>
@@ -156,11 +248,37 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
 
         <div className="mb-4">
           <label htmlFor={ids.dns} className="mb-1.5 block text-sm font-medium">DNS</label>
-          <select id={ids.dns} className={field} value={dnsValue(cfg.dns)} onChange={(e) => setCfg({ ...cfg, dns: dnsFrom(e.target.value) })}>
+          <select
+            id={ids.dns}
+            className={field}
+            value={dnsValue(cfg.dns)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === "system") return setCfg({ ...cfg, dns: { mode: "system" } });
+              const [mode, kind] = v.split(":") as ["doh" | "dot", "cloudflare" | "google" | "quad9" | "custom"];
+              if (kind === "custom") {
+                setCfg({
+                  ...cfg,
+                  dns: { mode, server: { kind: "custom", ip: customIp, name: customName, path: mode === "doh" ? customPath : null } },
+                });
+              } else {
+                setCfg({ ...cfg, dns: { mode, server: { kind } } });
+              }
+            }}
+          >
             {DNS_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
+          {isCustomDns && (
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <input className={field} value={customIp} onChange={(e) => setCustomIp(e.target.value)} placeholder="IP (ör. 9.9.9.9)" spellCheck={false} />
+              <input className={field} value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={t("TLS adı (dns.quad9.net)", "TLS name (dns.quad9.net)")} spellCheck={false} />
+              {cfg.dns.mode === "doh" && (
+                <input className={cn(field, "col-span-2")} value={customPath} onChange={(e) => setCustomPath(e.target.value)} placeholder="/dns-query" spellCheck={false} />
+              )}
+            </div>
+          )}
           {cfg.proxy.mode === "manual" && cfg.dns.mode !== "system" && (
-            <p className="mt-1.5 text-xs text-muted-foreground">{t("Proxy kullanılırken adları çoğunlukla proxy çözer; bu seçim proxy'siz adreslerde etkilidir.", "When a proxy is used, it usually resolves names; this choice only affects addresses that bypass the proxy.")}</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">{t("Proxy kullanılırken adları çoğunlukla proxy çözer; bu seçim proxy'siz adreslerde ve FTP bağlantılarında etkilidir.", "When a proxy is used, it usually resolves names; this choice applies to bypassed addresses and FTP connections.")}</p>
           )}
         </div>
 

@@ -338,6 +338,9 @@ pub(crate) fn proxy(app: &AppHandle) -> Option<Option<tauri::Url>> {
     match m.network().config().proxy.clone() {
         Proxy::None => Some(None),
         Proxy::Manual { url } => tauri::Url::parse(&url).ok().map(Some),
+        Proxy::Pac { url } => akis_core::manager::pac::resolve_pac_for_url(&url, "https://github.com/", "github.com")
+            .and_then(|u| tauri::Url::parse(&u).ok())
+            .map(Some),
         Proxy::System => None,
     }
 }

@@ -6,6 +6,7 @@ use akis_core::manager::ecosystem::{FinderTagColor, open_quick_look, set_macos_f
 use akis_core::manager::importers::{ManagerImportBatch, import_from_manager_text};
 use akis_core::manager::integrity::{ContentDuplicate, SidecarDiscoveryReport};
 use akis_core::manager::metered::{MeteredConfig, MeteredStatus};
+use akis_core::manager::pac::{SystemProxyInfo, detect_system_proxy, fetch_and_cache_pac};
 use akis_core::manager::pipeline::{
     AntivirusConfig, AvScanReport, NotifyChannel, PipelineLogEntry, PipelineRule,
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
@@ -456,4 +457,31 @@ pub fn throttle_set_download_limit(
 #[tauri::command]
 pub fn quota_status(m: State<'_, Mgr>) -> QuotaStatus {
     m.quota_status()
+}
+
+#[tauri::command]
+pub fn network_detect_system_proxy() -> SystemProxyInfo {
+    detect_system_proxy()
+}
+
+#[tauri::command]
+pub async fn network_pick_pac_file(app: AppHandle) -> Option<String> {
+    let en = lang::is_en(&app);
+    app.dialog()
+        .file()
+        .set_title(t(en, "PAC proxy dosyası seç", "Select PAC proxy file"))
+        .add_filter("PAC", &["pac", "dat", "js"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn network_load_pac(m: State<'_, Mgr>, url: String) -> Result<usize, String> {
+    let client = m
+        .network()
+        .client(url.trim().starts_with("http://"))
+        .map_err(err)?;
+    let script = fetch_and_cache_pac(&client, &url).await?;
+    Ok(script.len())
 }

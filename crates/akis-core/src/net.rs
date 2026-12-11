@@ -21,9 +21,10 @@ pub enum Proxy {
     /// Hiçbir proxy kullanılmaz (ortam değişkenleri dahil).
     None,
     /// İşletim sisteminin ayarı: macOS Ağ ayarları, Windows kayıt defteri, `HTTP(S)_PROXY`/`ALL_PROXY`.
-    /// PAC betikleri henüz desteklenmiyor.
     #[default]
     System,
+    /// PAC (Proxy Auto-Config) adresi veya yerel dosya yolu (`http(s)://` ya da dosya yolu).
+    Pac { url: String },
     /// `http://`, `https://`, `socks4://`, `socks4a://`, `socks5://` veya `socks5h://` adresi.
     /// `socks5h` ve `socks4a` ad çözümlemesini proxy'ye bırakır.
     Manual { url: String },
@@ -87,6 +88,12 @@ const PROXY_SCHEMES: [&str; 6] = ["http", "https", "socks4", "socks4a", "socks5"
 impl NetworkConfig {
     /// Kaydetmeden önce denetim; hatalar kullanıcıya gösterilecek Türkçe metindir.
     pub fn validate(&self) -> Result<(), NetError> {
+        if let Proxy::Pac { url } = &self.proxy {
+            let trimmed = url.trim();
+            if trimmed.is_empty() {
+                return Err(NetError::BadProxy("PAC adresi veya dosya yolu boş".into()));
+            }
+        }
         if let Proxy::Manual { url } = &self.proxy {
             let u = url::Url::parse(url.trim()).map_err(|_| NetError::BadProxy(url.clone()))?;
             if !PROXY_SCHEMES.contains(&u.scheme()) {
@@ -266,6 +273,14 @@ impl Network {
             Proxy::None => b.no_proxy(),
             // reqwest varsayılanı: sistem ayarı ve ortam değişkenleri.
             Proxy::System => b,
+            Proxy::Pac { url } => {
+                let pac_src = url.trim().to_string();
+                let p = reqwest::Proxy::custom(move |target| {
+                    let host = target.host_str().unwrap_or("");
+                    crate::manager::pac::resolve_pac_for_url(&pac_src, target.as_str(), host)
+                });
+                b.no_proxy().proxy(p)
+            }
             Proxy::Manual { url } => {
                 let p = reqwest::Proxy::all(url.trim())
                     .map_err(|e| NetError::BadProxy(e.to_string()))?;

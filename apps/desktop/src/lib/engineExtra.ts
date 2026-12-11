@@ -67,3 +67,18 @@ export const throttleApi = {
   setDownloadLimit: (id: number, bps: number) => invoke<ThrottleConfig>("throttle_set_download_limit", { id, bps }),
   quota: () => invoke<QuotaStatus>("quota_status"),
 };
+
+/** D01 / C03: Sistem proxy algılama ve PAC dosya yükleme köprüsü. */
+export type SystemProxyInfo = {
+  http_proxy: string | null;
+  https_proxy: string | null;
+  socks_proxy: string | null;
+  pac_url: string | null;
+  no_proxy: string;
+};
+
+export const networkExtraApi = {
+  detectSystemProxy: () => invoke<SystemProxyInfo>("network_detect_system_proxy"),
+  pickPacFile: () => invoke<string | null>("network_pick_pac_file"),
+  loadPac: (url: string) => invoke<number>("network_load_pac", { url }),
+};

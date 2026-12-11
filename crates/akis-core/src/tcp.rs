@@ -81,19 +81,25 @@ impl Network {
 
     pub(crate) fn proxy_for(&self, host: &str) -> Option<String> {
         let cfg = self.config();
-        let Proxy::Manual { url } = &cfg.proxy else {
-            return None;
-        };
-        let h = host.to_ascii_lowercase();
-        let bypass = cfg.no_proxy.split(',').map(str::trim).any(|e| {
-            let e = e.to_ascii_lowercase();
-            !e.is_empty()
-                && (e == "*"
-                    || e == h
-                    || (e.starts_with('.') && (h.ends_with(&e) || h == e[1..]))
-                    || in_cidr(&h, &e))
-        });
-        (!bypass).then(|| url.trim().to_string())
+        match &cfg.proxy {
+            Proxy::None => None,
+            Proxy::System => crate::manager::pac::system_proxy_for_host(host),
+            Proxy::Pac { url } => {
+                crate::manager::pac::resolve_pac_for_url(url, &format!("https://{host}/"), host)
+            }
+            Proxy::Manual { url } => {
+                let h = host.to_ascii_lowercase();
+                let bypass = cfg.no_proxy.split(',').map(str::trim).any(|e| {
+                    let e = e.to_ascii_lowercase();
+                    !e.is_empty()
+                        && (e == "*"
+                            || e == h
+                            || (e.starts_with('.') && (h.ends_with(&e) || h == e[1..]))
+                            || in_cidr(&h, &e))
+                });
+                (!bypass).then(|| url.trim().to_string())
+            }
+        }
     }
 
     async fn first_ip(&self, host: &str) -> io::Result<IpAddr> {

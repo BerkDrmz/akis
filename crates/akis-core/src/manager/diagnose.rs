@@ -342,6 +342,16 @@ impl Manager {
                 ),
                 None,
             ),
+            Proxy::Pac { url: pac_url } => run.end(
+                1,
+                StepState::Ok,
+                tr_en(
+                    en,
+                    &format!("PAC betiği etkin: {pac_url}"),
+                    &format!("PAC script active: {pac_url}"),
+                ),
+                None,
+            ),
             Proxy::Manual { url: p } => {
                 let pu = url::Url::parse(p.trim()).ok();
                 proxy_resolves = pu
