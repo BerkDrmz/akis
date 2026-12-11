@@ -6,7 +6,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 |---|---|---|---|---|
 | 1 | P0 | HTTP/2 ve HTTP/3 (QUIC) | yok | |
 | 2 | P0 | Fazla indirmesiz planlayıcı | var | planner proptest, `tests/engine.rs` (≤ %1) |
-| 3 | P0 | Metalink 4 ve RFC 6249 | kısmi | `aria2.rs` RFC 5854/v3 Metalink XML ayrıştırıcı (`addMetalink`), ayna ve SHA-256 desteği (`tests/m5_aria2.rs`); `Link`/`Digest` başlığı keşfi eklenebilir |
+| 3 | P0 | Metalink 4 ve RFC 6249 | var | `manager/metalink.rs` + `aria2.rs`: RFC 5854 `.meta4` / v3 XML ayrıştırıcı, RFC 6249 `Link` ayna + `Digest`/`Repr-Digest` keşfi (`discover_rfc6249`) ve parça başına SHA-256/SHA-1 doğrulaması (`tests/p0_metalink_bt.rs`, `tests/m5_aria2.rs`) |
 | 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | var | 10 sn geri alma, sonra sistem çöpü; `tests/queues.rs` delete_undo_and_trash |
 | 5 | P0 | macOS yerelliği | kısmi | `UNUserNotificationCenter` bildirimleri (Aç, Klasörde göster, Yeniden dene), `IOPMAssertion`, `SMAppService` ile oturum açılışında gizli başlatma, pencere kapalıyken Dock simgesini gizleme ve küçültünce menü çubuğuna gizleme (isteğe bağlı), menü çubuğu simgesinden canlı indirme paneli, yerelleştirilmiş `NSMenu` (`menu.rs`). Eksik: Developer ID imza ve noter onayı |
 | 6 | P0 | Onaylı tarayıcı entegrasyonu | var | Kullanıcı onaylı 16 tarayıcı kurulumu, 4 adımlı teşhis & tek tıkla onarım, en az ayrıcalıklı MV3 uzantı (`browsers.rs`, `BrowsersDialog.tsx`, `extensions/akis-browser/test.mjs` 7/7) |
@@ -20,7 +20,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 14 | P1 | Öncelik sınıfları ve adil paylaşım | var | `manager/priority.rs`: Yüksek/Normal/Arka plan öncelik sınıfları (4:2:1 ağırlık), Shreedhar-Varghese Deficit Round-Robin (`DrrScheduler`) ve saat aralığına göre profil planı (`tests/p1_priority_stream.rs`) |
 | 15 | P1 | Ölçülü bağlantı farkındalığı | var | `manager/metered.rs` + `pipeline_ui.rs` + Komut Paleti: macOS/Linux ölçülü/hotspot algılama + elle geçersiz kılma, `AllowAll`/`PauseAll`/`SmallFilesOnly` politikaları ve ölçülü bağlantıda yardımcı araç güncelleme atlama (`tests/p1_metered_importers.rs`) |
 | 16 | P1 | Yeni protokoller | yok | |
-| 17 | P1 | BitTorrent v2 ve hybrid (BEP 52), webseed (BEP 19), NAT-PMP/PCP. | yok | |
+| 17 | P1 | BitTorrent v2 ve hybrid (BEP 52), webseed (BEP 19), NAT-PMP/PCP. | var | `manager/bt_extra.rs`: BEP 52 v2/hybrid `file tree` + 16 KiB SHA-256 Merkle ağacı ve `piece layers` doğrulama/oluşturma, BEP 19 `url-list` HTTP Range WebSeed ve canlı UDP NAT-PMP (RFC 6886) / PCP (RFC 6887) port eşleme (`tests/p0_metalink_bt.rs`) |
 | 18 | P1 | İçerik özetiyle kopya tespiti | var | `manager/integrity.rs::index_and_find_content_duplicates` + sağ tık menüsü: tamamlanan dosyaları SHA-256 ile dizinler, farklı/aynı URL ayrımıyla kopyaları tespit eder (`tests/p1_integrity.rs`) |
 | 19 | P1 | Yan dosyadan otomatik özet bulma | var | `manager/integrity.rs::discover_sidecar_integrity` + sağ tık menüsü: `.sha256`/`.sha256sum`/`SHA256SUMS(.txt)` (GNU/BSD biçimleri) ve `.minisig`/`.asc`/`.sig` otomatik keşfi ve SHA-256 doğrulama (`tests/p1_integrity.rs`) |
 | 20 | P1 | İstatistik paneli | var | `manager/stats.rs` + `StatsDialog.tsx`: son 24 saat / 7 gün / 30 gün / tüm zamanlar toplam veri, ortalama hız, başarı oranı, kategori dağılımı, en hızlı ve en yavaş sunucular (`tests/p1_stats.rs`) |
