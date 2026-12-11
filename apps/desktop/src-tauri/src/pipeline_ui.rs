@@ -10,6 +10,7 @@ use akis_core::manager::pipeline::{
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
 };
 use akis_core::manager::stats::{StatsSummary, StatsWindow, TimelineEvent};
+use akis_core::manager::sync::{SyncReport, SyncStatus};
 use akis_core::{AddRequest, DownloadId, DownloadSettings, Record};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State};
@@ -332,4 +333,69 @@ pub async fn import_manager_file(
         }
     }
     Ok(Some(batch))
+}
+
+#[tauri::command]
+pub fn sync_status(m: State<'_, Mgr>) -> SyncStatus {
+    m.sync_status()
+}
+
+#[tauri::command]
+pub async fn sync_export_encrypted(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    passphrase: String,
+) -> Result<Option<SyncReport>, String> {
+    let en = lang::is_en(&app);
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title(t(
+            en,
+            "Şifreli eşitleme dosyasını kaydet",
+            "Save encrypted sync file",
+        ))
+        .set_file_name("akis.akis-sync")
+        .add_filter(t(en, "Akış şifreli eşitleme", "Akış encrypted sync"), &["akis-sync"])
+        .blocking_save_file()
+        .and_then(|p| p.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    let mgr = m.inner().clone();
+    tokio::task::spawn_blocking(move || mgr.export_encrypted_sync(&picked, &passphrase))
+        .await
+        .map_err(err)?
+        .map(Some)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn sync_import_encrypted(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    passphrase: String,
+    force: bool,
+) -> Result<Option<SyncReport>, String> {
+    let en = lang::is_en(&app);
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title(t(
+            en,
+            "Şifreli eşitleme dosyası seç",
+            "Select encrypted sync file",
+        ))
+        .add_filter(t(en, "Akış şifreli eşitleme", "Akış encrypted sync"), &["akis-sync"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    let mgr = m.inner().clone();
+    tokio::task::spawn_blocking(move || mgr.import_encrypted_sync(&picked, &passphrase, force))
+        .await
+        .map_err(err)?
+        .map(Some)
+        .map_err(err)
 }

@@ -11,6 +11,7 @@ import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDi
 import { PipelineDialog } from "@/components/PipelineDialog";
 import { RemoteDialog } from "@/components/RemoteDialog";
 import { StatsDialog } from "@/components/StatsDialog";
+import { SyncDialog } from "@/components/SyncDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
 import { VideoDialog, type MediaDialogTab } from "@/components/VideoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -120,6 +121,7 @@ export default function App() {
   const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
   const [showPipeline, setShowPipeline] = useState(false);
   const [showStats, setShowStats] = useState(false);
+  const [showSync, setShowSync] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
@@ -1462,6 +1464,17 @@ export default function App() {
       <AnimatePresence>{showPipeline && <PipelineDialog onClose={() => setShowPipeline(false)} />}</AnimatePresence>
       <AnimatePresence>{showStats && <StatsDialog onClose={() => setShowStats(false)} />}</AnimatePresence>
       <AnimatePresence>
+        {showSync && (
+          <SyncDialog
+            onClose={() => setShowSync(false)}
+            onImported={() => {
+              engine.getPreferences().then(setPrefs);
+              reloadCategories();
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
         {showPalette && (
           <CommandPalette
             onClose={() => setShowPalette(false)}
@@ -1503,6 +1516,13 @@ export default function App() {
                   act(
                     engine.meteredStatus().then((ms) => setInfo(`${ms.is_metered ? t("Ölçülü bağlantı", "Metered") : t("Normal ağ", "Unmetered")}: ${ms.reason}`)),
                   ),
+              },
+              {
+                id: "encrypted-sync",
+                label: t("Şifreli ayar eşitlemesi…", "Encrypted settings sync…"),
+                group: t("Ayarlar", "Settings"),
+                keywords: "sync icloud syncthing nextcloud encrypted backup",
+                run: () => setShowSync(true),
               },
               ...queues.map((q): PaletteCommand => ({
                 id: `q-${q.id}`,

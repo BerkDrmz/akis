@@ -35,8 +35,8 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 29 | P2 | WASM eklenti sistemi | yok | |
 | 30 | P2 | Başka yöneticilerden içe aktarma | var | `manager/importers.rs` + `pipeline_ui::import_manager_file` + Komut Paleti: aria2 `.session`, JDownloader `.crawljob` (paket/klasör/arşiv parolaları), Motrix JSON ve tarayıcı indirme geçmişi JSON/CSV içe aktarımı (`tests/p1_metered_importers.rs`) |
 | 31 | P2 | Torrent akış sunucusu | var | `manager/torrent_stream.rs`: yalnızca `127.0.0.1` üzerinde `Origin` korumalı, RFC 7233 `206 Partial Content` destekli ve torrenti otomatik sıralı kipe alan VLC/mpv HTTP Range akış sunucusu (`tests/p1_priority_stream.rs`) |
-| 32 | P2 | Ayarların şifreli eşitlenmesi | yok | |
+| 32 | P2 | Ayarların şifreli eşitlenmesi | var | `manager/sync.rs` + `pipeline_ui.rs` + `SyncDialog.tsx` + Komut Paleti: PBKDF2-HMAC-SHA256 (200k) + AES-256-GCM taşınabilir `.akis-sync` (`0600`), sıfır sır sızıntısı, betik onay sıfırlama ve zaman damgası çakışma koruması (`tests/p2_sync.rs`) |
 | 33 | P2 | iOS uygulaması | yok | |
 | 34 | P2 | Sunucu haritası görselleştirmesi | yok | |
 | 35 | P2 | Topluluk çevirisi | yok | |
-| 36 | P2 | Açık benchmark paketi | yok | |
+| 36 | P2 | Açık benchmark paketi | var | `scripts/benchmark.py` + `.github/workflows/benchmark.yml`: yerel HTTP Range laboratuvar sunucusu, `akis`/`curl`/`aria2c`/`wget` karşılaştırması, SHA-256 doğrulama, fazla indirme ≤ %1 bütçesi ve `--baseline` CI gerileme alarmı |

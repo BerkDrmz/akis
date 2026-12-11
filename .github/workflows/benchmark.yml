@@ -1,0 +1,49 @@
+name: Açık Benchmark ve Gerileme Denetimi
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, rust-tauri]
+    paths:
+      - "crates/akis-core/src/download/**"
+      - "crates/akis-core/src/planner.rs"
+      - "scripts/benchmark.py"
+      - ".github/workflows/benchmark.yml"
+  pull_request:
+    paths:
+      - "crates/akis-core/src/download/**"
+      - "crates/akis-core/src/planner.rs"
+      - "scripts/benchmark.py"
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust kur
+        uses: dtolnay/rust-toolchain@stable
+      - name: Karşılaştırma araçlarını kur (curl, aria2c, wget)
+        run: sudo apt-get update && sudo apt-get install -y aria2 curl wget
+      - name: akis-cli release derle
+        run: cargo build --release -p akis-cli
+      - name: Açık benchmark paketini çalıştır (fazla indirme <= %1 bütçesi)
+        run: |
+          python3 -I scripts/benchmark.py \
+            --akis-bin target/release/akis \
+            --size-mb 16 \
+            --runs 3 \
+            --connections 8 \
+            --max-overhead-pct 1.0 \
+            --json benchmark-results.json \
+            --markdown benchmark-summary.md
+      - name: Özet tabloyu CI raporuna ekle
+        if: always()
+        run: cat benchmark-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Ham benchmark verisini yükle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: akis-benchmark-results
+          path: |
+            benchmark-results.json
+            benchmark-summary.md
