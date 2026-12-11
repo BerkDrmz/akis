@@ -272,7 +272,7 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
           </select>
           {isCustomDns && (
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <input className={field} value={customIp} onChange={(e) => setCustomIp(e.target.value)} placeholder="IP (ör. 9.9.9.9)" spellCheck={false} />
+              <input className={field} value={customIp} onChange={(e) => setCustomIp(e.target.value)} placeholder={t("IP (ör. 9.9.9.9)", "IP (e.g. 9.9.9.9)")} spellCheck={false} />
               <input className={field} value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={t("TLS adı (dns.quad9.net)", "TLS name (dns.quad9.net)")} spellCheck={false} />
               {cfg.dns.mode === "doh" && (
                 <input className={cn(field, "col-span-2")} value={customPath} onChange={(e) => setCustomPath(e.target.value)} placeholder="/dns-query" spellCheck={false} />
