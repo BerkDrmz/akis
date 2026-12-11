@@ -3,15 +3,19 @@
 //!
 //! `Network` bir kez kurulur ve paylaşılır: DoH/DoT bağlantısı ve DNS önbelleği tektir.
 
+use std::future::Future;
+use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hickory_resolver::TokioResolver;
+use hickory_resolver::Resolver;
 use hickory_resolver::config::{
     CLOUDFLARE, GOOGLE, NameServerConfig, QUAD9, ResolverConfig, ServerGroup,
 };
-use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use hickory_resolver::net::runtime::iocompat::AsyncIoTokioAsStd;
+use hickory_resolver::net::runtime::{RuntimeProvider, TokioHandle, TokioRuntimeProvider, TokioTime};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -165,8 +169,81 @@ fn resolver_config(dns: &Dns) -> Option<ResolverConfig> {
     }
 }
 
-/// reqwest'in ad çözümleyicisi olarak hickory (DoH/DoT).
-struct Hickory(Arc<TokioResolver>);
+/// D03: DNS soketlerini (UDP/TCP/DoH/DoT) seçili ağ bağdaştırıcısına bağlayan çalışma zamanı.
+/// Bağdaştırıcı yoksa ya da düştüyse DNS sorgusu da kill switch gibi hemen reddedilir.
+#[derive(Clone)]
+struct BoundRuntimeProvider {
+    inner: TokioRuntimeProvider,
+    iface: Option<String>,
+}
+
+impl BoundRuntimeProvider {
+    fn new(iface: Option<String>) -> Self {
+        Self {
+            inner: TokioRuntimeProvider::default(),
+            iface,
+        }
+    }
+}
+
+impl RuntimeProvider for BoundRuntimeProvider {
+    type Handle = TokioHandle;
+    type Timer = TokioTime;
+    type Udp = tokio::net::UdpSocket;
+    type Tcp = AsyncIoTokioAsStd<tokio::net::TcpStream>;
+
+    fn create_handle(&self) -> Self::Handle {
+        self.inner.create_handle()
+    }
+
+    fn connect_tcp(
+        &self,
+        server_addr: SocketAddr,
+        bind_addr: Option<SocketAddr>,
+        wait_for: Option<Duration>,
+    ) -> Pin<Box<dyn Send + Future<Output = Result<Self::Tcp, io::Error>>>> {
+        let Some(iface) = self.iface.clone() else {
+            return self.inner.connect_tcp(server_addr, bind_addr, wait_for);
+        };
+        Box::pin(async move {
+            let sock = if server_addr.is_ipv4() {
+                tokio::net::TcpSocket::new_v4()?
+            } else {
+                tokio::net::TcpSocket::new_v6()?
+            };
+            crate::tcp::bind_tcp_interface(&sock, &iface, server_addr.is_ipv6())?;
+            if let Some(local) = bind_addr {
+                sock.bind(local)?;
+            }
+            let _ = sock.set_nodelay(true);
+            let timeout = wait_for.unwrap_or(Duration::from_secs(5));
+            let stream = tokio::time::timeout(timeout, sock.connect(server_addr))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "DNS TCP zaman aşımı"))??;
+            Ok(AsyncIoTokioAsStd(stream))
+        })
+    }
+
+    fn bind_udp(
+        &self,
+        local_addr: SocketAddr,
+        server_addr: SocketAddr,
+    ) -> Pin<Box<dyn Send + Future<Output = Result<Self::Udp, io::Error>>>> {
+        let Some(iface) = self.iface.clone() else {
+            return self.inner.bind_udp(local_addr, server_addr);
+        };
+        Box::pin(async move {
+            let sock = tokio::net::UdpSocket::bind(local_addr).await?;
+            crate::tcp::bind_udp_interface(&sock, &iface, server_addr.is_ipv6())?;
+            Ok(sock)
+        })
+    }
+}
+
+type BoundResolver = Resolver<BoundRuntimeProvider>;
+
+/// reqwest'in ad çözümleyicisi olarak hickory (DoH/DoT ve bağdaştırıcıya bağlı DNS).
+struct Hickory(Arc<BoundResolver>);
 
 impl reqwest::dns::Resolve for Hickory {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
@@ -185,7 +262,7 @@ impl reqwest::dns::Resolve for Hickory {
 #[derive(Clone, Default)]
 pub struct Network {
     cfg: NetworkConfig,
-    resolver: Option<Arc<TokioResolver>>,
+    resolver: Option<Arc<BoundResolver>>,
 }
 
 impl std::fmt::Debug for Network {
@@ -199,12 +276,23 @@ impl std::fmt::Debug for Network {
 impl Network {
     pub fn new(cfg: NetworkConfig) -> Result<Self, NetError> {
         cfg.validate()?;
+        let provider = BoundRuntimeProvider::new(cfg.interface.clone());
         let resolver = match resolver_config(&cfg.dns) {
             Some(rc) => Some(Arc::new(
-                TokioResolver::builder_with_config(rc, TokioRuntimeProvider::default())
+                BoundResolver::builder_with_config(rc, provider)
                     .build()
                     .map_err(|e| NetError::BadDns(e.to_string()))?,
             )),
+            // Bağdaştırıcı seçiliyse sistem DNS sorguları da o bağdaştırıcıya bağlanır (D03 kill switch).
+            None if cfg.interface.is_some() => {
+                let (rc, opts) = hickory_resolver::system_conf::read_system_conf()
+                    .map_err(|e| NetError::BadDns(e.to_string()))?;
+                let mut b = BoundResolver::builder_with_config(rc, provider);
+                *b.options_mut() = opts;
+                Some(Arc::new(
+                    b.build().map_err(|e| NetError::BadDns(e.to_string()))?,
+                ))
+            }
             None => None,
         };
         Ok(Self { cfg, resolver })

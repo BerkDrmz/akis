@@ -139,7 +139,7 @@ impl Network {
             TcpSocket::new_v6()?
         };
         if let Some(iface) = &self.config().interface {
-            bind_interface(&sock, iface, addr.is_ipv6())?;
+            bind_tcp_interface(&sock, iface, addr.is_ipv6())?;
         }
         let s = sock.connect(addr).await?;
         let _ = s.set_nodelay(true);
@@ -148,8 +148,7 @@ impl Network {
 }
 
 #[cfg(target_os = "macos")]
-fn bind_interface(sock: &TcpSocket, iface: &str, v6: bool) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
+fn bind_fd_macos(fd: std::os::fd::RawFd, iface: &str, v6: bool) -> io::Result<()> {
     let name = std::ffi::CString::new(iface).map_err(|_| err("bağdaştırıcı adı geçersiz"))?;
     // SAFETY: geçerli, NUL ile biten ad.
     let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
@@ -165,7 +164,7 @@ fn bind_interface(sock: &TcpSocket, iface: &str, v6: bool) -> io::Result<()> {
     // SAFETY: açık soket, doğru boyutta tamsayı seçeneği.
     let r = unsafe {
         libc::setsockopt(
-            sock.as_raw_fd(),
+            fd,
             level,
             opt,
             &idx as *const _ as *const libc::c_void,
@@ -178,13 +177,116 @@ fn bind_interface(sock: &TcpSocket, iface: &str, v6: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn bind_tcp_interface(sock: &TcpSocket, iface: &str, v6: bool) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    bind_fd_macos(sock.as_raw_fd(), iface, v6)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn bind_udp_interface(
+    sock: &tokio::net::UdpSocket,
+    iface: &str,
+    v6: bool,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    bind_fd_macos(sock.as_raw_fd(), iface, v6)
+}
+
 #[cfg(target_os = "linux")]
-fn bind_interface(sock: &TcpSocket, iface: &str, _v6: bool) -> io::Result<()> {
+pub(crate) fn bind_tcp_interface(sock: &TcpSocket, iface: &str, _v6: bool) -> io::Result<()> {
     sock.bind_device(Some(iface.as_bytes()))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn bind_interface(_sock: &TcpSocket, _iface: &str, _v6: bool) -> io::Result<()> {
+#[cfg(target_os = "linux")]
+pub(crate) fn bind_udp_interface(
+    sock: &tokio::net::UdpSocket,
+    iface: &str,
+    _v6: bool,
+) -> io::Result<()> {
+    sock.bind_device(Some(iface.as_bytes()))
+}
+
+#[cfg(windows)]
+fn bind_raw_socket_windows(
+    raw: std::os::windows::io::RawSocket,
+    iface: &str,
+    v6: bool,
+) -> io::Result<()> {
+    #[link(name = "iphlpapi")]
+    unsafe extern "system" {
+        fn if_nametoindex(interface_name: *const std::ffi::c_char) -> u32;
+    }
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn setsockopt(
+            s: usize,
+            level: i32,
+            optname: i32,
+            optval: *const std::ffi::c_char,
+            optlen: i32,
+        ) -> i32;
+    }
+    let index = if let Ok(n) = iface.trim().parse::<u32>() {
+        n
+    } else {
+        let cname =
+            std::ffi::CString::new(iface.trim()).map_err(|_| err("bağdaştırıcı adı geçersiz"))?;
+        // SAFETY: NUL ile biten geçerli C dizesi.
+        unsafe { if_nametoindex(cname.as_ptr()) }
+    };
+    if index == 0 {
+        return Err(err(format!("{iface} bağdaştırıcısı bulunamadı")));
+    }
+    // Windows IP_UNICAST_IF (31) IPv4'te ağ bayt sırasında (big-endian), IPV6_UNICAST_IF (31) konak sırasında.
+    let (level, opt, val): (i32, i32, u32) = if v6 {
+        (41, 31, index)
+    } else {
+        (0, 31, index.to_be())
+    };
+    // SAFETY: geçerli WinSock tanıtıcısı ve 4 baytlık u32 seçeneği.
+    let r = unsafe {
+        setsockopt(
+            raw as usize,
+            level,
+            opt,
+            &val as *const u32 as *const std::ffi::c_char,
+            std::mem::size_of::<u32>() as i32,
+        )
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn bind_tcp_interface(sock: &TcpSocket, iface: &str, v6: bool) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    bind_raw_socket_windows(sock.as_raw_socket(), iface, v6)
+}
+
+#[cfg(windows)]
+pub(crate) fn bind_udp_interface(
+    sock: &tokio::net::UdpSocket,
+    iface: &str,
+    v6: bool,
+) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    bind_raw_socket_windows(sock.as_raw_socket(), iface, v6)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+pub(crate) fn bind_tcp_interface(_sock: &TcpSocket, _iface: &str, _v6: bool) -> io::Result<()> {
+    Err(err("bağdaştırıcıya bağlama bu sistemde yok"))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+pub(crate) fn bind_udp_interface(
+    _sock: &tokio::net::UdpSocket,
+    _iface: &str,
+    _v6: bool,
+) -> io::Result<()> {
     Err(err("bağdaştırıcıya bağlama bu sistemde yok"))
 }
 

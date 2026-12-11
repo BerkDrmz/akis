@@ -132,3 +132,37 @@ function FindProxyForURL(url, host) {
     });
     assert!(custom_dns_net.is_ok());
 }
+
+#[tokio::test]
+async fn d03_interface_bound_dns_acts_as_kill_switch_on_missing_interface() {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        // Sistem DNS'i seçili olsa bile olmayan bağdaştırıcıda DNS sorgusu kill switch gibi hemen reddedilir!
+        let net_sys = Network::new(NetworkConfig {
+            dns: Dns::System,
+            interface: Some("akis_nonexistent_if99".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let err = net_sys.resolve("example.com").await.unwrap_err();
+        assert!(
+            !err.is_empty(),
+            "olmayan bağdaştırıcıda sistem DNS çözümlenmemeli"
+        );
+
+        // DoH seçiliyken de aynı bağdaştırıcı kilidi geçerlidir.
+        let net_doh = Network::new(NetworkConfig {
+            dns: Dns::Doh {
+                server: DnsServer::Cloudflare,
+            },
+            interface: Some("akis_nonexistent_if99".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let err_doh = net_doh.resolve("example.com").await.unwrap_err();
+        assert!(
+            !err_doh.is_empty(),
+            "olmayan bağdaştırıcıda DoH sorgusu çözümlenmemeli"
+        );
+    }
+}
