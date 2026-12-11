@@ -61,6 +61,7 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
   const [info, setInfo] = useState<SetupInfo | null>(null);
   const [tools, setTools] = useState<Set<string>>(new Set());
   const [browsers, setBrowsers] = useState<Set<string>>(new Set());
+  const [installNow, setInstallNow] = useState(false);
   const [clip, setClip] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -95,6 +96,11 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       await engine.setupFinish([...tools], [...browsers]);
+      if (installNow && browsers.size > 0) {
+        for (const id of browsers) {
+          await engine.browserInstall(id).catch(() => {});
+        }
+      }
       if (clip !== null) {
         const p = await engine.getPreferences();
         if (p.watch_clipboard !== clip) await engine.setPreferences({ ...p, watch_clipboard: clip });
@@ -123,7 +129,7 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
         <Section
           icon={<Clapperboard />}
           title={t("Video yardımcı araçları", "Video helper tools")}
-          hint={t("Video indirme henüz yok; gelince yalnızca izin verdikleriniz kullanılır. Akış bunları şimdi çalıştırmaz ve kendiliğinden indirmez.", "Video downloading isn't available yet; when it is, only the tools you allow will be used. Akış doesn't run them now and doesn't download them on its own.")}
+          hint={t("Video, ses ve galeri indirmelerinde yalnızca izin verdikleriniz kullanılır. Akış bunları siz istemeden çalıştırmaz veya indirmez; eksikleri sonradan Video → Yardımcı Araçlar sekmesinden yönetebilirsiniz.", "Only the tools you allow are used for video, audio and gallery downloads. Akış never runs or downloads them without permission; you can manage missing ones anytime in Video → Helper Tools.")}
         >
           {info ? (
             info.tools.map((tool) => (
@@ -148,24 +154,34 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
         <Section
           icon={<Globe />}
           title={t("Tarayıcılar", "Browsers")}
-          hint={t("Tarayıcı uzantısı henüz hazır değil. Hazır olunca hangilerine kurmayı önerelim?", "The browser extension isn't ready yet. When it is, which browsers should we suggest installing it in?")}
+          hint={t("Akış tarayıcı uzantısını kullanmak istediğiniz tarayıcıları seçin. Hiçbir tarayıcıya sizin onayınız olmadan yazılmaz.", "Select the browsers you want to integrate with the Akış extension. Nothing is written to any browser without your consent.")}
         >
           {info &&
             (info.browsers.length ? (
-              <div className="flex flex-wrap gap-x-5 gap-y-2">
-                {info.browsers.map((b) => (
+              <div className="grid gap-2">
+                <div className="flex flex-wrap gap-x-5 gap-y-2">
+                  {info.browsers.map((b) => (
+                    <Check
+                      key={b.id}
+                      checked={browsers.has(b.id)}
+                      onChange={(v) => setBrowsers((s) => toggled(s, b.id, v))}
+                      label={
+                        <span className="inline-flex items-center gap-1.5">
+                          <BrowserLogo id={b.id} />
+                          <span>{b.name}</span>
+                        </span>
+                      }
+                    />
+                  ))}
+                </div>
+                {browsers.size > 0 && (
                   <Check
-                    key={b.id}
-                    checked={browsers.has(b.id)}
-                    onChange={(v) => setBrowsers((s) => toggled(s, b.id, v))}
-                    label={
-                      <span className="inline-flex items-center gap-1.5">
-                        <BrowserLogo id={b.id} />
-                        <span>{b.name}</span>
-                      </span>
-                    }
+                    checked={installNow}
+                    onChange={setInstallNow}
+                    label={t("Seçili tarayıcılara yerel köprü bildirimini hemen kur", "Install native host manifests for selected browsers now")}
+                    detail={t("İsterseniz sonradan Ayarlar → Tarayıcı entegrasyonu ekranından tek tıkla kurup kaldırabilirsiniz.", "You can also install or uninstall anytime from Settings → Browser integration.")}
                   />
-                ))}
+                )}
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">{t("Bilinen bir tarayıcı bulunamadı.", "No known browser was found.")}</p>
