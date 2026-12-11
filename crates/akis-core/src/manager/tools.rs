@@ -314,6 +314,51 @@ pub fn probe_tool_version(kind: ToolKind, bin: &Path) -> Option<String> {
         .filter(|s: &String| !s.is_empty())
 }
 
+/// D03: Akış'ın proxy ve ağ bağdaştırıcısı ayarını `yt-dlp` / `gallery-dl` yardımcı süreçlerine aktarır.
+pub fn apply_network_to_tool_cmd(
+    cmd: &mut std::process::Command,
+    cfg: &crate::net::NetworkConfig,
+    kind: ToolKind,
+) {
+    match &cfg.proxy {
+        crate::net::Proxy::None => {
+            cmd.env_remove("HTTP_PROXY")
+                .env_remove("HTTPS_PROXY")
+                .env_remove("ALL_PROXY")
+                .env_remove("http_proxy")
+                .env_remove("https_proxy")
+                .env_remove("all_proxy");
+            if matches!(kind, ToolKind::YtDlp) {
+                cmd.arg("--proxy").arg("");
+            }
+        }
+        crate::net::Proxy::Manual { url } => {
+            cmd.env("HTTP_PROXY", url).env("HTTPS_PROXY", url);
+            if matches!(kind, ToolKind::YtDlp | ToolKind::GalleryDl) {
+                cmd.arg("--proxy").arg(url);
+            }
+            if !cfg.no_proxy.is_empty() {
+                cmd.env("NO_PROXY", &cfg.no_proxy);
+            }
+        }
+        crate::net::Proxy::Pac { url } => {
+            if let Some(resolved) =
+                super::pac::resolve_pac_for_url(url, "https://example.com/", "example.com")
+            {
+                cmd.env("HTTP_PROXY", &resolved)
+                    .env("HTTPS_PROXY", &resolved);
+                if matches!(kind, ToolKind::YtDlp | ToolKind::GalleryDl) {
+                    cmd.arg("--proxy").arg(&resolved);
+                }
+            }
+        }
+        crate::net::Proxy::System => {}
+    }
+    if let Some(ref iface) = cfg.interface {
+        cmd.env("AKIS_NETWORK_INTERFACE", iface);
+    }
+}
+
 impl Manager {
     pub fn tools_config(&self) -> ToolsConfig {
         self.store

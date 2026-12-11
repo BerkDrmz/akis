@@ -39,6 +39,7 @@ import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { zoomStep } from "@/lib/appearance";
 import { ReportDialog } from "@/components/ReportDialog";
 import { AboutDialog, type AboutTab } from "@/components/AboutDialog";
+import { AppMenuBar } from "@/components/AppMenuBar";
 import type { MenuAction } from "@/lib/engine";
 import { SetupDialog } from "@/components/SetupDialog";
 import { onOpenSetup } from "@/lib/setup";
@@ -1009,6 +1010,16 @@ export default function App() {
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {srWindowSummary}
       </span>
+      {!isMac && (
+        <AppMenuBar
+          onMenu={onMenu}
+          onOpenSettings={() => setShowGeneral(true)}
+          onOpenPalette={() => setShowPalette(true)}
+          onOpenAdd={() => setAdding({})}
+          onPauseAll={() => act(engine.pauseAll())}
+          onStartMainQueue={() => act(engine.startQueue(MAIN_QUEUE))}
+        />
+      )}
       <header aria-label={t("Bağlantı ekleme ve araçlar", "Add link and tools")} className="flex items-center gap-3 border-b border-border px-4 py-2.5" data-tauri-drag-region>
         <ArrowDownToLine className="size-5 shrink-0 text-primary" aria-hidden />
         <h1 className="text-base font-semibold">Akış</h1>
