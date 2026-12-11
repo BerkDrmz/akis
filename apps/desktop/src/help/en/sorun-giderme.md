@@ -78,11 +78,12 @@ Akış includes a least-privilege native extension for Chrome, Edge, Brave, Oper
 
 Akış handles `magnet:?` links and `.torrent` files in the **BitTorrent & RSS** window (click the magnet toolbar button or paste a `magnet:?` link into the address bar). If a magnet is slow:
 
-1. Check **BitTorrent → Settings & Security** to ensure **DHT**, **uTP**, and incoming connections are not unnecessarily disabled.
-2. Open the **Trackers** tab to add a working tracker or click **Reannounce**.
-3. If an IP blocklist is loaded, verify that legitimate peers are not filtered out.
-4. Enable **Sequential download** to prioritize the first and last pieces for media preview.
-5. If you have a Debrid account, you can also send magnets straight to Debrid from **Accounts & site logins**.
+1. Check **BitTorrent → Settings & Security** to ensure **DHT** and incoming connections are not unnecessarily disabled. If a magnet keeps saying "Fetching metadata", no peer has sent the file list yet; with DHT off only the trackers are asked.
+2. If you set a SOCKS5 proxy for torrents (or the global proxy is SOCKS), peers are reached only through the proxy; DHT, UDP trackers and incoming connections are turned off so your real address does not leak. This finds fewer peers.
+3. Open the **Trackers** tab to add a working tracker or click **Reannounce**.
+4. If an IP blocklist is loaded, verify that legitimate peers are not filtered out.
+5. Enable **Sequential download** to prioritize the first and last pieces for media preview.
+6. If you have a Debrid account, you can also send magnets straight to Debrid from **Accounts & site logins**.
 
 ## Akış uses a lot of memory {#bellek}
 

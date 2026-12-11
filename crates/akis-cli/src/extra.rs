@@ -12,7 +12,7 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
     match cmd {
         "torrent-info" => Some(cmd_torrent_info(a)),
         "torrent-create" => Some(cmd_torrent_create(a)),
-        "torrent-get" => Some(cmd_torrent_get(a)),
+        "torrent-get" => Some(cmd_torrent_get(a).await),
         "add" => Some(cmd_add(a)),
         "status" => Some(cmd_status(a)),
         "pause" => Some(cmd_pause(a)),
@@ -164,7 +164,8 @@ fn cmd_torrent_create(a: &Args) -> i32 {
     }
 }
 
-fn cmd_torrent_get(a: &Args) -> i32 {
+async fn cmd_torrent_get(a: &Args) -> i32 {
+    use akis_core::manager::torrent::TorrentState;
     let Some(src) = a.positional.get(1) else {
         die("torrent-get bir magnet:? bağlantısı veya .torrent dosyası ister");
     };
@@ -186,18 +187,81 @@ fn cmd_torrent_get(a: &Args) -> i32 {
             }
         }
     };
-    match res {
-        Ok(rec) => {
-            if a.json {
-                println!("{}", serde_json::to_string(&rec).unwrap_or_default());
-            } else {
-                println!("#{} {} ({})", rec.id, rec.name, rec.info_hash);
-            }
-            0
-        }
+    let rec = match res {
+        Ok(rec) => rec,
         Err(e) => {
             eprintln!("hata: {e}");
-            1
+            return 1;
+        }
+    };
+    if !a.json {
+        println!("#{} {} ({})", rec.id, rec.name, rec.info_hash);
+    }
+    // Duraklatılmış eklendiyse ya da veritabanı uygulamadaysa indirmeyi uygulama yapar.
+    let finished = |r: &akis_core::manager::torrent::TorrentRecord| {
+        matches!(r.state, TorrentState::Done | TorrentState::Seeding)
+            && r.piece_count > 0
+            && r.files
+                .iter()
+                .filter(|f| f.selected)
+                .all(|f| f.completed_bytes >= f.size)
+    };
+    if a.queue || finished(&rec) {
+        if a.json {
+            println!("{}", serde_json::to_string(&rec).unwrap_or_default());
+        }
+        return 0;
+    }
+    if !m.is_owner() {
+        eprintln!("veritabanını başka bir Akış süreci (uygulama) kullanıyor; torrent orada iner");
+        return 0;
+    }
+    m.run_torrent_engine();
+    let id = rec.id;
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                let _ = m.set_torrent_state(id, TorrentState::Paused);
+                eprintln!("\nduraklatıldı; sürdürmek için aynı komutu yeniden çalıştırın");
+                break 130;
+            }
+            _ = tick.tick() => {
+                let Some(r) = m.list_torrents().into_iter().find(|t| t.id == id) else {
+                    eprintln!("hata: torrent listeden kaldırıldı");
+                    break 1;
+                };
+                if r.state == TorrentState::Error {
+                    eprintln!("\nhata: {}", r.error.as_deref().unwrap_or("torrent indirilemedi"));
+                    break 1;
+                }
+                if r.state == TorrentState::Paused {
+                    eprintln!("\nduraklatıldı");
+                    break 0;
+                }
+                if !a.json {
+                    let pct = if r.total_size > 0 {
+                        r.downloaded_bytes as f64 * 100.0 / r.total_size as f64
+                    } else {
+                        0.0
+                    };
+                    let what = if r.piece_count == 0 { " (üst veri aranıyor)" } else { "" };
+                    eprint!(
+                        "\r{:5.1}%  {}/sn  {} eş{what}          ",
+                        pct,
+                        human(r.down_bps as f64),
+                        r.peers.len()
+                    );
+                }
+                if finished(&r) {
+                    if a.json {
+                        println!("{}", serde_json::to_string(&r).unwrap_or_default());
+                    } else {
+                        eprintln!("\nbitti: {}", r.save_dir.join(&r.name).display());
+                    }
+                    break 0;
+                }
+            }
         }
     }
 }
@@ -844,6 +908,7 @@ async fn cmd_serve(a: &Args) -> i32 {
     tokio::spawn(async move {
         m_sched.run_scheduler();
         m_sched.run_pac_keeper();
+        m_sched.run_torrent_engine();
     });
 
     if a.json {

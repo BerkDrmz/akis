@@ -9,7 +9,12 @@ pub mod api;
 mod archive;
 pub mod aria2;
 pub mod bencode;
+pub mod bt_dht;
+pub mod bt_engine;
 pub mod bt_extra;
+pub mod bt_tracker;
+pub mod bt_udp;
+pub mod bt_wire;
 pub mod cnl;
 mod diagnose;
 pub mod ecosystem;
@@ -407,6 +412,8 @@ pub struct Manager {
     limiters: Mutex<LimiterMap>,
     /// C12 süren indirmelerin ortak kota sayacı.
     quota_meter: Arc<throttle::QuotaMeter>,
+    /// BitTorrent motoru (K01–K08).
+    bt: bt_engine::BtEngine,
 }
 
 impl Manager {
@@ -492,6 +499,7 @@ impl Manager {
             }),
             limiters: Mutex::default(),
             quota_meter: Arc::default(),
+            bt: bt_engine::BtEngine::default(),
         });
         if owns {
             me.purge_deleted(i64::MAX);

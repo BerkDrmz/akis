@@ -485,6 +485,11 @@ export interface TorrentRecord {
   is_multi_file: boolean;
   error: string | null;
   added_at: number;
+  /** Gizli torrent: DHT ve eş değişimi kullanılmaz. */
+  private?: boolean;
+  /** Anlık hız (bayt/sn); yalnızca motor çalışırken dolu. */
+  down_bps?: number;
+  up_bps?: number;
 }
 
 export interface TorrentAddOptions {
@@ -516,6 +521,8 @@ export interface TorrentSettings {
   public_trackers: string[];
   custom_trackers: string[];
   max_open_files: number;
+  /** Gelen bağlantı portu (doluysa sonraki 9 port denenir). */
+  listen_port?: number;
 }
 
 export type RssMatchMode = "wildcard" | "regex";

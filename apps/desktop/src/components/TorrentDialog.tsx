@@ -103,6 +103,35 @@ export function TorrentDialog({
     void reload();
   }, [reload]);
 
+  // Motor çalışırken ilerleme, hız ve eşler her saniye tazelenir.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      engine
+        .torrentList()
+        .then(setList)
+        .catch(() => {});
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const stateText = (tor: TorrentRecord): string => {
+    if (tor.state === "downloading" && tor.piece_count === 0) return t("Üst veri aranıyor", "Fetching metadata");
+    switch (tor.state) {
+      case "downloading":
+        return t("İndiriliyor", "Downloading");
+      case "seeding":
+        return t("Paylaşılıyor", "Seeding");
+      case "paused":
+        return t("Duraklatıldı", "Paused");
+      case "checking":
+        return t("Denetleniyor", "Checking");
+      case "done":
+        return t("Bitti", "Done");
+      default:
+        return t("Hata", "Error");
+    }
+  };
+
   const active = useMemo(() => list.find((x) => x.id === selectedId) ?? null, [list, selectedId]);
 
   const addMagnet = async (e: React.FormEvent) => {
@@ -369,8 +398,10 @@ export function TorrentDialog({
                     >
                       <div className="truncate font-medium">{tor.name}</div>
                       <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>{tor.state}</span>
-                        <span>
+                        <span className={cn(tor.state === "error" && "text-destructive")}>{stateText(tor)}</span>
+                        <span className="font-mono tabular-nums">
+                          {(tor.down_bps ?? 0) > 0 && `↓ ${formatBytes(tor.down_bps ?? 0)}/s · `}
+                          {(tor.up_bps ?? 0) > 0 && `↑ ${formatBytes(tor.up_bps ?? 0)}/s · `}
                           {pct}% · {tor.total_size > 0 ? formatBytes(tor.total_size) : "—"}
                         </span>
                       </div>
@@ -582,6 +613,9 @@ export function TorrentDialog({
                               {p.ip}:{p.port}
                             </span>
                             <span className="text-muted-foreground">{p.client}</span>
+                            <span className="tabular-nums text-muted-foreground">
+                              ↓ {formatBytes(p.down_bps)}/s · ↑ {formatBytes(p.up_bps)}/s
+                            </span>
                             <span>{Math.round(p.progress * 100)}%</span>
                           </div>
                         ))
@@ -652,6 +686,17 @@ export function TorrentDialog({
 
                   {detailTab === "general" && (
                     <dl className="grid grid-cols-[130px_1fr] gap-y-1.5">
+                      {active.error && (
+                        <>
+                          <dt className="text-destructive">{t("Hata", "Error")}</dt>
+                          <dd className="text-destructive">{active.error}</dd>
+                        </>
+                      )}
+                      <dt className="text-muted-foreground">{t("Durum", "Status")}</dt>
+                      <dd>
+                        {stateText(active)}
+                        {active.private ? ` · ${t("gizli torrent (DHT kapalı)", "private torrent (no DHT)")}` : ""}
+                      </dd>
                       <dt className="text-muted-foreground">Info Hash (v1)</dt>
                       <dd className="font-mono break-all">{active.info_hash}</dd>
                       {active.info_hash_v2 && (
@@ -847,12 +892,28 @@ export function TorrentDialog({
               {t("Gelen bağlantılara izin ver", "Allow incoming connections")}
             </label>
             <label className="flex items-center gap-2">
+              {t("Dinleme portu", "Listening port")}
+              <input
+                type="number"
+                min={1024}
+                max={65535}
+                defaultValue={cfg.listen_port ?? 6881}
+                onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isInteger(v) && v >= 1024 && v <= 65535 && v !== (cfg.listen_port ?? 6881)) {
+                    void saveCfg({ ...cfg, listen_port: v });
+                  }
+                }}
+                className={cn(field, "h-7 w-24 px-2 text-xs")}
+              />
+            </label>
+            <label className="flex items-center gap-2">
               <input
                 type="checkbox"
                 checked={cfg.upnp_enabled}
                 onChange={(e) => void saveCfg({ ...cfg, upnp_enabled: e.target.checked })}
               />
-              UPnP / NAT-PMP
+              {t("UPnP / NAT-PMP (henüz port açmıyor)", "UPnP / NAT-PMP (does not map ports yet)")}
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -860,7 +921,7 @@ export function TorrentDialog({
                 checked={cfg.utp_enabled}
                 onChange={(e) => void saveCfg({ ...cfg, utp_enabled: e.target.checked })}
               />
-              uTP
+              {t("uTP (henüz yok; yalnızca TCP)", "uTP (not yet; TCP only)")}
             </label>
             <label className="flex items-center gap-2">
               <input

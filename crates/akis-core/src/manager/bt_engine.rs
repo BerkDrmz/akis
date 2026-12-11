@@ -1,0 +1,2755 @@
+//! BitTorrent indirme / paylaşma motoru (K01–K08).
+//!
+//! - Eş protokolü (BEP 3), uzantılar (BEP 10), magnet üst verisi (BEP 9), eş değişimi (BEP 11).
+//! - HTTP(S) ve UDP tracker (BEP 3 / 15), DHT (BEP 5).
+//! - Blok düzeyinde parça seçici: en nadir parça önce (sıralı kipte ilk ve son parça önce),
+//!   bitiş kipi (endgame), parça başına SHA-1 doğrulama; bozuk veri gönderen eş engellenir.
+//! - Yalnızca seçili dosyalar diske yazılır; Akış'ın oluşturmadığı dosyanın üzerine yazılmaz (K08).
+//! - Motor yalnızca etkin torrent varken dinler; son torrent bitince 60 sn sonra kapanır (K06).
+//! - Proxy (torrent SOCKS5 ayarı ya da genel SOCKS proxy) varsa eşlere yalnızca proxy'den
+//!   bağlanılır; gelen bağlantı, DHT ve UDP tracker kapatılır (gerçek adres sızmasın).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, broadcast, mpsc};
+use tokio::task::{AbortHandle, JoinHandle};
+
+use super::Manager;
+use super::bencode::{
+    IpBlocklist, is_allowed_peer, is_allowed_tracker_url, parse_torrent, sha1_digest,
+};
+use super::bt_dht::{DEFAULT_BOOTSTRAP, Dht, DhtConfig};
+use super::bt_tracker::{AnnounceEvent, AnnounceRequest, AnnounceResponse, announce_http};
+use super::bt_udp::{UdpAnnounceOptions, announce_udp};
+use super::bt_wire::{
+    BLOCK_LEN, EXT_HANDSHAKE, ExtHandshake, Handshake, MAX_REQUEST_LEN, METADATA_PIECE, Message,
+    MetadataMsg, OUR_UT_METADATA, OUR_UT_PEX, bitfield_from_bools, bitfield_get, bitfield_valid,
+    client_from_peer_id, encode_pex, parse_pex, read_message,
+};
+use super::throttle::TokenBucket;
+use super::torrent::{
+    IDLE_SHUTDOWN_SECS, MAX_TORRENT_BYTES, TorrentPeer, TorrentRecord, TorrentSettings,
+    TorrentState, TorrentTracker,
+};
+use crate::net::{Network, Proxy};
+
+/// Torrent başına en çok bağlı eş.
+const MAX_PEERS: usize = 40;
+/// Aynı anda kurulmaya çalışılan bağlantı.
+const MAX_HALF_OPEN: usize = 8;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// İstek bekleyen eş bu sürede hiç blok göndermezse bırakılır.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Hiç ileti gelmezse.
+const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(60);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Aynı anda gönderim yapılan (choke'u kaldırılan) eş sayısı.
+const UPLOAD_SLOTS: usize = 8;
+/// Bellekte birikmekte olan parçaların toplam üst sınırı.
+const MAX_ACTIVE_BYTES: u64 = 128 * 1024 * 1024;
+const MIN_PIPELINE: usize = 16;
+const MAX_PIPELINE: usize = 256;
+const MAX_UPLOAD_QUEUE: usize = 256;
+const PERSIST_EVERY: Duration = Duration::from_secs(3);
+/// Bilinen eş adresi üst sınırı (kötü niyetli PEX / tracker belleği şişirmesin).
+const MAX_KNOWN_PEERS: usize = 2000;
+const MAX_OPEN_FILES_DEFAULT: usize = 64;
+const DHT_NODES_KEY: &str = "bt_dht_nodes";
+
+const DONE: u8 = u8::MAX;
+
+/// Testlerin motoru yerel adreslerle çalıştırması için kancalar (gerçek kullanımda varsayılan).
+#[derive(Debug, Clone, Default)]
+pub struct BtHooks {
+    /// 127.0.0.1 eş ve tracker'lara izin ver.
+    pub allow_loopback: bool,
+    /// Gelen bağlantı dinleme adresi (ör. `127.0.0.1:0`).
+    pub listen: Option<SocketAddr>,
+    /// DHT soket adresi ve önyükleme düğümleri.
+    pub dht_bind: Option<SocketAddr>,
+    pub dht_bootstrap: Option<Vec<String>>,
+}
+
+#[derive(Default)]
+pub struct BtEngine {
+    /// Torrent listesinin oku-değiştir-yaz kilidi (motor ve kullanıcı komutları çakışmasın).
+    pub(super) list_lock: Mutex<()>,
+    running: AtomicBool,
+    sessions: Mutex<HashMap<u64, Arc<Session>>>,
+    hooks: RwLock<BtHooks>,
+    listener: Mutex<Option<(SocketAddr, AbortHandle)>>,
+    dht: tokio::sync::Mutex<Option<Arc<Dht>>>,
+    /// `.torrent` ile eklenenlerin ham `info` sözlüğü (başkalarına üst veri vermek için).
+    info_cache: Mutex<HashMap<[u8; 20], Arc<Vec<u8>>>>,
+    idle_since: Mutex<Option<Instant>>,
+}
+
+impl BtEngine {
+    pub(super) fn hooks(&self) -> BtHooks {
+        self.hooks.read().unwrap().clone()
+    }
+
+    pub(super) fn allow_loopback(&self) -> bool {
+        self.hooks.read().unwrap().allow_loopback
+    }
+
+    pub(super) fn remember_info(&self, info_hash: [u8; 20], info: Vec<u8>) {
+        let mut c = self.info_cache.lock().unwrap();
+        if c.len() > 256 {
+            c.clear();
+        }
+        c.insert(info_hash, Arc::new(info));
+    }
+
+    fn session(&self, id: u64) -> Option<Arc<Session>> {
+        self.sessions.lock().unwrap().get(&id).cloned()
+    }
+
+    fn session_by_hash(&self, h: &[u8; 20]) -> Option<Arc<Session>> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .values()
+            .find(|s| &s.info_hash == h)
+            .cloned()
+    }
+
+    /// Bellekteki canlı durumu (eşler, hız, parçalar) kayda işler.
+    pub(super) fn overlay(&self, rec: &mut TorrentRecord) {
+        if let Some(s) = self.session(rec.id) {
+            s.overlay(rec);
+        }
+    }
+
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        self.listener.lock().unwrap().as_ref().map(|(a, _)| *a)
+    }
+}
+
+// ============================================================================
+// Parça seçici ve oturum durumu
+// ============================================================================
+
+#[derive(Debug)]
+struct Meta {
+    piece_len: u64,
+    total: u64,
+    hashes: Vec<[u8; 20]>,
+}
+
+impl Meta {
+    fn count(&self) -> usize {
+        self.hashes.len()
+    }
+
+    fn piece_size(&self, i: usize) -> u32 {
+        let start = i as u64 * self.piece_len;
+        (self.total.saturating_sub(start)).min(self.piece_len) as u32
+    }
+}
+
+struct Active {
+    blocks: Vec<u8>,
+    data: Vec<u8>,
+    left: usize,
+    from: HashSet<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    Downloading,
+    Seeding(Instant),
+    Finished,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PeerView {
+    addr: Option<SocketAddr>,
+    client: String,
+    down_bps: u64,
+    up_bps: u64,
+    have: usize,
+}
+
+struct State {
+    meta: Option<Arc<Meta>>,
+    have: Vec<bool>,
+    have_count: usize,
+    wanted: Vec<bool>,
+    avail: Vec<u32>,
+    active: HashMap<u32, Active>,
+    verifying: HashSet<u32>,
+    sequential: bool,
+    rr: u64,
+    unchoked: usize,
+    peers: HashMap<u64, PeerView>,
+    verified_bytes: u64,
+    dirty: bool,
+    urgent: bool,
+    phase: Phase,
+    error: Option<String>,
+    private: bool,
+    complete_pending: bool,
+    down_bps: u64,
+    up_bps: u64,
+    sample: (Instant, u64, u64),
+}
+
+enum BlockResult {
+    Ignored,
+    Stored,
+    Complete(Vec<u8>, Vec<u64>),
+}
+
+impl State {
+    fn new() -> Self {
+        Self {
+            meta: None,
+            have: Vec::new(),
+            have_count: 0,
+            wanted: Vec::new(),
+            avail: Vec::new(),
+            active: HashMap::new(),
+            verifying: HashSet::new(),
+            sequential: false,
+            rr: 0,
+            unchoked: 0,
+            peers: HashMap::new(),
+            verified_bytes: 0,
+            dirty: false,
+            urgent: false,
+            phase: Phase::Downloading,
+            error: None,
+            private: false,
+            complete_pending: false,
+            down_bps: 0,
+            up_bps: 0,
+            sample: (Instant::now(), 0, 0),
+        }
+    }
+
+    fn install(&mut self, meta: Arc<Meta>, have: Vec<bool>, wanted: Vec<bool>) {
+        let n = meta.count();
+        self.have = if have.len() == n {
+            have
+        } else {
+            vec![false; n]
+        };
+        self.have_count = self.have.iter().filter(|h| **h).count();
+        self.verified_bytes = self
+            .have
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| **h)
+            .map(|(i, _)| u64::from(meta.piece_size(i)))
+            .sum();
+        self.wanted = wanted;
+        self.avail = vec![0; n];
+        self.active.clear();
+        self.verifying.clear();
+        self.meta = Some(meta);
+    }
+
+    fn max_active(&self) -> usize {
+        let pl = self.meta.as_ref().map_or(1, |m| m.piece_len.max(1));
+        ((MAX_ACTIVE_BYTES / pl) as usize).max(4)
+    }
+
+    fn missing_wanted(&self) -> bool {
+        self.wanted.iter().zip(&self.have).any(|(w, h)| *w && !*h)
+    }
+
+    fn wants(&self, i: usize) -> bool {
+        self.wanted.get(i).copied().unwrap_or(false) && !self.have.get(i).copied().unwrap_or(true)
+    }
+
+    fn peer_has_wanted(&self, bits: &[u8]) -> bool {
+        (0..self.have.len()).any(|i| self.wants(i) && bitfield_get(bits, i))
+    }
+
+    fn block_len(meta: &Meta, piece: usize, block: usize) -> u32 {
+        let size = meta.piece_size(piece);
+        let begin = block as u32 * BLOCK_LEN;
+        (size - begin).min(BLOCK_LEN)
+    }
+
+    fn choose_new(&mut self, bits: &[u8]) -> Option<u32> {
+        let n = self.have.len();
+        let ok = |s: &Self, i: usize| {
+            s.wants(i)
+                && bitfield_get(bits, i)
+                && !s.active.contains_key(&(i as u32))
+                && !s.verifying.contains(&(i as u32))
+        };
+        if self.sequential {
+            let order = std::iter::once(0)
+                .chain((n > 1).then_some(n - 1))
+                .chain(1..n.saturating_sub(1));
+            for i in order {
+                if ok(self, i) {
+                    return Some(i as u32);
+                }
+            }
+            return None;
+        }
+        // En nadir parça; eşitlikte sözde rastgele (aynı parçaya herkes yüklenmesin).
+        self.rr = self.rr.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let salt = self.rr;
+        let mut best: Option<(u32, u64, usize)> = None;
+        for i in 0..n {
+            if !ok(self, i) {
+                continue;
+            }
+            let a = self.avail[i];
+            let tie = (i as u64).wrapping_mul(0x2545_F491_4F6C_DD1D) ^ salt;
+            if best.is_none_or(|(ba, bt, _)| a < ba || (a == ba && tie < bt)) {
+                best = Some((a, tie, i));
+            }
+        }
+        best.map(|(_, _, i)| i as u32)
+    }
+
+    /// Eşe istenecek blokları seçer.
+    fn pick(
+        &mut self,
+        bits: &[u8],
+        n: usize,
+        outstanding: &HashMap<(u32, u32), Instant>,
+    ) -> Vec<(u32, u32, u32)> {
+        let Some(meta) = self.meta.clone() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        // 1) Yarım kalmış parçaların boş blokları (bellekte az parça birikir).
+        let mut idxs: Vec<u32> = self.active.keys().copied().collect();
+        idxs.sort_unstable();
+        for idx in &idxs {
+            if out.len() >= n {
+                return out;
+            }
+            if !bitfield_get(bits, *idx as usize) {
+                continue;
+            }
+            let a = self.active.get_mut(idx).unwrap();
+            for b in 0..a.blocks.len() {
+                if out.len() >= n {
+                    break;
+                }
+                if a.blocks[b] == 0 {
+                    a.blocks[b] = 1;
+                    out.push((
+                        *idx,
+                        b as u32 * BLOCK_LEN,
+                        Self::block_len(&meta, *idx as usize, b),
+                    ));
+                }
+            }
+        }
+        // 2) Yeni parça.
+        while out.len() < n && self.active.len() < self.max_active() {
+            let Some(idx) = self.choose_new(bits) else {
+                break;
+            };
+            let size = meta.piece_size(idx as usize) as usize;
+            let blocks = size.div_ceil(BLOCK_LEN as usize);
+            let mut a = Active {
+                blocks: vec![0; blocks],
+                data: vec![0; size],
+                left: blocks,
+                from: HashSet::new(),
+            };
+            for (b, slot) in a.blocks.iter_mut().enumerate() {
+                if out.len() >= n {
+                    break;
+                }
+                *slot = 1;
+                out.push((
+                    idx,
+                    b as u32 * BLOCK_LEN,
+                    Self::block_len(&meta, idx as usize, b),
+                ));
+            }
+            self.active.insert(idx, a);
+        }
+        // 3) Bitiş kipi: başlanmamış parça kalmadıysa başkasına istenmiş blokları da iste.
+        if out.len() < n && self.choose_any_unstarted().is_none() {
+            for idx in &idxs {
+                if out.len() >= n {
+                    break;
+                }
+                if !bitfield_get(bits, *idx as usize) {
+                    continue;
+                }
+                let Some(a) = self.active.get_mut(idx) else {
+                    continue;
+                };
+                for b in 0..a.blocks.len() {
+                    if out.len() >= n {
+                        break;
+                    }
+                    let begin = b as u32 * BLOCK_LEN;
+                    if a.blocks[b] != DONE
+                        && a.blocks[b] < 3
+                        && !outstanding.contains_key(&(*idx, begin))
+                    {
+                        a.blocks[b] += 1;
+                        out.push((*idx, begin, Self::block_len(&meta, *idx as usize, b)));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn choose_any_unstarted(&self) -> Option<usize> {
+        (0..self.have.len()).find(|&i| {
+            self.wants(i)
+                && !self.active.contains_key(&(i as u32))
+                && !self.verifying.contains(&(i as u32))
+        })
+    }
+
+    fn release(&mut self, idx: u32, begin: u32) {
+        if let Some(a) = self.active.get_mut(&idx) {
+            let b = (begin / BLOCK_LEN) as usize;
+            if let Some(s) = a.blocks.get_mut(b)
+                && *s != DONE
+                && *s > 0
+            {
+                *s -= 1;
+            }
+        }
+    }
+
+    fn on_block(&mut self, idx: u32, begin: u32, data: &[u8], peer: u64) -> BlockResult {
+        let Some(meta) = self.meta.clone() else {
+            return BlockResult::Ignored;
+        };
+        let Some(a) = self.active.get_mut(&idx) else {
+            return BlockResult::Ignored;
+        };
+        if !begin.is_multiple_of(BLOCK_LEN) {
+            return BlockResult::Ignored;
+        }
+        let b = (begin / BLOCK_LEN) as usize;
+        if b >= a.blocks.len() || a.blocks[b] == DONE {
+            return BlockResult::Ignored;
+        }
+        if data.len() != Self::block_len(&meta, idx as usize, b) as usize {
+            return BlockResult::Ignored;
+        }
+        let start = begin as usize;
+        a.data[start..start + data.len()].copy_from_slice(data);
+        a.blocks[b] = DONE;
+        a.left -= 1;
+        a.from.insert(peer);
+        if a.left > 0 {
+            return BlockResult::Stored;
+        }
+        let a = self.active.remove(&idx).unwrap();
+        self.verifying.insert(idx);
+        BlockResult::Complete(a.data, a.from.into_iter().collect())
+    }
+
+    fn on_verified(&mut self, idx: u32, ok: bool) {
+        self.verifying.remove(&idx);
+        if ok && !self.have[idx as usize] {
+            self.have[idx as usize] = true;
+            self.have_count += 1;
+            if let Some(m) = &self.meta {
+                self.verified_bytes += u64::from(m.piece_size(idx as usize));
+            }
+            self.dirty = true;
+        }
+    }
+
+    fn add_avail(&mut self, bits: &[u8], delta: i32) {
+        for i in 0..self.avail.len() {
+            if bitfield_get(bits, i) {
+                self.avail[i] = self.avail[i].saturating_add_signed(delta);
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Disk: seçili dosyalara parça yazma ve gönderim için okuma
+// ============================================================================
+
+#[derive(Debug, Clone)]
+struct Span {
+    index: usize,
+    offset: u64,
+    len: u64,
+    path: PathBuf,
+    selected: bool,
+    owned: bool,
+}
+
+struct Files {
+    spans: Vec<Span>,
+    handles: HashMap<usize, (u64, File)>,
+    tick: u64,
+    cap: usize,
+    use_existing: bool,
+}
+
+impl Files {
+    fn new(spans: Vec<Span>, cap: usize, use_existing: bool) -> Self {
+        Self {
+            spans,
+            handles: HashMap::new(),
+            tick: 0,
+            cap: cap.max(4),
+            use_existing,
+        }
+    }
+
+    fn handle(&mut self, si: usize, write: bool) -> io::Result<(&mut File, bool)> {
+        self.tick += 1;
+        let t = self.tick;
+        let mut created = false;
+        if !self.handles.contains_key(&si) {
+            if self.handles.len() >= self.cap
+                && let Some(old) = self
+                    .handles
+                    .iter()
+                    .min_by_key(|(_, (ts, _))| *ts)
+                    .map(|(k, _)| *k)
+            {
+                self.handles.remove(&old);
+            }
+            let span = &self.spans[si];
+            let exists = span.path.exists();
+            let f = if write {
+                if exists && !span.owned && !self.use_existing {
+                    return Err(io::Error::other(format!(
+                        "{} Akış'a ait değil; üzerine yazılmadı",
+                        span.path.display()
+                    )));
+                }
+                if let Some(parent) = span.path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                created = !exists;
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&span.path)?
+            } else {
+                File::open(&span.path)?
+            };
+            self.handles.insert(si, (t, f));
+        }
+        let e = self.handles.get_mut(&si).unwrap();
+        e.0 = t;
+        Ok((&mut e.1, created))
+    }
+
+    /// Doğrulanmış parçayı seçili dosyalara yazar; yeni oluşturulan dosyaların sırasını döndürür.
+    fn write(&mut self, offset: u64, data: &[u8]) -> io::Result<Vec<usize>> {
+        let end = offset + data.len() as u64;
+        let mut created = Vec::new();
+        for si in 0..self.spans.len() {
+            let (s_off, s_len, sel) = (
+                self.spans[si].offset,
+                self.spans[si].len,
+                self.spans[si].selected,
+            );
+            let s_end = s_off + s_len;
+            if !sel || s_len == 0 || s_end <= offset || s_off >= end {
+                continue;
+            }
+            let a = offset.max(s_off);
+            let b = end.min(s_end);
+            let (f, new) = self.handle(si, true)?;
+            f.seek(SeekFrom::Start(a - s_off))?;
+            f.write_all(&data[(a - offset) as usize..(b - offset) as usize])?;
+            if new {
+                self.spans[si].owned = true;
+                created.push(self.spans[si].index);
+            }
+        }
+        Ok(created)
+    }
+
+    fn read(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let end = offset + buf.len() as u64;
+        let mut filled = 0u64;
+        for si in 0..self.spans.len() {
+            let (s_off, s_len, sel) = (
+                self.spans[si].offset,
+                self.spans[si].len,
+                self.spans[si].selected,
+            );
+            let s_end = s_off + s_len;
+            if s_len == 0 || s_end <= offset || s_off >= end {
+                continue;
+            }
+            if !sel {
+                return Err(io::Error::other("seçilmemiş dosya"));
+            }
+            let a = offset.max(s_off);
+            let b = end.min(s_end);
+            // Yazma tutacağı da okuyabilir; yoksa salt okunur aç.
+            let (f, _) = match self.handles.contains_key(&si) {
+                true => self.handle(si, true)?,
+                false => self.handle(si, false)?,
+            };
+            f.seek(SeekFrom::Start(a - s_off))?;
+            f.read_exact(&mut buf[(a - offset) as usize..(b - offset) as usize])?;
+            filled += b - a;
+        }
+        if filled == buf.len() as u64 {
+            Ok(())
+        } else {
+            Err(io::Error::other("parça diskte eksik"))
+        }
+    }
+
+    fn flush(&mut self) {
+        for (_, f) in self.handles.values_mut() {
+            let _ = f.flush();
+        }
+    }
+}
+
+fn spans_from(rec: &TorrentRecord) -> Vec<Span> {
+    let mut off = 0u64;
+    rec.files
+        .iter()
+        .map(|f| {
+            let s = Span {
+                index: f.index,
+                offset: off,
+                len: f.size,
+                path: rec.file_disk_path(f),
+                selected: f.selected,
+                owned: f.owned_by_akis,
+            };
+            off += f.size;
+            s
+        })
+        .collect()
+}
+
+fn wanted_from(meta: &Meta, spans: &[Span]) -> Vec<bool> {
+    (0..meta.count())
+        .map(|i| {
+            let a = i as u64 * meta.piece_len;
+            let b = a + u64::from(meta.piece_size(i));
+            spans
+                .iter()
+                .any(|s| s.selected && s.len > 0 && s.offset < b && s.offset + s.len > a)
+        })
+        .collect()
+}
+
+// ============================================================================
+// Eş defteri
+// ============================================================================
+
+#[derive(Debug, Clone)]
+struct Known {
+    fails: u32,
+    next_try: Instant,
+    banned: bool,
+    strikes: u32,
+}
+
+#[derive(Default)]
+struct PeerBook {
+    queue: VecDeque<SocketAddr>,
+    known: HashMap<SocketAddr, Known>,
+    connected: HashSet<SocketAddr>,
+    connecting: usize,
+    tasks: HashMap<u64, AbortHandle>,
+    next_key: u64,
+}
+
+impl PeerBook {
+    fn add(&mut self, a: SocketAddr) -> bool {
+        if self.known.contains_key(&a) {
+            return false;
+        }
+        if self.known.len() >= MAX_KNOWN_PEERS {
+            return false;
+        }
+        self.known.insert(
+            a,
+            Known {
+                fails: 0,
+                next_try: Instant::now(),
+                banned: false,
+                strikes: 0,
+            },
+        );
+        self.queue.push_back(a);
+        true
+    }
+
+    fn take(&mut self, n: usize) -> Vec<SocketAddr> {
+        let now = Instant::now();
+        let mut out = Vec::new();
+        let mut rest = VecDeque::new();
+        while let Some(a) = self.queue.pop_front() {
+            let Some(k) = self.known.get(&a) else {
+                continue;
+            };
+            if k.banned || self.connected.contains(&a) {
+                continue;
+            }
+            if out.len() < n && k.next_try <= now {
+                out.push(a);
+            } else {
+                rest.push_back(a);
+            }
+        }
+        self.queue = rest;
+        out
+    }
+
+    fn failed(&mut self, a: SocketAddr) {
+        if let Some(k) = self.known.get_mut(&a) {
+            k.fails += 1;
+            if k.fails >= 5 {
+                k.banned = true;
+                return;
+            }
+            k.next_try = Instant::now() + Duration::from_secs(30 << k.fails.min(5));
+            self.queue.push_back(a);
+        }
+    }
+
+    fn closed(&mut self, a: SocketAddr) {
+        self.connected.remove(&a);
+        if let Some(k) = self.known.get_mut(&a)
+            && !k.banned
+        {
+            k.next_try = Instant::now() + Duration::from_secs(60);
+            self.queue.push_back(a);
+        }
+    }
+
+    fn ban(&mut self, a: SocketAddr) {
+        self.known
+            .entry(a)
+            .or_insert(Known {
+                fails: 0,
+                next_try: Instant::now(),
+                banned: true,
+                strikes: 0,
+            })
+            .banned = true;
+    }
+
+    fn is_banned(&self, a: &SocketAddr) -> bool {
+        self.known.get(a).is_some_and(|k| k.banned)
+    }
+}
+
+// ============================================================================
+// Tracker yuvaları
+// ============================================================================
+
+struct TrackerSlot {
+    view: TorrentTracker,
+    next_at: Instant,
+    retry_low: Option<Instant>,
+    fails: u32,
+    in_flight: bool,
+    started_sent: bool,
+}
+
+/// Magnet üst verisi toplama (BEP 9).
+struct MetaFetch {
+    size: usize,
+    pieces: Vec<Option<Vec<u8>>>,
+    asked: HashMap<usize, Instant>,
+}
+
+// ============================================================================
+// Oturum (torrent başına)
+// ============================================================================
+
+pub(super) struct Session {
+    id: u64,
+    info_hash: [u8; 20],
+    peer_id: [u8; 20],
+    stop: AtomicBool,
+    stop_notify: Notify,
+    st: Mutex<State>,
+    files: Mutex<Files>,
+    book: Mutex<PeerBook>,
+    fetch: Mutex<Option<MetaFetch>>,
+    info_bytes: RwLock<Option<Arc<Vec<u8>>>>,
+    have_tx: broadcast::Sender<u32>,
+    trackers: Mutex<Vec<TrackerSlot>>,
+    down_total: AtomicU64,
+    up_total: AtomicU64,
+    cfg: RwLock<TorrentSettings>,
+    hooks: BtHooks,
+    net: Network,
+    proxied: bool,
+    port: u16,
+    upload: TokenBucket,
+    download: TokenBucket,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+    base_uploaded: u64,
+    base_seeding: u64,
+    blocklist: IpBlocklist,
+    key: u32,
+}
+
+impl Session {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn meta(&self) -> Option<Arc<Meta>> {
+        self.st.lock().unwrap().meta.clone()
+    }
+
+    fn allowed(&self, a: &SocketAddr) -> bool {
+        if a.port() == 0 {
+            return false;
+        }
+        if self.hooks.allow_loopback && a.ip().is_loopback() {
+            return !self.blocklist.is_blocked(a.ip());
+        }
+        let local = self.cfg.read().unwrap().local_peer_discovery;
+        is_allowed_peer(a.ip(), &self.blocklist, local)
+    }
+
+    fn add_peers(&self, addrs: impl IntoIterator<Item = SocketAddr>) -> usize {
+        let mut book = self.book.lock().unwrap();
+        let mut n = 0;
+        for a in addrs {
+            if self.allowed(&a) && book.add(a) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    fn fail(&self, msg: String) {
+        let mut st = self.st.lock().unwrap();
+        if st.error.is_none() {
+            log::warn!("torrent #{}: {msg}", self.id);
+            st.error = Some(msg);
+            st.urgent = true;
+        }
+    }
+
+    fn overlay(&self, rec: &mut TorrentRecord) {
+        let st = self.st.lock().unwrap();
+        if st.meta.is_some() && rec.pieces_have.len() == st.have.len() {
+            rec.pieces_have = st.have.clone();
+            rec.downloaded_bytes = st.verified_bytes;
+        }
+        rec.uploaded_bytes = self.base_uploaded + self.up_total.load(Ordering::Relaxed);
+        rec.down_bps = st.down_bps;
+        rec.up_bps = st.up_bps;
+        rec.peers = peer_list(&st);
+        drop(st);
+        rec.trackers = self
+            .trackers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|t| t.view.clone())
+            .collect();
+    }
+
+    fn piece_bits(&self) -> Option<Vec<u8>> {
+        let st = self.st.lock().unwrap();
+        (st.meta.is_some() && st.have_count > 0).then(|| bitfield_from_bools(&st.have))
+    }
+}
+
+fn peer_list(st: &State) -> Vec<TorrentPeer> {
+    let n = st.have.len().max(1);
+    let mut v: Vec<TorrentPeer> = st
+        .peers
+        .values()
+        .filter_map(|p| {
+            let a = p.addr?;
+            Some(TorrentPeer {
+                ip: a.ip().to_string(),
+                port: a.port(),
+                client: if p.client.is_empty() {
+                    "—".into()
+                } else {
+                    p.client.clone()
+                },
+                down_bps: p.down_bps,
+                up_bps: p.up_bps,
+                progress: (p.have as f32 / n as f32).min(1.0),
+            })
+        })
+        .collect();
+    v.sort_by(|a, b| b.down_bps.cmp(&a.down_bps).then(b.up_bps.cmp(&a.up_bps)));
+    v.truncate(100);
+    v
+}
+
+fn random_bytes<const N: usize>() -> [u8; N] {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut b = [0u8; N];
+    let _ = SystemRandom::new().fill(&mut b);
+    b
+}
+
+fn new_peer_id() -> [u8; 20] {
+    let mut id = [0u8; 20];
+    id[..8].copy_from_slice(b"-AK0001-");
+    const ALNUM: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (i, r) in random_bytes::<12>().iter().enumerate() {
+        id[8 + i] = ALNUM[*r as usize % ALNUM.len()];
+    }
+    id
+}
+
+fn hash_from_hex(h: &str) -> Option<[u8; 20]> {
+    let v = hex::decode(h).ok()?;
+    v.try_into().ok()
+}
+
+/// Eşlere bağlanırken kullanılacak ağ: torrent SOCKS5 ayarı, yoksa genel SOCKS proxy, yoksa doğrudan.
+fn peer_network(net: &Network, cfg: &TorrentSettings) -> (Network, bool) {
+    if let Some(p) = cfg
+        .socks5_proxy
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let url = if p.contains("://") {
+            p.to_string()
+        } else {
+            format!("socks5://{p}")
+        };
+        return (net.with_proxy(Proxy::Manual { url }), true);
+    }
+    if let Proxy::Manual { url } = &net.config().proxy
+        && url.to_ascii_lowercase().starts_with("socks")
+    {
+        return (net.clone(), true);
+    }
+    (net.with_proxy(Proxy::None), false)
+}
+
+// ============================================================================
+// Motor: Manager tarafı
+// ============================================================================
+
+impl Manager {
+    /// Testlerde yerel adreslerle çalışmak için.
+    #[doc(hidden)]
+    pub fn set_bt_hooks(&self, hooks: BtHooks) {
+        *self.bt.hooks.write().unwrap() = hooks;
+    }
+
+    /// Gelen bağlantıları dinlediği adres (motor çalışıyorsa).
+    pub fn torrent_listen_addr(&self) -> Option<SocketAddr> {
+        self.bt.listen_addr()
+    }
+
+    /// Eşi elle ekler (ör. "Eş ekle"); yerel / engelli adresler reddedilir.
+    pub fn add_torrent_peer(&self, id: u64, addr: SocketAddr) -> Result<(), super::ManagerError> {
+        let Some(s) = self.bt.session(id) else {
+            return Err(super::ManagerError::Refused(
+                "Torrent şu an çalışmıyor; önce başlatın.".into(),
+            ));
+        };
+        if s.add_peers([addr]) == 0 && !s.book.lock().unwrap().known.contains_key(&addr) {
+            return Err(super::ManagerError::Refused(
+                "Bu eş adresine izin verilmiyor (yerel ağ ya da engel listesi).".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Torrent motorunu başlatır: her saniye kayıtlara bakar, çalışması gerekenleri başlatır,
+    /// duraklatılanları durdurur. Veritabanının sahibi değilsek (başka Akış süreci) çalışmaz.
+    pub fn run_torrent_engine(self: &Arc<Self>) {
+        if !self.is_owner() || self.bt.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                me.bt_tick().await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+    }
+
+    /// Çalışan torrentte tüm tracker'lara hemen duyuru ister.
+    pub(super) fn bt_force_announce(&self, id: u64) -> bool {
+        let Some(s) = self.bt.session(id) else {
+            return false;
+        };
+        for t in s.trackers.lock().unwrap().iter_mut() {
+            t.next_at = Instant::now();
+        }
+        true
+    }
+
+    /// Çalışmayan torrent için tek seferlik duyuru; tracker durumu ve eşler kayda yazılır.
+    pub(super) async fn bt_announce_once(&self, id: u64) -> Result<(), super::ManagerError> {
+        let rec = self
+            .stored_torrents()
+            .into_iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| super::ManagerError::Refused("Torrent bulunamadı.".into()))?;
+        let info_hash = hash_from_hex(&rec.info_hash)
+            .ok_or_else(|| super::ManagerError::Refused("Geçersiz info hash.".into()))?;
+        let cfg = self.torrent_settings();
+        let hooks = self.bt.hooks();
+        let (peer_net, proxied) = peer_network(&self.network(), &cfg);
+        let blocklist = load_blocklist(&cfg);
+        let req = AnnounceRequest {
+            info_hash,
+            peer_id: new_peer_id(),
+            port: cfg.listen_port,
+            uploaded: rec.uploaded_bytes,
+            downloaded: rec.downloaded_bytes,
+            left: rec.total_size.saturating_sub(rec.downloaded_bytes).max(1),
+            event: AnnounceEvent::None,
+            numwant: 50,
+            key: u32::from_be_bytes(random_bytes::<4>()),
+        };
+        // Proxy varsa tracker'a da yalnızca proxy'den gidilir.
+        let net = if proxied { peer_net } else { self.network() };
+        let jobs = rec.trackers.iter().map(|t| {
+            let (net, req, hooks, url) = (net.clone(), req.clone(), hooks.clone(), t.url.clone());
+            async move { announce_one(&net, &hooks, proxied, &url, &req).await }
+        });
+        let results = futures_util::future::join_all(jobs).await;
+        let allow = |a: &SocketAddr| {
+            a.port() != 0
+                && if hooks.allow_loopback && a.ip().is_loopback() {
+                    true
+                } else {
+                    is_allowed_peer(a.ip(), &blocklist, cfg.local_peer_discovery)
+                }
+        };
+        self.update_torrent(id, |r| {
+            for (t, res) in r.trackers.iter_mut().zip(results) {
+                match res {
+                    Ok(resp) => {
+                        t.status = "Çalışıyor".into();
+                        t.seeders = resp.seeders;
+                        t.leechers = resp.leechers;
+                        t.last_error = resp.warning.clone();
+                        let good: Vec<SocketAddr> =
+                            resp.peers.iter().copied().filter(|a| allow(a)).collect();
+                        t.peers = good.len();
+                        for a in good {
+                            let ip = a.ip().to_string();
+                            if r.peers.len() < 200
+                                && !r.peers.iter().any(|p| p.ip == ip && p.port == a.port())
+                            {
+                                r.peers.push(TorrentPeer {
+                                    ip,
+                                    port: a.port(),
+                                    client: "—".into(),
+                                    down_bps: 0,
+                                    up_bps: 0,
+                                    progress: 0.0,
+                                });
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        t.status = "Hata".into();
+                        t.last_error = Some(e);
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Bir torrent oturumunu hemen durdurur (duraklatma, silme, yeniden denetleme öncesi).
+    pub(super) fn bt_stop_session(&self, id: u64) {
+        let s = self.bt.sessions.lock().unwrap().remove(&id);
+        if let Some(s) = s {
+            self.stop_session(&s);
+        }
+    }
+
+    /// Bir tur: kayıtlarla çalışan oturumları eşitler.
+    pub async fn bt_tick(self: &Arc<Self>) {
+        let list = self.stored_torrents();
+        let cfg = self.torrent_settings();
+        let want: HashMap<u64, &TorrentRecord> = list
+            .iter()
+            .filter(|r| matches!(r.state, TorrentState::Downloading | TorrentState::Seeding))
+            .map(|r| (r.id, r))
+            .collect();
+        let stale: Vec<Arc<Session>> = {
+            let mut ss = self.bt.sessions.lock().unwrap();
+            let ids: Vec<u64> = ss
+                .keys()
+                .copied()
+                .filter(|id| !want.contains_key(id))
+                .collect();
+            ids.into_iter().filter_map(|id| ss.remove(&id)).collect()
+        };
+        for s in stale {
+            self.stop_session(&s);
+        }
+        let throttle = self.throttle_config();
+        let down_bps = if throttle.enabled {
+            throttle.global_bps
+        } else {
+            0
+        };
+        let up_bps = cfg.global_upload_limit_kib.map_or(0, |k| k * 1024);
+        for s in self.bt.sessions.lock().unwrap().values() {
+            *s.cfg.write().unwrap() = cfg.clone();
+            s.upload.set_rate_bps(up_bps);
+            s.download.set_rate_bps(down_bps);
+        }
+        let mut started_any = false;
+        for (id, rec) in &want {
+            if self.bt.session(*id).is_some() {
+                continue;
+            }
+            match self.start_session(rec, &cfg, down_bps, up_bps).await {
+                Ok(()) => started_any = true,
+                Err(e) => {
+                    let msg = e.clone();
+                    self.update_torrent(*id, |r| {
+                        r.state = TorrentState::Error;
+                        r.error = Some(msg);
+                    });
+                }
+            }
+        }
+        let active = !self.bt.sessions.lock().unwrap().is_empty();
+        if active || started_any {
+            *self.bt.idle_since.lock().unwrap() = None;
+        } else {
+            let since = *self
+                .bt
+                .idle_since
+                .lock()
+                .unwrap()
+                .get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(IDLE_SHUTDOWN_SECS) {
+                self.bt_shutdown_network().await;
+            }
+        }
+    }
+
+    async fn bt_shutdown_network(&self) {
+        if let Some((_, h)) = self.bt.listener.lock().unwrap().take() {
+            h.abort();
+        }
+        if let Some(d) = self.bt.dht.lock().await.take() {
+            let nodes: Vec<String> = d.good_nodes().iter().map(ToString::to_string).collect();
+            if !nodes.is_empty() {
+                let _ = self.store.set_setting(DHT_NODES_KEY, &nodes);
+            }
+            d.shutdown();
+        }
+    }
+
+    fn ensure_listener(self: &Arc<Self>, cfg: &TorrentSettings) -> Option<SocketAddr> {
+        if let Some((a, _)) = self.bt.listener.lock().unwrap().as_ref() {
+            return Some(*a);
+        }
+        let hooks = self.bt.hooks();
+        let candidates: Vec<SocketAddr> = match hooks.listen {
+            Some(a) => vec![a],
+            None => {
+                let p = cfg.listen_port;
+                (0..10u16)
+                    .map(|i| SocketAddr::from(([0, 0, 0, 0], p.saturating_add(i))))
+                    .chain(std::iter::once(SocketAddr::from(([0, 0, 0, 0], 0))))
+                    .collect()
+            }
+        };
+        let std_l = candidates
+            .iter()
+            .find_map(|a| std::net::TcpListener::bind(a).ok())?;
+        std_l.set_nonblocking(true).ok()?;
+        let l = TcpListener::from_std(std_l).ok()?;
+        let addr = l.local_addr().ok()?;
+        let me = self.clone();
+        let h = tokio::spawn(async move {
+            loop {
+                let Ok((s, peer)) = l.accept().await else {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                };
+                let me = me.clone();
+                tokio::spawn(async move { me.bt_incoming(s, peer).await });
+            }
+        });
+        *self.bt.listener.lock().unwrap() = Some((addr, h.abort_handle()));
+        Some(addr)
+    }
+
+    async fn bt_incoming(self: Arc<Self>, mut s: TcpStream, peer: SocketAddr) {
+        let mut raw = [0u8; 68];
+        if tokio::time::timeout(HANDSHAKE_TIMEOUT, s.read_exact(&mut raw))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let Ok(hs) = Handshake::decode(&raw) else {
+            return;
+        };
+        let Some(sess) = self.bt.session_by_hash(&hs.info_hash) else {
+            return;
+        };
+        if sess.stopped() || hs.peer_id == sess.peer_id {
+            return;
+        }
+        if sess.blocklist.is_blocked(peer.ip())
+            || (peer.ip().is_loopback() && !sess.hooks.allow_loopback)
+        {
+            return;
+        }
+        {
+            let mut book = sess.book.lock().unwrap();
+            if book.connected.len() >= MAX_PEERS + 10
+                || book.connected.contains(&peer)
+                || book.is_banned(&peer)
+            {
+                return;
+            }
+            book.connected.insert(peer);
+        }
+        let ours = Handshake::new(sess.info_hash, sess.peer_id).encode();
+        if s.write_all(&ours).await.is_err() {
+            sess.book.lock().unwrap().closed(peer);
+            return;
+        }
+        run_peer(sess, self, s, peer, hs).await;
+    }
+
+    async fn ensure_dht(self: &Arc<Self>, port: u16) -> Option<Arc<Dht>> {
+        let mut g = self.bt.dht.lock().await;
+        if let Some(d) = g.as_ref() {
+            return Some(d.clone());
+        }
+        let hooks = self.bt.hooks();
+        let cfg = self.torrent_settings();
+        let blocklist = load_blocklist(&cfg);
+        let dcfg = DhtConfig {
+            allow_private: hooks.allow_loopback,
+            blocklist,
+            query_timeout: Duration::from_secs(2),
+        };
+        let bind = hooks
+            .dht_bind
+            .unwrap_or(SocketAddr::from(([0, 0, 0, 0], port)));
+        let d = match Dht::bind(bind, dcfg.clone()).await {
+            Ok(d) => d,
+            Err(_) => Dht::bind(SocketAddr::from(([0, 0, 0, 0], 0)), dcfg)
+                .await
+                .ok()?,
+        };
+        *g = Some(d.clone());
+        drop(g);
+        let mut routers: Vec<String> = self
+            .store
+            .setting::<Vec<String>>(DHT_NODES_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        match hooks.dht_bootstrap {
+            Some(b) => routers = b,
+            None => routers.extend(DEFAULT_BOOTSTRAP.iter().map(|s| s.to_string())),
+        }
+        let d2 = d.clone();
+        tokio::spawn(async move { d2.bootstrap(&routers).await });
+        Some(d)
+    }
+
+    async fn start_session(
+        self: &Arc<Self>,
+        rec: &TorrentRecord,
+        cfg: &TorrentSettings,
+        down_bps: u64,
+        up_bps: u64,
+    ) -> Result<(), String> {
+        let info_hash = hash_from_hex(&rec.info_hash).ok_or("Torrentin info hash'i geçersiz.")?;
+        let hooks = self.bt.hooks();
+        let (net, proxied) = peer_network(&self.network(), cfg);
+        let incoming = cfg.incoming_enabled && !proxied;
+        let port = if incoming {
+            self.ensure_listener(cfg)
+                .map_or(cfg.listen_port, |a| a.port())
+        } else {
+            cfg.listen_port
+        };
+        let mut st = State::new();
+        st.sequential = rec.sequential;
+        st.private = rec.private;
+        let mut spans = Vec::new();
+        if rec.piece_count > 0 {
+            if rec.piece_hashes_hex.len() != rec.piece_count || rec.piece_length == 0 {
+                return Err(
+                    "Bu torrentin SHA-1 parça özetleri yok (yalnızca v2 torrent); henüz indirilemiyor."
+                        .into(),
+                );
+            }
+            let hashes: Option<Vec<[u8; 20]>> = rec
+                .piece_hashes_hex
+                .iter()
+                .map(|h| hash_from_hex(h))
+                .collect();
+            let meta = Arc::new(Meta {
+                piece_len: rec.piece_length,
+                total: rec.total_size,
+                hashes: hashes.ok_or("Parça özetleri bozuk.")?,
+            });
+            spans = spans_from(rec);
+            let mut have = rec.pieces_have.clone();
+            // Dışarıda silinmiş dosyaların parçaları artık yok sayılır.
+            for s in &spans {
+                if s.selected && s.len > 0 && !s.path.exists() {
+                    let a = (s.offset / meta.piece_len) as usize;
+                    let b = ((s.offset + s.len - 1) / meta.piece_len) as usize;
+                    for h in have.iter_mut().take(b + 1).skip(a) {
+                        *h = false;
+                    }
+                }
+            }
+            let wanted = wanted_from(&meta, &spans);
+            st.install(meta, have, wanted);
+            if rec.state == TorrentState::Seeding && !st.missing_wanted() {
+                st.phase = Phase::Seeding(Instant::now());
+            }
+        }
+        let trackers = rec
+            .trackers
+            .iter()
+            .map(|t| TrackerSlot {
+                view: TorrentTracker {
+                    status: "Bekliyor".into(),
+                    ..t.clone()
+                },
+                next_at: Instant::now(),
+                retry_low: None,
+                fails: 0,
+                in_flight: false,
+                started_sent: false,
+            })
+            .collect();
+        let info = self.bt.info_cache.lock().unwrap().get(&info_hash).cloned();
+        let (have_tx, _) = broadcast::channel(1024);
+        let sess = Arc::new(Session {
+            id: rec.id,
+            info_hash,
+            peer_id: new_peer_id(),
+            stop: AtomicBool::new(false),
+            stop_notify: Notify::new(),
+            st: Mutex::new(st),
+            files: Mutex::new(Files::new(
+                spans,
+                if cfg.max_open_files == 0 {
+                    MAX_OPEN_FILES_DEFAULT
+                } else {
+                    cfg.max_open_files
+                },
+                rec.use_existing_files,
+            )),
+            book: Mutex::new(PeerBook::default()),
+            fetch: Mutex::new(None),
+            info_bytes: RwLock::new(info),
+            have_tx,
+            trackers: Mutex::new(trackers),
+            down_total: AtomicU64::new(0),
+            up_total: AtomicU64::new(0),
+            cfg: RwLock::new(cfg.clone()),
+            hooks,
+            net,
+            proxied,
+            port,
+            upload: TokenBucket::new(up_bps),
+            download: TokenBucket::new(down_bps),
+            tasks: Mutex::new(Vec::new()),
+            base_uploaded: rec.uploaded_bytes,
+            base_seeding: rec.seeding_secs,
+            blocklist: load_blocklist(cfg),
+            key: u32::from_be_bytes(random_bytes::<4>()),
+        });
+        // Bilinen eşler (önceki duyurudan) yeniden denenir.
+        sess.add_peers(
+            rec.peers
+                .iter()
+                .filter_map(|p| Some(SocketAddr::new(p.ip.parse().ok()?, p.port))),
+        );
+        self.bt
+            .sessions
+            .lock()
+            .unwrap()
+            .insert(rec.id, sess.clone());
+        let mut tasks = Vec::new();
+        tasks.push(tokio::spawn(connector_loop(sess.clone(), self.clone())));
+        tasks.push(tokio::spawn(tracker_loop(sess.clone(), self.clone())));
+        tasks.push(tokio::spawn(maintenance_loop(sess.clone(), self.clone())));
+        if cfg.dht_enabled && !proxied {
+            tasks.push(tokio::spawn(dht_loop(sess.clone(), self.clone(), incoming)));
+        }
+        sess.tasks.lock().unwrap().extend(tasks);
+        Ok(())
+    }
+
+    fn stop_session(&self, s: &Arc<Session>) {
+        if s.stop.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        s.stop_notify.notify_waiters();
+        for t in s.tasks.lock().unwrap().drain(..) {
+            t.abort();
+        }
+        for (_, h) in s.book.lock().unwrap().tasks.drain() {
+            h.abort();
+        }
+        s.files.lock().unwrap().flush();
+        self.persist_session(s, true);
+        // Tracker'lara "durdu" bildirimi (en fazla 5 sn; sonucu beklenmez).
+        let urls: Vec<String> = s
+            .trackers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| t.started_sent)
+            .map(|t| t.view.url.clone())
+            .collect();
+        if !urls.is_empty()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            let net = if s.proxied {
+                s.net.clone()
+            } else {
+                self.network()
+            };
+            let s = s.clone();
+            rt.spawn(async move {
+                let req = announce_request(&s, AnnounceEvent::Stopped);
+                for u in urls {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        announce_one(&net, &s.hooks, s.proxied, &u, &req),
+                    )
+                    .await;
+                }
+            });
+        }
+    }
+
+    /// Oturum durumunu kayda yazar. Kullanıcının değiştirdiği alanlara (seçim, ad, duraklatma)
+    /// dokunmaz; durumu yalnızca hâlâ "indiriliyor / paylaşılıyor" ise değiştirir.
+    fn persist_session(&self, s: &Session, final_: bool) -> bool {
+        let (have, verified, phase, error, owned, private, peers) = {
+            let mut st = s.st.lock().unwrap();
+            st.dirty = false;
+            st.urgent = false;
+            let owned: Vec<usize> = s
+                .files
+                .lock()
+                .unwrap()
+                .spans
+                .iter()
+                .filter(|x| x.owned)
+                .map(|x| x.index)
+                .collect();
+            (
+                st.meta.is_some().then(|| st.have.clone()),
+                st.verified_bytes,
+                st.phase,
+                st.error.clone(),
+                owned,
+                st.private,
+                if final_ { Vec::new() } else { peer_list(&st) },
+            )
+        };
+        let meta = s.meta();
+        let uploaded = s.base_uploaded + s.up_total.load(Ordering::Relaxed);
+        let trackers: Vec<TorrentTracker> = s
+            .trackers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|t| t.view.clone())
+            .collect();
+        let seeding = match phase {
+            Phase::Seeding(since) => s.base_seeding + since.elapsed().as_secs(),
+            _ => s.base_seeding,
+        };
+        self.update_torrent(s.id, |rec| {
+            if let (Some(have), Some(meta)) = (have, meta.as_ref())
+                && rec.piece_count == have.len()
+            {
+                // Dosya başına tamamlanan bayt.
+                let mut off = 0u64;
+                for f in rec.files.iter_mut() {
+                    let (a, b) = (off, off + f.size);
+                    off = b;
+                    let mut done = 0u64;
+                    if f.size > 0 {
+                        let first = (a / meta.piece_len) as usize;
+                        let last = ((b - 1) / meta.piece_len) as usize;
+                        for (i, h) in have.iter().enumerate().take(last + 1).skip(first) {
+                            if *h {
+                                let ps = i as u64 * meta.piece_len;
+                                let pe = ps + u64::from(meta.piece_size(i));
+                                done += pe.min(b) - ps.max(a);
+                            }
+                        }
+                    }
+                    f.completed_bytes = done;
+                    if owned.contains(&f.index) {
+                        f.owned_by_akis = true;
+                    }
+                }
+                rec.pieces_have = have;
+                rec.downloaded_bytes = verified;
+            }
+            rec.uploaded_bytes = uploaded;
+            rec.seeding_secs = seeding;
+            rec.trackers = trackers;
+            rec.private = rec.private || private;
+            if !peers.is_empty() || final_ {
+                rec.peers = peers;
+            }
+            rec.down_bps = 0;
+            rec.up_bps = 0;
+            if matches!(rec.state, TorrentState::Downloading | TorrentState::Seeding) {
+                if let Some(e) = error {
+                    rec.state = TorrentState::Error;
+                    rec.error = Some(e);
+                } else {
+                    match phase {
+                        Phase::Seeding(_) => rec.state = TorrentState::Seeding,
+                        Phase::Finished => rec.state = TorrentState::Done,
+                        Phase::Downloading => {}
+                    }
+                    rec.error = None;
+                }
+            }
+        })
+        .is_some()
+    }
+}
+
+async fn announce_one(
+    net: &Network,
+    hooks: &BtHooks,
+    proxied: bool,
+    url: &str,
+    req: &AnnounceRequest,
+) -> Result<AnnounceResponse, String> {
+    let allowed = is_allowed_tracker_url(url)
+        || (hooks.allow_loopback
+            && url::Url::parse(url).is_ok_and(|u| {
+                u.host_str()
+                    .is_some_and(|h| h == "127.0.0.1" || h == "localhost" || h == "[::1]")
+            }));
+    if !allowed {
+        return Err("Tracker adresi yerel / özel ağda; bağlanılmadı.".into());
+    }
+    if url.starts_with("udp://") {
+        if proxied {
+            return Err("Proxy açıkken UDP tracker kullanılmaz (adres sızmasın).".into());
+        }
+        let opts = UdpAnnounceOptions {
+            allow_private: hooks.allow_loopback,
+            ..UdpAnnounceOptions::default()
+        };
+        announce_udp(url, req, &opts).await
+    } else {
+        let client = net
+            .client_with(true, &[], None)
+            .map_err(|e| e.to_string())?;
+        announce_http(&client, url, req).await
+    }
+}
+
+fn load_blocklist(cfg: &TorrentSettings) -> IpBlocklist {
+    cfg.blocklist_path
+        .as_deref()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|s| IpBlocklist::parse(&s))
+        .unwrap_or_default()
+}
+
+fn announce_request(s: &Session, event: AnnounceEvent) -> AnnounceRequest {
+    let st = s.st.lock().unwrap();
+    let left = match &st.meta {
+        Some(m) => m.total.saturating_sub(st.verified_bytes),
+        None => 16 * 1024,
+    };
+    AnnounceRequest {
+        info_hash: s.info_hash,
+        peer_id: s.peer_id,
+        port: s.port,
+        uploaded: s.up_total.load(Ordering::Relaxed),
+        downloaded: s.down_total.load(Ordering::Relaxed),
+        left,
+        event,
+        numwant: 50,
+        key: s.key,
+    }
+}
+
+// ============================================================================
+// Oturum görevleri
+// ============================================================================
+
+async fn connector_loop(s: Arc<Session>, mgr: Arc<Manager>) {
+    loop {
+        if s.stopped() {
+            return;
+        }
+        let want_peers = {
+            let st = s.st.lock().unwrap();
+            // Bitti ve paylaşmıyorsak yeni eş aranmaz.
+            st.meta.is_none() || st.missing_wanted() || matches!(st.phase, Phase::Seeding(_))
+        };
+        if want_peers {
+            let addrs = {
+                let mut book = s.book.lock().unwrap();
+                book.tasks.retain(|_, h| !h.is_finished());
+                let room = MAX_PEERS.saturating_sub(book.connected.len() + book.connecting);
+                let half = MAX_HALF_OPEN.saturating_sub(book.connecting);
+                let take = book.take(room.min(half));
+                book.connecting += take.len();
+                take
+            };
+            for a in addrs {
+                let (s2, m2) = (s.clone(), mgr.clone());
+                let h = tokio::spawn(async move { connect_peer(s2, m2, a).await });
+                let mut book = s.book.lock().unwrap();
+                book.next_key += 1;
+                let k = book.next_key;
+                book.tasks.insert(k, h.abort_handle());
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+async fn connect_peer(s: Arc<Session>, mgr: Arc<Manager>, a: SocketAddr) {
+    let res = async {
+        let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, async {
+            if s.proxied {
+                s.net
+                    .connect_tcp(&a.ip().to_string(), a.port())
+                    .await
+                    .map(|(t, _)| t)
+            } else {
+                s.net.socket_to(a).await
+            }
+        })
+        .await
+        .map_err(|_| "bağlantı zaman aşımı".to_string())?
+        .map_err(|e| e.to_string())?;
+        let _ = stream.set_nodelay(true);
+        let ours = Handshake::new(s.info_hash, s.peer_id).encode();
+        let mut raw = [0u8; 68];
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+            stream.write_all(&ours).await?;
+            stream.read_exact(&mut raw).await
+        })
+        .await
+        .map_err(|_| "el sıkışma zaman aşımı".to_string())?
+        .map_err(|e| e.to_string())?;
+        let hs = Handshake::decode(&raw)?;
+        if hs.info_hash != s.info_hash {
+            return Err("eş başka torrent".to_string());
+        }
+        if hs.peer_id == s.peer_id {
+            return Err("kendimiz".to_string());
+        }
+        Ok((stream, hs))
+    }
+    .await;
+    match res {
+        Ok((stream, hs)) => {
+            {
+                let mut book = s.book.lock().unwrap();
+                book.connecting = book.connecting.saturating_sub(1);
+                if book.connected.contains(&a) {
+                    return;
+                }
+                book.connected.insert(a);
+                if let Some(k) = book.known.get_mut(&a) {
+                    k.fails = 0;
+                }
+            }
+            run_peer(s, mgr, stream, a, hs).await;
+        }
+        Err(e) => {
+            let mut book = s.book.lock().unwrap();
+            book.connecting = book.connecting.saturating_sub(1);
+            if e == "kendimiz" {
+                book.ban(a);
+            } else {
+                book.failed(a);
+            }
+        }
+    }
+}
+
+async fn tracker_loop(s: Arc<Session>, mgr: Arc<Manager>) {
+    let (done_tx, mut done_rx) =
+        mpsc::channel::<(usize, AnnounceEvent, Result<AnnounceResponse, String>)>(16);
+    loop {
+        if s.stopped() {
+            return;
+        }
+        let complete = std::mem::take(&mut s.st.lock().unwrap().complete_pending);
+        let low = s.book.lock().unwrap().connected.len() < 5;
+        let private = s.st.lock().unwrap().private;
+        let due: Vec<(usize, String, AnnounceEvent)> = {
+            let mut ts = s.trackers.lock().unwrap();
+            let now = Instant::now();
+            let mut v = Vec::new();
+            for (i, t) in ts.iter_mut().enumerate() {
+                if t.in_flight {
+                    continue;
+                }
+                let ev = if !t.started_sent {
+                    AnnounceEvent::Started
+                } else if complete {
+                    AnnounceEvent::Completed
+                } else {
+                    AnnounceEvent::None
+                };
+                let low_due = low && t.retry_low.is_some_and(|r| r <= now);
+                if t.next_at <= now || low_due || ev == AnnounceEvent::Completed {
+                    t.in_flight = true;
+                    v.push((i, t.view.url.clone(), ev));
+                }
+            }
+            v
+        };
+        let _ = private;
+        for (i, url, ev) in due {
+            let (s2, m2, tx) = (s.clone(), mgr.clone(), done_tx.clone());
+            tokio::spawn(async move {
+                let req = announce_request(&s2, ev);
+                let net = if s2.proxied {
+                    s2.net.clone()
+                } else {
+                    m2.network()
+                };
+                let r = announce_one(&net, &s2.hooks, s2.proxied, &url, &req).await;
+                let _ = tx.send((i, ev, r)).await;
+            });
+        }
+        // Sonuçları topla (en çok 1 sn bekle).
+        let deadline = tokio::time::sleep(Duration::from_secs(1));
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                _ = &mut deadline => break,
+                r = done_rx.recv() => {
+                    let Some((i, ev, r)) = r else { break };
+                    let peers = match &r { Ok(resp) => resp.peers.clone(), Err(_) => Vec::new() };
+                    let added = s.add_peers(peers.iter().copied());
+                    let mut ts = s.trackers.lock().unwrap();
+                    let Some(t) = ts.get_mut(i) else { continue };
+                    t.in_flight = false;
+                    let now = Instant::now();
+                    match r {
+                        Ok(resp) => {
+                            if ev == AnnounceEvent::Started {
+                                t.started_sent = true;
+                            }
+                            t.fails = 0;
+                            t.view.status = "Çalışıyor".into();
+                            t.view.last_error = resp.warning.clone();
+                            t.view.seeders = resp.seeders;
+                            t.view.leechers = resp.leechers;
+                            t.view.peers = peers.len().max(added);
+                            t.next_at = now + resp.next_after();
+                            t.retry_low = Some(now + resp.min_interval.unwrap_or(Duration::from_secs(120)).max(Duration::from_secs(60)));
+                        }
+                        Err(e) => {
+                            t.fails += 1;
+                            t.view.status = "Hata".into();
+                            t.view.last_error = Some(e);
+                            t.next_at = now + Duration::from_secs((60u64 << t.fails.min(5)).min(1800));
+                            t.retry_low = None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn dht_loop(s: Arc<Session>, mgr: Arc<Manager>, incoming: bool) {
+    // Üst veri gelince gizli torrent olduğu anlaşılırsa DHT kullanılmaz.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let Some(dht) = mgr.ensure_dht(s.port).await else {
+        return;
+    };
+    loop {
+        if s.stopped() || s.st.lock().unwrap().private {
+            return;
+        }
+        let ann = incoming.then_some(s.port);
+        let peers = dht.get_peers(s.info_hash, ann).await;
+        s.add_peers(peers);
+        let few = s.book.lock().unwrap().connected.len() < 5;
+        tokio::time::sleep(if few {
+            Duration::from_secs(60)
+        } else {
+            Duration::from_secs(300)
+        })
+        .await;
+    }
+}
+
+async fn maintenance_loop(s: Arc<Session>, mgr: Arc<Manager>) {
+    let mut last_persist = Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if s.stopped() {
+            return;
+        }
+        let cfg = s.cfg.read().unwrap().clone();
+        let mut mark: Vec<PathBuf> = Vec::new();
+        {
+            let mut st = s.st.lock().unwrap();
+            // Hız örneği.
+            let now = Instant::now();
+            let (t0, d0, u0) = st.sample;
+            let dt = now.duration_since(t0).as_secs_f64().max(0.001);
+            let (d, u) = (
+                s.down_total.load(Ordering::Relaxed),
+                s.up_total.load(Ordering::Relaxed),
+            );
+            st.down_bps = ((d - d0) as f64 / dt) as u64;
+            st.up_bps = ((u - u0) as f64 / dt) as u64;
+            st.sample = (now, d, u);
+            // Bitti mi?
+            if st.meta.is_some()
+                && st.phase == Phase::Downloading
+                && st.verifying.is_empty()
+                && !st.missing_wanted()
+            {
+                st.phase = if cfg.seed_after_finish {
+                    Phase::Seeding(Instant::now())
+                } else {
+                    Phase::Finished
+                };
+                st.complete_pending = true;
+                st.urgent = true;
+                mark = s
+                    .files
+                    .lock()
+                    .unwrap()
+                    .spans
+                    .iter()
+                    .filter(|x| x.selected)
+                    .map(|x| x.path.clone())
+                    .collect();
+            }
+            if let Phase::Seeding(since) = st.phase {
+                let total = st.meta.as_ref().map_or(1, |m| m.total.max(1));
+                let ratio =
+                    (s.base_uploaded + s.up_total.load(Ordering::Relaxed)) as f64 / total as f64;
+                let secs = s.base_seeding + since.elapsed().as_secs();
+                let ratio_hit = cfg.seed_ratio_limit.is_some_and(|r| r > 0.0 && ratio >= r);
+                let time_hit = cfg
+                    .seed_minutes_limit
+                    .is_some_and(|m| m > 0 && secs >= m * 60);
+                if ratio_hit || time_hit {
+                    st.phase = Phase::Finished;
+                    st.urgent = true;
+                }
+            }
+        }
+        if !mark.is_empty() && mgr.preferences().mark_origin {
+            s.files.lock().unwrap().flush();
+            for p in &mark {
+                if p.exists() {
+                    crate::storage::mark_origin(p, None);
+                }
+            }
+        }
+        let (dirty, urgent) = {
+            let st = s.st.lock().unwrap();
+            (st.dirty, st.urgent)
+        };
+        if urgent
+            || (dirty && last_persist.elapsed() >= PERSIST_EVERY)
+            || last_persist.elapsed() >= Duration::from_secs(30)
+        {
+            sync_from_record(&s, &mgr);
+            if !mgr.persist_session(&s, false) {
+                // Kayıt silinmiş.
+                s.stop.store(true, Ordering::SeqCst);
+                s.stop_notify.notify_waiters();
+                return;
+            }
+            last_persist = Instant::now();
+        }
+    }
+}
+
+/// Kullanıcının çalışırken yaptığı değişiklikleri (dosya seçimi, ad, sıralı kip, yeni tracker)
+/// oturuma uygular.
+fn sync_from_record(s: &Session, mgr: &Manager) {
+    let Some(rec) = mgr.stored_torrents().into_iter().find(|r| r.id == s.id) else {
+        return;
+    };
+    {
+        let mut ts = s.trackers.lock().unwrap();
+        for t in &rec.trackers {
+            if !ts.iter().any(|x| x.view.url == t.url) {
+                ts.push(TrackerSlot {
+                    view: TorrentTracker {
+                        status: "Bekliyor".into(),
+                        ..t.clone()
+                    },
+                    next_at: Instant::now(),
+                    retry_low: None,
+                    fails: 0,
+                    in_flight: false,
+                    started_sent: false,
+                });
+            }
+        }
+    }
+    let Some(meta) = s.meta() else { return };
+    let new_spans = spans_from(&rec);
+    let mut files = s.files.lock().unwrap();
+    let changed = files.spans.len() != new_spans.len()
+        || files
+            .spans
+            .iter()
+            .zip(&new_spans)
+            .any(|(a, b)| a.path != b.path || a.selected != b.selected);
+    if changed {
+        let owned: HashSet<usize> = files
+            .spans
+            .iter()
+            .filter(|x| x.owned)
+            .map(|x| x.index)
+            .collect();
+        files.handles.clear();
+        files.spans = new_spans
+            .into_iter()
+            .map(|mut x| {
+                x.owned = x.owned || owned.contains(&x.index);
+                x
+            })
+            .collect();
+        let wanted = wanted_from(&meta, &files.spans);
+        let mut st = s.st.lock().unwrap();
+        st.wanted = wanted;
+        if (st.phase == Phase::Finished || matches!(st.phase, Phase::Seeding(_)))
+            && st.missing_wanted()
+        {
+            st.phase = Phase::Downloading;
+        }
+    }
+    s.st.lock().unwrap().sequential = rec.sequential;
+}
+
+// ============================================================================
+// Eş bağlantısı
+// ============================================================================
+
+struct Peer {
+    key: u64,
+    addr: SocketAddr,
+    bits: Vec<u8>,
+    raw_bits: Option<Vec<u8>>,
+    raw_haves: Vec<u32>,
+    counted: bool,
+    peer_choking: bool,
+    peer_interested: bool,
+    am_choking: bool,
+    am_interested: bool,
+    has_slot: bool,
+    outstanding: HashMap<(u32, u32), Instant>,
+    pipeline: usize,
+    reqq: usize,
+    ext: ExtHandshake,
+    uploads: VecDeque<(u32, u32, u32)>,
+    last_recv: Instant,
+    last_send: Instant,
+    last_block: Instant,
+    down: u64,
+    up: u64,
+    sample: (Instant, u64, u64),
+    ticks: u64,
+    client: String,
+    pex_sent: bool,
+}
+
+impl Peer {
+    fn have_count(&self) -> usize {
+        self.bits.iter().map(|b| b.count_ones() as usize).sum()
+    }
+}
+
+async fn run_peer(
+    s: Arc<Session>,
+    mgr: Arc<Manager>,
+    stream: TcpStream,
+    addr: SocketAddr,
+    hs: Handshake,
+) {
+    let key = {
+        let mut b = s.book.lock().unwrap();
+        b.next_key += 1;
+        b.next_key
+    };
+    let result = peer_session(&s, &mgr, stream, addr, hs, key).await;
+    if let Err(e) = &result {
+        log::debug!("torrent #{} eş {addr}: {e}", s.id);
+    }
+    s.book.lock().unwrap().closed(addr);
+}
+
+async fn peer_session(
+    s: &Arc<Session>,
+    mgr: &Arc<Manager>,
+    stream: TcpStream,
+    addr: SocketAddr,
+    hs: Handshake,
+    key: u64,
+) -> Result<(), String> {
+    let (rd, mut wr) = stream.into_split();
+    let (tx, mut rx) = mpsc::channel::<Message>(256);
+    let max_bf = s.meta().map_or(256 * 1024, |m| m.count().div_ceil(8));
+    let reader = tokio::spawn(async move {
+        let mut rd = BufReader::with_capacity(256 * 1024, rd);
+        while let Ok(m) = read_message(&mut rd, max_bf).await {
+            if tx.send(m).await.is_err() {
+                break;
+            }
+        }
+    });
+    let now = Instant::now();
+    let mut p = Peer {
+        key,
+        addr,
+        bits: Vec::new(),
+        raw_bits: None,
+        raw_haves: Vec::new(),
+        counted: false,
+        peer_choking: true,
+        peer_interested: false,
+        am_choking: true,
+        am_interested: false,
+        has_slot: false,
+        outstanding: HashMap::new(),
+        pipeline: MIN_PIPELINE,
+        reqq: 250,
+        ext: ExtHandshake::default(),
+        uploads: VecDeque::new(),
+        last_recv: now,
+        last_send: now,
+        last_block: now,
+        down: 0,
+        up: 0,
+        sample: (now, 0, 0),
+        ticks: 0,
+        client: client_from_peer_id(&hs.peer_id),
+        pex_sent: false,
+    };
+    if let Some(m) = s.meta() {
+        p.bits = vec![0; m.count().div_ceil(8)];
+        p.counted = true;
+    }
+    s.st.lock().unwrap().peers.insert(
+        key,
+        PeerView {
+            addr: Some(addr),
+            client: p.client.clone(),
+            ..Default::default()
+        },
+    );
+    let mut have_rx = s.have_tx.subscribe();
+    let mut out: Vec<u8> = Vec::with_capacity(64 * 1024);
+    if hs.supports_extensions() {
+        let size = s.info_bytes.read().unwrap().as_ref().map(|b| b.len());
+        let port = (s.cfg.read().unwrap().incoming_enabled && !s.proxied).then_some(s.port);
+        Message::Extended {
+            id: EXT_HANDSHAKE,
+            payload: ExtHandshake::encode(size, port, super::bencode::CLIENT_USER_AGENT),
+        }
+        .encode(&mut out);
+    }
+    if let Some(bits) = s.piece_bits() {
+        Message::Bitfield(bits).encode(&mut out);
+    }
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let result: Result<(), String> = loop {
+        if s.stopped() {
+            break Ok(());
+        }
+        if !out.is_empty() {
+            match tokio::time::timeout(WRITE_TIMEOUT, wr.write_all(&out)).await {
+                Ok(Ok(())) => {
+                    out.clear();
+                    p.last_send = Instant::now();
+                }
+                _ => break Err("yazma başarısız".into()),
+            }
+        }
+        tokio::select! {
+            m = rx.recv() => {
+                let Some(m) = m else { break Err("bağlantı kapandı".into()) };
+                p.last_recv = Instant::now();
+                if let Err(e) = handle_message(s, mgr, &mut p, m, &mut out).await {
+                    break Err(e);
+                }
+            }
+            h = have_rx.recv() => {
+                match h {
+                    Ok(i) => {
+                        if !bitfield_get(&p.bits, i as usize) {
+                            Message::Have(i).encode(&mut out);
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => break Ok(()),
+                }
+            }
+            _ = tick.tick() => {
+                if let Err(e) = on_tick(s, &mut p, &mut out) {
+                    break Err(e);
+                }
+            }
+            _ = s.stop_notify.notified() => break Ok(()),
+        }
+        refill(s, &mut p, &mut out);
+        if let Err(e) = serve_uploads(s, &mut p, &mut out).await {
+            break Err(e);
+        }
+    };
+    reader.abort();
+    // Temizlik: istenen bloklar serbest, nadirlik sayacı ve gönderim yuvası geri.
+    {
+        let mut st = s.st.lock().unwrap();
+        for (i, b) in p.outstanding.keys() {
+            st.release(*i, *b);
+        }
+        if p.counted {
+            st.add_avail(&p.bits, -1);
+        }
+        if p.has_slot {
+            st.unchoked = st.unchoked.saturating_sub(1);
+        }
+        st.peers.remove(&key);
+    }
+    result
+}
+
+/// Üst veri gelmeden önce alınan bitfield / have iletilerini işler.
+fn adopt_bits(s: &Session, p: &mut Peer) -> Result<(), String> {
+    if p.counted {
+        return Ok(());
+    }
+    let Some(meta) = s.meta() else { return Ok(()) };
+    let n = meta.count();
+    p.bits = match p.raw_bits.take() {
+        Some(b) if bitfield_valid(&b, n) => b,
+        Some(_) => return Err("eşin bitfield'i torrentle uyuşmuyor".into()),
+        None => vec![0; n.div_ceil(8)],
+    };
+    for i in std::mem::take(&mut p.raw_haves) {
+        if (i as usize) < n {
+            p.bits[i as usize / 8] |= 0x80 >> (i % 8);
+        }
+    }
+    s.st.lock().unwrap().add_avail(&p.bits, 1);
+    p.counted = true;
+    Ok(())
+}
+
+fn update_interest(s: &Session, p: &mut Peer, out: &mut Vec<u8>) {
+    if !p.counted {
+        return;
+    }
+    let want = s.st.lock().unwrap().peer_has_wanted(&p.bits);
+    if want != p.am_interested {
+        p.am_interested = want;
+        if want {
+            Message::Interested.encode(out);
+        } else {
+            Message::NotInterested.encode(out);
+        }
+    }
+}
+
+fn give_slot(s: &Session, p: &mut Peer, out: &mut Vec<u8>) {
+    if !p.peer_interested || !p.am_choking || !p.counted {
+        return;
+    }
+    let mut st = s.st.lock().unwrap();
+    if st.unchoked < UPLOAD_SLOTS && st.have_count > 0 {
+        st.unchoked += 1;
+        p.has_slot = true;
+        p.am_choking = false;
+        Message::Unchoke.encode(out);
+    }
+}
+
+async fn handle_message(
+    s: &Arc<Session>,
+    mgr: &Arc<Manager>,
+    p: &mut Peer,
+    m: Message,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    match m {
+        Message::KeepAlive | Message::Unknown(_) => {}
+        Message::Choke => {
+            p.peer_choking = true;
+            let mut st = s.st.lock().unwrap();
+            for (i, b) in p.outstanding.drain().map(|(k, _)| k) {
+                st.release(i, b);
+            }
+        }
+        Message::Unchoke => {
+            p.peer_choking = false;
+            p.last_block = Instant::now();
+        }
+        Message::Interested => {
+            p.peer_interested = true;
+            give_slot(s, p, out);
+        }
+        Message::NotInterested => {
+            p.peer_interested = false;
+            if p.has_slot {
+                p.has_slot = false;
+                p.am_choking = true;
+                p.uploads.clear();
+                Message::Choke.encode(out);
+                let mut st = s.st.lock().unwrap();
+                st.unchoked = st.unchoked.saturating_sub(1);
+            }
+        }
+        Message::Have(i) => {
+            if !p.counted {
+                if p.raw_haves.len() < 1_000_000 {
+                    p.raw_haves.push(i);
+                }
+                return Ok(());
+            }
+            let n = p.bits.len() * 8;
+            if i as usize >= n || s.meta().is_some_and(|m| i as usize >= m.count()) {
+                return Err("eş geçersiz parça bildirdi".into());
+            }
+            if !bitfield_get(&p.bits, i as usize) {
+                p.bits[i as usize / 8] |= 0x80 >> (i % 8);
+                let mut st = s.st.lock().unwrap();
+                st.avail[i as usize] += 1;
+                let wants = st.wants(i as usize);
+                drop(st);
+                if wants && !p.am_interested {
+                    p.am_interested = true;
+                    Message::Interested.encode(out);
+                }
+            }
+        }
+        Message::Bitfield(b) => {
+            if p.counted {
+                let n = s.meta().map_or(0, |m| m.count());
+                if !bitfield_valid(&b, n) {
+                    return Err("eşin bitfield'i torrentle uyuşmuyor".into());
+                }
+                let mut st = s.st.lock().unwrap();
+                st.add_avail(&p.bits, -1);
+                st.add_avail(&b, 1);
+                drop(st);
+                p.bits = b;
+                update_interest(s, p, out);
+            } else {
+                p.raw_bits = Some(b);
+            }
+        }
+        Message::Request {
+            index,
+            begin,
+            length,
+        } => {
+            let ok = {
+                let st = s.st.lock().unwrap();
+                st.meta.as_ref().is_some_and(|m| {
+                    (index as usize) < m.count()
+                        && st.have[index as usize]
+                        && length > 0
+                        && length <= MAX_REQUEST_LEN
+                        && u64::from(begin) + u64::from(length)
+                            <= u64::from(m.piece_size(index as usize))
+                })
+            };
+            if !ok {
+                return Err("eş geçersiz blok istedi".into());
+            }
+            if !p.am_choking && p.uploads.len() < MAX_UPLOAD_QUEUE {
+                p.uploads.push_back((index, begin, length));
+            }
+        }
+        Message::Cancel {
+            index,
+            begin,
+            length,
+        } => {
+            p.uploads.retain(|r| *r != (index, begin, length));
+        }
+        Message::Piece { index, begin, data } => {
+            let len = data.len() as u64;
+            s.down_total.fetch_add(len, Ordering::Relaxed);
+            p.down += len;
+            p.last_block = Instant::now();
+            let requested = p.outstanding.remove(&(index, begin)).is_some();
+            let wait = s.download.reserve(data.len());
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            let r = s.st.lock().unwrap().on_block(index, begin, &data, p.key);
+            match r {
+                BlockResult::Ignored | BlockResult::Stored => {
+                    let _ = requested;
+                }
+                BlockResult::Complete(buf, from) => {
+                    verify_piece(s, mgr, index, buf, from).await?;
+                }
+            }
+        }
+        Message::Port(port) => {
+            if port != 0
+                && let Some(d) = mgr.bt.dht.lock().await.as_ref()
+            {
+                let node = SocketAddr::new(p.addr.ip(), port);
+                if s.allowed(&node) && !s.st.lock().unwrap().private {
+                    let d = d.clone();
+                    tokio::spawn(async move { d.add_node(node).await });
+                }
+            }
+        }
+        Message::Extended { id, payload } => handle_extended(s, mgr, p, id, &payload, out)?,
+    }
+    Ok(())
+}
+
+async fn verify_piece(
+    s: &Arc<Session>,
+    mgr: &Arc<Manager>,
+    index: u32,
+    data: Vec<u8>,
+    from: Vec<u64>,
+) -> Result<(), String> {
+    let Some(meta) = s.meta() else { return Ok(()) };
+    let expected = meta.hashes[index as usize];
+    let offset = u64::from(index) * meta.piece_len;
+    let s2 = s.clone();
+    let r = tokio::task::spawn_blocking(move || -> io::Result<Option<Vec<usize>>> {
+        if sha1_digest(&data) != expected {
+            return Ok(None);
+        }
+        s2.files.lock().unwrap().write(offset, &data).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    match r {
+        Ok(Some(created)) => {
+            {
+                let mut st = s.st.lock().unwrap();
+                st.on_verified(index, true);
+                if !created.is_empty() {
+                    st.urgent = true;
+                }
+            }
+            let _ = s.have_tx.send(index);
+            Ok(())
+        }
+        Ok(None) => {
+            s.st.lock().unwrap().on_verified(index, false);
+            // Bozuk parça: tek gönderen engellenir, birden çoksa her birine ihtar.
+            let addrs: Vec<SocketAddr> = {
+                let st = s.st.lock().unwrap();
+                from.iter()
+                    .filter_map(|k| st.peers.get(k).and_then(|v| v.addr))
+                    .collect()
+            };
+            let mut book = s.book.lock().unwrap();
+            for a in addrs {
+                let sole = from.len() == 1;
+                let k = book.known.entry(a).or_insert(Known {
+                    fails: 0,
+                    next_try: Instant::now(),
+                    banned: false,
+                    strikes: 0,
+                });
+                k.strikes += 1;
+                if sole || k.strikes >= 2 {
+                    k.banned = true;
+                }
+            }
+            let _ = mgr;
+            Ok(())
+        }
+        Err(e) => {
+            s.st.lock().unwrap().on_verified(index, false);
+            s.fail(format!("Diske yazılamadı: {e}"));
+            Err(e.to_string())
+        }
+    }
+}
+
+fn handle_extended(
+    s: &Arc<Session>,
+    mgr: &Arc<Manager>,
+    p: &mut Peer,
+    id: u8,
+    payload: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    match id {
+        EXT_HANDSHAKE => {
+            let Ok(eh) = ExtHandshake::decode(payload) else {
+                return Ok(());
+            };
+            if let Some(c) = eh.client.clone().filter(|c| !c.is_empty()) {
+                p.client = c;
+            }
+            if let Some(q) = eh.reqq {
+                p.reqq = (q as usize).clamp(4, MAX_PIPELINE);
+            }
+            p.ext = eh;
+            if let Some(v) = s.st.lock().unwrap().peers.get_mut(&p.key) {
+                v.client = p.client.clone();
+            }
+            request_metadata(s, p, out);
+        }
+        OUR_UT_METADATA => {
+            let Ok(mm) = MetadataMsg::decode(payload) else {
+                return Ok(());
+            };
+            match mm {
+                MetadataMsg::Request { piece } => {
+                    let Some(their) = p.ext.ut_metadata else {
+                        return Ok(());
+                    };
+                    let info = s.info_bytes.read().unwrap().clone();
+                    let reply = match info {
+                        Some(info)
+                            if piece * METADATA_PIECE < info.len()
+                                && !s.st.lock().unwrap().private =>
+                        {
+                            let a = piece * METADATA_PIECE;
+                            let b = (a + METADATA_PIECE).min(info.len());
+                            MetadataMsg::Data {
+                                piece,
+                                total_size: info.len(),
+                                data: info[a..b].to_vec(),
+                            }
+                        }
+                        _ => MetadataMsg::Reject { piece },
+                    };
+                    Message::Extended {
+                        id: their,
+                        payload: reply.encode(),
+                    }
+                    .encode(out);
+                }
+                MetadataMsg::Data {
+                    piece,
+                    total_size,
+                    data,
+                } => {
+                    if let Some(info) = on_metadata_piece(s, piece, total_size, data) {
+                        install_metadata(s, mgr, info)?;
+                        adopt_bits(s, p)?;
+                        update_interest(s, p, out);
+                    }
+                }
+                MetadataMsg::Reject { piece } => {
+                    if let Some(f) = s.fetch.lock().unwrap().as_mut() {
+                        f.asked.remove(&piece);
+                    }
+                    p.ext.metadata_size = None;
+                }
+            }
+        }
+        OUR_UT_PEX if !s.st.lock().unwrap().private => {
+            s.add_peers(parse_pex(payload));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn request_metadata(s: &Session, p: &mut Peer, out: &mut Vec<u8>) {
+    if s.meta().is_some() {
+        return;
+    }
+    let (Some(their), Some(size)) = (p.ext.ut_metadata, p.ext.metadata_size) else {
+        return;
+    };
+    if size > MAX_TORRENT_BYTES {
+        return;
+    }
+    let mut g = s.fetch.lock().unwrap();
+    let f = g.get_or_insert_with(|| MetaFetch {
+        size,
+        pieces: vec![None; size.div_ceil(METADATA_PIECE)],
+        asked: HashMap::new(),
+    });
+    if f.size != size {
+        return;
+    }
+    let now = Instant::now();
+    let mut n = 0;
+    for i in 0..f.pieces.len() {
+        if n >= 4 {
+            break;
+        }
+        if f.pieces[i].is_some()
+            || f.asked
+                .get(&i)
+                .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(10))
+        {
+            continue;
+        }
+        f.asked.insert(i, now);
+        Message::Extended {
+            id: their,
+            payload: MetadataMsg::Request { piece: i }.encode(),
+        }
+        .encode(out);
+        n += 1;
+    }
+}
+
+fn on_metadata_piece(s: &Session, piece: usize, total: usize, data: Vec<u8>) -> Option<Vec<u8>> {
+    let mut g = s.fetch.lock().unwrap();
+    let f = g.as_mut()?;
+    if total != f.size || piece >= f.pieces.len() {
+        return None;
+    }
+    let expect = if piece + 1 == f.pieces.len() {
+        f.size - piece * METADATA_PIECE
+    } else {
+        METADATA_PIECE
+    };
+    if data.len() != expect {
+        return None;
+    }
+    f.pieces[piece] = Some(data);
+    f.asked.remove(&piece);
+    if f.pieces.iter().any(Option::is_none) {
+        return None;
+    }
+    let mut info = Vec::with_capacity(f.size);
+    for p in f.pieces.iter().flatten() {
+        info.extend_from_slice(p);
+    }
+    if sha1_digest(&info) != s.info_hash {
+        // Biri bozuk parça gönderdi: baştan topla.
+        *g = None;
+        return None;
+    }
+    Some(info)
+}
+
+/// Magnet'ten gelen üst veriyi kayda ve oturuma işler.
+fn install_metadata(s: &Session, mgr: &Manager, info: Vec<u8>) -> Result<(), String> {
+    if s.meta().is_some() {
+        return Ok(());
+    }
+    let mut wrapped = b"d4:info".to_vec();
+    wrapped.extend_from_slice(&info);
+    wrapped.push(b'e');
+    let meta = parse_torrent(&wrapped)?;
+    if meta.piece_hashes.is_empty() {
+        s.fail("Bu torrent yalnızca v2; SHA-1 parça özetleri olmadan henüz indirilemiyor.".into());
+        return Err("v2".into());
+    }
+    let cfg = s.cfg.read().unwrap().clone();
+    let rec = mgr
+        .update_torrent(s.id, |rec| {
+            super::torrent::apply_meta(rec, &meta, None, &cfg)
+        })
+        .ok_or("Torrent kaydı bulunamadı.")?;
+    let m = Arc::new(Meta {
+        piece_len: meta.piece_length,
+        total: meta.total_size,
+        hashes: meta.piece_hashes.clone(),
+    });
+    let spans = spans_from(&rec);
+    let wanted = wanted_from(&m, &spans);
+    s.files.lock().unwrap().spans = spans;
+    {
+        let mut st = s.st.lock().unwrap();
+        st.install(m, rec.pieces_have.clone(), wanted);
+        st.private = meta.private;
+        st.dirty = true;
+    }
+    *s.info_bytes.write().unwrap() = Some(Arc::new(info));
+    *s.fetch.lock().unwrap() = None;
+    Ok(())
+}
+
+fn on_tick(s: &Arc<Session>, p: &mut Peer, out: &mut Vec<u8>) -> Result<(), String> {
+    if s.stopped() {
+        return Err("durdu".into());
+    }
+    if s.book.lock().unwrap().is_banned(&p.addr) {
+        return Err("bozuk veri gönderdi".into());
+    }
+    let now = Instant::now();
+    if now.duration_since(p.last_recv) > PEER_IDLE_TIMEOUT {
+        return Err("eş yanıt vermiyor".into());
+    }
+    if !p.outstanding.is_empty() && now.duration_since(p.last_block) > REQUEST_TIMEOUT {
+        return Err("istekler yanıtsız kaldı".into());
+    }
+    if now.duration_since(p.last_send) > KEEPALIVE_EVERY {
+        Message::KeepAlive.encode(out);
+    }
+    p.ticks += 1;
+    adopt_bits(s, p)?;
+    if p.ticks.is_multiple_of(5) {
+        update_interest(s, p, out);
+    }
+    if p.ticks.is_multiple_of(3) {
+        request_metadata(s, p, out);
+    }
+    give_slot(s, p, out);
+    // Bitti ve paylaşmıyorsak ilgisiz eşi bırak.
+    {
+        let st = s.st.lock().unwrap();
+        if st.phase == Phase::Finished && !p.peer_interested {
+            return Err("indirme bitti".into());
+        }
+    }
+    // PEX: bir kez bildiğimiz birkaç eşi paylaş.
+    if !p.pex_sent
+        && p.ticks >= 5
+        && let Some(their) = p.ext.ut_pex
+        && !s.st.lock().unwrap().private
+    {
+        let peers: Vec<SocketAddr> = s
+            .book
+            .lock()
+            .unwrap()
+            .connected
+            .iter()
+            .filter(|a| **a != p.addr)
+            .take(30)
+            .copied()
+            .collect();
+        if !peers.is_empty() {
+            Message::Extended {
+                id: their,
+                payload: encode_pex(&peers),
+            }
+            .encode(out);
+        }
+        p.pex_sent = true;
+    }
+    // Hız ve boru hattı derinliği.
+    let (t0, d0, u0) = p.sample;
+    let dt = now.duration_since(t0).as_secs_f64().max(0.001);
+    let down_bps = ((p.down - d0) as f64 / dt) as u64;
+    let up_bps = ((p.up - u0) as f64 / dt) as u64;
+    p.sample = (now, p.down, p.up);
+    p.pipeline = ((down_bps as f64 * 1.5 / f64::from(BLOCK_LEN)) as usize + 8)
+        .clamp(MIN_PIPELINE, MAX_PIPELINE);
+    let have = p.have_count();
+    if let Some(v) = s.st.lock().unwrap().peers.get_mut(&p.key) {
+        v.down_bps = down_bps;
+        v.up_bps = up_bps;
+        v.have = have;
+        v.client = p.client.clone();
+    }
+    Ok(())
+}
+
+fn refill(s: &Session, p: &mut Peer, out: &mut Vec<u8>) {
+    if p.peer_choking || !p.am_interested || !p.counted {
+        return;
+    }
+    let target = p.pipeline.min(p.reqq);
+    if p.outstanding.len() + 4 > target && !p.outstanding.is_empty() {
+        return;
+    }
+    let n = target.saturating_sub(p.outstanding.len());
+    if n == 0 {
+        return;
+    }
+    let picks = s.st.lock().unwrap().pick(&p.bits, n, &p.outstanding);
+    let now = Instant::now();
+    if p.outstanding.is_empty() {
+        p.last_block = now;
+    }
+    for (index, begin, length) in picks {
+        Message::Request {
+            index,
+            begin,
+            length,
+        }
+        .encode(out);
+        p.outstanding.insert((index, begin), now);
+    }
+}
+
+async fn serve_uploads(s: &Arc<Session>, p: &mut Peer, out: &mut Vec<u8>) -> Result<(), String> {
+    for _ in 0..4 {
+        if p.am_choking {
+            p.uploads.clear();
+            return Ok(());
+        }
+        let Some((index, begin, length)) = p.uploads.pop_front() else {
+            return Ok(());
+        };
+        let Some(meta) = s.meta() else { return Ok(()) };
+        let wait = s.upload.reserve(length as usize);
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+        let offset = u64::from(index) * meta.piece_len + u64::from(begin);
+        let s2 = s.clone();
+        let data = tokio::task::spawn_blocking(move || {
+            let mut buf = vec![0u8; length as usize];
+            s2.files.lock().unwrap().read(offset, &mut buf).map(|_| buf)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let Ok(data) = data else {
+            // Diskte yoksa (ör. seçilmemiş dosya) gönderilmez.
+            continue;
+        };
+        p.up += u64::from(length);
+        s.up_total.fetch_add(u64::from(length), Ordering::Relaxed);
+        Message::Piece { index, begin, data }.encode(out);
+    }
+    Ok(())
+}

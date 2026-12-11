@@ -25,17 +25,28 @@ yol yok), **YOK** (iddia edilen işlev kodda yok).
 - **Küçükler** (`tests/fix_small.rs`): kural saat koşulu ve `{date}` yerel saatte; `akis protocols` HTTPS güvenilen sertifikayı ve site proxy'sini kullanıyor; saf v2 torrent dosya listesi ve v2 kimliği; `--piece-kb` geçersizse hata; `akis get` `-o` yoksa `AKIS_DOWNLOADS`'a iniyor.
 - `get` ilerlemesindeki "çok yüksek hız" hata değil: yerelde 1 ms'den kısa sürede inen dosyanın ortalaması.
 
+## Düzeltilenler: BitTorrent motoru (2026-12-12, üçüncü tur)
+
+K01–K08'in asıl eksiği kapandı: torrent artık gerçekten iniyor ve paylaşılıyor.
+
+- **Motor** (`manager/bt_engine.rs`, `bt_wire.rs`, `bt_tracker.rs`, `bt_udp.rs`, `bt_dht.rs`): eş protokolü, uzantılar ve magnet üst verisi (BEP 3/10/9), eş değişimi (BEP 11), HTTP(S) ve UDP tracker (BEP 15), DHT (BEP 5). Blok düzeyinde en nadir parça önce seçici, bitiş kipi, parça başına SHA-1; bozuk veri gönderen eş engelleniyor. Yalnızca seçili dosyalar yazılıyor, Akış'ın oluşturmadığı dosyaya yazılmıyor.
+- **Gizlilik:** SOCKS5 varken eşlere ve HTTP tracker'a yalnızca proxy'den gidiliyor; DHT, UDP tracker ve gelen bağlantı kapanıyor. Gizli torrentte DHT / PEX yok. Motor yalnızca etkin torrent varken dinliyor, 60 sn boşta kalınca kapanıyor. Veritabanının sahibi olmayan süreç (uygulama açıkken CLI) motoru çalıştırmıyor.
+- **Bağlantı:** masaüstü, `akis scheduler` ve `akis serve` açılışta motoru başlatıyor; `akis torrent-get` indirip bitince çıkıyor. Torrent penceresi her saniye tazeleniyor (hız, eşler, tracker'lar).
+- **Testler:** `tests/bt_engine.rs` 4 uçtan uca test (yalnızca 127.0.0.1): elle yazılmış bağımsız paylaşıcıdan çok dosyalı indirme, bozuk veri gönderen eşin engellenmesi, yalnızca seçili dosya, yerel HTTP tracker üzerinden magnet ile iki Akış arasında üst veri + indirme + paylaşma, test kancası olmadan yerel eşe bağlanılmaması. Beş kez üst üste geçti. Birim testler: tel iletileri, tracker yanıtı, UDP tracker (9), DHT (12).
+- **Hız (yerel, tek eş, optimize derleme):** 512 MB Akış'tan Akış'a başlangıç dahil 2,08 sn (≈ 246 MB/sn).
+- **Kalan:** uTP, UPnP / NAT-PMP port açma, yerel eş keşfi yayını, torrent'e özel bağdaştırıcı yok; yalnızca v2 torrent indirilemiyor (açık hata). Gerçek bir sürüde (internet) ve masaüstü arayüzünde elle denenmedi.
+
 ## 1. PARITY'de "var" görünen ama gerçekte olmayan / bağlı olmayanlar
 
 | Madde | Durum | Bulgu |
 |---|---|---|
-| K01–K08 BitTorrent | **YOK** | Eşler arası protokol (peer wire), DHT, UDP izleyici yok. `torrent-get` yalnızca kayıt açıyor, hiçbir bayt inmiyor (`manager/torrent.rs:314`, `:420`). `dht_enabled` yalnızca bayrak. Her kayda genel UDP izleyiciler ekleniyor ama kullanılmıyor. |
+| K01–K08 BitTorrent | **YOK → düzeltildi (üçüncü tur)** | Eşler arası protokol (peer wire), DHT, UDP izleyici yok. `torrent-get` yalnızca kayıt açıyor, hiçbir bayt inmiyor (`manager/torrent.rs:314`, `:420`). `dht_enabled` yalnızca bayrak. Her kayda genel UDP izleyiciler ekleniyor ama kullanılmıyor. |
 | #17 WebSeed (BEP 19), BEP 52 v2 | **BAĞLI DEĞİL** | `fetch_webseed_range`, `create_bep52_torrent`, `parse_bep52_torrent` yalnızca testlerde. Saf v2 torrent'te `torrent-info` dosya listesini boş gösteriyor (`bencode.rs:335`). |
 | #16 WebDAV / S3 / SFTP / SMB | **BAĞLI DEĞİL** | `akis get dav:// s3:// sftp:// smb://` → "Desteklenmeyen şema". `protocols.rs` yalnızca testlerden çağrılıyor. SMB'de indirme işlevi hiç yok. WebDAV/S3 dosyayı tamamen belleğe alıyor (devam, ilerleme yok). SigV4 imzası AWS test vektörüyle doğru. |
 | #29 İmzalı WASM eklentileri | **BAĞLI DEĞİL** | Sanal alan iyi çalışıyor (yakıt, bellek, yetenek sınırları denendi). Ama eklenti kurma yolu yok; `verify_signed_plugin` yalnızca testlerden çağrılıyor; `wasm-run` imza denetlemiyor. |
 | C12 Veri kotası | **KISMEN** | Sayıyor ama durdurmuyor: kota aşıldıktan sonra 24 MB indirme sorunsuz tamamlandı. MB yerine MiB sayıyor. |
-| #31 Torrent akış sunucusu | Denenemedi | Torrent inmediği için akıtacak veri yok. |
-| K04 RSS, K06 engel listesi | KISMEN | Ayrıştırma testli; eklenen torrent yine inmiyor. |
+| #31 Torrent akış sunucusu | Denenemedi | Torrent artık iniyor (üçüncü tur); akış sunucusuyla oynatma elle denenmedi. |
+| K04 RSS, K06 engel listesi | Düzeltildi (üçüncü tur) | Eklenen torrent iniyor; engel listesi eşlere ve DHT'ye uygulanıyor. |
 | M03 kapsamlı belirteçler | KISMEN | read/write/admin ayrımı doğru çalışıyor ama kullanıcının belirteç üretebileceği bir yol (CLI, API, arayüz) yok. |
 
 ## 2. Güvenlik

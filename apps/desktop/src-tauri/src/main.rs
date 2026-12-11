@@ -704,6 +704,8 @@ fn main() {
                 m3.run_scheduler();
                 // Seçili uzak PAC ve sistem PAC'ı açılışta yüklenir, saatte bir tazelenir (D01).
                 m3.run_pac_keeper();
+                // BitTorrent motoru: etkin torrent varken eşlere bağlanır, yoksa kapanır (K01–K08).
+                m3.run_torrent_engine();
             });
             // Önceki oturumun önizleme kopyaları.
             manager.clear_previews();

@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -48,6 +47,8 @@ pub struct TorrentSettings {
     pub custom_trackers: Vec<String>,
     /// K08: Çok dosyalı torrentlerde açık dosya bütçesi.
     pub max_open_files: usize,
+    /// Gelen bağlantıların dinlendiği port (doluysa sonraki 9 port, o da olmazsa rastgele).
+    pub listen_port: u16,
 }
 
 impl Default for TorrentSettings {
@@ -75,6 +76,7 @@ impl Default for TorrentSettings {
             ],
             custom_trackers: Vec::new(),
             max_open_files: 64,
+            listen_port: 6881,
         }
     }
 }
@@ -85,6 +87,9 @@ impl TorrentSettings {
             self.global_upload_limit_kib = Some(lim.max(MIN_UPLOAD_LIMIT_KIB));
         }
         self.max_open_files = self.max_open_files.clamp(8, 512);
+        if self.listen_port < 1024 {
+            self.listen_port = 6881;
+        }
         self
     }
 }
@@ -162,6 +167,14 @@ pub struct TorrentRecord {
     pub is_multi_file: bool,
     pub error: Option<String>,
     pub added_at: i64,
+    /// Gizli torrent (BEP 27): DHT ve eş değişimi kullanılmaz.
+    #[serde(default)]
+    pub private: bool,
+    /// Anlık indirme / gönderme hızı (bayt/sn; yalnızca motor çalışırken dolu).
+    #[serde(default)]
+    pub down_bps: u64,
+    #[serde(default)]
+    pub up_bps: u64,
 }
 
 impl TorrentRecord {
@@ -295,12 +308,37 @@ impl Manager {
         Ok(norm)
     }
 
+    /// Torrent listesi; çalışanlarda canlı eş, hız ve parça durumuyla.
     pub fn list_torrents(&self) -> Vec<TorrentRecord> {
+        let mut list = self.stored_torrents();
+        for r in &mut list {
+            self.bt.overlay(r);
+        }
+        list
+    }
+
+    /// Veritabanındaki hâli (canlı durum katılmadan).
+    pub(super) fn stored_torrents(&self) -> Vec<TorrentRecord> {
         self.store
             .setting::<Vec<TorrentRecord>>(TORRENTS_KEY)
             .ok()
             .flatten()
             .unwrap_or_default()
+    }
+
+    /// Tek kaydı kilit altında günceller; kayıt yoksa `None`.
+    pub(super) fn update_torrent(
+        &self,
+        id: u64,
+        f: impl FnOnce(&mut TorrentRecord),
+    ) -> Option<TorrentRecord> {
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
+        let rec = list.iter_mut().find(|t| t.id == id)?;
+        f(rec);
+        let out = rec.clone();
+        self.save_torrents(&list).ok()?;
+        Some(out)
     }
 
     fn save_torrents(&self, list: &[TorrentRecord]) -> Result<(), ManagerError> {
@@ -317,22 +355,74 @@ impl Manager {
         opts: TorrentAddOptions,
     ) -> Result<TorrentRecord, ManagerError> {
         let meta = parse_torrent(bytes).map_err(ManagerError::Refused)?;
-        let mut list = self.list_torrents();
+        if let (Ok(info), Some(h)) = (
+            extract_raw_info_slice(bytes),
+            hex::decode(&meta.info_hash)
+                .ok()
+                .and_then(|v| <[u8; 20]>::try_from(v).ok()),
+        ) {
+            self.bt.remember_info(h, info.to_vec());
+        }
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         if let Some(existing) = list.iter().find(|t| t.info_hash == meta.info_hash) {
             return Ok(existing.clone());
         }
         let cfg = self.torrent_settings();
         let next_id = list.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-        let save_dir = opts.save_dir.unwrap_or_else(|| self.default_dir.clone());
+        let save_dir = opts
+            .save_dir
+            .clone()
+            .unwrap_or_else(|| self.default_dir.clone());
+        let mut rec = TorrentRecord {
+            id: next_id,
+            info_hash: meta.info_hash.clone(),
+            info_hash_v2: meta.info_hash_v2.clone(),
+            name: String::new(),
+            save_dir,
+            no_outer_folder: opts.no_outer_folder,
+            use_existing_files: opts.use_existing_files,
+            sequential: opts.sequential,
+            state: if opts.start_paused {
+                TorrentState::Paused
+            } else {
+                TorrentState::Downloading
+            },
+            total_size: 0,
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            seeding_secs: 0,
+            piece_length: 0,
+            piece_count: 0,
+            pieces_have: Vec::new(),
+            piece_hashes_hex: Vec::new(),
+            files: Vec::new(),
+            trackers: self.initial_trackers(&meta.trackers, &cfg),
+            peers: Vec::new(),
+            is_multi_file: false,
+            error: None,
+            added_at: now_unix(),
+            private: false,
+            down_bps: 0,
+            up_bps: 0,
+        };
+        apply_meta(&mut rec, &meta, opts.selected_files.as_deref(), &cfg);
+        list.insert(0, rec.clone());
+        self.save_torrents(&list)?;
+        Ok(rec)
+    }
 
+    /// Torrentin kendi tracker'ları, sonra kullanıcının ve genel listeler (SSRF denetimli).
+    fn initial_trackers(&self, own: &[String], cfg: &TorrentSettings) -> Vec<TorrentTracker> {
+        let loopback = self.bt.allow_loopback();
         let mut trackers: Vec<TorrentTracker> = Vec::new();
-        for tr in meta
-            .trackers
+        for tr in own
             .iter()
             .chain(cfg.custom_trackers.iter())
             .chain(cfg.public_trackers.iter())
         {
-            if is_allowed_tracker_url(tr) && !trackers.iter().any(|x| &x.url == tr) {
+            let ok = is_allowed_tracker_url(tr) || (loopback && tr.contains("://127.0.0.1:"));
+            if ok && !trackers.iter().any(|x| &x.url == tr) {
                 trackers.push(TorrentTracker {
                     url: tr.clone(),
                     status: "Bekliyor".into(),
@@ -343,80 +433,7 @@ impl Manager {
                 });
             }
         }
-
-        let mut files = Vec::with_capacity(meta.files.len());
-        for f in &meta.files {
-            let selected = opts
-                .selected_files
-                .as_ref()
-                .map(|s| s.contains(&f.index))
-                .unwrap_or(true);
-            let display_name = Path::new(&f.rel_path)
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| f.rel_path.clone());
-            files.push(TorrentFileEntry {
-                index: f.index,
-                rel_path: f.rel_path.clone(),
-                display_name,
-                size: f.size,
-                selected,
-                owned_by_akis: false,
-                completed_bytes: 0,
-            });
-        }
-
-        let mut rec = TorrentRecord {
-            id: next_id,
-            info_hash: meta.info_hash,
-            info_hash_v2: meta.info_hash_v2,
-            name: meta.name,
-            save_dir,
-            no_outer_folder: opts.no_outer_folder,
-            use_existing_files: opts.use_existing_files,
-            sequential: opts.sequential,
-            state: if opts.start_paused {
-                TorrentState::Paused
-            } else {
-                TorrentState::Downloading
-            },
-            total_size: meta.total_size,
-            downloaded_bytes: 0,
-            uploaded_bytes: 0,
-            seeding_secs: 0,
-            piece_length: meta.piece_length,
-            piece_count: meta.piece_count,
-            pieces_have: vec![false; meta.piece_count],
-            piece_hashes_hex: meta.piece_hashes.iter().map(hex::encode).collect(),
-            files,
-            trackers,
-            peers: Vec::new(),
-            is_multi_file: meta.is_multi_file,
-            error: None,
-            added_at: now_unix(),
-        };
-
-        // K08: Var olan dosyaları kullan seçilmediyse çakışan dosyanın üzerine ASLA yazma:
-        // çakışan dosya adını benzersizleştir.
-        if !rec.use_existing_files {
-            for idx in 0..rec.files.len() {
-                let p = rec.file_disk_path(&rec.files[idx]);
-                if p.exists() {
-                    let unique = non_colliding_name(
-                        p.parent().unwrap_or(Path::new(".")),
-                        &rec.files[idx].display_name,
-                    );
-                    rec.files[idx].display_name = unique;
-                }
-            }
-        } else {
-            // Var olan dosyaları doğrula (K01 + K08: owned_by_akis false kalır!).
-            let _ = verify_torrent_on_disk(&mut rec, cfg.max_open_files);
-        }
-
-        list.insert(0, rec.clone());
-        self.save_torrents(&list)?;
-        Ok(rec)
+        trackers
     }
 
     /// K01: Magnet URI'den yeni torrent ekler.
@@ -426,7 +443,8 @@ impl Manager {
         opts: TorrentAddOptions,
     ) -> Result<TorrentRecord, ManagerError> {
         let m = parse_magnet(magnet).map_err(ManagerError::Refused)?;
-        let mut list = self.list_torrents();
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         if let Some(existing) = list.iter().find(|t| t.info_hash == m.info_hash) {
             return Ok(existing.clone());
         }
@@ -437,24 +455,7 @@ impl Manager {
             .name
             .and_then(|n| crate::name::sanitize(&n))
             .unwrap_or_else(|| m.info_hash.clone());
-        let mut trackers: Vec<TorrentTracker> = Vec::new();
-        for tr in m
-            .trackers
-            .iter()
-            .chain(cfg.custom_trackers.iter())
-            .chain(cfg.public_trackers.iter())
-        {
-            if is_allowed_tracker_url(tr) && !trackers.iter().any(|x| &x.url == tr) {
-                trackers.push(TorrentTracker {
-                    url: tr.clone(),
-                    status: "Bekliyor".into(),
-                    seeders: None,
-                    leechers: None,
-                    peers: 0,
-                    last_error: None,
-                });
-            }
-        }
+        let trackers = self.initial_trackers(&m.trackers, &cfg);
         let rec = TorrentRecord {
             id: next_id,
             info_hash: m.info_hash,
@@ -483,6 +484,9 @@ impl Manager {
             is_multi_file: false,
             error: None,
             added_at: now_unix(),
+            private: false,
+            down_bps: 0,
+            up_bps: 0,
         };
         list.insert(0, rec.clone());
         self.save_torrents(&list)?;
@@ -495,7 +499,8 @@ impl Manager {
         id: u64,
         selected: &[usize],
     ) -> Result<TorrentRecord, ManagerError> {
-        let mut list = self.list_torrents();
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let rec = list
             .iter_mut()
             .find(|t| t.id == id)
@@ -528,7 +533,8 @@ impl Manager {
         };
         let safe_name = validate_torrent_rel_path(&[raw_name]).map_err(ManagerError::Refused)?;
 
-        let mut list = self.list_torrents();
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let rec = list
             .iter_mut()
             .find(|t| t.id == id)
@@ -564,8 +570,11 @@ impl Manager {
 
     /// K03: Diskteki parçaları gerçek SHA-1 özetleriyle yeniden denetler.
     pub fn recheck_torrent(&self, id: u64) -> Result<TorrentRecord, ManagerError> {
+        // Çalışan oturum durur; motor bir sonraki turda denetlenmiş haritayla sürdürür.
+        self.bt_stop_session(id);
         let max_open = self.torrent_settings().max_open_files;
-        let mut list = self.list_torrents();
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let rec = list
             .iter_mut()
             .find(|t| t.id == id)
@@ -582,7 +591,8 @@ impl Manager {
         id: u64,
         sequential: bool,
     ) -> Result<TorrentRecord, ManagerError> {
-        let mut list = self.list_torrents();
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let rec = list
             .iter_mut()
             .find(|t| t.id == id)
@@ -604,7 +614,8 @@ impl Manager {
                 "Tracker adresi geçersiz veya yerel/özel ağa işaret ettiği için reddedildi.".into(),
             ));
         }
-        let mut list = self.list_torrents();
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let rec = list
             .iter_mut()
             .find(|t| t.id == id)
@@ -624,111 +635,18 @@ impl Manager {
         Ok(out)
     }
 
-    /// K03: Tüm HTTP/HTTPS tracker'lara BEP-3 yeniden duyuru yapar (SSRF + blocklist + ana sürüm UA).
+    /// K03: Yeniden duyuru. Torrent çalışıyorsa motor tüm tracker'lara hemen duyurur; çalışmıyorsa
+    /// tek seferlik duyuru yapılır ve tracker durumu ile bulunan eşler kayda yazılır.
     pub async fn reannounce_torrent(&self, id: u64) -> Result<TorrentRecord, ManagerError> {
-        let cfg = self.torrent_settings();
-        let blocklist = cfg
-            .blocklist_path
-            .as_deref()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .map(|s| IpBlocklist::parse(&s))
-            .unwrap_or_default();
-        let mut list = self.list_torrents();
-        let Some(pos) = list.iter().position(|t| t.id == id) else {
-            return Err(ManagerError::Refused("Torrent bulunamadı.".into()));
-        };
-        let mut rec = list[pos].clone();
-        let Ok(hash_bytes) = hex::decode(&rec.info_hash) else {
-            return Err(ManagerError::Refused("Geçersiz info hash.".into()));
-        };
-        let hash_enc: String = hash_bytes.iter().map(|b| format!("%{b:02X}")).collect();
-        let peer_id = "-AK0000-000000000001";
-        let client = self.network().client_with(true, &[], None)?;
-
-        for tr in &mut rec.trackers {
-            if !tr.url.starts_with("http://") && !tr.url.starts_with("https://") {
-                continue;
-            }
-            if !is_allowed_tracker_url(&tr.url) {
-                tr.status = "Engellendi (SSRF)".into();
-                continue;
-            }
-            let sep = if tr.url.contains('?') { '&' } else { '?' };
-            let left = rec.total_size.saturating_sub(rec.downloaded_bytes);
-            let ann = format!(
-                "{}{sep}info_hash={hash_enc}&peer_id={peer_id}&port=6881&uploaded={}&downloaded={}&left={left}&compact=1",
-                tr.url, rec.uploaded_bytes, rec.downloaded_bytes
-            );
-            match tokio::time::timeout(
-                Duration::from_secs(10),
-                client
-                    .get(&ann)
-                    .header(reqwest::header::USER_AGENT, CLIENT_USER_AGENT)
-                    .send(),
-            )
-            .await
-            {
-                Ok(Ok(resp)) if resp.status().is_success() => {
-                    if let Ok(body) = resp.bytes().await
-                        && let Ok(bv) = decode_bencode(&body)
-                    {
-                        if let Some(fail) = bv.get("failure reason").and_then(|v| v.as_str()) {
-                            tr.status = "Hata".into();
-                            tr.last_error = Some(fail);
-                            continue;
-                        }
-                        tr.seeders = bv
-                            .get("complete")
-                            .and_then(|v| v.as_i64())
-                            .map(|n| n as u32);
-                        tr.leechers = bv
-                            .get("incomplete")
-                            .and_then(|v| v.as_i64())
-                            .map(|n| n as u32);
-                        let mut added_peers = 0usize;
-                        if let Some(compact) = bv.get("peers").and_then(|v| v.as_bytes()) {
-                            let (chunks, _) = compact.as_chunks::<6>();
-                            for c in chunks {
-                                let ip = IpAddr::V4(Ipv4Addr::new(c[0], c[1], c[2], c[3]));
-                                let port = u16::from_be_bytes([c[4], c[5]]);
-                                if port > 0
-                                    && is_allowed_peer(ip, &blocklist, cfg.local_peer_discovery)
-                                {
-                                    added_peers += 1;
-                                    let ips = ip.to_string();
-                                    if !rec.peers.iter().any(|p| p.ip == ips && p.port == port) {
-                                        rec.peers.push(TorrentPeer {
-                                            ip: ips,
-                                            port,
-                                            client: "—".into(),
-                                            down_bps: 0,
-                                            up_bps: 0,
-                                            progress: 0.0,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                        tr.peers = added_peers;
-                        tr.status = "Çalışıyor".into();
-                        tr.last_error = None;
-                    }
-                }
-                Ok(Ok(r)) => {
-                    tr.status = format!("HTTP {}", r.status().as_u16());
-                }
-                Ok(Err(e)) => {
-                    tr.status = "Ulaşılamadı".into();
-                    tr.last_error = Some(e.to_string());
-                }
-                Err(_) => {
-                    tr.status = "Zaman aşımı".into();
-                }
-            }
+        if self.bt_force_announce(id) {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        } else {
+            self.bt_announce_once(id).await?;
         }
-        list[pos] = rec.clone();
-        self.save_torrents(&list)?;
-        Ok(rec)
+        self.list_torrents()
+            .into_iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| ManagerError::Refused("Torrent bulunamadı.".into()))
     }
 
     pub fn set_torrent_state(
@@ -736,7 +654,11 @@ impl Manager {
         id: u64,
         state: TorrentState,
     ) -> Result<TorrentRecord, ManagerError> {
-        let mut list = self.list_torrents();
+        if !matches!(state, TorrentState::Downloading | TorrentState::Seeding) {
+            self.bt_stop_session(id);
+        }
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let rec = list
             .iter_mut()
             .find(|t| t.id == id)
@@ -750,7 +672,9 @@ impl Manager {
     /// K08: Torrent'i listeden kaldırır; `with_files` açıksa YALNIZCA Akış'ın kendi oluşturduğu
     /// (`owned_by_akis == true`) dosyaları siler, kullanıcıya ait eski dosyalara asla dokunmaz!
     pub fn delete_torrent(&self, id: u64, with_files: bool) -> Result<usize, ManagerError> {
-        let mut list = self.list_torrents();
+        self.bt_stop_session(id);
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let Some(pos) = list.iter().position(|t| t.id == id) else {
             return Ok(0);
         };
@@ -778,7 +702,8 @@ impl Manager {
         file_index: usize,
         data: &[u8],
     ) -> Result<PathBuf, ManagerError> {
-        let mut list = self.list_torrents();
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
         let rec = list
             .iter_mut()
             .find(|t| t.id == id)
@@ -808,6 +733,62 @@ impl Manager {
         }
         self.save_torrents(&list)?;
         Ok(path)
+    }
+}
+
+/// Üst veriyi (`.torrent` ya da magnet'ten gelen `info`) kayda işler: ad, dosyalar, parçalar.
+/// K08: "Var olan dosyaları kullan" seçilmediyse çakışan dosyanın adı benzersizleştirilir;
+/// seçildiyse diskteki parçalar doğrulanır (dosyalar kullanıcının kalır).
+pub(super) fn apply_meta(
+    rec: &mut TorrentRecord,
+    meta: &TorrentMeta,
+    selected: Option<&[usize]>,
+    cfg: &TorrentSettings,
+) {
+    if rec.name.is_empty() || rec.name == rec.info_hash || rec.piece_count == 0 {
+        rec.name = meta.name.clone();
+    }
+    rec.info_hash_v2 = rec.info_hash_v2.take().or(meta.info_hash_v2.clone());
+    rec.total_size = meta.total_size;
+    rec.piece_length = meta.piece_length;
+    rec.piece_count = meta.piece_count;
+    rec.pieces_have = vec![false; meta.piece_count];
+    rec.piece_hashes_hex = meta.piece_hashes.iter().map(hex::encode).collect();
+    rec.is_multi_file = meta.is_multi_file;
+    rec.private = meta.private;
+    rec.downloaded_bytes = 0;
+    rec.files = meta
+        .files
+        .iter()
+        .map(|f| TorrentFileEntry {
+            index: f.index,
+            rel_path: f.rel_path.clone(),
+            display_name: Path::new(&f.rel_path)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| f.rel_path.clone()),
+            size: f.size,
+            selected: selected.is_none_or(|s| s.contains(&f.index)),
+            owned_by_akis: false,
+            completed_bytes: 0,
+        })
+        .collect();
+    if !rec.use_existing_files {
+        for idx in 0..rec.files.len() {
+            let p = rec.file_disk_path(&rec.files[idx]);
+            if p.exists() {
+                let unique = non_colliding_name(
+                    p.parent().unwrap_or(Path::new(".")),
+                    &rec.files[idx].display_name,
+                );
+                rec.files[idx].display_name = unique;
+            }
+        }
+    } else {
+        let _ = verify_torrent_on_disk(rec, cfg.max_open_files);
+        if rec.state == TorrentState::Done && cfg.seed_after_finish {
+            rec.state = TorrentState::Seeding;
+        }
     }
 }
 

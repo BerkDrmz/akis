@@ -21,63 +21,14 @@ const MAX_BENCODE_DEPTH: usize = 64;
 pub const CLIENT_USER_AGENT: &str = "Akis/0";
 
 // ============================================================================
-// Yerleşik FIPS 180-4 SHA-1 (BitTorrent v1 info_hash & parça doğrulama için)
+// SHA-1 (BitTorrent v1 info_hash & parça doğrulama için)
 // ============================================================================
 
 pub fn sha1_digest(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    let bit_len = (data.len() as u64) * 8;
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    let (blocks, _) = msg.as_chunks::<64>();
-    for block in blocks {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
-            ]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
-                20..=39 => (b ^ c ^ d, 0x6ED9EBA1u32),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
-                _ => (b ^ c ^ d, 0xCA62C1D6u32),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
+    // İşlemcinin SHA komutlarıyla (ring); parça doğrulaması indirme hızını kısmasın.
+    let d = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, data);
     let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
+    out.copy_from_slice(d.as_ref());
     out
 }
 
@@ -134,6 +85,14 @@ pub fn decode_bencode(data: &[u8]) -> Result<BValue, String> {
     let mut pos = 0usize;
     let val = parse_bval(data, &mut pos, 0)?;
     Ok(val)
+}
+
+/// Baştaki tek bencode değerini çözer ve kullandığı bayt sayısını döndürür (ardından ham veri
+/// gelen uzantı iletileri için, BEP 9).
+pub fn decode_bencode_prefix(data: &[u8]) -> Result<(BValue, usize), String> {
+    let mut pos = 0usize;
+    let val = parse_bval(data, &mut pos, 0)?;
+    Ok((val, pos))
 }
 
 fn parse_bval(data: &[u8], pos: &mut usize, depth: usize) -> Result<BValue, String> {
@@ -240,7 +199,7 @@ fn encode_bval(val: &BValue, out: &mut Vec<u8>) {
 }
 
 /// Ham `.torrent` içindeki `info` sözlüğünün tam bayt aralığını çıkarır (kesin info_hash için).
-fn extract_raw_info_slice(data: &[u8]) -> Result<&[u8], String> {
+pub(crate) fn extract_raw_info_slice(data: &[u8]) -> Result<&[u8], String> {
     if data.first() != Some(&b'd') {
         return Err("Torrent kökü sözlük olmalı".into());
     }

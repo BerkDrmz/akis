@@ -53,7 +53,7 @@ const USAGE: &str = "kullanım:
   akis net set [AĞ]             ağ ayarını kaydet (uygulama da kullanır)
   akis net test [URL] [AĞ]      ayarla tek istek; çıkış IP'si ve süre
   akis torrent-info KAYNAK      .torrent dosyası veya magnet:? bilgisini gösterir (K01)
-  akis torrent-get KAYNAK [-o KLASÖR] [--sequential]   magnet veya .torrent ekler (K01)
+  akis torrent-get KAYNAK [-o KLASÖR] [--sequential] [--queue]   magnet veya .torrent indirir; --queue yalnızca ekler (K01)
   akis torrent-create YOL -o ÇIKTI.torrent [--tracker URL] [--piece-kb N] [--private] [--comment METİN]   .torrent oluşturur (K07)
   akis add URL [--private] [--queue] [--category K] [--name AD] [-o KLASÖR]   indirme ekler (M02)
   akis status [--json]          indirme listesi ve özet (list eşanlamlısı)
@@ -744,6 +744,7 @@ async fn main() {
             let mut rx = m.subscribe();
             m.run_scheduler();
             m.run_pac_keeper();
+            m.run_torrent_engine();
             eprintln!("zamanlayıcı çalışıyor; çıkmak için Ctrl-C");
             loop {
                 tokio::select! {
