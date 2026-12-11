@@ -944,6 +944,7 @@ fn main() {
             video_ui::video_prefs_get,
             video_ui::video_prefs_set,
             video_ui::video_looks_like_url,
+            video_ui::classify_url,
             video_ui::video_clip_estimate,
             video_ui::video_probe,
             video_ui::video_probe_playlist,

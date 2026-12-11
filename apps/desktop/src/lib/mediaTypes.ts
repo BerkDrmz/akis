@@ -244,3 +244,5 @@ export interface SendOutcome {
   bytes_sent: number;
   sha256: string | null;
 }
+
+export type UrlTargetKind = "magnet" | "gallery" | "video" | "web_page" | "direct_file";

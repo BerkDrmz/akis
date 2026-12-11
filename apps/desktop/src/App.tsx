@@ -469,16 +469,24 @@ export default function App() {
       setAdding({ text: raw, when: target });
       return;
     }
-    // I01 / J01: Video veya galeri sayfası yapıştırılınca ilgili pencere açılır.
-    if (links.length === 1 && (await engine.galleryLooksLikeUrl(links[0]).catch(() => false))) {
-      setUrl("");
-      setVideoDialog({ url: links[0], tab: "gallery" });
-      return;
-    }
-    if (links.length === 1 && (await engine.videoLooksLikeUrl(links[0]).catch(() => false))) {
-      setUrl("");
-      setVideoDialog({ url: links[0], tab: "video" });
-      return;
+    // A03: Tekil bağlantıyı türüne göre otomatik yönlendir (Galeri / Video / Web sayfası → Bağlantı Toplayıcı).
+    if (links.length === 1 && !prefill) {
+      const kind = await engine.classifyUrl(links[0]).catch(() => "direct_file" as const);
+      if (kind === "gallery") {
+        setUrl("");
+        setVideoDialog({ url: links[0], tab: "gallery" });
+        return;
+      }
+      if (kind === "video") {
+        setUrl("");
+        setVideoDialog({ url: links[0], tab: "video" });
+        return;
+      }
+      if (kind === "web_page") {
+        setUrl("");
+        setGrabber({ initial: links[0] });
+        return;
+      }
     }
     if (prefs?.file_info && found.links.length === 1) {
       setUrl("");

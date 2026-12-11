@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use akis_core::manager::gallery::{
     GalleryRecord, GalleryRunOutcome, GalleryStartRequest, looks_like_gallery_url,
 };
+use akis_core::manager::grabber::{UrlTargetKind, classify_url_target};
 use akis_core::manager::streams::{LiveRecordOutcome, StreamDownloadOutcome};
 use akis_core::manager::tools::{ToolKind, ToolStatus, ToolsConfig, rollback_binary};
 use akis_core::manager::video::{
@@ -119,6 +120,11 @@ pub fn video_prefs_set(
 #[tauri::command]
 pub fn video_looks_like_url(url: String) -> bool {
     looks_like_video_url(&url)
+}
+
+#[tauri::command]
+pub fn classify_url(url: String) -> UrlTargetKind {
+    classify_url_target(&url)
 }
 
 #[tauri::command]

@@ -30,6 +30,78 @@ const REQ_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum UrlTargetKind {
+    Magnet,
+    Gallery,
+    Video,
+    WebPage,
+    DirectFile,
+}
+
+/// A03: Tekil bağlantının türünü belirler (Magnet → BitTorrent, Galeri → Galeri sekmesi,
+/// Video → Video penceresi, Web sayfası/dizin/HF/GH Release/Drive klasörü → Bağlantı Toplayıcı,
+/// Doğrudan dosya → normal indirme).
+pub fn classify_url_target(raw: &str) -> UrlTargetKind {
+    let trimmed = raw.trim();
+    if trimmed.to_ascii_lowercase().starts_with("magnet:?") {
+        return UrlTargetKind::Magnet;
+    }
+    if super::gallery::looks_like_gallery_url(trimmed) {
+        return UrlTargetKind::Gallery;
+    }
+    if super::video::looks_like_video_url(trimmed) {
+        return UrlTargetKind::Video;
+    }
+    let Ok(parsed) = Url::parse(trimmed) else {
+        return UrlTargetKind::DirectFile;
+    };
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return UrlTargetKind::DirectFile;
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = parsed.path();
+    let lower_path = path.to_ascii_lowercase();
+
+    // Doğrudan dosya barındırıcı (H01) dosya linkleri normal indirme olarak kalmalı.
+    if (host.contains("drive.google.com") && lower_path.contains("/file/d/"))
+        || (host.contains("mediafire.com") && lower_path.contains("/file/"))
+        || host.contains("gofile.io")
+        || host.contains("rapidgator.")
+    {
+        return UrlTargetKind::DirectFile;
+    }
+
+    // G04–G05: Hugging Face, GitHub Release, Google Drive klasör → Bağlantı Toplayıcı.
+    if parse_huggingface_url(trimmed).is_some()
+        || parse_github_release_url(trimmed).is_some()
+        || parse_gdrive_folder_id(trimmed).is_some()
+    {
+        return UrlTargetKind::WebPage;
+    }
+
+    // Dizin (`/` ile biten) veya açık web sayfası uzantısı (`.html`, `.htm`, `.php`, `.asp`, `.aspx`).
+    if path.is_empty() || path.ends_with('/') {
+        return UrlTargetKind::WebPage;
+    }
+    let last_seg = path.rsplit('/').next().unwrap_or("");
+    if let Some((_, ext)) = last_seg.rsplit_once('.') {
+        let ext_l = ext.to_ascii_lowercase();
+        if matches!(ext_l.as_str(), "html" | "htm" | "xhtml" | "php" | "asp" | "aspx" | "jsp") {
+            return UrlTargetKind::WebPage;
+        }
+        return UrlTargetKind::DirectFile;
+    }
+    // Uzantısız ve dosya sorgu parametresi taşımayan sıradan web sayfası yolu → Bağlantı Toplayıcı.
+    let q = parsed.query().unwrap_or("").to_ascii_lowercase();
+    if q.contains("download=") || q.contains("file=") || q.contains("attachment") {
+        return UrlTargetKind::DirectFile;
+    }
+    UrlTargetKind::WebPage
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PackageKind {
     Archive,
     Folder,
@@ -1291,5 +1363,41 @@ mod tests {
         assert!(list[0].is_dir && list[0].name == "sub");
         assert!(!list[1].is_dir && list[1].name == "a b.iso" && list[1].size == Some(999));
         assert!(list[2].is_dir && list[2].name == "dosdir");
+    }
+
+    #[test]
+    fn a03_classifies_magnet_gallery_video_webpage_and_direct_file() {
+        assert_eq!(
+            classify_url_target("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"),
+            UrlTargetKind::Magnet
+        );
+        assert_eq!(
+            classify_url_target("https://www.flickr.com/photos/nasa/albums/123"),
+            UrlTargetKind::Gallery
+        );
+        assert_eq!(
+            classify_url_target("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            UrlTargetKind::Video
+        );
+        assert_eq!(
+            classify_url_target("https://github.com/rust-lang/rust/releases/latest"),
+            UrlTargetKind::WebPage
+        );
+        assert_eq!(
+            classify_url_target("https://example.org/blog/post.html"),
+            UrlTargetKind::WebPage
+        );
+        assert_eq!(
+            classify_url_target("https://example.org/pub/files/"),
+            UrlTargetKind::WebPage
+        );
+        assert_eq!(
+            classify_url_target("https://cdn.example.org/releases/app-1.0.zip"),
+            UrlTargetKind::DirectFile
+        );
+        assert_eq!(
+            classify_url_target("https://drive.google.com/file/d/1AbCdEf/view"),
+            UrlTargetKind::DirectFile
+        );
     }
 }

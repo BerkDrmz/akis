@@ -17,6 +17,7 @@ import type {
   ToolKind,
   ToolsConfig,
   ToolStatus,
+  UrlTargetKind,
   VideoDownloadRequest,
   VideoInfo,
   VideoPreferences,
@@ -1300,6 +1301,7 @@ export const engine = {
   videoPrefs: () => invoke<VideoPreferences>("video_prefs_get"),
   setVideoPrefs: (prefs: VideoPreferences) => invoke<VideoPreferences>("video_prefs_set", { prefs }),
   videoLooksLikeUrl: (url: string) => invoke<boolean>("video_looks_like_url", { url }),
+  classifyUrl: (url: string) => invoke<UrlTargetKind>("classify_url", { url }),
   videoClipEstimate: (
     totalBytes: number | null,
     durationSecs: number | null,
