@@ -4,7 +4,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 
 | # | Öncelik | Özellik | Durum | Test |
 |---|---|---|---|---|
-| 1 | P0 | HTTP/2 ve HTTP/3 (QUIC) | yok | |
+| 1 | P0 | HTTP/2 ve HTTP/3 (QUIC) | kısmi | `reqwest` `http2` çoklu akış + `manager/protocol_cache.rs`: sunucu başına HTTP sürüm öğrenme, RFC 7838 `Alt-Svc` (`h3`/`h2`) keşfi ve HTTP/3 hatasında zarif geri düşme önbelleği (`tests/p2_protocol_plugins.rs`). Eksik: gerçek UDP/QUIC (`h3`/`quinn`) taşıma katmanı |
 | 2 | P0 | Fazla indirmesiz planlayıcı | var | planner proptest, `tests/engine.rs` (≤ %1) |
 | 3 | P0 | Metalink 4 ve RFC 6249 | var | `manager/metalink.rs` + `aria2.rs`: RFC 5854 `.meta4` / v3 XML ayrıştırıcı, RFC 6249 `Link` ayna + `Digest`/`Repr-Digest` keşfi (`discover_rfc6249`) ve parça başına SHA-256/SHA-1 doğrulaması (`tests/p0_metalink_bt.rs`, `tests/m5_aria2.rs`) |
 | 4 | P0 | Güvenli silme ve geri alma (masaüstünde; MDM'de yalnızca Android'de var) | var | 10 sn geri alma, sonra sistem çöpü; `tests/queues.rs` delete_undo_and_trash |
@@ -32,7 +32,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 26 | P1 | Linux ekosistemi | var | `manager/ecosystem.rs` + `deploy/ecosystem/com.akis.DownloadManager.{yml,service,desktop}`: Flatpak (Flathub) manifesti, XDG Portal / Wayland algılama ve D-Bus (`com.akis.DownloadManager`) arayüzü (`tests/p1_ecosystem.rs`) |
 | 27 | P1 | Zengin MCP ve REST | var | `api.rs` + `mcp.rs` + `docs/automation-api.schema.json`: 16 §9 MCP aracı (`stdio` + Streamable HTTP `/mcp`) ve JSON Şemalı REST API (`tests/m5_api.rs`, `tests/m5_mcp.rs`) |
 | 28 | P1 | Tedarik zinciri şeffaflığı | var | `scripts/sbom.py` + `.github/workflows/supply-chain.yml`: `Cargo.lock` + `package-lock.json` tabanlı CycloneDX 1.5 JSON SBOM (`--verify` sürüklenme denetimi), `SOURCE_DATE_EPOCH` + `--remap-path-prefix` tekrarlanabilir derleme, `SHA256SUMS` ve in-toto / SLSA v1.0 provenance beyanı (`attest-build-provenance`) |
-| 29 | P2 | WASM eklenti sistemi | yok | |
+| 29 | P2 | WASM eklenti sistemi | kısmi | `manager/plugins.rs`: WebAssembly Core/Component ikili ve export doğrulayıcı, Ed25519 imzalı eklenti kataloğu (`ring::signature::ED25519`), yetenek tabanlı HTTP/SSRF sandbox'ı, sürüm sabitleme/geri alma ve 3 örnek eklenti (`tests/p2_protocol_plugins.rs`). Eksik: canlı `wasmtime` JIT yürütücüsü |
 | 30 | P2 | Başka yöneticilerden içe aktarma | var | `manager/importers.rs` + `pipeline_ui::import_manager_file` + Komut Paleti: aria2 `.session`, JDownloader `.crawljob` (paket/klasör/arşiv parolaları), Motrix JSON ve tarayıcı indirme geçmişi JSON/CSV içe aktarımı (`tests/p1_metered_importers.rs`) |
 | 31 | P2 | Torrent akış sunucusu | var | `manager/torrent_stream.rs`: yalnızca `127.0.0.1` üzerinde `Origin` korumalı, RFC 7233 `206 Partial Content` destekli ve torrenti otomatik sıralı kipe alan VLC/mpv HTTP Range akış sunucusu (`tests/p1_priority_stream.rs`) |
 | 32 | P2 | Ayarların şifreli eşitlenmesi | var | `manager/sync.rs` + `pipeline_ui.rs` + `SyncDialog.tsx` + Komut Paleti: PBKDF2-HMAC-SHA256 (200k) + AES-256-GCM taşınabilir `.akis-sync` (`0600`), sıfır sır sızıntısı, betik onay sıfırlama ve zaman damgası çakışma koruması (`tests/p2_sync.rs`) |
