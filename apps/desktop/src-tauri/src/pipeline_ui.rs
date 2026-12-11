@@ -12,6 +12,7 @@ use akis_core::manager::pipeline::{
     AntivirusConfig, AvScanReport, NotifyChannel, PipelineLogEntry, PipelineRule,
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
 };
+use akis_core::manager::plugins::{InstalledPlugin, PluginManifest, reference_plugins};
 use akis_core::manager::priority::PriorityClass;
 use akis_core::manager::stats::{StatsSummary, StatsWindow, TimelineEvent};
 use akis_core::manager::sync::{SyncReport, SyncStatus};
@@ -500,4 +501,23 @@ pub fn priority_set(
     class: PriorityClass,
 ) -> Result<PriorityClass, String> {
     m.set_download_priority(id, class).map_err(err)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginsSnapshot {
+    pub installed: Vec<InstalledPlugin>,
+    pub reference_catalog: Vec<PluginManifest>,
+}
+
+#[tauri::command]
+pub fn plugins_snapshot(m: State<'_, Mgr>) -> PluginsSnapshot {
+    PluginsSnapshot {
+        installed: m.installed_plugins(),
+        reference_catalog: reference_plugins().into_iter().map(|(mf, _)| mf).collect(),
+    }
+}
+
+#[tauri::command]
+pub fn plugins_rollback(m: State<'_, Mgr>, id: String) -> Result<InstalledPlugin, String> {
+    m.rollback_plugin(&id).map_err(err)
 }

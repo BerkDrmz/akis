@@ -5,7 +5,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use akis_core::manager::api::{ApiServerHandle, AutomationApiConfig, SCHEMA_JSON};
+use akis_core::manager::api::{
+    ApiServerHandle, AutomationApiConfig, OPENAPI_31_JSON, SCHEMA_JSON, ScopedTokenRecord,
+    TokenScope,
+};
 use akis_core::manager::aria2::{Aria2Config, Aria2ServerHandle};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _, State};
@@ -194,4 +197,35 @@ pub async fn automation_rotate_aria2_secret(
 #[tauri::command]
 pub fn automation_schema_json() -> String {
     SCHEMA_JSON.to_string()
+}
+
+#[tauri::command]
+pub fn automation_openapi_json() -> String {
+    OPENAPI_31_JSON.to_string()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IssuedScopedToken {
+    pub record: ScopedTokenRecord,
+    pub raw_token: String,
+}
+
+#[tauri::command]
+pub fn automation_list_scoped_tokens(m: State<'_, Mgr>) -> Vec<ScopedTokenRecord> {
+    m.list_scoped_api_tokens()
+}
+
+#[tauri::command]
+pub fn automation_issue_scoped_token(
+    m: State<'_, Mgr>,
+    name: String,
+    scope: TokenScope,
+) -> Result<IssuedScopedToken, String> {
+    let (record, raw_token) = m.issue_scoped_api_token(&name, scope).map_err(err)?;
+    Ok(IssuedScopedToken { record, raw_token })
+}
+
+#[tauri::command]
+pub fn automation_revoke_scoped_token(m: State<'_, Mgr>, id: String) -> Result<bool, String> {
+    m.revoke_scoped_api_token(&id).map_err(err)
 }

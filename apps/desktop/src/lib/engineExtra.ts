@@ -95,3 +95,58 @@ export const torrentExtraApi = {
   streamUrl: (torrentId: number, fileIndex: number) =>
     invoke<string>("torrent_stream_url", { torrentId, fileIndex }),
 };
+
+/** §13 #27: OpenAPI 3.1.0 & kapsamlı API jetonları (read/write/admin). */
+export type TokenScope = "read" | "write" | "admin";
+
+export type ScopedTokenRecord = {
+  id: string;
+  name: string;
+  scope: TokenScope;
+  token_sha256: string;
+  created_at: number;
+};
+
+export type IssuedScopedToken = {
+  record: ScopedTokenRecord;
+  raw_token: string;
+};
+
+export const scopedApi = {
+  openApiJson: () => invoke<string>("automation_openapi_json"),
+  listTokens: () => invoke<ScopedTokenRecord[]>("automation_list_scoped_tokens"),
+  issueToken: (name: string, scope: TokenScope) =>
+    invoke<IssuedScopedToken>("automation_issue_scoped_token", { name, scope }),
+  revokeToken: (id: string) => invoke<boolean>("automation_revoke_scoped_token", { id }),
+};
+
+/** §13 #29: WASM eklenti kataloğu ve geri alma köprüsü. */
+export type PluginManifest = {
+  id: string;
+  name: string;
+  version: string;
+  kind: "site_resolver" | "pipeline_step" | "notify_channel" | "importer";
+  capabilities: ({ cap: "http_fetch"; hosts: string[] } | { cap: "fs_none" | "fs_read_output" | "notify" | "read_metadata" })[];
+  wasm_sha256: string;
+  entry_export: string;
+  description: string;
+};
+
+export type InstalledPlugin = {
+  manifest: PluginManifest;
+  enabled: boolean;
+  pinned_version: string | null;
+  previous_manifest: PluginManifest | null;
+  signer_public_key_hex: string;
+  installed_at: number;
+};
+
+export type PluginsSnapshot = {
+  installed: InstalledPlugin[];
+  reference_catalog: PluginManifest[];
+};
+
+export const pluginsApi = {
+  snapshot: () => invoke<PluginsSnapshot>("plugins_snapshot"),
+  rollback: (id: string) => invoke<InstalledPlugin>("plugins_rollback", { id }),
+};

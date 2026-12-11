@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bot, Check, Copy, Eye, EyeOff, RefreshCw, Terminal, Webhook } from "lucide-react";
+import { Bot, Check, Copy, Eye, EyeOff, Plus, RefreshCw, Terminal, Trash2, Webhook } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import { engine, errorText, type AutomationStatus } from "@/lib/engine";
+import { scopedApi, type IssuedScopedToken, type ScopedTokenRecord, type TokenScope } from "@/lib/engineExtra";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -18,10 +19,16 @@ export function AutomationDialog({ onClose }: { onClose: () => void }) {
   const [showSecret, setShowSecret] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scopedTokens, setScopedTokens] = useState<ScopedTokenRecord[]>([]);
+  const [newName, setNewName] = useState("");
+  const [newScope, setNewScope] = useState<TokenScope>("read");
+  const [justIssued, setJustIssued] = useState<IssuedScopedToken | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setSt(await engine.automationStatus());
+      const [status, toks] = await Promise.all([engine.automationStatus(), scopedApi.listTokens()]);
+      setSt(status);
+      setScopedTokens(toks);
     } catch (e) {
       setError(errorText(e));
     }
@@ -167,10 +174,93 @@ export function AutomationDialog({ onClose }: { onClose: () => void }) {
             </div>
             <p className="text-[11px] text-muted-foreground">
               {t(
-                "Yalnızca 127.0.0.1 üzerinde dinler; tarayıcı web sayfalarından (Origin başlığıyla) gelen istekleri reddeder.",
-                "Binds strictly to 127.0.0.1 and rejects browser web-page requests carrying an Origin header.",
+                `Uçlar: OpenAPI 3.1 (http://127.0.0.1:${st.api.port}/api/v1/openapi.json) · Canlı WebSocket (ws://127.0.0.1:${st.api.port}/api/v1/ws). Yalnızca 127.0.0.1 dinlenir; Origin başlığı taşıyan web istekleri 403 ile reddedilir.`,
+                `Endpoints: OpenAPI 3.1 (http://127.0.0.1:${st.api.port}/api/v1/openapi.json) · Live WebSocket (ws://127.0.0.1:${st.api.port}/api/v1/ws). Strictly 127.0.0.1; browser Origin requests rejected with 403.`,
               )}
             </p>
+
+            {/* Kapsamlı (Scoped) API Jetonları (§9 / §13 #27) */}
+            <div className="grid gap-2 border-t border-border pt-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">{t("Kapsamlı erişim jetonları (Read / Write / Admin)", "Scoped access tokens (Read / Write / Admin)")}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => copy("openapi", await scopedApi.openApiJson())}
+                >
+                  {copied === "openapi" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {t("OpenAPI 3.1 kopyala", "Copy OpenAPI 3.1")}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder={t("Jeton adı (ör. İzleme paneli)", "Token name (e.g. Dashboard)")}
+                  className={cn(field, "h-8 min-w-[160px] flex-1 px-2 text-xs")}
+                />
+                <select
+                  value={newScope}
+                  onChange={(e) => setNewScope(e.target.value as TokenScope)}
+                  className={cn(field, "h-8 w-36 px-2 text-xs")}
+                >
+                  <option value="read">{t("Salt okunur (read)", "Read only")}</option>
+                  <option value="write">{t("Yazma (write)", "Write")}</option>
+                  <option value="admin">{t("Yönetici (admin)", "Admin")}</option>
+                </select>
+                <Button
+                  size="sm"
+                  disabled={!newName.trim()}
+                  onClick={async () => {
+                    try {
+                      const issued = await scopedApi.issueToken(newName.trim(), newScope);
+                      setJustIssued(issued);
+                      setNewName("");
+                      setScopedTokens(await scopedApi.listTokens());
+                    } catch (err) {
+                      setError(errorText(err));
+                    }
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t("Üret", "Issue")}
+                </Button>
+              </div>
+              {justIssued && (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5">
+                  <span className="min-w-0 truncate font-mono text-[11px]">
+                    {justIssued.record.name} ({justIssued.record.scope}): {justIssued.raw_token}
+                  </span>
+                  <Button size="sm" variant="secondary" onClick={() => void copy("issued", justIssued.raw_token)}>
+                    {copied === "issued" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  </Button>
+                </div>
+              )}
+              {scopedTokens.length > 0 && (
+                <div className="divide-y divide-border/60 rounded-md border border-border">
+                  {scopedTokens.map((tok) => (
+                    <div key={tok.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                      <div className="min-w-0">
+                        <span className="font-medium">{tok.name}</span>{" "}
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase">{tok.scope}</span>{" "}
+                        <span className="font-mono text-[10px] text-muted-foreground">{tok.id}</span>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          await scopedApi.revokeToken(tok.id);
+                          setScopedTokens(await scopedApi.listTokens());
+                        }}
+                        aria-label={t("Jetonu iptal et", "Revoke token")}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

@@ -12,6 +12,8 @@ import { PipelineDialog } from "@/components/PipelineDialog";
 import { RemoteDialog } from "@/components/RemoteDialog";
 import { StatsDialog } from "@/components/StatsDialog";
 import { SyncDialog } from "@/components/SyncDialog";
+import { ThrottleQuotaDialog } from "@/components/ThrottleQuotaDialog";
+import { PluginsDialog } from "@/components/PluginsDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
 import { VideoDialog, type MediaDialogTab } from "@/components/VideoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -126,6 +128,8 @@ export default function App() {
   const [showPipeline, setShowPipeline] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [showSync, setShowSync] = useState(false);
+  const [showThrottle, setShowThrottle] = useState(false);
+  const [showPlugins, setShowPlugins] = useState(false);
   const [showServerMap, setShowServerMap] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
@@ -1487,6 +1491,8 @@ export default function App() {
       </AnimatePresence>
       <AnimatePresence>{showPipeline && <PipelineDialog onClose={() => setShowPipeline(false)} />}</AnimatePresence>
       <AnimatePresence>{showStats && <StatsDialog onClose={() => setShowStats(false)} />}</AnimatePresence>
+      <AnimatePresence>{showThrottle && <ThrottleQuotaDialog onClose={() => setShowThrottle(false)} />}</AnimatePresence>
+      <AnimatePresence>{showPlugins && <PluginsDialog onClose={() => setShowPlugins(false)} />}</AnimatePresence>
       <AnimatePresence>
         {showServerMap && (
           <Suspense fallback={null}>
@@ -1561,6 +1567,20 @@ export default function App() {
                 group: t("Araçlar", "Tools"),
                 keywords: "map globe 3d geo server location world",
                 run: () => setShowServerMap(true),
+              },
+              {
+                id: "throttle-quota",
+                label: t("Hız sınırlayıcı ve veri kotası…", "Speed limiter & data quota…"),
+                group: t("Ağ", "Network"),
+                keywords: "speed limit throttle quota bandwidth c11 c12",
+                run: () => setShowThrottle(true),
+              },
+              {
+                id: "wasm-plugins",
+                label: t("WASM eklentileri ve katalog…", "WASM plugins & catalog…"),
+                group: t("Araçlar", "Tools"),
+                keywords: "wasm plugin extension catalog sandbox",
+                run: () => setShowPlugins(true),
               },
               ...queues.map((q): PaletteCommand => ({
                 id: `q-${q.id}`,
