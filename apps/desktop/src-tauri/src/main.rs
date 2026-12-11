@@ -42,6 +42,7 @@ mod torrent_ui;
 mod transfer;
 mod update;
 mod video_ui;
+mod wake;
 mod winstate;
 
 use std::path::PathBuf;
@@ -1011,6 +1012,9 @@ fn main() {
             pipeline_ui::network_probe_protocol,
             pipeline_ui::power_plan_wake,
             pipeline_ui::power_list_wakes,
+            wake::power_own_wakes,
+            wake::power_schedule_wake,
+            wake::power_cancel_wakes,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

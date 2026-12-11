@@ -186,6 +186,14 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Yedek: `render::plugin` (tek örnek eklentisinden sonra, pencereler kurulmadan) açılış sayacını artırır; arayüzün ilk commit'i (`render_ready`) ya da normal çıkış (`RunEvent::Exit`) sıfırlar. Art arda iki açılış çizilmeden biterse üçüncüsü yazılımsal kipe geçer ve kullanıcı açana dek öyle kalır. Akış açıkken başlatılan ikinci süreç sayılmaz.
 - Arayüz (`src/lib/render.ts`): macOS dışında 2 sn sonra WebGL çizici adı okunur (`WEBGL_debug_renderer_info`); SwiftShader, llvmpipe, "Microsoft Basic Render Driver" ya da WebGL yoksa yazılımsal sayılır ve günlüğe yazılır. Yazılımsal çizimde `html[data-hafif]`: `backdrop-filter` kapalı, CSS canlandırmaları tek kare, Motion `reducedMotion="always"` (ana pencere ve panel). Genel → "Çizim": "Grafik hızlandırmayı kullan", bu açılışın durumu, gerekirse "Yeniden başlat" (`update::restart`).
 
+## Uykudan uyandırma: yönetici onayı (0.8.0-dev, M2, E04)
+
+- `src-tauri/src/wake.rs`; kuyruk penceresinde "Uykudan uyandır → Ayarla… / Kaldır". Kuyruk başlamadan 1 dakika önce uyandırır.
+- macOS: `pmset schedule wakeorpoweron '<MM/dd/yy HH:mm:ss>' Akis` yönetici ister. Akış komutu `osascript … with administrator privileges` ile çalıştırır; parola sistemin kendi penceresine girilir, Akış görmez. Betiğe yalnızca sabit metin ve rakam/`/`/`:`/boşluktan oluştuğu denetlenen zaman girer.
+- Uyandırmalar "Akis" sahibiyle kurulur; `pmset -g sched` çıktısından yalnızca onlar okunur. Yenisi kurulurken eskileri aynı onayda iptal edilir; sistemin ve başka uygulamaların uyandırmalarına dokunulmaz.
+- Linux: `pkexec rtcwake --mode no --time <unix>` (kaldırma `--mode disable`); RTC'de tek alarm vardır. Windows'ta uyandırma zamanlayıcısı yönetici istemez, bu komutlar kullanılmaz.
+- Tek seferliktir: `pmset repeat` sistemde tek kayıt tutar ve başka uygulamaların yinelenen olayını ezerdi.
+
 ## Tam ekranda açılır pencereleri erteleme (0.8.0-dev, M2)
 
 - `src-tauri/src/fullscreen.rs`. Başka bir uygulama tam ekrandayken (oyun, sunum, film) Akış'ın kendiliğinden açtığı pencereler bekler; tam ekran bitince açılır. Kontrol 3 saniyede bir yinelenir.

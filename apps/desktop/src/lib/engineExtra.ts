@@ -187,4 +187,9 @@ export type WakeSchedulePlan = {
 export const powerApi = {
   planWake: (unixSecs: number) => invoke<WakeSchedulePlan>("power_plan_wake", { unixSecs }),
   listWakes: () => invoke<string[]>("power_list_wakes"),
+  /** Akış'ın kurduğu uyandırmalar. */
+  ownWakes: () => invoke<string[]>("power_own_wakes"),
+  /** Kuyruk başlangıcından (ms) 1 dk önce uyandırma; sistem yönetici onayı ister. */
+  scheduleWake: (startMs: number) => invoke<string[]>("power_schedule_wake", { startMs }),
+  cancelWakes: () => invoke<string[]>("power_cancel_wakes"),
 };

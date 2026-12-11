@@ -101,20 +101,42 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
   const [max, setMax] = useState(String(queue?.max_active ?? 3));
   const [s, setS] = useState<Schedule>(queue?.schedule ?? emptySchedule());
   const [hibernate, setHibernate] = useState(false);
-  const [wakePlan, setWakePlan] = useState<{ summary: string; requires_elevation: boolean } | null>(null);
-  const [wakeCopied, setWakeCopied] = useState(false);
+  const [wakePlan, setWakePlan] = useState<{ when: string; requires_elevation: boolean } | null>(null);
+  const [ownWakes, setOwnWakes] = useState<string[]>([]);
+  const [wakeBusy, setWakeBusy] = useState(false);
+  const [wakeError, setWakeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ids = { name: useId(), max: useId(), launch: useId(), retries: useId(), awake: useId(), after: useId(), path: useId() };
   useEffect(() => {
     engine.canHibernate().then(setHibernate);
     if (queue?.next_start != null) {
-      const secs = Math.floor(queue.next_start / 1000);
-      void import("@/lib/engineExtra")
-        .then((m) => m.powerApi.planWake(secs))
-        .then((p) => setWakePlan({ summary: p.summary, requires_elevation: p.requires_elevation }))
-        .catch(() => setWakePlan(null));
+      // Başlamadan 1 dakika önce uyandırılır (wake.rs ile aynı).
+      const secs = Math.floor(queue.next_start / 1000) - 60;
+      void import("@/lib/engineExtra").then(async (m) => {
+        try {
+          const p = await m.powerApi.planWake(secs);
+          setWakePlan({ when: p.args[p.args.length - 1] ?? "", requires_elevation: p.requires_elevation });
+          if (p.requires_elevation) setOwnWakes(await m.powerApi.ownWakes());
+        } catch {
+          setWakePlan(null);
+        }
+      });
     }
   }, [queue?.next_start]);
+
+  async function wake(arm: boolean) {
+    if (queue?.next_start == null) return;
+    setWakeBusy(true);
+    setWakeError(null);
+    try {
+      const m = await import("@/lib/engineExtra");
+      setOwnWakes(arm ? await m.powerApi.scheduleWake(queue.next_start) : await m.powerApi.cancelWakes());
+    } catch (err) {
+      setWakeError(errorText(err));
+    } finally {
+      setWakeBusy(false);
+    }
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -166,30 +188,31 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
         <TriggerEditor label={t("Başlat", "Start")} value={s.start} fallback={3 * 60} onChange={(start) => setS({ ...s, start })} />
         <TriggerEditor label={t("Durdur", "Stop")} value={s.stop} fallback={7 * 60} onChange={(stop) => setS({ ...s, stop })} />
         {next && <p className="text-xs text-muted-foreground">{t("Sonraki", "Next")}: {next}</p>}
-        {wakePlan && (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-2.5 py-1.5 text-[11px]">
-            <div className="min-w-0">
-              <div className="font-medium text-foreground">{t("Uykudan uyandırma (E04)", "Wake from sleep (E04)")}</div>
-              <div className="truncate font-mono text-[10px] text-muted-foreground" title={wakePlan.summary}>{wakePlan.summary}</div>
+        {wakePlan?.requires_elevation && queue?.next_start != null && (() => {
+          const armed = ownWakes.includes(wakePlan.when);
+          const at = whenText(queue.next_start - 60_000);
+          return (
+            <div className="grid gap-1.5 rounded-md border border-border px-2.5 py-2 text-xs">
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">{t("Uykudan uyandır", "Wake from sleep")}</div>
+                  <div role="status" className="text-muted-foreground">
+                    {armed
+                      ? t(`Ayarlı: ${at} (başlamadan 1 dk önce).`, `Set: ${at} (1 min before start).`)
+                      : t("Bilgisayar uykudaysa kuyruk başlamaz. Uyandırmayı ayarlamak sistemden yönetici onayı ister.", "The queue can't start while the computer sleeps. Setting a wake-up asks the system for administrator approval.")}
+                  </div>
+                </div>
+                <Button type="button" size="sm" variant="secondary" className="shrink-0" disabled={wakeBusy} onClick={() => void wake(!armed)}>
+                  {armed ? t("Kaldır", "Remove") : t("Ayarla…", "Set…")}
+                </Button>
+              </div>
+              {!armed && ownWakes.length > 0 && (
+                <p className="text-muted-foreground">{t("Akış'ın önceden kurduğu uyandırma bunun yerine geçer.", "This replaces the wake-up Akış set earlier.")}</p>
+              )}
+              {wakeError && <p role="alert" className="text-destructive">{wakeError}</p>}
             </div>
-            {wakePlan.requires_elevation && (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                className="h-6 shrink-0 px-2 text-[11px]"
-                onClick={() => {
-                  void navigator.clipboard.writeText(wakePlan.summary).then(() => {
-                    setWakeCopied(true);
-                    window.setTimeout(() => setWakeCopied(false), 1800);
-                  });
-                }}
-              >
-                {wakeCopied ? t("Kopyalandı", "Copied") : t("Komutu kopyala", "Copy cmd")}
-              </Button>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         <div className="flex items-center gap-2 text-sm">
           <label htmlFor={ids.retries}>{t("Başarısız dosyayı", "Retry a failed file")}</label>
