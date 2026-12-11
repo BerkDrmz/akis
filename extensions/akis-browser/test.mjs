@@ -9,9 +9,11 @@ import {
   classifyMedia,
   filterImages,
   matchesPattern,
+  normalizeRemoteTarget,
   pickLargestSrcset,
   shouldCaptureDownload,
   shouldCaptureInline,
+  splitRemoteDownloads,
 } from "./src/shared.js";
 
 const ROOT = import.meta.dirname;
@@ -122,4 +124,20 @@ test("L08 chunkBatch splits large link lists into <= 1 MB native messaging chunk
     total += c.items.length;
   });
   assert.equal(total, 120);
+});
+
+test("N04 remote server target normalization and download list splitting", () => {
+  const ok = normalizeRemoteTarget({ enabled: true, url: "http://192.168.1.20:8463/", token: "abc123", name: "NAS" });
+  assert.equal(ok.enabled, true);
+  assert.equal(ok.url, "http://192.168.1.20:8463");
+  const badScheme = normalizeRemoteTarget({ enabled: true, url: "javascript:alert(1)", token: "abc" });
+  assert.equal(badScheme.enabled, false);
+  const split = splitRemoteDownloads({
+    items: [
+      { id: 1, name: "iso.bin", url: "https://a/iso.bin", status: "running", downloaded: 50, size: 100 },
+      { id: 2, name: "doc.pdf", url: "https://a/doc.pdf", status: "done", downloaded: 20, size: 20 },
+    ],
+  });
+  assert.equal(split.active.length, 1);
+  assert.equal(split.recent.length, 1);
 });

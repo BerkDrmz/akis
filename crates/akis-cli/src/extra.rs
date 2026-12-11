@@ -27,6 +27,12 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "playlist-get" => Some(cmd_playlist_get(a).await),
         "gallery-get" => Some(cmd_gallery_get(a).await),
         "update-helpers" => Some(cmd_update_helpers(a)),
+        "serve" => Some(cmd_serve(a).await),
+        "pair" => Some(cmd_pair(a).await),
+        "devices" => Some(cmd_devices(a)),
+        "pair-with" => Some(cmd_pair_with(a).await),
+        "send" => Some(cmd_send(a).await),
+        "unpair" => Some(cmd_unpair(a)),
         _ => None,
     }
 }
@@ -674,6 +680,244 @@ fn cmd_update_helpers(a: &Args) -> i32 {
                 t.version.as_deref().unwrap_or("")
             );
         }
+    }
+    0
+}
+
+fn env_or(flag: Option<&str>, key: &str) -> Option<String> {
+    flag.map(String::from)
+        .or_else(|| std::env::var(key).ok().filter(|s| !s.trim().is_empty()))
+}
+
+/// N02: Headless sunucu kipi (`akis serve` + Docker / Unraid ortam değişkenleri).
+async fn cmd_serve(a: &Args) -> i32 {
+    let data_dir = a
+        .data_dir
+        .clone()
+        .or_else(|| std::env::var_os("AKIS_DATA").map(PathBuf::from));
+    let dl_dir = a
+        .downloads_dir
+        .clone()
+        .or_else(|| std::env::var_os("AKIS_DOWNLOADS").map(PathBuf::from))
+        .or_else(|| a.out.clone())
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let _ = std::fs::create_dir_all(&dl_dir);
+    let db_path = a
+        .db
+        .clone()
+        .or_else(|| data_dir.as_ref().map(|d| d.join("akis.db")))
+        .or_else(akis_core::default_db_path)
+        .unwrap_or_else(|| die("veritabanı konumu bulunamadı; --data veya --db verin"));
+    if let Some(p) = db_path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let store = akis_core::Store::open(&db_path).unwrap_or_else(|e| {
+        eprintln!("hata: {e}");
+        std::process::exit(1);
+    });
+    let m = Manager::new(Arc::new(store), dl_dir).unwrap_or_else(|e| {
+        eprintln!("hata: {e}");
+        std::process::exit(1);
+    });
+    m.allow_insecure_http
+        .store(a.allow_http, std::sync::atomic::Ordering::Relaxed);
+
+    if let Some(cat_raw) = env_or(a.categories_flag.as_deref(), "AKIS_CATEGORIES") {
+        let on = matches!(cat_raw.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes");
+        let mut p = m.preferences();
+        p.category_folders = on;
+        let _ = m.set_preferences(p);
+    }
+    let listen = env_or(a.listen.as_deref(), "AKIS_LISTEN").unwrap_or_else(|| "0.0.0.0".into());
+    let port: u16 = a
+        .port
+        .or_else(|| std::env::var("AKIS_PORT").ok().and_then(|s| s.parse().ok()))
+        .unwrap_or(akis_core::manager::remote::DEFAULT_REMOTE_PORT);
+    let hosts_note = env_or(a.hosts.as_deref(), "AKIS_HOSTS");
+
+    let srv = match m.start_remote_server(&listen, port).await {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let pair = srv.generate_pairing_code(Some(&listen));
+
+    let enable_aria2 = a.aria2_flag
+        || matches!(
+            std::env::var("AKIS_ARIA2").unwrap_or_default().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        );
+    let mut aria2_srv = None;
+    if enable_aria2 {
+        let a_port = a
+            .aria2_port
+            .or_else(|| std::env::var("AKIS_ARIA2_PORT").ok().and_then(|s| s.parse().ok()))
+            .unwrap_or(akis_core::manager::aria2::DEFAULT_ARIA2_PORT);
+        let secret = env_or(a.aria2_secret.as_deref(), "AKIS_ARIA2_SECRET")
+            .unwrap_or_else(|| m.ensure_aria2_secret().unwrap_or_default());
+        match m.start_aria2_rpc(a_port, true, secret).await {
+            Ok(h) => {
+                eprintln!("aria2 JSON-RPC dinliyor: http://{}/jsonrpc", h.addr);
+                aria2_srv = Some(h);
+            }
+            Err(e) => eprintln!("aria2 başlatılamadı: {e}"),
+        }
+    }
+
+    let m_sched = m.clone();
+    tokio::spawn(async move { m_sched.run_scheduler() });
+
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({
+                "listen": srv.addr.to_string(),
+                "fingerprint": srv.fingerprint,
+                "pairing_code": pair.code,
+                "qr_uri": pair.qr_uri,
+                "hosts": hosts_note,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        eprintln!(
+            "Akış headless sunucu dinliyor: http://{} (yalnızca LAN)\nParmak izi: {}\nİlk eşleştirme kodu (5 dk): {}\nQR URI: {}{}\nDurdurmak için Ctrl-C.",
+            srv.addr,
+            srv.fingerprint,
+            pair.code,
+            pair.qr_uri,
+            hosts_note.as_deref().map(|h| format!("\nİzinli hostlar: {h}")).unwrap_or_default()
+        );
+    }
+
+    let _ = tokio::signal::ctrl_c().await;
+    srv.stop();
+    if let Some(h) = aria2_srv {
+        h.stop();
+    }
+    0
+}
+
+/// N01: Eşleştirme için geçici sunucu açıp 6 haneli kod ve QR URI üretir.
+async fn cmd_pair(a: &Args) -> i32 {
+    let m = open(a);
+    let cfg = m.remote_config();
+    let listen = a.listen.as_deref().unwrap_or(&cfg.listen_addr);
+    let port = a.port.unwrap_or(cfg.port);
+    let srv = match m.start_remote_server(listen, port).await {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let info = srv.generate_pairing_code(Some(listen));
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+    } else {
+        println!(
+            "Eşleştirme kodu: {}\nQR URI: {}\nParmak izi: {}\nSunucu açık (http://{}) — eşleşme bitince Ctrl-C ile çıkın.",
+            info.code, info.qr_uri, info.fingerprint, srv.addr
+        );
+    }
+    let _ = tokio::signal::ctrl_c().await;
+    srv.stop();
+    0
+}
+
+fn cmd_devices(a: &Args) -> i32 {
+    let m = open(a);
+    let devices = m.list_paired_devices();
+    let peers = m.list_remote_peers();
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "paired_devices": devices,
+                "remote_peers": peers,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!("Bu cihaza eşleşenler ({}):", devices.len());
+        for d in &devices {
+            println!("  {}  {}  (eşleşme: {}, son: {})", d.id, d.name, d.paired_at, d.last_seen);
+        }
+        println!("Gönderim hedefleri ({}):", peers.len());
+        for p in &peers {
+            println!("  {}  {}  {}", p.id, p.name, p.base_url);
+        }
+    }
+    0
+}
+
+async fn cmd_pair_with(a: &Args) -> i32 {
+    let (Some(url), Some(code)) = (a.positional.get(1), a.positional.get(2)) else {
+        die("pair-with bir URL ve 6 haneli KOD ister");
+    };
+    let m = open(a);
+    match m.pair_with_remote(url, code, a.name.as_deref()).await {
+        Ok(peer) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&peer).unwrap_or_default());
+            } else {
+                println!("eşleştirildi: {} ({} · {})", peer.name, peer.id, peer.base_url);
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+async fn cmd_send(a: &Args) -> i32 {
+    let (Some(peer), Some(target)) = (a.positional.get(1), a.positional.get(2)) else {
+        die("send bir HEDEF cihaz kimliği/adı ve DOSYA/URL/MAGNET ister");
+    };
+    let m = open(a);
+    match m.send_to_peer(peer, target).await {
+        Ok(out) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else {
+                println!(
+                    "gönderildi ({}): {} bayt{}",
+                    out.mode,
+                    out.bytes_sent,
+                    out.sha256
+                        .as_deref()
+                        .map(|s| format!(" · sha256={}", &s[..12]))
+                        .unwrap_or_default()
+                );
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_unpair(a: &Args) -> i32 {
+    let Some(id) = a.positional.get(1) else {
+        die("unpair bir cihaz veya hedef KİMLİK ister");
+    };
+    let m = open(a);
+    let d_ok = m.unpair_device(id).unwrap_or(false);
+    let p_ok = m.remove_remote_peer(id).unwrap_or(false);
+    let removed = d_ok || p_ok;
+    if a.json {
+        println!("{{\"id\":\"{id}\",\"removed\":{removed}}}");
+    } else if removed {
+        println!("{id} eşleşmesi kaldırıldı");
+    } else {
+        eprintln!("bulunamadı: {id}");
+        return 1;
     }
     0
 }

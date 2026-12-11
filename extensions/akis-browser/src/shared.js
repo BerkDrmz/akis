@@ -277,3 +277,48 @@ export function chunkBatch(items, batchId, maxBytes = MAX_CHUNK_BYTES) {
     items: part,
   }));
 }
+
+/** N04: Eşleşmiş uzak Akış sunucusu yapılandırmasını normalize eder ve güvenli şemayı doğrular. */
+export function normalizeRemoteTarget(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { enabled: false, url: "", token: "", name: "" };
+  }
+  const url = String(raw.url || "").trim().replace(/\/+$/, "");
+  let validUrl = "";
+  if (url) {
+    try {
+      const u = new URL(url);
+      if (u.protocol === "http:" || u.protocol === "https:") {
+        validUrl = u.origin;
+      }
+    } catch {
+      validUrl = "";
+    }
+  }
+  return {
+    enabled: Boolean(raw.enabled && validUrl && raw.token),
+    url: validUrl,
+    token: String(raw.token || "").trim(),
+    name: String(raw.name || validUrl).trim(),
+  };
+}
+
+/** N04: Uzak Akış sunucusundan dönen `/api/downloads` yanıtını popup panel biçimine dönüştürür. */
+export function splitRemoteDownloads(apiResponse) {
+  const items = Array.isArray(apiResponse?.items) ? apiResponse.items : [];
+  const active = [];
+  const recent = [];
+  for (const it of items) {
+    const mapped = {
+      id: it.id,
+      name: it.name || it.url,
+      url: it.url,
+      status: it.status,
+      downloaded: it.downloaded ?? 0,
+      size: it.size ?? null,
+    };
+    if (it.status === "running" || it.status === "queued") active.push(mapped);
+    else recent.push(mapped);
+  }
+  return { active, recent: recent.slice(0, 25) };
+}

@@ -188,3 +188,59 @@ export interface GalleryRunOutcome {
   skipped_existing: number;
   stopped_early: boolean;
 }
+
+/** M6: Uzaktan kontrol ve Cihaza Gönder tipleri (N01, N03). */
+export interface RemoteConfig {
+  enabled: boolean;
+  listen_addr: string;
+  port: number;
+  device_name: string;
+  store_restricted: boolean;
+}
+
+export interface PairedDeviceView {
+  id: string;
+  name: string;
+  paired_at: number;
+  last_seen: number;
+}
+
+export interface RemotePeer {
+  id: string;
+  name: string;
+  base_url: string;
+  fingerprint: string;
+  paired_at: number;
+}
+
+export interface DiscoveryState {
+  service_type: string;
+  ephemeral_id: string;
+  active: boolean;
+  active_until: number;
+}
+
+export interface PairingCodeInfo {
+  code: string;
+  expires_at: number;
+  qr_uri: string;
+  fingerprint: string;
+  port: number;
+}
+
+export interface RemoteStatus {
+  config: RemoteConfig;
+  running: boolean;
+  listen_addr: string | null;
+  fingerprint: string;
+  devices: PairedDeviceView[];
+  peers: RemotePeer[];
+  discovery: DiscoveryState | null;
+}
+
+export interface SendOutcome {
+  mode: string;
+  remote_id: string | null;
+  bytes_sent: number;
+  sha256: string | null;
+}

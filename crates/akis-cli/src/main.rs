@@ -67,6 +67,12 @@ const USAGE: &str = "kullanım:
   akis playlist-get URL [-o KLASÖR] [--max N]   oynatma listesindeki videoları indirir (I08)
   akis gallery-get URL [-o KLASÖR] [--max N]   resim galerisini 4'erli indirir (J01–J02)
   akis update-helpers [--json]  yardımcı araç durumlarını ve yollarını denetler (I11)
+  akis serve [--data D] [--downloads D] [--listen IP] [--port P] [--hosts H] [--categories on|off] [--aria2] [--aria2-port P] [--aria2-secret S]   headless sunucu (N02; AKIS_* ortam değişkenlerini de okur)
+  akis pair [--listen IP] [--port P]   tek seferlik 6 haneli eşleştirme kodu ve QR URI üretir (N01)
+  akis devices [--json]         eşleşmiş cihaz ve hedef sunucu listesi (N01/N03)
+  akis pair-with URL KOD [--name AD]   uzak Akış cihazıyla eşleşir (N03)
+  akis send HEDEF DOSYA|URL|MAGNET   eşleşmiş cihaza 4 MiB parçalı+SHA-256 veya URL gönderir (N03)
+  akis unpair KİMLİK            eşleşmiş cihazı veya hedefi kaldırır (N01/N03)
 ağ (get/resume/test'te yalnızca o komut için):
   --proxy none|system|URL       URL: http, https, socks4, socks4a, socks5, socks5h
   --no-proxy LİSTE              proxy'siz adresler, virgülle (localhost,.yerel)
@@ -162,6 +168,14 @@ pub(crate) struct Args {
     pub(crate) subs: Option<String>,
     pub(crate) max_files: Option<usize>,
     pub(crate) page_start: Option<usize>,
+    pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) downloads_dir: Option<PathBuf>,
+    pub(crate) listen: Option<String>,
+    pub(crate) hosts: Option<String>,
+    pub(crate) categories_flag: Option<String>,
+    pub(crate) aria2_flag: bool,
+    pub(crate) aria2_port: Option<u16>,
+    pub(crate) aria2_secret: Option<String>,
     pub(crate) switches: Vec<(String, String)>,
 }
 
@@ -247,6 +261,20 @@ fn parse(raw: &[String]) -> Args {
                         .unwrap_or_else(|_| die("--page-start pozitif bir sayı olmalı")),
                 )
             }
+            "--data" => a.data_dir = Some(val().into()),
+            "--downloads" => a.downloads_dir = Some(val().into()),
+            "--listen" => a.listen = Some(val()),
+            "--hosts" => a.hosts = Some(val()),
+            "--categories" => a.categories_flag = Some(val()),
+            "--aria2" => a.aria2_flag = true,
+            "--aria2-port" => {
+                a.aria2_port = Some(
+                    val()
+                        .parse()
+                        .unwrap_or_else(|_| die("--aria2-port geçerli bir kapı numarası olmalı")),
+                )
+            }
+            "--aria2-secret" => a.aria2_secret = Some(val()),
             "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders"
             | "--mark-origin" | "--server-time" => {
                 let v = val();

@@ -30,6 +30,7 @@ mod perf;
 mod portable;
 mod preview;
 mod progress;
+mod remote_ui;
 mod render;
 mod setup;
 mod shell;
@@ -701,10 +702,12 @@ fn main() {
             // Önceki oturumun önizleme kopyaları.
             manager.clear_previews();
             let m_auto = manager.clone();
+            let m_remote = manager.clone();
             app.manage(manager);
             app.manage(video_ui::LiveRecorders::default());
             app.manage(video_ui::GalleryStoppers::default());
             automation::restore(app.handle(), m_auto);
+            remote_ui::restore(app.handle(), m_remote);
             // Güvenli yerel IPC sunucusu (M3, §10): 0600 Unix soketi / Windows named pipe.
             ipc::spawn(app.handle().clone());
             adding::watch_clipboard(app.handle().clone());
@@ -954,6 +957,14 @@ fn main() {
             video_ui::gallery_start,
             video_ui::gallery_stop,
             video_ui::gallery_remove,
+            remote_ui::remote_status,
+            remote_ui::remote_set_config,
+            remote_ui::remote_generate_code,
+            remote_ui::remote_set_send_window,
+            remote_ui::remote_unpair_device,
+            remote_ui::remote_pair_peer,
+            remote_ui::remote_remove_peer,
+            remote_ui::remote_send_to_peer,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

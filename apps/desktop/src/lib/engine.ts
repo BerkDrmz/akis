@@ -3,11 +3,16 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { applyLanguage } from "@/lib/i18n";
 import type {
   ActiveLiveRecording,
+  DiscoveryState,
   GalleryRecord,
   GalleryRunOutcome,
   GalleryStartRequest,
   LiveFinishedEvent,
+  PairingCodeInfo,
   PlaylistPage,
+  RemoteConfig,
+  RemoteStatus,
+  SendOutcome,
   StreamDownloadOutcome,
   ToolKind,
   ToolsConfig,
@@ -1320,6 +1325,15 @@ export const engine = {
   galleryStart: (req: GalleryStartRequest) => invoke<GalleryRunOutcome>("gallery_start", { req }),
   galleryStop: (id: number) => invoke<boolean>("gallery_stop", { id }),
   galleryRemove: (id: number) => invoke<boolean>("gallery_remove", { id }),
+  remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+  remoteSetConfig: (config: RemoteConfig) => invoke<RemoteStatus>("remote_set_config", { config }),
+  remoteGenerateCode: (hostHint?: string | null) =>
+    invoke<PairingCodeInfo>("remote_generate_code", { hostHint: hostHint ?? null }),
+  remoteSetSendWindow: (open: boolean) => invoke<DiscoveryState | null>("remote_set_send_window", { open }),
+  remoteUnpairDevice: (deviceId: string) => invoke<RemoteStatus>("remote_unpair_device", { deviceId }),
+  remotePairPeer: (baseUrl: string, code: string) => invoke<RemoteStatus>("remote_pair_peer", { baseUrl, code }),
+  remoteRemovePeer: (peerId: string) => invoke<RemoteStatus>("remote_remove_peer", { peerId }),
+  remoteSendToPeer: (peerId: string, target: string) => invoke<SendOutcome>("remote_send_to_peer", { peerId, target }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

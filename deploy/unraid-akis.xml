@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>akis</Name>
+  <Repository>ghcr.io/akis/akis-headless:latest</Repository>
+  <Registry>https://ghcr.io</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/akis/akis</Project>
+  <Overview>Akış headless indirme sunucusu: uzaktan kontrol (8463), LAN Cihaza Gönder, isteğe bağlı aria2 JSON-RPC (6800) ve zamanlayıcı.</Overview>
+  <Category>Downloaders:</Category>
+  <WebUI>http://[IP]:[PORT:8463]/</WebUI>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <Config Name="Yapılandırma (/config)" Target="/config" Default="/mnt/user/appdata/akis" Mode="rw" Description="Veritabanı, ayarlar ve eşleşmiş cihazlar" Type="Path" Display="always" Required="true"/>
+  <Config Name="İndirilenler (/downloads)" Target="/downloads" Default="/mnt/user/downloads" Mode="rw" Description="İndirilen dosyaların kaydedileceği klasör" Type="Path" Display="always" Required="true"/>
+  <Config Name="Uzaktan Kontrol Portu" Target="8463" Default="8463" Mode="tcp" Description="LAN uzaktan kontrol ve telefon arayüzü portu" Type="Port" Display="always" Required="true"/>
+  <Config Name="aria2 JSON-RPC Portu (İsteğe Bağlı)" Target="6800" Default="6800" Mode="tcp" Description="AKIS_ARIA2=1 olduğunda aria2 JSON-RPC portu" Type="Port" Display="always" Required="false"/>
+  <Config Name="Dinleme Adresi" Target="AKIS_LISTEN" Default="0.0.0.0" Description="Sunucunun dinleyeceği yerel arayüz (yalnızca LAN kabul edilir)" Type="Variable" Display="advanced" Required="false"/>
+  <Config Name="İzinli Sunucu Adları" Target="AKIS_HOSTS" Default="" Description="Virgülle ayrılmış isteğe bağlı izinli Host başlıkları" Type="Variable" Display="advanced" Required="false"/>
+  <Config Name="Kategoriler Klasörü" Target="AKIS_CATEGORIES" Default="1" Description="1: kategori alt klasörleri açık, 0: kapalı" Type="Variable" Display="advanced" Required="false"/>
+  <Config Name="aria2 JSON-RPC Etkin" Target="AKIS_ARIA2" Default="0" Description="1 yapınca aria2 JSON-RPC sunucusu da açılır" Type="Variable" Display="always" Required="false"/>
+  <Config Name="aria2 Gizli Anahtarı" Target="AKIS_ARIA2_SECRET" Default="" Description="aria2 JSON-RPC token:&lt;secret&gt; anahtarı (boşsa otomatik üretilir)" Type="Variable" Display="always" Required="false" Mask="true"/>
+</Container>

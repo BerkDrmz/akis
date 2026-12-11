@@ -17,6 +17,7 @@ pub mod gallery;
 pub mod grabber;
 pub mod hosts;
 pub mod mcp;
+pub mod remote;
 pub mod streams;
 pub mod tools;
 pub mod torrent;

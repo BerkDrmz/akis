@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
 import { AccountsDialog } from "@/components/AccountsDialog";
 import { AutomationDialog } from "@/components/AutomationDialog";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
+import { RemoteDialog } from "@/components/RemoteDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
 import { VideoDialog, type MediaDialogTab } from "@/components/VideoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -113,6 +114,7 @@ export default function App() {
   const [showAutomation, setShowAutomation] = useState(false);
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
   const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab } | null>(null);
+  const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
@@ -829,6 +831,11 @@ export default function App() {
         ],
       },
       { label: targets.length > 1 ? t("Adresleri kopyala", "Copy addresses") : t("Adresi kopyala", "Copy address"), icon: Copy, onSelect: () => act(navigator.clipboard.writeText(targets.map((x) => x.url).join("\n"))) },
+      one && {
+        label: t("Cihaza gönder…", "Send to device…"),
+        icon: Send,
+        onSelect: () => setRemoteDialog({ target: one.status === "done" && one.path && !one.missing ? one.path : one.url }),
+      },
       "sep",
       one && { label: t("Özellikler", "Properties"), icon: Info, hint: isMac ? "⌥↵" : "Alt+↵", onSelect: () => setPropsOpen({ id: one.id }) },
       { label: `${t("Listeden kaldır", "Remove from list")}${count}`, icon: Trash2, hint: del, onSelect: () => remove(ids, false) },
@@ -1396,6 +1403,9 @@ export default function App() {
         {videoDialog && <VideoDialog initialUrl={videoDialog.url} initialTab={videoDialog.tab} onClose={() => setVideoDialog(null)} />}
       </AnimatePresence>
       <AnimatePresence>
+        {remoteDialog && <RemoteDialog initialTarget={remoteDialog.target} onClose={() => setRemoteDialog(null)} />}
+      </AnimatePresence>
+      <AnimatePresence>
         {grabber && (
           <LinkGrabberDialog
             key={grabber.cnl ? `cnl-${grabber.cnl.id}` : "grab"}
@@ -1511,6 +1521,7 @@ export default function App() {
             { label: t("Hesaplar ve site girişleri…", "Accounts & site logins…"), icon: ShieldCheck, onSelect: () => setShowAccounts(true) },
             { label: t("Otomasyon, aria2 ve MCP…", "Automation, aria2 & MCP…"), icon: Activity, onSelect: () => setShowAutomation(true) },
             { label: t("Video, ses ve yardımcı araçlar…", "Video, audio & helper tools…"), icon: Film, onSelect: () => setVideoDialog({}) },
+            { label: t("Uzaktan kontrol ve Cihaza Gönder…", "Remote control & Send to device…"), icon: Smartphone, onSelect: () => setRemoteDialog({}) },
             { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
             { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
             { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },

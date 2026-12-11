@@ -335,6 +335,65 @@ function renderSettings() {
   );
   host.appendChild(permRow);
 
+  // N04: Eşleşmiş uzak sunucuya gönderme ve listesini görme
+  const remTitle = document.createElement("div");
+  remTitle.className = "sec-title";
+  remTitle.textContent = t("Uzak Akış sunucusu (N04)", "Remote Akış server (N04)");
+  host.appendChild(remTitle);
+
+  const rem = state.status?.remote || {};
+  if (rem.url && (rem.enabled || rem.hasToken)) {
+    host.appendChild(
+      mkCheck(
+        t(`İndirmeleri uzak sunucuya gönder (${rem.name || rem.url})`, `Send downloads to remote server (${rem.name || rem.url})`),
+        Boolean(rem.enabled),
+        async (v) => {
+          await send({ type: "remote_toggle", enabled: v });
+          await refreshAll();
+          renderSettings();
+        },
+      ),
+    );
+    const forgetRow = document.createElement("div");
+    forgetRow.className = "row-actions";
+    forgetRow.appendChild(
+      mkBtn(
+        t("Uzak sunucu eşleşmesini unut", "Forget remote server"),
+        async () => {
+          await send({ type: "remote_forget" });
+          await refreshAll();
+          renderSettings();
+        },
+        "danger",
+      ),
+    );
+    host.appendChild(forgetRow);
+  } else {
+    const pairRow = document.createElement("div");
+    pairRow.className = "row";
+    const urlInput = document.createElement("input");
+    urlInput.placeholder = "http://192.168.1.10:8463";
+    urlInput.style.width = "100%";
+    urlInput.style.marginBottom = "4px";
+    const codeInput = document.createElement("input");
+    codeInput.placeholder = t("6 haneli eşleştirme kodu", "6-digit pairing code");
+    codeInput.style.width = "100%";
+    codeInput.style.marginBottom = "6px";
+    const pairBtn = mkBtn(
+      t("Sunucuyla eşleş", "Pair with server"),
+      async () => {
+        const res = await send({ type: "remote_pair", url: urlInput.value, code: codeInput.value });
+        if (res.ok) {
+          await refreshAll();
+          renderSettings();
+        }
+      },
+      "primary",
+    );
+    pairRow.append(urlInput, codeInput, pairBtn);
+    host.appendChild(pairRow);
+  }
+
   if (state.status?.logs?.length) {
     const lh = document.createElement("div");
     lh.className = "sec-title";

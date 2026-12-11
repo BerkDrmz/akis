@@ -10,8 +10,10 @@ import {
   chunkBatch,
   classifyMedia,
   isEn,
+  normalizeRemoteTarget,
   shouldCaptureDownload,
   shouldCaptureInline,
+  splitRemoteDownloads,
   tr,
 } from "./shared.js";
 
@@ -19,6 +21,7 @@ const api = typeof browser !== "undefined" ? browser : chrome;
 const BROWSER_ID = detectBrowserId();
 
 let cachedConfig = { ...DEFAULT_CONFIG };
+let remoteTarget = normalizeRemoteTarget(null);
 let lastStatus = { connected: false, version: null, error: null, updatedAt: 0 };
 let altBypassUntil = 0;
 const recentLogs = [];
@@ -68,8 +71,58 @@ export function sendNative(payload) {
   });
 }
 
+async function loadRemoteTarget() {
+  const saved = await api.storage.local.get("akisRemote").catch(() => ({}));
+  remoteTarget = normalizeRemoteTarget(saved.akisRemote);
+  return remoteTarget;
+}
+
+async function saveRemoteTarget(next) {
+  remoteTarget = normalizeRemoteTarget(next);
+  await api.storage.local.set({ akisRemote: remoteTarget }).catch(() => {});
+  return remoteTarget;
+}
+
+/** N04: Eşleşmiş uzak Akış sunucusuna kimlik doğrulamalı HTTP isteği. */
+async function callRemote(path, { method = "GET", body = null } = {}) {
+  if (!remoteTarget.enabled || !remoteTarget.url || !remoteTarget.token) {
+    return { ok: false, error: "remote not configured" };
+  }
+  try {
+    const headers = { Authorization: `Bearer ${remoteTarget.token}` };
+    if (body !== null) headers["Content-Type"] = "application/json";
+    const resp = await fetch(`${remoteTarget.url}${path}`, {
+      method,
+      headers,
+      body: body !== null ? JSON.stringify(body) : undefined,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { ok: false, status: resp.status, error: data.error || `HTTP ${resp.status}` };
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+/** N04: Uzak sunucu etkinse oraya, değilse yerel native host'a indirme yollar. */
+async function dispatchAddDownload(payload) {
+  await loadRemoteTarget();
+  if (remoteTarget.enabled) {
+    return await callRemote("/api/add", {
+      method: "POST",
+      body: {
+        url: payload.url,
+        name: payload.filename || null,
+        queue: Boolean(payload.queue),
+      },
+    });
+  }
+  return await sendNative({ op: "add_download", ...payload });
+}
+
 /** Akış ayarlarını 45 sn içinde güncel tut (L02). */
 async function syncConfig() {
+  await loadRemoteTarget();
   const resp = await sendNative({ op: "get_config" });
   if (resp.ok && resp.data?.config) {
     cachedConfig = { ...DEFAULT_CONFIG, ...resp.data.config };
@@ -161,8 +214,7 @@ api.downloads.onCreated.addListener(async (item) => {
   const proxy = await resolveProxyForUrl(item.finalUrl || item.url);
   const extraHeaders = postHeaders.get(item.url) || [];
 
-  const resp = await sendNative({
-    op: "add_download",
+  const resp = await dispatchAddDownload({
     url: item.finalUrl || item.url,
     referrer: item.referrer || null,
     user_agent: navigator.userAgent || null,
@@ -342,10 +394,23 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return { ok: true };
       case "status": {
         await syncConfig();
+        if (remoteTarget.enabled) {
+          const r = await callRemote("/api/downloads");
+          return {
+            connected: Boolean(r.ok),
+            version: remoteTarget.name || "Uzak Akış",
+            remote: { enabled: true, url: remoteTarget.url, name: remoteTarget.name },
+            error: r.ok ? null : r.error,
+            config: cachedConfig,
+            browserId: BROWSER_ID,
+            logs: recentLogs.slice(0, 15),
+          };
+        }
         const ping = await sendNative({ op: "ping", browser: BROWSER_ID, ext_version: "0.8.0" });
         return {
           connected: Boolean(ping.ok),
           version: ping.data?.version || null,
+          remote: { enabled: false, url: remoteTarget.url, name: remoteTarget.name, hasToken: Boolean(remoteTarget.token) },
           error: ping.ok ? null : ping.error || lastStatus.error,
           config: cachedConfig,
           browserId: BROWSER_ID,
@@ -353,18 +418,62 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         };
       }
       case "list_recent":
+        await loadRemoteTarget();
+        if (remoteTarget.enabled) {
+          const r = await callRemote("/api/downloads");
+          if (!r.ok) return r;
+          return { ok: true, data: splitRemoteDownloads(r.data) };
+        }
         return await sendNative({ op: "list_recent", limit: 25 });
       case "action":
+        await loadRemoteTarget();
+        if (remoteTarget.enabled && ["pause", "resume", "remove"].includes(msg.kind) && msg.id != null) {
+          return await callRemote(`/api/downloads/${msg.id}/${msg.kind}`, { method: "POST" });
+        }
         return await sendNative({ op: "action", kind: msg.kind, id: msg.id });
       case "add_url":
-        return await sendNative({
-          op: "add_download",
+        return await dispatchAddDownload({
           url: msg.url,
           filename: msg.filename || null,
           referrer: msg.referrer || sender?.tab?.url || null,
           user_agent: navigator.userAgent || null,
           incognito: Boolean(sender?.tab?.incognito),
         });
+      case "remote_pair": {
+        const clean = normalizeRemoteTarget({ url: msg.url, token: "x", enabled: true });
+        if (!clean.url) return { ok: false, error: "Geçersiz sunucu adresi" };
+        try {
+          const resp = await fetch(`${clean.url}/api/pair`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: String(msg.code || "").trim(), name: `Tarayıcı (${BROWSER_ID})` }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.token) return { ok: false, error: data.error || `HTTP ${resp.status}` };
+          const saved = await saveRemoteTarget({
+            enabled: true,
+            url: clean.url,
+            token: data.token,
+            name: data.device_name || clean.url,
+          });
+          return { ok: true, remote: { enabled: saved.enabled, url: saved.url, name: saved.name } };
+        } catch (e) {
+          return { ok: false, error: String(e) };
+        }
+      }
+      case "remote_toggle": {
+        await loadRemoteTarget();
+        const saved = await saveRemoteTarget({ ...remoteTarget, enabled: Boolean(msg.enabled) });
+        return { ok: true, remote: { enabled: saved.enabled, url: saved.url, name: saved.name } };
+      }
+      case "remote_forget": {
+        await loadRemoteTarget();
+        if (remoteTarget.enabled) {
+          await callRemote("/api/forget-self", { method: "POST" }).catch(() => {});
+        }
+        await saveRemoteTarget(null);
+        return { ok: true };
+      }
       case "add_batch": {
         const batchId = `p-${Date.now()}`;
         let last = { ok: false };
