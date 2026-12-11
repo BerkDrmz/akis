@@ -24,9 +24,8 @@ function Root() {
   );
 }
 
-// Yazı tipi ve boyutu ilk çizimden önce gelsin (O01); en çok 800 ms beklenir.
-await startLanguage(engine.getPreferences);
-await startAppearance();
+// Yazı tipi, dil ve tema ilk çizimden önce paralel yüklenir (docs/PERF.md).
+await Promise.all([startLanguage(engine.getPreferences), startAppearance()]);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Root />

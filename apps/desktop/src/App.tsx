@@ -1,52 +1,67 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Activity, AppWindow, BarChart3, Command, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
-import { AddDialog, type AddTab } from "@/components/add/AddDialog";
-import { FileInfoDialog } from "@/components/add/FileInfoDialog";
-import { BrowsersDialog } from "@/components/BrowsersDialog";
-import { AccountsDialog } from "@/components/AccountsDialog";
-import { AutomationDialog } from "@/components/AutomationDialog";
-import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
-import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
-import { PipelineDialog } from "@/components/PipelineDialog";
-import { RemoteDialog } from "@/components/RemoteDialog";
-import { StatsDialog } from "@/components/StatsDialog";
-import { SyncDialog } from "@/components/SyncDialog";
-import { ThrottleQuotaDialog } from "@/components/ThrottleQuotaDialog";
-import { PluginsDialog } from "@/components/PluginsDialog";
-import { TorrentDialog } from "@/components/TorrentDialog";
-import { VideoDialog, type MediaDialogTab } from "@/components/VideoDialog";
-import { CategoriesDialog } from "@/components/CategoriesDialog";
-import { ConnectionsDialog } from "@/components/ConnectionsDialog";
+import type { AddTab } from "@/components/add/AddDialog";
+import type { PaletteCommand } from "@/components/CommandPalette";
+import type { MediaDialogTab } from "@/components/VideoDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
-import { CertificateDialog, DownloadSettingsDialog } from "@/components/DownloadDialogs";
-import { PropertiesDialog, type PropTab } from "@/components/PropertiesDialog";
+import type { PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable, fitWidth } from "@/components/DownloadTable";
-import { Inspector } from "@/components/Inspector";
-import { AfterQueueDialog, DeleteDialog, DuplicateDialog, GeneralDialog, UndoToast } from "@/components/ListDialogs";
-import { QueueDialog } from "@/components/QueueDialog";
-import { NetworkSettings } from "@/components/NetworkSettings";
-import { DiagnoseDialog } from "@/components/DiagnoseDialog";
-import { ZipDialog } from "@/components/ZipDialog";
-import { SignInDialog } from "@/components/SignInDialog";
 import { afterFirstList } from "@/lib/perf";
 import { useUiBusy } from "@/lib/busy";
-import { loadExplanations } from "@/lib/explain";
 import { Sidebar } from "@/components/Sidebar";
 import { UpdateBanner } from "@/components/UpdateControls";
-import { CrashReportsDialog, useNewCrashReports } from "@/components/CrashReports";
-import { HelpDialog, type HelpAction } from "@/components/HelpDialog";
+import type { HelpAction } from "@/components/HelpDialog";
 import { onOpenHelp, type HelpOpen } from "@/lib/help";
-import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { zoomStep } from "@/lib/appearance";
-import { ReportDialog } from "@/components/ReportDialog";
-import { AboutDialog, type AboutTab } from "@/components/AboutDialog";
-import { AppMenuBar } from "@/components/AppMenuBar";
+import type { AboutTab } from "@/components/AboutDialog";
 import type { MenuAction } from "@/lib/engine";
-import { SetupDialog } from "@/components/SetupDialog";
 import { onOpenSetup } from "@/lib/setup";
 import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate";
 
+// Tüm diyaloglar ve isteğe bağlı paneller ilk açılış paketinden ayrılır (docs/PERF.md):
+// soğuk başlangıçta yalnızca liste, kenar çubuğu ve üst çubuk ayrıştırılır.
+const AddDialog = lazy(() => import("@/components/add/AddDialog").then((m) => ({ default: m.AddDialog })));
+const FileInfoDialog = lazy(() => import("@/components/add/FileInfoDialog").then((m) => ({ default: m.FileInfoDialog })));
+const BrowsersDialog = lazy(() => import("@/components/BrowsersDialog").then((m) => ({ default: m.BrowsersDialog })));
+const AccountsDialog = lazy(() => import("@/components/AccountsDialog").then((m) => ({ default: m.AccountsDialog })));
+const AutomationDialog = lazy(() => import("@/components/AutomationDialog").then((m) => ({ default: m.AutomationDialog })));
+const CommandPalette = lazy(() => import("@/components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const CnlApprovalDialog = lazy(() => import("@/components/LinkGrabberDialog").then((m) => ({ default: m.CnlApprovalDialog })));
+const LinkGrabberDialog = lazy(() => import("@/components/LinkGrabberDialog").then((m) => ({ default: m.LinkGrabberDialog })));
+const PipelineDialog = lazy(() => import("@/components/PipelineDialog").then((m) => ({ default: m.PipelineDialog })));
+const RemoteDialog = lazy(() => import("@/components/RemoteDialog").then((m) => ({ default: m.RemoteDialog })));
+const StatsDialog = lazy(() => import("@/components/StatsDialog").then((m) => ({ default: m.StatsDialog })));
+const SyncDialog = lazy(() => import("@/components/SyncDialog").then((m) => ({ default: m.SyncDialog })));
+const ThrottleQuotaDialog = lazy(() => import("@/components/ThrottleQuotaDialog").then((m) => ({ default: m.ThrottleQuotaDialog })));
+const PluginsDialog = lazy(() => import("@/components/PluginsDialog").then((m) => ({ default: m.PluginsDialog })));
+const TorrentDialog = lazy(() => import("@/components/TorrentDialog").then((m) => ({ default: m.TorrentDialog })));
+const VideoDialog = lazy(() => import("@/components/VideoDialog").then((m) => ({ default: m.VideoDialog })));
+const CategoriesDialog = lazy(() => import("@/components/CategoriesDialog").then((m) => ({ default: m.CategoriesDialog })));
+const ConnectionsDialog = lazy(() => import("@/components/ConnectionsDialog").then((m) => ({ default: m.ConnectionsDialog })));
+const CertificateDialog = lazy(() => import("@/components/DownloadDialogs").then((m) => ({ default: m.CertificateDialog })));
+const DownloadSettingsDialog = lazy(() => import("@/components/DownloadDialogs").then((m) => ({ default: m.DownloadSettingsDialog })));
+const PropertiesDialog = lazy(() => import("@/components/PropertiesDialog").then((m) => ({ default: m.PropertiesDialog })));
+const Inspector = lazy(() => import("@/components/Inspector").then((m) => ({ default: m.Inspector })));
+const AfterQueueDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.AfterQueueDialog })));
+const DeleteDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.DeleteDialog })));
+const DuplicateDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.DuplicateDialog })));
+const GeneralDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.GeneralDialog })));
+const UndoToast = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.UndoToast })));
+const QueueDialog = lazy(() => import("@/components/QueueDialog").then((m) => ({ default: m.QueueDialog })));
+const NetworkSettings = lazy(() => import("@/components/NetworkSettings").then((m) => ({ default: m.NetworkSettings })));
+const DiagnoseDialog = lazy(() => import("@/components/DiagnoseDialog").then((m) => ({ default: m.DiagnoseDialog })));
+const ZipDialog = lazy(() => import("@/components/ZipDialog").then((m) => ({ default: m.ZipDialog })));
+const SignInDialog = lazy(() => import("@/components/SignInDialog").then((m) => ({ default: m.SignInDialog })));
+const CrashReportsDialog = lazy(() => import("@/components/CrashReports").then((m) => ({ default: m.CrashReportsDialog })));
+const HelpDialog = lazy(() => import("@/components/HelpDialog").then((m) => ({ default: m.HelpDialog })));
+const ShortcutsDialog = lazy(() => import("@/components/ShortcutsDialog").then((m) => ({ default: m.ShortcutsDialog })));
+const ReportDialog = lazy(() => import("@/components/ReportDialog").then((m) => ({ default: m.ReportDialog })));
+const AboutDialog = lazy(() => import("@/components/AboutDialog").then((m) => ({ default: m.AboutDialog })));
+const AppMenuBar = lazy(() => import("@/components/AppMenuBar").then((m) => ({ default: m.AppMenuBar })));
+const SetupDialog = lazy(() => import("@/components/SetupDialog").then((m) => ({ default: m.SetupDialog })));
+const ColumnsDialog = lazy(() => import("@/components/ColumnsDialog").then((m) => ({ default: m.ColumnsDialog })));
+const FilterPopover = lazy(() => import("@/components/FilterPopover").then((m) => ({ default: m.FilterPopover })));
 const LazyServerMapDialog = lazy(() => import("@/components/ServerMapDialog"));
 
 const mac = navigator.platform.includes("Mac");
@@ -54,7 +69,6 @@ import { Button } from "@/components/ui/button";
 import { IconSelect } from "@/components/ui/icon-select";
 import { ICONS } from "@/components/add/parts";
 import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
-import { priorityApi } from "@/lib/engineExtra";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -62,8 +76,6 @@ import { t, plural } from "@/lib/i18n";
 import { categoryName, queueName } from "@/lib/names";
 import { DEF, resolveLayout, toPrefs, type Col, type ColumnId } from "@/lib/columns";
 import { activeCount, describe, isActive, matchesFilters, type Filter, type Filters } from "@/lib/filters";
-import { ColumnsDialog } from "@/components/ColumnsDialog";
-import { FilterPopover } from "@/components/FilterPopover";
 
 type Pending = { existing: Record; req: AddRequest };
 type Toast = { ids: number[]; text: string; until: number };
@@ -134,7 +146,8 @@ export default function App() {
   const [showPalette, setShowPalette] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
-  const [crashNew, dismissCrash] = useNewCrashReports();
+  const [crashNew, setCrashNew] = useState(false);
+  const dismissCrash = useCallback(() => setCrashNew(false), []);
   const [after, setAfter] = useState<AfterPending | null>(null);
   const [showConnections, setShowConnections] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
@@ -210,10 +223,7 @@ export default function App() {
   }, [view, queues, categories]);
   // İlk açılış penceresi (P10): yalnızca ilk açılışta kendiliğinden; Genel ayarlardan yeniden.
   const [setup, setSetup] = useState(false);
-  useEffect(() => {
-    engine.setupInfo().then((i) => i.first_run && setSetup(true), () => {});
-    return onOpenSetup(() => setSetup(true));
-  }, []);
+  useEffect(() => onOpenSetup(() => setSetup(true)), []);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [adding, setAdding] = useState<AddOpen | null>(null);
   const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
@@ -266,15 +276,10 @@ export default function App() {
     reload();
     engine.queues().then(setQueues);
     reloadCategories();
-    loadExplanations().catch(() => {});
     engine.getPreferences().then((p) => {
       prefsRef.current = p;
       setPrefs(p);
     });
-    engine.undoWindowMs().then((ms) => (undoMs.current = ms));
-    engine.takePending().then((p) => p && applyPrefill(p));
-    engine.afterQueuePending().then(setAfter);
-    engine.dropTargetIsOpen().then(setDropTargetOpen, () => {});
     const handleDropPayload = (p: DropPayload) => {
       if (p.file) {
         engine
@@ -285,7 +290,6 @@ export default function App() {
         setAdding({ text: p.text });
       }
     };
-    engine.dropTargetTake().then((p) => p && handleDropPayload(p), () => {});
     const offDrop = engine.onDropPayload((p) => {
       void engine.dropTargetTake();
       handleDropPayload(p);
@@ -294,7 +298,6 @@ export default function App() {
     const offBrowserBatch = engine.onBrowserBatch((urls) => {
       if (urls.length > 0) setGrabber({ initial: urls.join("\n") });
     });
-    engine.cnlPending().then((list) => list.length && setCnlQueue(list), () => {});
     const offCnlReq = engine.onCnlRequest((sub) => setCnlQueue((q) => (q.some((x) => x.id === sub.id) ? q : [...q, sub])));
     const offCnlOpen = engine.onCnlOpen((sub) => setGrabber({ cnl: sub }));
     const off = engine.onEvent((e: EngineEvent) => {
@@ -363,6 +366,33 @@ export default function App() {
       offCnlOpen.then((f) => f());
     };
   }, [reloadCategories]);
+
+  // İkincil açılış kontrolleri ilk liste boyandıktan sonra çalışır (docs/PERF.md).
+  useEffect(() => {
+    if (!listLoaded) return;
+    const timer = window.setTimeout(() => {
+      void import("@/lib/explain").then((m) => m.loadExplanations()).catch(() => {});
+      engine.undoWindowMs().then((ms) => (undoMs.current = ms)).catch(() => {});
+      engine.takePending().then((p) => p && applyPrefill(p)).catch(() => {});
+      engine.afterQueuePending().then(setAfter).catch(() => {});
+      engine.dropTargetIsOpen().then(setDropTargetOpen, () => {});
+      engine.dropTargetTake().then((p) => {
+        if (!p) return;
+        if (p.file) {
+          engine
+            .readListFile(p.file)
+            .then((list) => setAdding({ list, tab: "file" }))
+            .catch((e) => setError(errorText(e)));
+        } else if (p.text && p.text.trim()) {
+          setAdding({ text: p.text });
+        }
+      }, () => {});
+      engine.cnlPending().then((list) => list.length && setCnlQueue(list), () => {});
+      engine.setupInfo().then((i) => i.first_run && setSetup(true), () => {});
+      engine.crashReports().then((r) => setCrashNew(r.reports.some((x) => x.new)), () => {});
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [listLoaded]);
 
   // Kısayollar (O03): ⌘F / F3 arama, ⌘L / ⌘N ekle, ⌘B panodan toplu ekle, ⌥⌘S kenar çubuğu, F1 kılavuz, F10 araç çubuğu.
   useEffect(() => {
@@ -841,9 +871,9 @@ export default function App() {
         label: t("Öncelik (DRR)", "Priority (DRR)"),
         icon: ChevronsUp,
         submenu: [
-          { label: t("Yüksek (4×)", "High (4×)"), onSelect: () => act(priorityApi.set(one.id, "high").then(() => setInfo(t("Öncelik: Yüksek (4×).", "Priority: High (4×).")))) },
-          { label: t("Normal (2×)", "Normal (2×)"), onSelect: () => act(priorityApi.set(one.id, "normal").then(() => setInfo(t("Öncelik: Normal (2×).", "Priority: Normal (2×).")))) },
-          { label: t("Arka plan (1×)", "Background (1×)"), onSelect: () => act(priorityApi.set(one.id, "background").then(() => setInfo(t("Öncelik: Arka plan (1×).", "Priority: Background (1×).")))) },
+          { label: t("Yüksek (4×)", "High (4×)"), onSelect: () => act(import("@/lib/engineExtra").then((m) => m.priorityApi.set(one.id, "high")).then(() => setInfo(t("Öncelik: Yüksek (4×).", "Priority: High (4×).")))) },
+          { label: t("Normal (2×)", "Normal (2×)"), onSelect: () => act(import("@/lib/engineExtra").then((m) => m.priorityApi.set(one.id, "normal")).then(() => setInfo(t("Öncelik: Normal (2×).", "Priority: Normal (2×).")))) },
+          { label: t("Arka plan (1×)", "Background (1×)"), onSelect: () => act(import("@/lib/engineExtra").then((m) => m.priorityApi.set(one.id, "background")).then(() => setInfo(t("Öncelik: Arka plan (1×).", "Priority: Background (1×).")))) },
         ],
       },
       one && one.status !== "done" && "sep",
@@ -1025,14 +1055,16 @@ export default function App() {
         {srWindowSummary}
       </span>
       {!isMac && (
-        <AppMenuBar
-          onMenu={onMenu}
-          onOpenSettings={() => setShowGeneral(true)}
-          onOpenPalette={() => setShowPalette(true)}
-          onOpenAdd={() => setAdding({})}
-          onPauseAll={() => act(engine.pauseAll())}
-          onStartMainQueue={() => act(engine.startQueue(MAIN_QUEUE))}
-        />
+        <Suspense fallback={null}>
+          <AppMenuBar
+            onMenu={onMenu}
+            onOpenSettings={() => setShowGeneral(true)}
+            onOpenPalette={() => setShowPalette(true)}
+            onOpenAdd={() => setAdding({})}
+            onPauseAll={() => act(engine.pauseAll())}
+            onStartMainQueue={() => act(engine.startQueue(MAIN_QUEUE))}
+          />
+        </Suspense>
       )}
       <header aria-label={t("Bağlantı ekleme ve araçlar", "Add link and tools")} className="flex items-center gap-3 border-b border-border px-4 py-2.5" data-tauri-drag-region>
         <ArrowDownToLine className="size-5 shrink-0 text-primary" aria-hidden />
@@ -1459,19 +1491,22 @@ export default function App() {
         </main>
 
         {selectedItems.length > 0 && (
-          <Inspector
-            items={selectedItems}
-            queues={queues}
-            categories={categories}
-            onSettings={setSettingsFor}
-            onFix={applyFix}
-            onProperties={(it) => setPropsOpen({ id: it.id })}
-            onDelete={(withFile) => remove(selectedItems.map((x) => x.id), withFile)}
-            onError={setError}
-          />
+          <Suspense fallback={null}>
+            <Inspector
+              items={selectedItems}
+              queues={queues}
+              categories={categories}
+              onSettings={setSettingsFor}
+              onFix={applyFix}
+              onProperties={(it) => setPropsOpen({ id: it.id })}
+              onDelete={(withFile) => remove(selectedItems.map((x) => x.id), withFile)}
+              onError={setError}
+            />
+          </Suspense>
         )}
       </div>
 
+      <Suspense fallback={null}>
       <AnimatePresence>
         {confirmDelete && <DeleteDialog names={confirmDelete.names} withFile={confirmDelete.withFile} onConfirm={confirmRemove} onClose={() => setConfirmDelete(null)} />}
       </AnimatePresence>
@@ -1880,6 +1915,7 @@ export default function App() {
           />
         )}
       </AnimatePresence>
+      </Suspense>
     </div>
   );
 }

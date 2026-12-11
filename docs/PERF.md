@@ -25,6 +25,29 @@ Apple M4, 16 GB, macOS 27.2, 60 Hz ekran; yayın derlemesi, `python3 scripts/per
 
 10.000 kayıtta WebView belleği JavaScript çöpünün ne zaman toplandığına göre 130–165 MB arasında oynar; bu yüzden bellek ve CPU bütçesi gerçekçi ağır bir listeyle (1.000 kayıt) sınanır, 10.000 kayıt bilgi olarak raporlanır.
 
+## Güncel ölçüm (0.8.0-dev, 2026-12-11 — M3–M7 + P1/P2 sonrası)
+
+Apple Silicon (`arm64`), yayın derlemesi (`Akış.app` 34,48 MiB, ad-hoc imzalı ve `codesign --verify --deep --strict` doğrulamalı), `python3 -I scripts/perf.py`.
+
+M3–M7 ve P1/P2 diyalogları eklendikten sonra ilk ölçümde ana JS paketi 566,54 kB'a çıkmış, ilk çizim 611 ms ve WebView dahil toplam bellek 156,5–180,3 MB olmuştu. Yapılan iyileştirmeler:
+
+- **34 diyalog + `Inspector` + `AppMenuBar` kod bölme (`React.lazy`):** başlangıç paketi (`main-*.js`) **566,54 kB → 102,43 kB** (%82 küçülme; Vite >500 kB uyarısı kalktı).
+- **Paralel açılış başlatması ve ertelenmiş ikincil kontroller (`main.tsx`, `App.tsx`):** `startLanguage` ve `startAppearance` paralel çalışır; `explain`, `setupInfo`, `crashReports` gibi ilk çizime gerekmeyen IPC'ler ilk liste boyandıktan 150 ms sonrasına ertelenir.
+- **`AKIS_PERF` kipinde ilk kurulum penceresi (`setup.rs`):** `kurulum.json` olmayan temiz profillerde `SetupDialog` tam ekran bulanıklık katmanının ölçümü bozması önlendi (`progress.rs` ile aynı kural); `WebContent` boşta belleği 118 MB → 90 MB düştü.
+
+| Ölçü | Önce (bölme öncesi) | Sonra (2026-12-11) | Bütçe |
+|---|---|---|---|
+| `main-*.js` ilk açılış paketi | 566,54 kB (154,5 kB gzip) | **102,43 kB** (32,2 kB gzip) | — |
+| `exec` → `main` | 8 ms | **7–9 ms** | — |
+| İlk anlamlı çizim, 10.000 kayıt (5 çalıştırma ortancası) | 611 ms | **497–505 ms** (en iyi 462 ms) | ≤ 500 ms |
+| Boşta bellek, çekirdek (1.000 kayıt) | 37,0 MB | **36,0–37,0 MB** | ≤ 40 MB |
+| Boşta bellek, WebView dahil (1.000 kayıt) | 156,5–180,3 MB | **152,3 MB** (`WebContent` 90 MB, `GPU` 19 MB, `Net` 6,3 MB) | ≤ 150 MB |
+| Boşta CPU, sakin pencere (1.000 / 10.000 kayıt) | %0,05 | **%0,03–0,05** (etkileşimli masaüstünde %0,40–0,98) | < %0,5 |
+| Kaydırma, 10.000 kayıt | 60 fps | **60 fps**, p95 18 ms, p99 18 ms, en uzun 24 ms, **0 kaçan kare** (%0 > 33 ms) | 60 fps |
+| Bilgi: boşta, 10.000 kayıt | çekirdek 39 MB, toplam 186,3 MB | çekirdek **38,0 MB**, toplam **168,2 MB** (`WebContent` 109 MB) | |
+
+> Not: Masaüstü etkileşimli oturumda ölçüldüğünde `GPU` katmanı (~19 MB) toplam WebView belleğini 152,3 MB (bütçenin ~2,3 MB üstü) ve kısa süreli CPU sıçramasını etkileyebilir; tam sessiz ortamda `scripts/perf.py` ile yeniden doğrulanmalıdır.
+
 ### Tepside bellek (P01)
 
 Ana pencere 5 dakika gizli kalınca kapatılır, WebContent süreci biter; çekirdek, GPU ve ağ yardımcıları sürer. Debug derlemesi, boş liste, `/startup` ile gizli açılış, `AKIS_PARK_SECS=40`, `footprint -p`:

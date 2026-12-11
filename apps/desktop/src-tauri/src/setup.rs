@@ -362,9 +362,15 @@ fn known(ids: Vec<String>, valid: &[&str]) -> Vec<String> {
 #[tauri::command]
 pub async fn setup_info(app: AppHandle) -> SetupInfo {
     let en = lang::is_en(&app);
-    tauri::async_runtime::spawn_blocking(move || info(&load(), en))
+    let mut out = tauri::async_runtime::spawn_blocking(move || info(&load(), en))
         .await
-        .unwrap_or_else(|_| info(&Saved::default(), en))
+        .unwrap_or_else(|_| info(&Saved::default(), en));
+    // Performans ölçümünde (docs/PERF.md) ilk kurulum penceresi kendiliğinden açılmasın
+    // (progress.rs ile aynı kural); kullanıcı Genel ayarlardan yine açabilir.
+    if std::env::var_os("AKIS_PERF").is_some() {
+        out.first_run = false;
+    }
+    out
 }
 
 /// Seçimleri kaydeder ve pencereyi görülmüş sayar. `None`: seçim yapılmadan kapatıldı.
