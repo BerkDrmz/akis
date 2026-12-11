@@ -13,6 +13,7 @@ pub mod aria2;
 pub mod bencode;
 pub mod cnl;
 pub mod extract;
+pub mod gallery;
 pub mod grabber;
 pub mod hosts;
 pub mod mcp;

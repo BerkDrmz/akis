@@ -4,6 +4,7 @@ import {
   Download,
   Film,
   FolderOpen,
+  Images,
   ListVideo,
   Loader2,
   Music,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
+import { GalleryTab } from "@/components/GalleryTab";
 import {
   engine,
   errorText,
@@ -34,7 +36,7 @@ import {
 import { t } from "@/lib/i18n";
 import { cn, formatBytes } from "@/lib/utils";
 
-type Tab = "video" | "playlist" | "tools";
+export type MediaDialogTab = "video" | "playlist" | "gallery" | "tools";
 
 const COOKIE_BROWSERS = ["", "firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "safari"] as const;
 
@@ -76,12 +78,14 @@ function parseTimeSec(raw: string): number | null {
  */
 export function VideoDialog({
   initialUrl,
+  initialTab,
   onClose,
 }: {
   initialUrl?: string;
+  initialTab?: MediaDialogTab;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>("video");
+  const [tab, setTab] = useState<MediaDialogTab>(initialTab ?? "video");
   const [url, setUrl] = useState(initialUrl ?? "");
   const [dir, setDir] = useState<string>("");
   const [prefs, setPrefs] = useState<VideoPreferences | null>(null);
@@ -205,16 +209,16 @@ export function VideoDialog({
     [url, cookieBrowser, cookieProfile, compatibleH264, prefs?.default_audio_lang],
   );
 
-  // İlk bağlantıyla açıldıysa otomatik çözümle (m3u8 değilse).
+  // İlk bağlantıyla açıldıysa otomatik çözümle (galeri veya m3u8 değilse).
   const autoProbedRef = useRef(false);
   useEffect(() => {
-    if (initialUrl && !autoProbedRef.current && prefs) {
+    if (initialUrl && initialTab !== "gallery" && !autoProbedRef.current && prefs) {
       autoProbedRef.current = true;
       if (!initialUrl.toLowerCase().includes(".m3u8")) {
         void probe(initialUrl);
       }
     }
-  }, [initialUrl, prefs, probe]);
+  }, [initialUrl, initialTab, prefs, probe]);
 
   const visibleFormats = useMemo(() => {
     if (!info) return [];
@@ -390,7 +394,7 @@ export function VideoDialog({
 
   return (
     <Dialog
-      title={t("Video, Ses, Canlı Yayın ve Araçlar", "Video, Audio, Live & Tools")}
+      title={t("Video, Ses, Galeri ve Yardımcı Araçlar", "Video, Audio, Galleries & Tools")}
       onClose={onClose}
       className="max-w-3xl"
     >
@@ -399,7 +403,8 @@ export function VideoDialog({
           {(
             [
               ["video", t("Video / Ses / Canlı", "Video / Audio / Live"), Film],
-              ["playlist", t("Oynatma Listesi (50'şerli)", "Playlist (50/page)"), ListVideo],
+              ["playlist", t("Oynatma Listesi", "Playlist (50/page)"), ListVideo],
+              ["gallery", t("Resim Galerisi", "Galleries"), Images],
               ["tools", t("Yardımcı Araçlar", "Helper Tools"), Wrench],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -857,6 +862,21 @@ export function VideoDialog({
               </>
             )}
           </div>
+        )}
+
+        {tab === "gallery" && (
+          <GalleryTab
+            initialUrl={initialUrl}
+            defaultDir={dir}
+            onNotice={(msg) => {
+              setError(null);
+              setNotice(msg);
+            }}
+            onError={(msg) => {
+              setNotice(null);
+              setError(msg);
+            }}
+          />
         )}
 
         {tab === "tools" && (

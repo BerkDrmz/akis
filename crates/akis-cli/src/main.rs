@@ -61,6 +61,12 @@ const USAGE: &str = "kullanım:
   akis api on|off|status|serve [--port P]   yerel otomasyon API'si (M03)
   akis aria2 on|off|status|serve [--port P] [--lan]   aria2 JSON-RPC sunucusu (M04)
   akis mcp                      stdio üzerinden MCP sunucusu çalıştırır (M05)
+  akis video-info URL           video kaliteleri, altyazılar ve bölümleri listeler (I01–I06)
+  akis video-get URL [-o KLASÖR] [--format ID] [--audio-only] [--audio-format BİÇİM] [--lang DİL] [--subs DİLLER]
+  akis playlist-info URL [--page-start N]   oynatma listesini 50'şerli listeler (I08)
+  akis playlist-get URL [-o KLASÖR] [--max N]   oynatma listesindeki videoları indirir (I08)
+  akis gallery-get URL [-o KLASÖR] [--max N]   resim galerisini 4'erli indirir (J01–J02)
+  akis update-helpers [--json]  yardımcı araç durumlarını ve yollarını denetler (I11)
 ağ (get/resume/test'te yalnızca o komut için):
   --proxy none|system|URL       URL: http, https, socks4, socks4a, socks5, socks5h
   --no-proxy LİSTE              proxy'siz adresler, virgülle (localhost,.yerel)
@@ -149,6 +155,13 @@ pub(crate) struct Args {
     pub(crate) category: Option<String>,
     pub(crate) port: Option<u16>,
     pub(crate) lan: bool,
+    pub(crate) audio_only: bool,
+    pub(crate) audio_format: Option<String>,
+    pub(crate) format_id: Option<String>,
+    pub(crate) lang: Option<String>,
+    pub(crate) subs: Option<String>,
+    pub(crate) max_files: Option<usize>,
+    pub(crate) page_start: Option<usize>,
     pub(crate) switches: Vec<(String, String)>,
 }
 
@@ -215,6 +228,25 @@ fn parse(raw: &[String]) -> Args {
                 )
             }
             "--lan" => a.lan = true,
+            "--audio-only" => a.audio_only = true,
+            "--audio-format" => a.audio_format = Some(val()),
+            "--format" => a.format_id = Some(val()),
+            "--lang" => a.lang = Some(val()),
+            "--subs" => a.subs = Some(val()),
+            "--max" => {
+                a.max_files = Some(
+                    val()
+                        .parse()
+                        .unwrap_or_else(|_| die("--max pozitif bir sayı olmalı")),
+                )
+            }
+            "--page-start" => {
+                a.page_start = Some(
+                    val()
+                        .parse()
+                        .unwrap_or_else(|_| die("--page-start pozitif bir sayı olmalı")),
+                )
+            }
             "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders"
             | "--mark-origin" | "--server-time" => {
                 let v = val();

@@ -3,6 +3,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { applyLanguage } from "@/lib/i18n";
 import type {
   ActiveLiveRecording,
+  GalleryRecord,
+  GalleryRunOutcome,
+  GalleryStartRequest,
   LiveFinishedEvent,
   PlaylistPage,
   StreamDownloadOutcome,
@@ -1312,6 +1315,11 @@ export const engine = {
   videoLiveStop: (id: number) => invoke<boolean>("video_live_stop", { id }),
   onLiveFinished: (cb: (ev: LiveFinishedEvent) => void): Promise<UnlistenFn> =>
     listen<LiveFinishedEvent>("akis://live-finished", (m) => cb(m.payload)),
+  galleryList: () => invoke<GalleryRecord[]>("gallery_list"),
+  galleryLooksLikeUrl: (url: string) => invoke<boolean>("gallery_looks_like_url", { url }),
+  galleryStart: (req: GalleryStartRequest) => invoke<GalleryRunOutcome>("gallery_start", { req }),
+  galleryStop: (id: number) => invoke<boolean>("gallery_stop", { id }),
+  galleryRemove: (id: number) => invoke<boolean>("gallery_remove", { id }),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

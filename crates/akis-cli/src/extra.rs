@@ -21,6 +21,12 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "api" => Some(cmd_api(a).await),
         "aria2" => Some(cmd_aria2(a).await),
         "mcp" => Some(cmd_mcp(a)),
+        "video-info" => Some(cmd_video_info(a).await),
+        "video-get" => Some(cmd_video_get(a).await),
+        "playlist-info" => Some(cmd_playlist_info(a).await),
+        "playlist-get" => Some(cmd_playlist_get(a).await),
+        "gallery-get" => Some(cmd_gallery_get(a).await),
+        "update-helpers" => Some(cmd_update_helpers(a)),
         _ => None,
     }
 }
@@ -443,4 +449,231 @@ fn cmd_mcp(a: &Args) -> i32 {
             1
         }
     }
+}
+
+fn parse_audio_format(raw: Option<&str>) -> akis_core::manager::video::AudioOutputFormat {
+    use akis_core::manager::video::AudioOutputFormat;
+    match raw.unwrap_or("mp3_vbr").to_ascii_lowercase().as_str() {
+        "original" => AudioOutputFormat::Original,
+        "mp3_320" | "320" => AudioOutputFormat::Mp3_320,
+        "mp3_256" | "256" => AudioOutputFormat::Mp3_256,
+        "mp3_192" | "192" => AudioOutputFormat::Mp3_192,
+        "mp3_128" | "128" => AudioOutputFormat::Mp3_128,
+        "opus" | "opus_copy" => AudioOutputFormat::OpusCopy,
+        "flac" => AudioOutputFormat::Flac,
+        _ => AudioOutputFormat::Mp3Vbr,
+    }
+}
+
+async fn cmd_video_info(a: &Args) -> i32 {
+    let Some(url) = a.positional.get(1) else {
+        die("video-info bir URL ister");
+    };
+    let m = open(a);
+    match m.probe_video(url, None, None, None).await {
+        Ok(info) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+            } else {
+                println!(
+                    "{}{}\nSüre: {} sn · {} kalite · {} altyazı · {} bölüm",
+                    info.title,
+                    if info.drm_protected { " [KORUMALI / DRM]" } else { "" },
+                    info.duration_secs.map(|d| format!("{d:.0}")).unwrap_or_else(|| "—".into()),
+                    info.formats.len(),
+                    info.subtitles.len(),
+                    info.chapters.len()
+                );
+                for f in info.formats.iter().take(15) {
+                    println!(
+                        "  {:>6}  {:>5}  {:<4}  {}  {}",
+                        f.format_id,
+                        f.height.map(|h| format!("{h}p")).unwrap_or_else(|| "ses".into()),
+                        f.ext,
+                        if f.hdr { "HDR" } else { "   " },
+                        f.filesize.map(|s| human(s as f64)).unwrap_or_else(|| "—".into())
+                    );
+                }
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+async fn cmd_video_get(a: &Args) -> i32 {
+    let Some(url) = a.positional.get(1) else {
+        die("video-get bir URL ister");
+    };
+    let m = open(a);
+    let subs: Vec<String> = a
+        .subs
+        .as_deref()
+        .map(|s| {
+            s.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let audio_only = if a.audio_only || a.audio_format.is_some() {
+        Some(parse_audio_format(a.audio_format.as_deref()))
+    } else {
+        None
+    };
+    let req = akis_core::manager::video::VideoDownloadRequest {
+        url: url.clone(),
+        dir: a.out.clone(),
+        format_id: a.format_id.clone(),
+        audio_only,
+        audio_lang: a.lang.clone(),
+        embed_thumbnail: true,
+        subtitle_langs: subs,
+        embed_subtitles: false,
+        embed_chapters: true,
+        ..Default::default()
+    };
+    match m.download_video(req).await {
+        Ok(path) => {
+            if a.json {
+                println!("{}", serde_json::to_string(&serde_json::json!({ "path": path })).unwrap_or_default());
+            } else {
+                println!("indirildi: {}", path.display());
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+async fn cmd_playlist_info(a: &Args) -> i32 {
+    let Some(url) = a.positional.get(1) else {
+        die("playlist-info bir URL ister");
+    };
+    let m = open(a);
+    let start = a.page_start.unwrap_or(1);
+    match m.probe_playlist(url, start, 50).await {
+        Ok(page) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&page).unwrap_or_default());
+            } else {
+                println!(
+                    "{} ({} öğe, devamı: {})",
+                    page.title,
+                    page.entries.len(),
+                    if page.has_more { "var" } else { "yok" }
+                );
+                for e in &page.entries {
+                    println!("  {:>3}. {}  ({})", e.index, e.title, e.url);
+                }
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+async fn cmd_playlist_get(a: &Args) -> i32 {
+    let Some(url) = a.positional.get(1) else {
+        die("playlist-get bir URL ister");
+    };
+    let m = open(a);
+    let limit = a.max_files.unwrap_or(50);
+    let page = match m.probe_playlist(url, a.page_start.unwrap_or(1), limit).await {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let mut done = Vec::new();
+    for entry in page.entries.into_iter().take(limit) {
+        let req = akis_core::manager::video::VideoDownloadRequest {
+            url: entry.url,
+            dir: a.out.clone(),
+            format_id: a.format_id.clone(),
+            audio_only: if a.audio_only || a.audio_format.is_some() {
+                Some(parse_audio_format(a.audio_format.as_deref()))
+            } else {
+                None
+            },
+            audio_lang: a.lang.clone(),
+            embed_thumbnail: true,
+            ..Default::default()
+        };
+        match m.download_video(req).await {
+            Ok(p) => {
+                if !a.json {
+                    println!("indirildi: {}", p.display());
+                }
+                done.push(p);
+            }
+            Err(e) => eprintln!("atlandı ({}): {e}", entry.title),
+        }
+    }
+    if a.json {
+        println!("{}", serde_json::to_string(&serde_json::json!({ "downloaded": done })).unwrap_or_default());
+    }
+    0
+}
+
+async fn cmd_gallery_get(a: &Args) -> i32 {
+    let Some(url) = a.positional.get(1) else {
+        die("gallery-get bir URL ister");
+    };
+    let m = open(a);
+    let req = akis_core::manager::gallery::GalleryStartRequest {
+        url: url.clone(),
+        title: None,
+        dir: a.out.clone(),
+        max_files: a.max_files,
+    };
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    match m.run_gallery(req, stop).await {
+        Ok(out) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else {
+                println!(
+                    "galeri tamamlandı: {} yeni dosya ({} atlandı) → {}",
+                    out.newly_downloaded,
+                    out.skipped_existing,
+                    out.record.dir.display()
+                );
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_update_helpers(a: &Args) -> i32 {
+    let m = open(a);
+    let list = m.inspect_tools();
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
+    } else {
+        for t in list {
+            println!(
+                "{:<38}  {:<8}  {}  {}",
+                t.name,
+                t.source,
+                t.path.as_deref().unwrap_or("eksik"),
+                t.version.as_deref().unwrap_or("")
+            );
+        }
+    }
+    0
 }

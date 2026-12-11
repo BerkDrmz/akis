@@ -703,6 +703,7 @@ fn main() {
             let m_auto = manager.clone();
             app.manage(manager);
             app.manage(video_ui::LiveRecorders::default());
+            app.manage(video_ui::GalleryStoppers::default());
             automation::restore(app.handle(), m_auto);
             // Güvenli yerel IPC sunucusu (M3, §10): 0600 Unix soketi / Windows named pipe.
             ipc::spawn(app.handle().clone());
@@ -948,6 +949,11 @@ fn main() {
             video_ui::video_live_list,
             video_ui::video_live_start,
             video_ui::video_live_stop,
+            video_ui::gallery_list,
+            video_ui::gallery_looks_like_url,
+            video_ui::gallery_start,
+            video_ui::gallery_stop,
+            video_ui::gallery_remove,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use akis_core::manager::gallery::{
+    GalleryRecord, GalleryRunOutcome, GalleryStartRequest, looks_like_gallery_url,
+};
 use akis_core::manager::streams::{LiveRecordOutcome, StreamDownloadOutcome};
 use akis_core::manager::tools::{ToolKind, ToolStatus, ToolsConfig, rollback_binary};
 use akis_core::manager::video::{
@@ -277,4 +280,51 @@ pub fn video_live_stop(recorders: State<'_, LiveRecorders>, id: u64) -> bool {
     } else {
         false
     }
+}
+
+/// Etkin galeri indirmeleri için durdurma bayrakları (J02).
+#[derive(Default)]
+pub struct GalleryStoppers(Mutex<HashMap<u64, Arc<AtomicBool>>>);
+
+#[tauri::command]
+pub fn gallery_list(m: State<'_, Mgr>) -> Vec<GalleryRecord> {
+    m.list_galleries()
+}
+
+#[tauri::command]
+pub fn gallery_looks_like_url(url: String) -> bool {
+    looks_like_gallery_url(&url)
+}
+
+#[tauri::command]
+pub async fn gallery_start(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    stoppers: State<'_, GalleryStoppers>,
+    mut req: GalleryStartRequest,
+) -> Result<GalleryRunOutcome, String> {
+    if req.dir.is_none() {
+        req.dir = Some(downloads_dir(&app));
+    }
+    let rec = m.upsert_gallery_record(&req).map_err(err)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    stoppers.0.lock().unwrap().insert(rec.id, stop.clone());
+    let out = m.run_gallery(req, stop).await.map_err(err);
+    stoppers.0.lock().unwrap().remove(&rec.id);
+    out
+}
+
+#[tauri::command]
+pub fn gallery_stop(stoppers: State<'_, GalleryStoppers>, id: u64) -> bool {
+    if let Some(flag) = stoppers.0.lock().unwrap().get(&id) {
+        flag.store(true, Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
+}
+
+#[tauri::command]
+pub fn gallery_remove(m: State<'_, Mgr>, id: u64) -> Result<bool, String> {
+    m.remove_gallery(id).map_err(err)
 }

@@ -155,3 +155,36 @@ export interface LiveFinishedEvent {
   outcome: LiveRecordOutcome | null;
   error: string | null;
 }
+
+/** M6: Resim galerileri tipleri (J01–J02). */
+export type GalleryStatus = "idle" | "running" | "stopped" | "done" | "failed";
+
+export interface GalleryRecord {
+  id: number;
+  url: string;
+  site: string;
+  title: string;
+  dir: string;
+  max_files: number | null;
+  seen_urls: string[];
+  downloaded_count: number;
+  total_known: number;
+  status: GalleryStatus;
+  last_error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface GalleryStartRequest {
+  url: string;
+  title?: string | null;
+  dir?: string | null;
+  max_files?: number | null;
+}
+
+export interface GalleryRunOutcome {
+  record: GalleryRecord;
+  newly_downloaded: number;
+  skipped_existing: number;
+  stopped_early: boolean;
+}

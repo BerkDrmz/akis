@@ -8,7 +8,7 @@ import { AccountsDialog } from "@/components/AccountsDialog";
 import { AutomationDialog } from "@/components/AutomationDialog";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
-import { VideoDialog } from "@/components/VideoDialog";
+import { VideoDialog, type MediaDialogTab } from "@/components/VideoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
@@ -112,7 +112,7 @@ export default function App() {
   const [showAccounts, setShowAccounts] = useState(false);
   const [showAutomation, setShowAutomation] = useState(false);
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
-  const [videoDialog, setVideoDialog] = useState<{ url?: string } | null>(null);
+  const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab } | null>(null);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
@@ -467,10 +467,15 @@ export default function App() {
       setAdding({ text: raw, when: target });
       return;
     }
-    // I01: Video/akış sayfası yapıştırılınca Video penceresi açılır.
+    // I01 / J01: Video veya galeri sayfası yapıştırılınca ilgili pencere açılır.
+    if (links.length === 1 && (await engine.galleryLooksLikeUrl(links[0]).catch(() => false))) {
+      setUrl("");
+      setVideoDialog({ url: links[0], tab: "gallery" });
+      return;
+    }
     if (links.length === 1 && (await engine.videoLooksLikeUrl(links[0]).catch(() => false))) {
       setUrl("");
-      setVideoDialog({ url: links[0] });
+      setVideoDialog({ url: links[0], tab: "video" });
       return;
     }
     if (prefs?.file_info && found.links.length === 1) {
@@ -1388,7 +1393,7 @@ export default function App() {
         {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} onClose={() => setTorrentDialog(null)} />}
       </AnimatePresence>
       <AnimatePresence>
-        {videoDialog && <VideoDialog initialUrl={videoDialog.url} onClose={() => setVideoDialog(null)} />}
+        {videoDialog && <VideoDialog initialUrl={videoDialog.url} initialTab={videoDialog.tab} onClose={() => setVideoDialog(null)} />}
       </AnimatePresence>
       <AnimatePresence>
         {grabber && (
