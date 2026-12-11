@@ -48,13 +48,18 @@ fn i11_tool_sha256_install_in_use_lock_and_rollback() {
 
 #[test]
 fn i01_to_i14_video_metadata_drm_subtitles_chapters_clips_and_paths() {
-    assert!(looks_like_video_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+    assert!(looks_like_video_url(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    ));
     assert!(looks_like_video_url("https://vimeo.com/123456"));
     assert!(!looks_like_video_url("https://example.org/archive.zip"));
 
     let mut subs = serde_json::Map::new();
     for i in 0..22 {
-        subs.insert(format!("l{i}"), json!([{ "ext": "vtt", "url": "https://s/x.vtt" }]));
+        subs.insert(
+            format!("l{i}"),
+            json!([{ "ext": "vtt", "url": "https://s/x.vtt" }]),
+        );
     }
     let sample = json!({
         "id": "abc123",
@@ -113,22 +118,38 @@ fn i01_to_i14_video_metadata_drm_subtitles_chapters_clips_and_paths() {
     assert!(info.formats[2].hdr && info.formats[2].filesize_estimated);
 
     // I05: VTT → SRT
-    let srt = vtt_to_srt("WEBVTT\n\n00:01.200 --> 00:04.500\nMerhaba dünya\n\n01:02:03.000 --> 01:02:05.500\nİkinci satır\n");
+    let srt = vtt_to_srt(
+        "WEBVTT\n\n00:01.200 --> 00:04.500\nMerhaba dünya\n\n01:02:03.000 --> 01:02:05.500\nİkinci satır\n",
+    );
     assert!(srt.contains("1\n00:00:01,200 --> 00:00:04,500\nMerhaba dünya"));
     assert!(srt.contains("2\n01:02:03,000 --> 01:02:05,500\nİkinci satır"));
 
     // I07: Kesim boyutu ve dosya adı soneki
-    assert_eq!(estimate_clip_size(Some(600_000), Some(600.0), None, 60.0, 120.0), Some(60_000));
+    assert_eq!(
+        estimate_clip_size(Some(600_000), Some(600.0), None, 60.0, 120.0),
+        Some(60_000)
+    );
     assert_eq!(clip_filename_suffix(75.0, 220.0), " [01-15..03-40]");
 
     // I06 + I07 FFmpeg argümanları
     let split = build_chapter_split_args(
         Path::new("/tmp/in.mp4"),
-        &VideoChapter { index: 1, title: "Giriş".into(), start_secs: 0.0, end_secs: 45.0 },
+        &VideoChapter {
+            index: 1,
+            title: "Giriş".into(),
+            start_secs: 0.0,
+            end_secs: 45.0,
+        },
         Path::new("/tmp/01.mp4"),
     );
     assert!(split.contains(&"copy".to_string()));
-    let exact = build_clip_args(Path::new("/tmp/in.mp4"), 10.0, 20.0, ClipMode::ExactReencode, Path::new("/tmp/c.mp4"));
+    let exact = build_clip_args(
+        Path::new("/tmp/in.mp4"),
+        10.0,
+        20.0,
+        ClipMode::ExactReencode,
+        Path::new("/tmp/c.mp4"),
+    );
     assert!(exact.contains(&"libx264".to_string()));
 
     // I14: Uzun başlık güvenli kısaltma (UTF-8 sınırı bozulmaz)

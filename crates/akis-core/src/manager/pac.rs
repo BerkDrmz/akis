@@ -260,8 +260,8 @@ pub fn evaluate_pac(script: &str, url: &str, host: &str) -> Vec<PacDirective> {
                 {
                     return parse_pac_result(&lit);
                 }
-                let advance = (after_cond.as_ptr() as usize - rest.as_ptr() as usize)
-                    + consumed_after_cond;
+                let advance =
+                    (after_cond.as_ptr() as usize - rest.as_ptr() as usize) + consumed_after_cond;
                 pos += advance.max(i + 2);
             }
             (_, Some(r)) => {

@@ -402,7 +402,10 @@ impl Manager {
             for idx in 0..rec.files.len() {
                 let p = rec.file_disk_path(&rec.files[idx]);
                 if p.exists() {
-                    let unique = non_colliding_name(p.parent().unwrap_or(Path::new(".")), &rec.files[idx].display_name);
+                    let unique = non_colliding_name(
+                        p.parent().unwrap_or(Path::new(".")),
+                        &rec.files[idx].display_name,
+                    );
                     rec.files[idx].display_name = unique;
                 }
             }
@@ -551,7 +554,8 @@ impl Manager {
                     "Hedef adda zaten bir dosya var; üzerine yazılmadı.".into(),
                 ));
             }
-            fs::rename(&old_path, &new_path).map_err(|err| ManagerError::Refused(err.to_string()))?;
+            fs::rename(&old_path, &new_path)
+                .map_err(|err| ManagerError::Refused(err.to_string()))?;
         }
         let out = rec.clone();
         self.save_torrents(&list)?;
@@ -590,7 +594,11 @@ impl Manager {
     }
 
     /// K03: Torrent'e yeni tracker ekler (SSRF denetimli).
-    pub fn add_torrent_tracker(&self, id: u64, tracker_url: &str) -> Result<TorrentRecord, ManagerError> {
+    pub fn add_torrent_tracker(
+        &self,
+        id: u64,
+        tracker_url: &str,
+    ) -> Result<TorrentRecord, ManagerError> {
         if !is_allowed_tracker_url(tracker_url) {
             return Err(ManagerError::Refused(
                 "Tracker adresi geçersiz veya yerel/özel ağa işaret ettiği için reddedildi.".into(),
@@ -669,15 +677,23 @@ impl Manager {
                             tr.last_error = Some(fail);
                             continue;
                         }
-                        tr.seeders = bv.get("complete").and_then(|v| v.as_i64()).map(|n| n as u32);
-                        tr.leechers = bv.get("incomplete").and_then(|v| v.as_i64()).map(|n| n as u32);
+                        tr.seeders = bv
+                            .get("complete")
+                            .and_then(|v| v.as_i64())
+                            .map(|n| n as u32);
+                        tr.leechers = bv
+                            .get("incomplete")
+                            .and_then(|v| v.as_i64())
+                            .map(|n| n as u32);
                         let mut added_peers = 0usize;
                         if let Some(compact) = bv.get("peers").and_then(|v| v.as_bytes()) {
                             let (chunks, _) = compact.as_chunks::<6>();
                             for c in chunks {
                                 let ip = IpAddr::V4(Ipv4Addr::new(c[0], c[1], c[2], c[3]));
                                 let port = u16::from_be_bytes([c[4], c[5]]);
-                                if port > 0 && is_allowed_peer(ip, &blocklist, cfg.local_peer_discovery) {
+                                if port > 0
+                                    && is_allowed_peer(ip, &blocklist, cfg.local_peer_discovery)
+                                {
                                     added_peers += 1;
                                     let ips = ip.to_string();
                                     if !rec.peers.iter().any(|p| p.ip == ips && p.port == port) {
@@ -715,7 +731,11 @@ impl Manager {
         Ok(rec)
     }
 
-    pub fn set_torrent_state(&self, id: u64, state: TorrentState) -> Result<TorrentRecord, ManagerError> {
+    pub fn set_torrent_state(
+        &self,
+        id: u64,
+        state: TorrentState,
+    ) -> Result<TorrentRecord, ManagerError> {
         let mut list = self.list_torrents();
         let rec = list
             .iter_mut()

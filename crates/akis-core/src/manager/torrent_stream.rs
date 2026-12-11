@@ -82,7 +82,11 @@ fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
         } else {
             e_raw.parse::<u64>().ok()?.min(total - 1)
         };
-        if end < start { None } else { Some((start, end)) }
+        if end < start {
+            None
+        } else {
+            Some((start, end))
+        }
     }
 }
 
@@ -179,13 +183,17 @@ async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(),
     let mut segs = rest.split('/');
     let (Some(tid_s), Some(idx_s)) = (segs.next(), segs.next()) else {
         let _ = sock
-            .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
             .await;
         return Ok(());
     };
     let (Ok(tid), Ok(fidx)) = (tid_s.parse::<u64>(), idx_s.parse::<usize>()) else {
         let _ = sock
-            .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
             .await;
         return Ok(());
     };

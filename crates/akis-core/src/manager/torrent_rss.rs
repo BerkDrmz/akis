@@ -102,7 +102,11 @@ pub fn parse_episode(title: &str) -> Option<(u32, u32)> {
             while j < n && bytes[j].is_ascii_digit() {
                 j += 1;
             }
-            if j < n && matches!(bytes[j], b'E' | b'e') && j + 1 < n && bytes[j + 1].is_ascii_digit() {
+            if j < n
+                && matches!(bytes[j], b'E' | b'e')
+                && j + 1 < n
+                && bytes[j + 1].is_ascii_digit()
+            {
                 let mut k = j + 1;
                 while k < n && bytes[k].is_ascii_digit() {
                     k += 1;
@@ -121,16 +125,18 @@ pub fn parse_episode(title: &str) -> Option<(u32, u32)> {
             while j < n && bytes[j].is_ascii_digit() {
                 j += 1;
             }
-            if j < n && matches!(bytes[j], b'x' | b'X') && j + 1 < n && bytes[j + 1].is_ascii_digit() {
+            if j < n
+                && matches!(bytes[j], b'x' | b'X')
+                && j + 1 < n
+                && bytes[j + 1].is_ascii_digit()
+            {
                 let mut k = j + 1;
                 while k < n && bytes[k].is_ascii_digit() {
                     k += 1;
                 }
                 if (k == n || !bytes[k].is_ascii_alphanumeric())
-                    && let (Ok(s), Ok(e)) = (
-                        title[i..j].parse::<u32>(),
-                        title[j + 1..k].parse::<u32>(),
-                    )
+                    && let (Ok(s), Ok(e)) =
+                        (title[i..j].parse::<u32>(), title[j + 1..k].parse::<u32>())
                     && s <= 99
                     && e <= 999
                 {
@@ -567,32 +573,30 @@ impl Manager {
                 continue;
             }
             checked_feeds += 1;
-            let resp = match tokio::time::timeout(
-                Duration::from_secs(15),
-                client.get(&feed.url).send(),
-            )
-            .await
-            {
-                Ok(Ok(r)) if r.status().is_success() => r,
-                Ok(Ok(r)) => {
-                    let msg = format!("{}: HTTP {}", feed.name, r.status().as_u16());
-                    feed.last_error = Some(msg.clone());
-                    errors.push(msg);
-                    continue;
-                }
-                Ok(Err(e)) => {
-                    let msg = format!("{}: {e}", feed.name);
-                    feed.last_error = Some(msg.clone());
-                    errors.push(msg);
-                    continue;
-                }
-                Err(_) => {
-                    let msg = format!("{}: zaman aşımı", feed.name);
-                    feed.last_error = Some(msg.clone());
-                    errors.push(msg);
-                    continue;
-                }
-            };
+            let resp =
+                match tokio::time::timeout(Duration::from_secs(15), client.get(&feed.url).send())
+                    .await
+                {
+                    Ok(Ok(r)) if r.status().is_success() => r,
+                    Ok(Ok(r)) => {
+                        let msg = format!("{}: HTTP {}", feed.name, r.status().as_u16());
+                        feed.last_error = Some(msg.clone());
+                        errors.push(msg);
+                        continue;
+                    }
+                    Ok(Err(e)) => {
+                        let msg = format!("{}: {e}", feed.name);
+                        feed.last_error = Some(msg.clone());
+                        errors.push(msg);
+                        continue;
+                    }
+                    Err(_) => {
+                        let msg = format!("{}: zaman aşımı", feed.name);
+                        feed.last_error = Some(msg.clone());
+                        errors.push(msg);
+                        continue;
+                    }
+                };
             let Ok(xml) = resp.text().await else {
                 continue;
             };
@@ -622,7 +626,8 @@ impl Manager {
                     let ok = if item.link.starts_with("magnet:?") {
                         self.add_magnet(&item.link, opts).is_ok()
                     } else if let Ok(Ok(r)) =
-                        tokio::time::timeout(Duration::from_secs(15), client.get(&item.link).send()).await
+                        tokio::time::timeout(Duration::from_secs(15), client.get(&item.link).send())
+                            .await
                         && r.status().is_success()
                         && let Ok(bytes) = r.bytes().await
                         && bytes.len() <= super::torrent::MAX_TORRENT_BYTES

@@ -34,23 +34,28 @@ fn path_scoped_logins_match_longest_prefix_and_vault_hides_secrets() {
 
     // En uzun yol öneki kazanır; sınır denetimi `/ozel2`yi `/ozel` ile eşleştirmez!
     assert_eq!(
-        mgr.login_for("https://files.example.org/genel.zip").as_deref(),
+        mgr.login_for("https://files.example.org/genel.zip")
+            .as_deref(),
         Some("kok")
     );
     assert_eq!(
-        mgr.login_for("https://files.example.org/ozel2/dosya.zip").as_deref(),
+        mgr.login_for("https://files.example.org/ozel2/dosya.zip")
+            .as_deref(),
         Some("kok")
     );
     assert_eq!(
-        mgr.login_for("https://files.example.org/ozel/rapor.pdf").as_deref(),
+        mgr.login_for("https://files.example.org/ozel/rapor.pdf")
+            .as_deref(),
         Some("ozel_u")
     );
     assert_eq!(
-        mgr.login_for("https://files.example.org/ozel/derin/veri.bin").as_deref(),
+        mgr.login_for("https://files.example.org/ozel/derin/veri.bin")
+            .as_deref(),
         Some("derin_u")
     );
     assert_eq!(
-        mgr.login_for("ftp://mirror.example.org/vip/iso.img").as_deref(),
+        mgr.login_for("ftp://mirror.example.org/vip/iso.img")
+            .as_deref(),
         Some("ftp_vip")
     );
     assert_eq!(mgr.login_for("ftp://mirror.example.org/pub/iso.img"), None);
@@ -80,7 +85,9 @@ fn path_scoped_logins_match_longest_prefix_and_vault_hides_secrets() {
 
     // Resmi olmayan HTTPS dışı adres reddedilir
     assert!(validate_official_auth_url(DebridProvider::TorBox, "https://torbox.app/login").is_ok());
-    assert!(validate_official_auth_url(DebridProvider::TorBox, "https://evil.example/login").is_err());
+    assert!(
+        validate_official_auth_url(DebridProvider::TorBox, "https://evil.example/login").is_err()
+    );
 
     // Silme hem listeden hem kasadan kaldırır
     mgr.delete_debrid_account(&acc.id).unwrap();

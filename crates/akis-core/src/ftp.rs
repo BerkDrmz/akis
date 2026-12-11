@@ -1333,7 +1333,11 @@ pub(crate) async fn run(
         detail: Some(LiveDetail {
             resumable,
             protocol: proto,
-            done_ranges: if size > 0 { vec![(0, size)] } else { Vec::new() },
+            done_ranges: if size > 0 {
+                vec![(0, size)]
+            } else {
+                Vec::new()
+            },
             conns: Vec::new(),
         }),
     });
@@ -1361,7 +1365,9 @@ impl Session {
             Pending::Listening(l) => {
                 let (s, peer) = ::tokio::time::timeout(Duration::from_secs(20), l.accept())
                     .await
-                    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "veri bağlantısı yok"))??;
+                    .map_err(|_| {
+                        io::Error::new(io::ErrorKind::TimedOut, "veri bağlantısı yok")
+                    })??;
                 if !self.net_ip_matches(peer.ip()).await {
                     return Err(Fail::Error(DownloadError::Network(
                         Code::Network,
@@ -1380,7 +1386,9 @@ impl Session {
         loop {
             let n = ::tokio::time::timeout(IDLE, stream.read(&mut chunk))
                 .await
-                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "dizin listesi zaman aşımı"))??;
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "dizin listesi zaman aşımı")
+                })??;
             if n == 0 {
                 break;
             }

@@ -136,7 +136,10 @@ pub fn parse_hls_playlist(base_url: &Url, text: &str) -> Result<HlsPlaylist, Str
             has_endlist = true;
         } else if let Some(rest) = line.strip_prefix("#EXT-X-KEY:") {
             let attrs = parse_hls_attrs(rest);
-            let method = attrs.get("METHOD").cloned().unwrap_or_else(|| "NONE".into());
+            let method = attrs
+                .get("METHOD")
+                .cloned()
+                .unwrap_or_else(|| "NONE".into());
             if method == "NONE" {
                 current_key = None;
             } else if let Some(uri_raw) = attrs.get("URI") {
@@ -368,13 +371,16 @@ impl Manager {
         let client = self.network().client_with(allow_http, &[], None)?;
         let base = Url::parse(playlist_url)
             .map_err(|_| ManagerError::Refused("Geçersiz HLS adresi.".into()))?;
-        let text = tokio::time::timeout(SEG_TIMEOUT, apply_headers(client.get(base.clone()), headers).send())
-            .await
-            .map_err(|_| ManagerError::Refused("HLS listesi zaman aşımına uğradı.".into()))?
-            .map_err(|e| ManagerError::Refused(e.to_string()))?
-            .text()
-            .await
-            .map_err(|e| ManagerError::Refused(e.to_string()))?;
+        let text = tokio::time::timeout(
+            SEG_TIMEOUT,
+            apply_headers(client.get(base.clone()), headers).send(),
+        )
+        .await
+        .map_err(|_| ManagerError::Refused("HLS listesi zaman aşımına uğradı.".into()))?
+        .map_err(|e| ManagerError::Refused(e.to_string()))?
+        .text()
+        .await
+        .map_err(|e| ManagerError::Refused(e.to_string()))?;
 
         let mut pl = parse_hls_playlist(&base, &text).map_err(ManagerError::Refused)?;
         // Master listeyse en yüksek bit hızlı varyantı seç.
@@ -409,7 +415,8 @@ impl Manager {
         let done_set: HashSet<u64> = resume.completed.iter().copied().collect();
 
         // AES-128 anahtarlarını önbelleğe al.
-        let mut key_cache: std::collections::HashMap<String, [u8; 16]> = std::collections::HashMap::new();
+        let mut key_cache: std::collections::HashMap<String, [u8; 16]> =
+            std::collections::HashMap::new();
         for seg in &pl.segments {
             if let Some(ref k) = seg.key
                 && k.method == "AES-128"
@@ -425,10 +432,9 @@ impl Manager {
                 .bytes()
                 .await
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
-                let arr: [u8; 16] = kb
-                    .as_ref()
-                    .try_into()
-                    .map_err(|_| ManagerError::Refused("HLS AES-128 anahtarı 16 bayt değil.".into()))?;
+                let arr: [u8; 16] = kb.as_ref().try_into().map_err(|_| {
+                    ManagerError::Refused("HLS AES-128 anahtarı 16 bayt değil.".into())
+                })?;
                 key_cache.insert(k.uri.clone(), arr);
             }
         }
@@ -448,15 +454,17 @@ impl Manager {
             let hdrs = shared_headers.clone();
             handles.push(tokio::spawn(async move {
                 let _permit = s.acquire().await.map_err(|_| "iptal".to_string())?;
-                let resp = tokio::time::timeout(
-                    SEG_TIMEOUT,
-                    apply_headers(c.get(&seg.url), &hdrs).send(),
-                )
-                .await
-                .map_err(|_| "parça zaman aşımı".to_string())?
-                .map_err(|e| e.to_string())?;
+                let resp =
+                    tokio::time::timeout(SEG_TIMEOUT, apply_headers(c.get(&seg.url), &hdrs).send())
+                        .await
+                        .map_err(|_| "parça zaman aşımı".to_string())?
+                        .map_err(|e| e.to_string())?;
                 if !resp.status().is_success() {
-                    return Err(format!("HTTP {} ({})", resp.status().as_u16(), seg.sequence));
+                    return Err(format!(
+                        "HTTP {} ({})",
+                        resp.status().as_u16(),
+                        seg.sequence
+                    ));
                 }
                 let raw = resp.bytes().await.map_err(|e| e.to_string())?;
                 let final_bytes = if let Some(ref k) = seg.key
@@ -487,7 +495,8 @@ impl Manager {
         if let Some(p) = out_path.parent() {
             fs::create_dir_all(p).map_err(|e| ManagerError::Refused(e.to_string()))?;
         }
-        let mut out_file = File::create(out_path).map_err(|e| ManagerError::Refused(e.to_string()))?;
+        let mut out_file =
+            File::create(out_path).map_err(|e| ManagerError::Refused(e.to_string()))?;
         let mut bytes_written = 0u64;
         for seg in &pl.segments {
             let seg_file = part_dir.join(format!("{:08}.seg", seg.sequence));
@@ -497,7 +506,9 @@ impl Manager {
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
             bytes_written += data.len() as u64;
         }
-        out_file.flush().map_err(|e| ManagerError::Refused(e.to_string()))?;
+        out_file
+            .flush()
+            .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let _ = fs::remove_dir_all(&part_dir);
 
         Ok(StreamDownloadOutcome {
@@ -524,16 +535,21 @@ impl Manager {
         if let Some(p) = ts_path.parent() {
             fs::create_dir_all(p).map_err(|e| ManagerError::Refused(e.to_string()))?;
         }
-        let mut ts_file = File::create(&ts_path).map_err(|e| ManagerError::Refused(e.to_string()))?;
+        let mut ts_file =
+            File::create(&ts_path).map_err(|e| ManagerError::Refused(e.to_string()))?;
         let mut seen = HashSet::new();
         let mut count = 0usize;
 
         while !stop.load(Ordering::Relaxed) {
-            let Ok(Ok(resp)) = tokio::time::timeout(SEG_TIMEOUT, client.get(base.clone()).send()).await else {
+            let Ok(Ok(resp)) =
+                tokio::time::timeout(SEG_TIMEOUT, client.get(base.clone()).send()).await
+            else {
                 break;
             };
             let Ok(text) = resp.text().await else { break };
-            let Ok(pl) = parse_hls_playlist(&base, &text) else { break };
+            let Ok(pl) = parse_hls_playlist(&base, &text) else {
+                break;
+            };
             for seg in &pl.segments {
                 if stop.load(Ordering::Relaxed) {
                     break;
@@ -541,7 +557,8 @@ impl Manager {
                 if !seen.insert(seg.sequence) {
                     continue;
                 }
-                if let Ok(Ok(r)) = tokio::time::timeout(SEG_TIMEOUT, client.get(&seg.url).send()).await
+                if let Ok(Ok(r)) =
+                    tokio::time::timeout(SEG_TIMEOUT, client.get(&seg.url).send()).await
                     && let Ok(bytes) = r.bytes().await
                 {
                     let _ = ts_file.write_all(&bytes);
@@ -613,7 +630,10 @@ fn probe_duration_secs(ffprobe: &Path, media: &Path) -> Option<f64> {
     if !out.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().ok()
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
 }
 
 /// I10: Çok parçalı canlı kayıtları tek dosyada birleştirir (`.ts` doğrudan veya FFmpeg concat).
@@ -642,7 +662,10 @@ pub fn preview_hls_segments(out_path: &Path, preview_path: &Path) -> Result<u64,
         return Err("Önizlenecek HLS parça klasörü bulunamadı.".into());
     }
     let mut segs: Vec<(u64, PathBuf)> = Vec::new();
-    for entry in fs::read_dir(&part_dir).map_err(|e| e.to_string())?.flatten() {
+    for entry in fs::read_dir(&part_dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         let p = entry.path();
         if p.extension().and_then(|e| e.to_str()) == Some("seg")
             && let Some(stem) = p.file_stem().and_then(|s| s.to_str())

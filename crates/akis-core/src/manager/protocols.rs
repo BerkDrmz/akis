@@ -266,9 +266,12 @@ fn s3_signing_key(secret_key: &str, date_stamp: &str, region: &str) -> [u8; 32] 
     hmac_sha256(&k_service, b"aws4_request")
 }
 
-fn s3_target_url_and_canonical_uri(cfg: &S3Config, object_key: &str) -> Result<(Url, String, String), String> {
-    let base = Url::parse(cfg.endpoint.trim())
-        .map_err(|e| format!("Geçersiz S3 uç noktası: {e}"))?;
+fn s3_target_url_and_canonical_uri(
+    cfg: &S3Config,
+    object_key: &str,
+) -> Result<(Url, String, String), String> {
+    let base =
+        Url::parse(cfg.endpoint.trim()).map_err(|e| format!("Geçersiz S3 uç noktası: {e}"))?;
     let key_clean = object_key.trim_start_matches('/');
     let encoded_key = utf8_percent_encode(key_clean, AWS_PATH_ENCODE).to_string();
     let encoded_bucket = utf8_percent_encode(&cfg.bucket, AWS_ENCODE).to_string();
@@ -406,7 +409,10 @@ pub fn presign_s3_get(
     let scope = format!("{date_stamp}/{}/s3/aws4_request", cfg.region);
 
     let mut params = vec![
-        ("X-Amz-Algorithm".to_string(), "AWS4-HMAC-SHA256".to_string()),
+        (
+            "X-Amz-Algorithm".to_string(),
+            "AWS4-HMAC-SHA256".to_string(),
+        ),
         (
             "X-Amz-Credential".to_string(),
             format!("{}/{scope}", cfg.access_key),
@@ -420,9 +426,8 @@ pub fn presign_s3_get(
     }
 
     let canon_q = canonical_query(&params);
-    let canonical_req = format!(
-        "GET\n{canonical_uri}\n{canon_q}\nhost:{host_hdr}\n\nhost\nUNSIGNED-PAYLOAD"
-    );
+    let canonical_req =
+        format!("GET\n{canonical_uri}\n{canon_q}\nhost:{host_hdr}\n\nhost\nUNSIGNED-PAYLOAD");
     let canon_hash = hex::encode(Sha256::digest(canonical_req.as_bytes()));
     let string_to_sign = format!("AWS4-HMAC-SHA256\n{amz_datetime}\n{scope}\n{canon_hash}");
     let signing_key = s3_signing_key(&cfg.secret_key, date_stamp, &cfg.region);

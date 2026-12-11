@@ -36,7 +36,10 @@ fn encrypted_sync_roundtrip_zero_secrets_and_conflict_guard() {
         connections: Some(6),
         headers: vec![
             ("X-Public".into(), "merhaba".into()),
-            ("Authorization".into(), "Bearer super-secret-token-xyz".into()),
+            (
+                "Authorization".into(),
+                "Bearer super-secret-token-xyz".into(),
+            ),
         ],
         ..Default::default()
     }])

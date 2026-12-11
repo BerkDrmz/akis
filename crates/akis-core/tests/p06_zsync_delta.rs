@@ -86,7 +86,11 @@ async fn p06_zsync_delta_downloads_only_changed_blocks_and_verifies_sha256() {
     assert_eq!(rep.http_requests, 1);
     assert_eq!(rep.downloaded_bytes, bsize as u64);
     assert_eq!(bytes_served.load(Ordering::SeqCst), bsize);
-    assert!(rep.saved_pct >= 87.0, "Tasarruf %87,5 olmalı: {}", rep.saved_pct);
+    assert!(
+        rep.saved_pct >= 87.0,
+        "Tasarruf %87,5 olmalı: {}",
+        rep.saved_pct
+    );
     assert_eq!(fs::read(&out_path).unwrap(), v2);
 
     // D03: yardımcı araç komutuna proxy ve bağdaştırıcı güvenli aktarılır.

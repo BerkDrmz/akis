@@ -509,9 +509,9 @@ impl Manager {
         port: u16,
     ) -> Result<RemoteServerHandle, ManagerError> {
         let bind_str = format!("{listen_addr}:{port}");
-        let listener = TcpListener::bind(&bind_str)
-            .await
-            .map_err(|e| ManagerError::Refused(format!("Uzaktan kontrol başlatılamadı ({bind_str}): {e}")))?;
+        let listener = TcpListener::bind(&bind_str).await.map_err(|e| {
+            ManagerError::Refused(format!("Uzaktan kontrol başlatılamadı ({bind_str}): {e}"))
+        })?;
         let addr = listener
             .local_addr()
             .map_err(|e| ManagerError::Refused(e.to_string()))?;
@@ -593,7 +593,9 @@ impl Manager {
             .await
             .map_err(|e| ManagerError::Refused(e.to_string()))?;
         if !status.is_success() {
-            return Err(ManagerError::Refused(format!("Eşleştirme reddedildi ({status}): {text}")));
+            return Err(ManagerError::Refused(format!(
+                "Eşleştirme reddedildi ({status}): {text}"
+            )));
         }
         let val: Value = serde_json::from_str(&text)
             .map_err(|e| ManagerError::Refused(format!("Geçersiz eşleştirme yanıtı: {e}")))?;
@@ -651,7 +653,9 @@ impl Manager {
         let token = sec
             .get(&format!("{REMOTE_PEER_SECRET_PREFIX}{}", peer.id))
             .map_err(|e| ManagerError::Refused(e.to_string()))?
-            .ok_or_else(|| ManagerError::Refused("Cihaz jetonu bulunamadı; yeniden eşleştirin.".into()))?;
+            .ok_or_else(|| {
+                ManagerError::Refused("Cihaz jetonu bulunamadı; yeniden eşleştirin.".into())
+            })?;
 
         let parsed = Url::parse(&peer.base_url)
             .map_err(|_| ManagerError::Refused("Geçersiz hedef cihaz adresi.".into()))?;
@@ -679,7 +683,13 @@ impl Manager {
 
         // 2. Magnet bağlantısı ise doğrudan `/api/add` (N03: torrent magnet olarak gider).
         if target.trim().to_ascii_lowercase().starts_with("magnet:?") {
-            return send_add_request(&client, &peer.base_url, &token, json!({ "magnet": target.trim() })).await;
+            return send_add_request(
+                &client,
+                &peer.base_url,
+                &token,
+                json!({ "magnet": target.trim() }),
+            )
+            .await;
         }
 
         // 3. N03 mağaza politikası yedeği: alıcı kısıtlıysa ve bağlantı video/kısıtlı kaynaksa,
@@ -695,7 +705,13 @@ impl Manager {
         }
 
         // 4. Normal bağlantı: adres + istek bilgisiyle `/api/add`.
-        send_add_request(&client, &peer.base_url, &token, json!({ "url": target.trim() })).await
+        send_add_request(
+            &client,
+            &peer.base_url,
+            &token,
+            json!({ "url": target.trim() }),
+        )
+        .await
     }
 }
 
@@ -716,7 +732,9 @@ async fn send_add_request(
     let st = resp.status();
     let txt = resp.text().await.unwrap_or_default();
     if !st.is_success() {
-        return Err(ManagerError::Refused(format!("Gönderim reddedildi ({st}): {txt}")));
+        return Err(ManagerError::Refused(format!(
+            "Gönderim reddedildi ({st}): {txt}"
+        )));
     }
     let val: Value = serde_json::from_str(&txt).unwrap_or_default();
     Ok(SendOutcome {
@@ -753,7 +771,9 @@ pub async fn send_file_chunked(
         let mut f = fs::File::open(file_path).map_err(|e| ManagerError::Refused(e.to_string()))?;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
-            let n = f.read(&mut buf).map_err(|e| ManagerError::Refused(e.to_string()))?;
+            let n = f
+                .read(&mut buf)
+                .map_err(|e| ManagerError::Refused(e.to_string()))?;
             if n == 0 {
                 break;
             }
@@ -789,7 +809,9 @@ pub async fn send_file_chunked(
     let mut buf = vec![0u8; SEND_CHUNK_BYTES];
     let mut last_path: Option<String> = None;
     loop {
-        let n = f.read(&mut buf).map_err(|e| ManagerError::Refused(e.to_string()))?;
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| ManagerError::Refused(e.to_string()))?;
         if n == 0 && total_size > 0 {
             break;
         }
@@ -808,7 +830,9 @@ pub async fn send_file_chunked(
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
         if !st.is_success() {
-            return Err(ManagerError::Refused(format!("Dosya aktarımı reddedildi ({st}): {txt}")));
+            return Err(ManagerError::Refused(format!(
+                "Dosya aktarımı reddedildi ({st}): {txt}"
+            )));
         }
         if let Ok(v) = serde_json::from_str::<Value>(&txt)
             && let Some(p) = v.get("path").and_then(|x| x.as_str())
@@ -840,7 +864,12 @@ async fn handle_remote_conn(
 
     // N01: Çapraz kökenli web sayfalarını 403 ile reddet.
     if is_cross_origin_request(&headers) {
-        write_json(&mut stream, 403, &json!({ "error": "cross-origin web pages are forbidden" })).await;
+        write_json(
+            &mut stream,
+            403,
+            &json!({ "error": "cross-origin web pages are forbidden" }),
+        )
+        .await;
         return Ok(());
     }
 
@@ -861,14 +890,26 @@ async fn handle_remote_conn(
             store_restricted: cfg.store_restricted,
             accepts: vec!["url".into(), "magnet".into(), "file".into()],
         };
-        write_json(&mut stream, 200, &serde_json::to_value(about).unwrap_or_default()).await;
+        write_json(
+            &mut stream,
+            200,
+            &serde_json::to_value(about).unwrap_or_default(),
+        )
+        .await;
         return Ok(());
     }
 
     if method == "POST" && path == "/api/pair" {
         let val: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let code = val.get("code").and_then(|v| v.as_str()).unwrap_or("").trim();
-        let dev_name = val.get("name").and_then(|v| v.as_str()).unwrap_or("Telefon");
+        let code = val
+            .get("code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let dev_name = val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Telefon");
         let valid = {
             let mut g = pairing.lock().unwrap();
             if let Some(ref active) = *g {
@@ -883,7 +924,12 @@ async fn handle_remote_conn(
             }
         };
         if !valid {
-            write_json(&mut stream, 401, &json!({ "error": "invalid or expired pairing code" })).await;
+            write_json(
+                &mut stream,
+                401,
+                &json!({ "error": "invalid or expired pairing code" }),
+            )
+            .await;
             return Ok(());
         }
         match mgr.register_paired_device(dev_name) {
@@ -909,25 +955,43 @@ async fn handle_remote_conn(
     // 2. Tüm diğer uçlar eşleşmiş cihaz Bearer jetonu ister!
     let token = headers
         .get("authorization")
-        .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+        .and_then(|v| {
+            v.strip_prefix("Bearer ")
+                .or_else(|| v.strip_prefix("bearer "))
+        })
         .map(str::trim)
         .unwrap_or("");
     let Some(device) = mgr.authenticate_remote_token(token) else {
-        write_json(&mut stream, 401, &json!({ "error": "unauthorized device token" })).await;
+        write_json(
+            &mut stream,
+            401,
+            &json!({ "error": "unauthorized device token" }),
+        )
+        .await;
         return Ok(());
     };
 
     // N01: Telefondan "Bu cihazı unut".
     if method == "POST" && path == "/api/forget-self" {
         let _ = mgr.unpair_device(&device.id);
-        write_json(&mut stream, 200, &json!({ "forgotten": true, "device_id": device.id })).await;
+        write_json(
+            &mut stream,
+            200,
+            &json!({ "forgotten": true, "device_id": device.id }),
+        )
+        .await;
         return Ok(());
     }
 
     if method == "GET" && path == "/api/downloads" {
         let list = mgr.list().unwrap_or_default();
         let items: Vec<_> = list.into_iter().map(|r| mgr.to_api_item(r)).collect();
-        write_json(&mut stream, 200, &json!({ "counts": mgr.api_counts(), "items": items })).await;
+        write_json(
+            &mut stream,
+            200,
+            &json!({ "counts": mgr.api_counts(), "items": items }),
+        )
+        .await;
         return Ok(());
     }
 
@@ -941,29 +1005,59 @@ async fn handle_remote_conn(
         let val: Value = serde_json::from_slice(&body).unwrap_or_default();
         if let Some(magnet) = val.get("magnet").and_then(|v| v.as_str()) {
             match mgr.add_magnet(magnet, TorrentAddOptions::default()) {
-                Ok(t) => write_json(&mut stream, 200, &json!({ "mode": "magnet", "id": t.id, "torrent": t })).await,
+                Ok(t) => {
+                    write_json(
+                        &mut stream,
+                        200,
+                        &json!({ "mode": "magnet", "id": t.id, "torrent": t }),
+                    )
+                    .await
+                }
                 Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
             }
             return Ok(());
         }
         if let Some(b64) = val.get("torrent_base64").and_then(|v| v.as_str()) {
             let Some(bytes) = decode_base64(b64.trim()) else {
-                write_json(&mut stream, 400, &json!({ "error": "invalid base64 torrent" })).await;
+                write_json(
+                    &mut stream,
+                    400,
+                    &json!({ "error": "invalid base64 torrent" }),
+                )
+                .await;
                 return Ok(());
             };
             match mgr.add_torrent_bytes(&bytes, TorrentAddOptions::default()) {
-                Ok(t) => write_json(&mut stream, 200, &json!({ "mode": "torrent", "id": t.id, "torrent": t })).await,
+                Ok(t) => {
+                    write_json(
+                        &mut stream,
+                        200,
+                        &json!({ "mode": "torrent", "id": t.id, "torrent": t }),
+                    )
+                    .await
+                }
                 Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
             }
             return Ok(());
         }
-        let Some(url) = val.get("url").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
-            write_json(&mut stream, 400, &json!({ "error": "url, magnet, or torrent_base64 required" })).await;
+        let Some(url) = val
+            .get("url")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        else {
+            write_json(
+                &mut stream,
+                400,
+                &json!({ "error": "url, magnet, or torrent_base64 required" }),
+            )
+            .await;
             return Ok(());
         };
         if url.trim().to_ascii_lowercase().starts_with("magnet:?") {
             match mgr.add_magnet(url.trim(), TorrentAddOptions::default()) {
-                Ok(t) => write_json(&mut stream, 200, &json!({ "mode": "magnet", "id": t.id })).await,
+                Ok(t) => {
+                    write_json(&mut stream, 200, &json!({ "mode": "magnet", "id": t.id })).await
+                }
                 Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
             }
             return Ok(());
@@ -977,26 +1071,43 @@ async fn handle_remote_conn(
             settings: Default::default(),
             queue: val.get("queue").and_then(|v| v.as_bool()).unwrap_or(false),
             queue_id: val.get("queue_id").and_then(|v| v.as_i64()),
-            category: val.get("category").and_then(|v| v.as_str()).map(String::from),
+            category: val
+                .get("category")
+                .and_then(|v| v.as_str())
+                .map(String::from),
             note: Some(format!("Uzaktan eklendi: {}", device.name)),
             on_duplicate: None,
         };
         match mgr.add(req) {
-            Ok(rec) => write_json(&mut stream, 200, &json!({ "mode": "url", "id": rec.id, "item": mgr.to_api_item(rec) })).await,
+            Ok(rec) => {
+                write_json(
+                    &mut stream,
+                    200,
+                    &json!({ "mode": "url", "id": rec.id, "item": mgr.to_api_item(rec) }),
+                )
+                .await
+            }
             Err(e) => write_json(&mut stream, 400, &json!({ "error": e.to_string() })).await,
         }
         return Ok(());
     }
 
     // N03: Kaldığı yerden devam eden dosya parçası sorgusu (`GET /api/file/{transfer_id}`).
-    if method == "GET" && let Some(tx_id) = path.strip_prefix("/api/file/") {
+    if method == "GET"
+        && let Some(tx_id) = path.strip_prefix("/api/file/")
+    {
         let received = transfers
             .lock()
             .unwrap()
             .get(tx_id)
             .map(|t| t.received)
             .unwrap_or(0);
-        write_json(&mut stream, 200, &json!({ "transfer_id": tx_id, "received_bytes": received })).await;
+        write_json(
+            &mut stream,
+            200,
+            &json!({ "transfer_id": tx_id, "received_bytes": received }),
+        )
+        .await;
         return Ok(());
     }
 
@@ -1005,7 +1116,11 @@ async fn handle_remote_conn(
         let tx_id = headers
             .get("x-transfer-id")
             .cloned()
-            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            .filter(|s| {
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
             .unwrap_or_else(|| format!("tx-{}", random_hex(8)));
         let filename = sanitize_filename(
             headers
@@ -1131,9 +1246,13 @@ async fn handle_remote_conn(
     }
 
     // İndirme eylemleri: POST /api/downloads/{id}/{pause|resume|remove}
-    if method == "POST" && let Some(rest) = path.strip_prefix("/api/downloads/") {
+    if method == "POST"
+        && let Some(rest) = path.strip_prefix("/api/downloads/")
+    {
         let parts: Vec<&str> = rest.split('/').collect();
-        if parts.len() == 2 && let Ok(id) = parts[0].parse::<DownloadId>() {
+        if parts.len() == 2
+            && let Ok(id) = parts[0].parse::<DownloadId>()
+        {
             let res = match parts[1] {
                 "pause" => Ok(json!({ "paused": mgr.pause(id) })),
                 "resume" => mgr.resume(id).map(|_| json!({ "resumed": true })),
@@ -1149,9 +1268,13 @@ async fn handle_remote_conn(
     }
 
     // Kuyruk eylemleri: POST /api/queues/{id}/{start|stop}
-    if method == "POST" && let Some(rest) = path.strip_prefix("/api/queues/") {
+    if method == "POST"
+        && let Some(rest) = path.strip_prefix("/api/queues/")
+    {
         let parts: Vec<&str> = rest.split('/').collect();
-        if parts.len() == 2 && let Ok(qid) = parts[0].parse::<QueueId>() {
+        if parts.len() == 2
+            && let Ok(qid) = parts[0].parse::<QueueId>()
+        {
             let res = match parts[1] {
                 "start" => mgr.start_queue(qid).map(|n| json!({ "started": n })),
                 "stop" => mgr.stop_queue(qid).map(|n| json!({ "stopped": n })),

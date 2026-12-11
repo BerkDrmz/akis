@@ -191,7 +191,9 @@ pub fn archive_stem(path: &Path) -> String {
         return stem;
     }
     let lower = name.to_ascii_lowercase();
-    for suffix in [".tar.gz", ".tar.xz", ".tgz", ".txz", ".zip", ".tar", ".gz", ".xz", ".7z", ".rar"] {
+    for suffix in [
+        ".tar.gz", ".tar.xz", ".tgz", ".txz", ".zip", ".tar", ".gz", ".xz", ".7z", ".rar",
+    ] {
         if lower.ends_with(suffix) && name.len() > suffix.len() {
             return name[..name.len() - suffix.len()].to_string();
         }
@@ -379,7 +381,11 @@ fn detect_xz_binary() -> Option<PathBuf> {
             if !dir.is_absolute() {
                 continue;
             }
-            let cand = dir.join(if cfg!(target_os = "windows") { "xz.exe" } else { "xz" });
+            let cand = dir.join(if cfg!(target_os = "windows") {
+                "xz.exe"
+            } else {
+                "xz"
+            });
             if cand.is_file() {
                 return Some(cand);
             }
@@ -659,7 +665,11 @@ fn cstr_trim(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..end]).into_owned()
 }
 
-fn extract_tar_reader<R: Read>(mut reader: R, dest: &Path, test_only: bool) -> Result<usize, String> {
+fn extract_tar_reader<R: Read>(
+    mut reader: R,
+    dest: &Path,
+    test_only: bool,
+) -> Result<usize, String> {
     let mut hdr = [0u8; 512];
     let mut count = 0usize;
     let mut pending_long_name: Option<String> = None;
@@ -721,7 +731,9 @@ fn extract_tar_reader<R: Read>(mut reader: R, dest: &Path, test_only: bool) -> R
 
         // Sembolik / sabit bağ ve aygıt düğümleri güvenlik gereği reddedilir.
         if matches!(typeflag, b'1' | b'2' | b'3' | b'4' | b'6') {
-            return Err(format!("TAR içinde sembolik bağ / özel düğüm reddedildi: {raw_name}"));
+            return Err(format!(
+                "TAR içinde sembolik bağ / özel düğüm reddedildi: {raw_name}"
+            ));
         }
 
         let is_dir = typeflag == b'5' || raw_name.ends_with('/');
@@ -832,7 +844,9 @@ pub fn extract_archive(
             Ok((1, None))
         }
         ArchiveKind::TarXz => extract_xz_tar(&entry_path, &staging, settings, &passwords),
-        ArchiveKind::SingleXz => extract_single_xz(&entry_path, &staging, &stem, settings, &passwords),
+        ArchiveKind::SingleXz => {
+            extract_single_xz(&entry_path, &staging, &stem, settings, &passwords)
+        }
         ArchiveKind::SevenZip | ArchiveKind::Rar => {
             extract_with_7zip(&entry_path, &staging, settings, &passwords)
         }
@@ -1066,7 +1080,10 @@ fn audit_staging_tree(root: &Path) -> Result<usize, String> {
             let meta = fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
             if meta.file_type().is_symlink() {
                 let _ = fs::remove_file(&p);
-                return Err(format!("çıkarılan sembolik bağ reddedildi: {}", p.display()));
+                return Err(format!(
+                    "çıkarılan sembolik bağ reddedildi: {}",
+                    p.display()
+                ));
             }
             if meta.is_dir() {
                 stack.push((p, depth + 1));
@@ -1197,8 +1214,7 @@ fn test_with_7zip(
     settings: &mut ArchiveSettings,
     passwords: &[String],
 ) -> Result<ArchiveTestReport, String> {
-    let bin = detect_7zip(settings.seven_zip_path.as_deref())
-        .ok_or("7-Zip (7zz/7z) bulunamadı")?;
+    let bin = detect_7zip(settings.seven_zip_path.as_deref()).ok_or("7-Zip (7zz/7z) bulunamadı")?;
     let mut tries: Vec<Option<&str>> = vec![None];
     for p in passwords {
         tries.push(Some(p.as_str()));
@@ -1296,13 +1312,20 @@ impl Manager {
             let end_byte = data_off + dmg.compressed_size - 1;
             let resp = match client
                 .get(source_url)
-                .header(reqwest::header::RANGE, format!("bytes={data_off}-{end_byte}"))
+                .header(
+                    reqwest::header::RANGE,
+                    format!("bytes={data_off}-{end_byte}"),
+                )
                 .send()
                 .await
             {
                 Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => r,
                 Ok(r) => {
-                    failed.push(format!("{}: sunucu HTTP {} döndü", dmg.name, r.status().as_u16()));
+                    failed.push(format!(
+                        "{}: sunucu HTTP {} döndü",
+                        dmg.name,
+                        r.status().as_u16()
+                    ));
                     continue;
                 }
                 Err(e) => {
@@ -1330,7 +1353,10 @@ impl Manager {
             // Önce gelen baytların CRC-32'sini doğrula, sonra yerel ZIP içine yaz!
             let crc_ok = verify_bytes_crc(&bytes, dmg.method, dmg.expected_crc32);
             if !crc_ok {
-                failed.push(format!("{}: sunucudan gelen baytlar da CRC-32 tutmadı", dmg.name));
+                failed.push(format!(
+                    "{}: sunucudan gelen baytlar da CRC-32 tutmadı",
+                    dmg.name
+                ));
                 continue;
             }
             let mut f = fs::OpenOptions::new()

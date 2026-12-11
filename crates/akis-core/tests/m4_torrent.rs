@@ -75,7 +75,10 @@ fn torrent_create_parse_magnet_recheck_and_k08_file_safety() {
         )
         .unwrap();
     assert_ne!(rec.files[0].display_name, "a.bin");
-    assert_eq!(fs::read(&existing_file).unwrap(), b"KULLANICININ-ONEMLI-DOSYASI");
+    assert_eq!(
+        fs::read(&existing_file).unwrap(),
+        b"KULLANICININ-ONEMLI-DOSYASI"
+    );
 
     // K03: Sıralı indirme önce ilk (0) ve son parçayı seçer!
     let order = rec.next_sequential_pieces(3);
@@ -99,7 +102,10 @@ fn torrent_create_parse_magnet_recheck_and_k08_file_safety() {
     let deleted = mgr.delete_torrent(rec.id, true).unwrap();
     assert_eq!(deleted, 1);
     assert!(!written.exists());
-    assert_eq!(fs::read(&existing_file).unwrap(), b"KULLANICININ-ONEMLI-DOSYASI");
+    assert_eq!(
+        fs::read(&existing_file).unwrap(),
+        b"KULLANICININ-ONEMLI-DOSYASI"
+    );
 
     // K01 + K03: Var olan dosyaları kullan + gerçek SHA-1 yeniden denetleme!
     let rec2 = mgr
@@ -158,17 +164,39 @@ fn k05_k06_security_blocklist_ssrf_and_10mb_limit() {
     assert!(!bl.is_blocked(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
 
     // Yerel / özel ağ eşleri LPD kapalıyken reddedilir
-    assert!(!is_allowed_peer(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), &bl, false));
-    assert!(!is_allowed_peer(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)), &bl, false));
-    assert!(is_allowed_peer(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)), &bl, true));
-    assert!(is_allowed_peer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), &bl, false));
-    assert!(!is_allowed_peer(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), &bl, false));
+    assert!(!is_allowed_peer(
+        IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+        &bl,
+        false
+    ));
+    assert!(!is_allowed_peer(
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)),
+        &bl,
+        false
+    ));
+    assert!(is_allowed_peer(
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)),
+        &bl,
+        true
+    ));
+    assert!(is_allowed_peer(
+        IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+        &bl,
+        false
+    ));
+    assert!(!is_allowed_peer(
+        IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)),
+        &bl,
+        false
+    ));
 
     // Yerel tracker SSRF reddedilir
     assert!(!is_allowed_tracker_url("http://127.0.0.1:6969/announce"));
     assert!(!is_allowed_tracker_url("http://192.168.0.1/announce"));
     assert!(!is_allowed_tracker_url("http://localhost/announce"));
-    assert!(is_allowed_tracker_url("udp://tracker.opentrackr.org:1337/announce"));
+    assert!(is_allowed_tracker_url(
+        "udp://tracker.opentrackr.org:1337/announce"
+    ));
 }
 
 #[test]

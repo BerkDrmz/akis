@@ -15,7 +15,9 @@ use hickory_resolver::config::{
     CLOUDFLARE, GOOGLE, NameServerConfig, QUAD9, ResolverConfig, ServerGroup,
 };
 use hickory_resolver::net::runtime::iocompat::AsyncIoTokioAsStd;
-use hickory_resolver::net::runtime::{RuntimeProvider, TokioHandle, TokioRuntimeProvider, TokioTime};
+use hickory_resolver::net::runtime::{
+    RuntimeProvider, TokioHandle, TokioRuntimeProvider, TokioTime,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

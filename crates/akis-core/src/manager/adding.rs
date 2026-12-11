@@ -220,10 +220,7 @@ impl Manager {
         let has_debrid = self.debrid_accounts().iter().any(|a| a.enabled);
         if super::hosts::detect_hoster(&orig_url).is_some() || has_debrid {
             let cookie = header(&settings, "cookie");
-            if let Ok(Some(res)) = self
-                .resolve_link(&orig_url, cookie.as_deref(), false)
-                .await
-            {
+            if let Ok(Some(res)) = self.resolve_link(&orig_url, cookie.as_deref(), false).await {
                 effective_url = res.url;
                 resolved_by = Some(res.resolved_by);
                 for (k, v) in res.headers {
@@ -390,7 +387,11 @@ impl Manager {
         let mut list = self.logins();
         list.retain(|l| !(l.origin == origin && l.path_prefix == scope));
         list.push(login.clone());
-        list.sort_by(|a, b| a.origin.cmp(&b.origin).then(a.path_prefix.cmp(&b.path_prefix)));
+        list.sort_by(|a, b| {
+            a.origin
+                .cmp(&b.origin)
+                .then(a.path_prefix.cmp(&b.path_prefix))
+        });
         self.store.set_setting(LOGINS_KEY, &list)?;
         Ok(login)
     }

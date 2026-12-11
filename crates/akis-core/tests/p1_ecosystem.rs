@@ -47,8 +47,9 @@ fn p1_ecosystem_finder_tags_deeplink_jumplist_and_dbus() {
     let _ = fs::remove_file(&fpath);
 
     // 2. `akis://` derin bağlantı ayrıştırıcı (macOS Share / Shortcuts / Services & XDG).
-    let act = parse_deep_link("akis://add?url=https%3A%2F%2Fexample.com%2Fa.zip&queue=1&name=a.zip")
-        .unwrap();
+    let act =
+        parse_deep_link("akis://add?url=https%3A%2F%2Fexample.com%2Fa.zip&queue=1&name=a.zip")
+            .unwrap();
     assert_eq!(
         act,
         DeepLinkAction::AddUrl {

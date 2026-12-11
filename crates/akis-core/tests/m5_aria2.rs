@@ -41,7 +41,10 @@ async fn m04_aria2_rpc_auth_origin_metalink_torrent_and_shell_guard() {
     assert_eq!(parsed_ml.len(), 1);
     assert_eq!(parsed_ml[0].name, "ubuntu.iso");
     assert_eq!(parsed_ml[0].urls.len(), 2);
-    assert_eq!(parsed_ml[0].sha256.as_deref(), Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    assert_eq!(
+        parsed_ml[0].sha256.as_deref(),
+        Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    );
 
     let store = Arc::new(Store::in_memory().unwrap());
     let mgr = Manager::new(store, tmp.clone()).unwrap();
@@ -58,7 +61,10 @@ async fn m04_aria2_rpc_auth_origin_metalink_torrent_and_shell_guard() {
     let origin_resp = client
         .post(&url)
         .header("Origin", "https://evil.example")
-        .body(json!({ "jsonrpc": "2.0", "id": 1, "method": "aria2.getVersion", "params": [&tok] }).to_string())
+        .body(
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "aria2.getVersion", "params": [&tok] })
+                .to_string(),
+        )
         .send()
         .await
         .unwrap();
@@ -95,7 +101,10 @@ async fn m04_aria2_rpc_auth_origin_metalink_torrent_and_shell_guard() {
         }),
     )
     .await;
-    assert_eq!(add_res.get("result").and_then(|v| v.as_str()), Some("0123456789abcdef"));
+    assert_eq!(
+        add_res.get("result").and_then(|v| v.as_str()),
+        Some("0123456789abcdef")
+    );
 
     // getOption içinde on-download-complete olmamalı!
     let opts = rpc(
@@ -105,7 +114,10 @@ async fn m04_aria2_rpc_auth_origin_metalink_torrent_and_shell_guard() {
     )
     .await;
     assert!(opts.pointer("/result/on-download-complete").is_none());
-    assert_eq!(opts.pointer("/result/out").and_then(|v| v.as_str()), Some("dosya.bin"));
+    assert_eq!(
+        opts.pointer("/result/out").and_then(|v| v.as_str()),
+        Some("dosya.bin")
+    );
 
     // 4. addMetalink (RFC 5854)
     let ml_res = rpc(
@@ -137,10 +149,12 @@ async fn m04_aria2_rpc_auth_origin_metalink_torrent_and_shell_guard() {
         }),
     )
     .await;
-    assert!(tor_res
-        .get("result")
-        .and_then(|v| v.as_str())
-        .is_some_and(|g| g.starts_with("b0")));
+    assert!(
+        tor_res
+            .get("result")
+            .and_then(|v| v.as_str())
+            .is_some_and(|g| g.starts_with("b0"))
+    );
 
     // 6. system.multicall (getVersion + getGlobalStat)
     let mc = rpc(
@@ -160,7 +174,10 @@ async fn m04_aria2_rpc_auth_origin_metalink_torrent_and_shell_guard() {
     let arr = mc.get("result").and_then(|v| v.as_array()).unwrap();
     assert_eq!(arr.len(), 2);
     assert!(arr[0][0].get("version").is_some());
-    assert_eq!(arr[1][0].get("numWaiting").and_then(|v| v.as_str()), Some("2"));
+    assert_eq!(
+        arr[1][0].get("numWaiting").and_then(|v| v.as_str()),
+        Some("2")
+    );
 
     // 7. system.listMethods
     let methods = rpc(
@@ -169,10 +186,12 @@ async fn m04_aria2_rpc_auth_origin_metalink_torrent_and_shell_guard() {
         json!({ "jsonrpc": "2.0", "id": 7, "method": "system.listMethods", "params": [] }),
     )
     .await;
-    assert!(methods
-        .get("result")
-        .and_then(|v| v.as_array())
-        .is_some_and(|a| a.iter().any(|m| m.as_str() == Some("aria2.addMetalink"))));
+    assert!(
+        methods
+            .get("result")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|m| m.as_str() == Some("aria2.addMetalink")))
+    );
 
     srv.stop();
     let _ = fs::remove_dir_all(&tmp);

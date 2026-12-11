@@ -255,7 +255,11 @@ pub fn explain_in(code: Code, en: bool) -> Explanation {
     use Fix::*;
     let (title, why, fixes): (&str, &str, &[Fix]) = match code {
         Code::BadUrl => (
-            if en { "Invalid address" } else { "Adres geçersiz" },
+            if en {
+                "Invalid address"
+            } else {
+                "Adres geçersiz"
+            },
             if en {
                 "The link looks incomplete or malformed. Copy the link again from the page."
             } else {

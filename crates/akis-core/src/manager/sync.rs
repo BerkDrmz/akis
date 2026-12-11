@@ -142,9 +142,7 @@ fn open_payload(raw: &[u8], passphrase: &str) -> Result<SyncPayload, ManagerErro
             &mut in_out,
         )
         .map_err(|_| {
-            ManagerError::Refused(
-                "Eşitleme parolası yanlış veya dosya bütünlüğü bozulmuş.".into(),
-            )
+            ManagerError::Refused("Eşitleme parolası yanlış veya dosya bütünlüğü bozulmuş.".into())
         })?;
     let payload: SyncPayload = serde_json::from_slice(plain)
         .map_err(|e| ManagerError::Refused(format!("Eşitleme içeriği okunamadı: {e}")))?;

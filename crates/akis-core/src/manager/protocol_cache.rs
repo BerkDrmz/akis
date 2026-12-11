@@ -132,7 +132,10 @@ impl Manager {
     }
 
     /// HTTP/3 (QUIC) bağlantısı başarısız olduğunda sunucuyu zarifçe HTTP/2'ye düşürür.
-    pub fn record_h3_failure(&self, host: &str) -> Result<Option<HostProtocolProfile>, ManagerError> {
+    pub fn record_h3_failure(
+        &self,
+        host: &str,
+    ) -> Result<Option<HostProtocolProfile>, ManagerError> {
         let key = host.trim().to_ascii_lowercase();
         let mut map = self.host_protocols();
         let Some(prof) = map.get_mut(&key) else {
@@ -153,9 +156,12 @@ impl Manager {
 
     /// §13 #1: Sunucuya `HEAD` isteği göndererek anlaşılan HTTP sürümünü (h1/h2) ve `Alt-Svc`
     /// başlıklarını öğrenir ve önbelleğe kaydeder.
-    pub async fn probe_host_protocol(&self, url: &str) -> Result<HostProtocolProfile, ManagerError> {
-        let parsed = Url::parse(url)
-            .map_err(|e| ManagerError::Refused(format!("Geçersiz adres: {e}")))?;
+    pub async fn probe_host_protocol(
+        &self,
+        url: &str,
+    ) -> Result<HostProtocolProfile, ManagerError> {
+        let parsed =
+            Url::parse(url).map_err(|e| ManagerError::Refused(format!("Geçersiz adres: {e}")))?;
         let host = parsed
             .host_str()
             .ok_or_else(|| ManagerError::Refused("Adreste sunucu adı yok.".into()))?
@@ -174,10 +180,7 @@ impl Manager {
             reqwest::Version::HTTP_2 => HttpProtocol::Http2,
             _ => HttpProtocol::Http1,
         };
-        let alt_hdr = resp
-            .headers()
-            .get("alt-svc")
-            .and_then(|v| v.to_str().ok());
+        let alt_hdr = resp.headers().get("alt-svc").and_then(|v| v.to_str().ok());
         self.record_host_protocol(&host, negotiated, alt_hdr)
     }
 }

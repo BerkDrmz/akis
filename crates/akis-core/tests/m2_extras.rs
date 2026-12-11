@@ -102,9 +102,9 @@ async fn private_download_uses_cookie_in_memory_without_persisting_to_db() {
                 let mut buf = [0u8; 4096];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let has_cookie = req
-                    .lines()
-                    .any(|l| l.to_ascii_lowercase().contains("cookie:") && l.contains("secret-tok-987"));
+                let has_cookie = req.lines().any(|l| {
+                    l.to_ascii_lowercase().contains("cookie:") && l.contains("secret-tok-987")
+                });
                 let resp = if has_cookie {
                     format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -161,7 +161,12 @@ async fn private_download_uses_cookie_in_memory_without_persisting_to_db() {
     srv.abort();
 
     // İndirme bellekteki çerezle başarıyla bitmiş ve listede kalmış olmalı.
-    let done = mgr.list().unwrap().into_iter().find(|r| r.id == rec.id).unwrap();
+    let done = mgr
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == rec.id)
+        .unwrap();
     assert_eq!(done.status, Status::Done);
     assert!(done.settings.private);
     assert_eq!(std::fs::read(done.path.as_ref().unwrap()).unwrap(), payload);
@@ -263,7 +268,12 @@ async fn sync_queue_rechecks_server_and_redownloads_only_when_changed() {
     mgr.start_queue(SYNC_QUEUE).unwrap();
     mgr.wait_idle(Duration::from_secs(5)).await;
 
-    let r1 = mgr.list().unwrap().into_iter().find(|r| r.id == rec.id).unwrap();
+    let r1 = mgr
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == rec.id)
+        .unwrap();
     assert_eq!(r1.status, Status::Done);
     assert_eq!(r1.queue_id, Some(SYNC_QUEUE));
     let file_path = r1.path.clone().unwrap();
@@ -281,7 +291,12 @@ async fn sync_queue_rechecks_server_and_redownloads_only_when_changed() {
     version.store(2, Ordering::SeqCst);
     mgr.start_queue(SYNC_QUEUE).unwrap();
     mgr.wait_idle(Duration::from_secs(5)).await;
-    let r3 = mgr.list().unwrap().into_iter().find(|r| r.id == rec.id).unwrap();
+    let r3 = mgr
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == rec.id)
+        .unwrap();
     assert_eq!(r3.status, Status::Done);
     assert_eq!(r3.queue_id, Some(SYNC_QUEUE));
     assert!(get_hits.load(Ordering::SeqCst) > gets_after_first);

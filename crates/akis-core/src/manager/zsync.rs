@@ -239,7 +239,10 @@ pub async fn apply_delta_update(
     let tmp_path = out_path.with_extension("delta.tmp");
     let mut out_file =
         File::create(&tmp_path).map_err(|e| format!("Geçici hedef açılamadı: {e}"))?;
-    let mut old_file = old_path.is_file().then(|| File::open(old_path).ok()).flatten();
+    let mut old_file = old_path
+        .is_file()
+        .then(|| File::open(old_path).ok())
+        .flatten();
     let mut full_hasher = Sha256::new();
     let mut read_buf = vec![0u8; manifest.block_size];
 
@@ -278,8 +281,7 @@ pub async fn apply_delta_update(
         let _ = fs::remove_file(&tmp_path);
         return Err("Delta güncelleme tam dosya SHA-256 doğrulamasından geçemedi.".into());
     }
-    fs::rename(&tmp_path, out_path)
-        .map_err(|e| format!("Delta dosyası yerine taşınamadı: {e}"))?;
+    fs::rename(&tmp_path, out_path).map_err(|e| format!("Delta dosyası yerine taşınamadı: {e}"))?;
 
     let saved_pct = if manifest.total_size > 0 {
         (plan.reused_bytes as f64 / manifest.total_size as f64) * 100.0

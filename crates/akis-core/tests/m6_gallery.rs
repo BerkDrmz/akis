@@ -132,7 +132,11 @@ async fn j01_j02_gallery_sites_cap_resume_only_new_and_keep_folder_on_remove() {
         .unwrap();
     assert_eq!(rec2.id, rec.id);
     let run2 = mgr
-        .download_gallery_items(rec2.id, all_images.clone(), Arc::new(AtomicBool::new(false)))
+        .download_gallery_items(
+            rec2.id,
+            all_images.clone(),
+            Arc::new(AtomicBool::new(false)),
+        )
         .await
         .unwrap();
     assert_eq!(run2.newly_downloaded, 3);

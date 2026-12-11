@@ -83,7 +83,11 @@ fn is_sha256_hex(s: &str) -> bool {
 
 /// §13 #19: GNU (`<hex>  dosya`, `<hex> *yol/dosya`), BSD (`SHA256 (dosya) = <hex>`) ve
 /// tek satırlık çıplak `.sha256` biçimlerini ayrıştırır.
-pub fn parse_checksum_manifest(text: &str, target_filename: &str, allow_bare_single: bool) -> Option<String> {
+pub fn parse_checksum_manifest(
+    text: &str,
+    target_filename: &str,
+    allow_bare_single: bool,
+) -> Option<String> {
     let target_base = Path::new(target_filename)
         .file_name()
         .and_then(|s| s.to_str())
@@ -154,7 +158,12 @@ pub fn sidecar_candidates(download_url: &str) -> (Vec<(String, bool)>, Vec<Strin
     ];
     if let Ok(dir_url) = base_no_query.join("./") {
         let d = dir_url.as_str().trim_end_matches('/');
-        for name in ["SHA256SUMS", "SHA256SUMS.txt", "sha256sums.txt", "CHECKSUMS"] {
+        for name in [
+            "SHA256SUMS",
+            "SHA256SUMS.txt",
+            "sha256sums.txt",
+            "CHECKSUMS",
+        ] {
             checksums.push((format!("{d}/{name}"), false));
         }
     }
@@ -214,7 +223,9 @@ impl Manager {
         if let Ok(all) = self.list() {
             for r in all {
                 if r.id != id
-                    && r.sha256.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&sha))
+                    && r.sha256
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(&sha))
                     && let Some(ref p) = r.path
                     && p.is_file()
                     && p != path
@@ -263,13 +274,17 @@ impl Manager {
         let mut checksum_source: Option<String> = None;
         let mut expected_sha: Option<String> = None;
         for (cand_url, allow_bare) in checksum_cands {
-            let Ok(Ok(resp)) = tokio::time::timeout(SIDECAR_TIMEOUT, client.get(&cand_url).send()).await else {
+            let Ok(Ok(resp)) =
+                tokio::time::timeout(SIDECAR_TIMEOUT, client.get(&cand_url).send()).await
+            else {
                 continue;
             };
             if !resp.status().is_success() {
                 continue;
             }
-            let Ok(bytes) = resp.bytes().await else { continue };
+            let Ok(bytes) = resp.bytes().await else {
+                continue;
+            };
             if bytes.len() > MAX_SIDECAR_BYTES {
                 continue;
             }
@@ -281,12 +296,16 @@ impl Manager {
             }
         }
 
-        let checksum_matched = expected_sha.as_ref().map(|exp| exp.eq_ignore_ascii_case(&actual_sha));
+        let checksum_matched = expected_sha
+            .as_ref()
+            .map(|exp| exp.eq_ignore_ascii_case(&actual_sha));
 
         let mut signature_url: Option<String> = None;
         let mut signature_status = SignatureStatus::NotFound;
         for sig_url in sig_cands {
-            let Ok(Ok(resp)) = tokio::time::timeout(SIDECAR_TIMEOUT, client.head(&sig_url).send()).await else {
+            let Ok(Ok(resp)) =
+                tokio::time::timeout(SIDECAR_TIMEOUT, client.head(&sig_url).send()).await
+            else {
                 continue;
             };
             if resp.status().is_success() {

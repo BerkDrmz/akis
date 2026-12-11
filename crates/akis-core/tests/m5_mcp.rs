@@ -77,17 +77,43 @@ fn m05_mcp_stdio_lifecycle_and_all_core_tools() {
         .collect();
     // 9 girdiden 1'i notification olduğu için 8 yanıt döner.
     assert_eq!(resps.len(), 8);
-    assert_eq!(resps[0].pointer("/result/serverInfo/name").and_then(|v| v.as_str()), Some("akis-mcp"));
+    assert_eq!(
+        resps[0]
+            .pointer("/result/serverInfo/name")
+            .and_then(|v| v.as_str()),
+        Some("akis-mcp")
+    );
 
     // tools/list: 16 araç ve `remove` üzerinde destructiveHint=true
-    let tools = resps[1].pointer("/result/tools").and_then(|v| v.as_array()).unwrap();
+    let tools = resps[1]
+        .pointer("/result/tools")
+        .and_then(|v| v.as_array())
+        .unwrap();
     assert!(tools.len() >= 15);
-    let rm_tool = tools.iter().find(|t| t.get("name").and_then(|v| v.as_str()) == Some("remove")).unwrap();
-    assert_eq!(rm_tool.pointer("/annotations/destructiveHint").and_then(|v| v.as_bool()), Some(true));
+    let rm_tool = tools
+        .iter()
+        .find(|t| t.get("name").and_then(|v| v.as_str()) == Some("remove"))
+        .unwrap();
+    assert_eq!(
+        rm_tool
+            .pointer("/annotations/destructiveHint")
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
 
     // add_download (private=true)
-    assert_eq!(resps[2].pointer("/result/isError").and_then(|v| v.as_bool()), Some(false));
-    assert_eq!(resps[2].pointer("/result/structuredContent/item/private").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(
+        resps[2]
+            .pointer("/result/isError")
+            .and_then(|v| v.as_bool()),
+        Some(false)
+    );
+    assert_eq!(
+        resps[2]
+            .pointer("/result/structuredContent/item/private")
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
 
     // search_downloads
     assert_eq!(
@@ -100,13 +126,25 @@ fn m05_mcp_stdio_lifecycle_and_all_core_tools() {
 
     // dry_run_rule
     assert_eq!(
-        resps[4].pointer("/result/structuredContent/matched_rule/site").and_then(|v| v.as_str()),
+        resps[4]
+            .pointer("/result/structuredContent/matched_rule/site")
+            .and_then(|v| v.as_str()),
         Some("*.example.org")
     );
 
     // get_stats + remove
-    assert_eq!(resps[6].pointer("/result/structuredContent/counts/total").and_then(|v| v.as_u64()), Some(1));
-    assert_eq!(resps[7].pointer("/result/structuredContent/removed").and_then(|v| v.as_u64()), Some(1));
+    assert_eq!(
+        resps[6]
+            .pointer("/result/structuredContent/counts/total")
+            .and_then(|v| v.as_u64()),
+        Some(1)
+    );
+    assert_eq!(
+        resps[7]
+            .pointer("/result/structuredContent/removed")
+            .and_then(|v| v.as_u64()),
+        Some(1)
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }

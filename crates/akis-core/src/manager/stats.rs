@@ -170,11 +170,19 @@ pub fn compute_stats(records: &[Record], window: StatsWindow, now: i64) -> Stats
         })
         .collect();
 
-    let mut fastest_hosts: Vec<HostStat> = host_list.iter().filter(|h| h.avg_bps > 0).cloned().collect();
+    let mut fastest_hosts: Vec<HostStat> = host_list
+        .iter()
+        .filter(|h| h.avg_bps > 0)
+        .cloned()
+        .collect();
     fastest_hosts.sort_by_key(|a| std::cmp::Reverse(a.avg_bps));
     fastest_hosts.truncate(8);
 
-    let mut slowest_hosts: Vec<HostStat> = host_list.iter().filter(|h| h.avg_bps > 0).cloned().collect();
+    let mut slowest_hosts: Vec<HostStat> = host_list
+        .iter()
+        .filter(|h| h.avg_bps > 0)
+        .cloned()
+        .collect();
     slowest_hosts.sort_by_key(|a| a.avg_bps);
     slowest_hosts.truncate(8);
 
@@ -184,7 +192,11 @@ pub fn compute_stats(records: &[Record], window: StatsWindow, now: i64) -> Stats
 
     let mut categories: Vec<CategoryStat> = cats
         .into_iter()
-        .map(|(category, (count, bytes))| CategoryStat { category, count, bytes })
+        .map(|(category, (count, bytes))| CategoryStat {
+            category,
+            count,
+            bytes,
+        })
         .collect();
     categories.sort_by_key(|a| std::cmp::Reverse(a.bytes));
 
@@ -236,7 +248,11 @@ impl Manager {
                 delta_ms: None,
             });
         }
-        for pl in self.pipeline_logs().into_iter().filter(|l| l.download_id == id) {
+        for pl in self
+            .pipeline_logs()
+            .into_iter()
+            .filter(|l| l.download_id == id)
+        {
             events.push(TimelineEvent {
                 at: pl.at.saturating_mul(1000),
                 kind: format!("pipeline:{}", pl.action),

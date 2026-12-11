@@ -159,7 +159,11 @@ async fn m5_openapi31_scoped_tokens_and_rfc6455_websocket_stream() {
         })
         .unwrap();
     let live_msg = read_ws_text_frame(&mut ws).await;
-    assert!(live_msg.contains("ws-event.bin") || live_msg.contains("updated") || live_msg.contains("added"));
+    assert!(
+        live_msg.contains("ws-event.bin")
+            || live_msg.contains("updated")
+            || live_msg.contains("added")
+    );
     drop(ws);
 
     // 5. Yeni REST uç noktaları: /api/v1/{throttle,quota,protocols,plugins} + kapsam denetimi.
@@ -183,7 +187,12 @@ async fn m5_openapi31_scoped_tokens_and_rfc6455_websocket_stream() {
         .unwrap();
     assert_eq!(put_rw.status(), 200);
 
-    for path in ["/api/v1/throttle", "/api/v1/quota", "/api/v1/protocols", "/api/v1/plugins"] {
+    for path in [
+        "/api/v1/throttle",
+        "/api/v1/quota",
+        "/api/v1/protocols",
+        "/api/v1/plugins",
+    ] {
         let resp = client
             .get(format!("{base}{path}"))
             .bearer_auth(&read_tok)

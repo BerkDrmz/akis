@@ -24,7 +24,9 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     assert!(is_lan_ip("fd12:3456:789a::1".parse::<IpAddr>().unwrap()));
     assert!(!is_lan_ip("8.8.8.8".parse::<IpAddr>().unwrap()));
     assert!(!is_lan_ip("1.1.1.1".parse::<IpAddr>().unwrap()));
-    assert!(!is_lan_ip("2001:4860:4860::8888".parse::<IpAddr>().unwrap()));
+    assert!(!is_lan_ip(
+        "2001:4860:4860::8888".parse::<IpAddr>().unwrap()
+    ));
 
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -64,7 +66,11 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     assert_eq!(cors_resp.status().as_u16(), 403);
 
     // 4. Yetkisiz istek 401 dönmeli
-    let unauth = http.get(format!("{base}/api/downloads")).send().await.unwrap();
+    let unauth = http
+        .get(format!("{base}/api/downloads"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(unauth.status().as_u16(), 401);
 
     // 5. 6 haneli kod + QR URI üret ve gönderici cihazla eşleştir
@@ -90,7 +96,9 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
 
     // 6. N03: 4 MiB'tan büyük (4.5 MiB → 2 parça) dosyayı SHA-256 doğrulamasıyla gönder!
     let payload_len = SEND_CHUNK_BYTES + 512 * 1024;
-    let payload: Vec<u8> = (0..payload_len).map(|i| ((i * 31 + 7) % 251) as u8).collect();
+    let payload: Vec<u8> = (0..payload_len)
+        .map(|i| ((i * 31 + 7) % 251) as u8)
+        .collect();
     let expected_sha = hex::encode(Sha256::digest(&payload));
     let src_file = send_dir.join("buyuk-paket.bin");
     std::fs::write(&src_file, &payload).unwrap();
@@ -130,7 +138,10 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
         .header("X-File-Name", "bozuk.bin")
         .header("X-Total-Size", "4")
         .header("X-Chunk-Offset", "0")
-        .header("X-File-Sha256", "0000000000000000000000000000000000000000000000000000000000000000")
+        .header(
+            "X-File-Sha256",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        )
         .body(b"TEST".to_vec())
         .send()
         .await
@@ -159,7 +170,10 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     assert!(receiver.unpair_device(&devs[0].id).unwrap());
     assert!(
         sender
-            .send_to_peer(&peer.id, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
+            .send_to_peer(
+                &peer.id,
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+            )
             .await
             .is_err()
     );

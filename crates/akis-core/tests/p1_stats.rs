@@ -52,13 +52,45 @@ fn p1_stats_windows_host_leaderboard_success_rate_and_categories() {
     let day = 86_400_000i64;
     let records = vec![
         // Bugün hızlı sunucu (50 MB / 5 sn = 10 MB/s)
-        mk_rec(1, "https://fast.cdn.example/a.iso", Status::Done, 50_000_000, 5_000, now - 1000, "Arşiv"),
+        mk_rec(
+            1,
+            "https://fast.cdn.example/a.iso",
+            Status::Done,
+            50_000_000,
+            5_000,
+            now - 1000,
+            "Arşiv",
+        ),
         // Bugün yavaş sunucu (2 MB / 10 sn = 200 KB/s)
-        mk_rec(2, "https://slow.mirror.example/b.zip", Status::Done, 2_000_000, 10_000, now - 2000, "Arşiv"),
+        mk_rec(
+            2,
+            "https://slow.mirror.example/b.zip",
+            Status::Done,
+            2_000_000,
+            10_000,
+            now - 2000,
+            "Arşiv",
+        ),
         // Bugün başarısız
-        mk_rec(3, "https://broken.example/c.bin", Status::Failed, 0, 1_000, now - 3000, "Genel"),
+        mk_rec(
+            3,
+            "https://broken.example/c.bin",
+            Status::Failed,
+            0,
+            1_000,
+            now - 3000,
+            "Genel",
+        ),
         // 10 gün önce (gün ve hafta dışı, ay içi!)
-        mk_rec(4, "https://fast.cdn.example/old.mp4", Status::Done, 100_000_000, 10_000, now - 10 * day, "Video"),
+        mk_rec(
+            4,
+            "https://fast.cdn.example/old.mp4",
+            Status::Done,
+            100_000_000,
+            10_000,
+            now - 10 * day,
+            "Video",
+        ),
     ];
 
     let day_stats = compute_stats(&records, StatsWindow::Day, now);

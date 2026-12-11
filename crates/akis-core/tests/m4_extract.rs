@@ -107,7 +107,10 @@ fn rejects_path_traversal_absolute_and_reserved_names() {
     ] {
         assert!(safe_entry_path(bad).is_err(), "should reject {bad}");
     }
-    assert_eq!(safe_entry_path("sub/file.txt").unwrap(), PathBuf::from("sub/file.txt"));
+    assert_eq!(
+        safe_entry_path("sub/file.txt").unwrap(),
+        PathBuf::from("sub/file.txt")
+    );
 }
 
 #[test]

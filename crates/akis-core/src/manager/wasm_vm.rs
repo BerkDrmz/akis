@@ -41,7 +41,10 @@ impl std::fmt::Display for WasmTrap {
         match self {
             Self::InvalidModule(s) => write!(f, "Geçersiz WASM modülü: {s}"),
             Self::ExportNotFound(s) => write!(f, "WASM dışa aktarımı bulunamadı: `{s}`"),
-            Self::OutOfFuel => write!(f, "WASM eklentisi yakıt sınırını aştı (sonsuz döngü koruması)."),
+            Self::OutOfFuel => write!(
+                f,
+                "WASM eklentisi yakıt sınırını aştı (sonsuz döngü koruması)."
+            ),
             Self::CallStackExhausted => write!(f, "WASM çağrı yığını taşması."),
             Self::MemoryOutOfBounds => write!(f, "WASM doğrusal bellek sınır dışı erişimi."),
             Self::DivisionByZero => write!(f, "WASM sıfıra bölme hatası."),
@@ -176,7 +179,9 @@ fn read_valtype(b: u8) -> Result<ValType, WasmTrap> {
 fn read_utf8<'a>(data: &'a [u8], pos: &mut usize, end: usize) -> Result<&'a str, WasmTrap> {
     let len = read_uleb(data, pos)? as usize;
     if *pos + len > end {
-        return Err(WasmTrap::InvalidModule("UTF-8 alanı bölüm sonunu aşıyor".into()));
+        return Err(WasmTrap::InvalidModule(
+            "UTF-8 alanı bölüm sonunu aşıyor".into(),
+        ));
     }
     let s = std::str::from_utf8(&data[*pos..*pos + len])
         .map_err(|_| WasmTrap::InvalidModule("geçersiz UTF-8 dizesi".into()))?;
@@ -288,7 +293,9 @@ fn parse_module(bytes: &[u8]) -> Result<ParsedModule, WasmTrap> {
             5 => {
                 let count = read_uleb(bytes, &mut cur)?;
                 if count > 1 {
-                    return Err(WasmTrap::InvalidModule("en çok 1 doğrusal bellek desteklenir".into()));
+                    return Err(WasmTrap::InvalidModule(
+                        "en çok 1 doğrusal bellek desteklenir".into(),
+                    ));
                 }
                 if count == 1 {
                     let flags = bytes[cur];
@@ -352,16 +359,22 @@ fn parse_module(bytes: &[u8]) -> Result<ParsedModule, WasmTrap> {
                 for _ in 0..count {
                     let mode = read_uleb(bytes, &mut cur)?;
                     if mode != 0 {
-                        return Err(WasmTrap::InvalidModule("yalnızca aktif veri segmenti desteklenir".into()));
+                        return Err(WasmTrap::InvalidModule(
+                            "yalnızca aktif veri segmenti desteklenir".into(),
+                        ));
                     }
                     // offset expr: i32.const <off> end (0x41 ... 0x0b)
                     if bytes.get(cur) != Some(&0x41) {
-                        return Err(WasmTrap::InvalidModule("veri segmenti i32.const ofseti bekleniyordu".into()));
+                        return Err(WasmTrap::InvalidModule(
+                            "veri segmenti i32.const ofseti bekleniyordu".into(),
+                        ));
                     }
                     cur += 1;
                     let offset = read_sleb_i32(bytes, &mut cur)?;
                     if offset < 0 || bytes.get(cur) != Some(&0x0b) {
-                        return Err(WasmTrap::InvalidModule("geçersiz veri segmenti ofseti".into()));
+                        return Err(WasmTrap::InvalidModule(
+                            "geçersiz veri segmenti ofseti".into(),
+                        ));
                     }
                     cur += 1;
                     let dlen = read_uleb(bytes, &mut cur)? as usize;
@@ -546,9 +559,7 @@ impl<'a> WasmSandbox<'a> {
     }
 
     pub fn read_memory(&self, offset: usize, len: usize) -> Result<&[u8], WasmTrap> {
-        let end = offset
-            .checked_add(len)
-            .ok_or(WasmTrap::MemoryOutOfBounds)?;
+        let end = offset.checked_add(len).ok_or(WasmTrap::MemoryOutOfBounds)?;
         if end > self.memory.len() {
             return Err(WasmTrap::MemoryOutOfBounds);
         }
@@ -617,9 +628,12 @@ impl<'a> WasmSandbox<'a> {
         match (imp.module.as_str(), imp.name.as_str()) {
             ("env", "akis_log") => {
                 if args.len() != 2 {
-                    return Err(WasmTrap::InvalidModule("akis_log(ptr, len) 2 argüman ister".into()));
+                    return Err(WasmTrap::InvalidModule(
+                        "akis_log(ptr, len) 2 argüman ister".into(),
+                    ));
                 }
-                let ptr = usize::try_from(args[0] as i32).map_err(|_| WasmTrap::MemoryOutOfBounds)?;
+                let ptr =
+                    usize::try_from(args[0] as i32).map_err(|_| WasmTrap::MemoryOutOfBounds)?;
                 let len = (usize::try_from(args[1] as i32)
                     .map_err(|_| WasmTrap::MemoryOutOfBounds)?)
                 .min(MAX_LOG_ENTRY_BYTES);
@@ -635,8 +649,10 @@ impl<'a> WasmSandbox<'a> {
                         "akis_http_check(ptr, len) 2 argüman ister".into(),
                     ));
                 }
-                let ptr = usize::try_from(args[0] as i32).map_err(|_| WasmTrap::MemoryOutOfBounds)?;
-                let len = usize::try_from(args[1] as i32).map_err(|_| WasmTrap::MemoryOutOfBounds)?;
+                let ptr =
+                    usize::try_from(args[0] as i32).map_err(|_| WasmTrap::MemoryOutOfBounds)?;
+                let len =
+                    usize::try_from(args[1] as i32).map_err(|_| WasmTrap::MemoryOutOfBounds)?;
                 let url = std::str::from_utf8(self.read_memory(ptr, len)?)
                     .map_err(|_| WasmTrap::InvalidModule("HTTP URL geçersiz UTF-8".into()))?;
                 enforce_http_capability(self.manifest, url).map_err(WasmTrap::CapabilityDenied)?;

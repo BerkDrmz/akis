@@ -5,16 +5,16 @@
 //! çağrılmalıdır (görev başlatırlar).
 
 mod adding;
-mod archive;
-mod diagnose;
-mod files;
 pub mod api;
+mod archive;
 pub mod aria2;
 pub mod bencode;
 pub mod bt_extra;
 pub mod cnl;
+mod diagnose;
 pub mod ecosystem;
 pub mod extract;
+mod files;
 pub mod gallery;
 pub mod grabber;
 pub mod hosts;
@@ -26,9 +26,11 @@ pub mod metered;
 pub mod pac;
 pub mod pipeline;
 pub mod plugins;
+mod preview;
 pub mod priority;
 pub mod protocol_cache;
 pub mod protocols;
+mod queues;
 pub mod remote;
 pub mod stats;
 pub mod streams;
@@ -38,13 +40,11 @@ pub mod tools;
 pub mod torrent;
 pub mod torrent_rss;
 pub mod torrent_stream;
+mod transfer;
+mod trash;
 pub mod video;
 pub mod wasm_vm;
 pub mod zsync;
-mod preview;
-mod queues;
-mod transfer;
-mod trash;
 
 pub use adding::{
     AddSummary, BulkOptions, ImportedList, Inspection, Login, Recent, TargetCheck, entry_settings,
@@ -1076,7 +1076,8 @@ impl Manager {
         let mut opts = self.options_for(&rec.url, rec.dir.clone(), &rec.settings);
         if let Some(priv_hdrs) = self.private_headers.lock().unwrap().get(&rec.id).cloned() {
             for (k, v) in priv_hdrs {
-                opts.headers.retain(|(b, _)| !b.eq_ignore_ascii_case(k.trim()));
+                opts.headers
+                    .retain(|(b, _)| !b.eq_ignore_ascii_case(k.trim()));
                 opts.headers.push((k, v));
             }
         }

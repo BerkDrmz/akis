@@ -270,9 +270,9 @@ impl Manager {
                         false
                     }
                     Err(e) => {
-                        let _ = self
-                            .store
-                            .log(rec.id, "sync", Some(&format!("denetlenemedi: {e}")));
+                        let _ =
+                            self.store
+                                .log(rec.id, "sync", Some(&format!("denetlenemedi: {e}")));
                         false
                     }
                 }
@@ -282,9 +282,11 @@ impl Manager {
                 && self.store.prepare_redownload(rec.id, old).is_ok()
                 && self.store.set_status(rec.id, Status::Queued, None).is_ok()
             {
-                let _ = self
-                    .store
-                    .log(rec.id, "sync", Some("sunucuda değişti; yeniden indiriliyor"));
+                let _ = self.store.log(
+                    rec.id,
+                    "sync",
+                    Some("sunucuda değişti; yeniden indiriliyor"),
+                );
                 self.emit_record(rec.id);
                 self.pump(id);
             }

@@ -179,9 +179,7 @@ fn extract_sha256_hash(block: &str) -> Option<String> {
         let elem = &after[..end];
         let is_sha256 = extract_attr(elem, "type")
             .is_some_and(|t| t.eq_ignore_ascii_case("sha-256") || t.eq_ignore_ascii_case("sha256"));
-        if is_sha256
-            && let Some(gt) = elem.find('>')
-        {
+        if is_sha256 && let Some(gt) = elem.find('>') {
             let h = elem[gt + 1..].trim().to_ascii_lowercase();
             if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Some(h);
@@ -316,7 +314,9 @@ impl Manager {
             .read()
             .unwrap()
             .set(ARIA2_SECRET_KEY, &tok)
-            .map_err(|e| ManagerError::Refused(format!("aria2 gizli anahtarı kaydedilemedi: {e}")))?;
+            .map_err(|e| {
+                ManagerError::Refused(format!("aria2 gizli anahtarı kaydedilemedi: {e}"))
+            })?;
         Ok(tok)
     }
 
@@ -390,7 +390,8 @@ async fn handle_rpc_conn(
             break pos;
         }
         if buf.len() > 32 * 1024 {
-            return write_http_json(&mut stream, 431, &json!({ "error": "Headers too large" })).await;
+            return write_http_json(&mut stream, 431, &json!({ "error": "Headers too large" }))
+                .await;
         }
     };
 
@@ -440,7 +441,8 @@ async fn handle_rpc_conn(
         }
         body.extend_from_slice(&tmp[..n]);
         if body.len() > MAX_RPC_BODY {
-            return write_http_json(&mut stream, 413, &json!({ "error": "Payload Too Large" })).await;
+            return write_http_json(&mut stream, 413, &json!({ "error": "Payload Too Large" }))
+                .await;
         }
     }
     body.truncate(content_len.min(MAX_RPC_BODY));
@@ -508,7 +510,12 @@ fn dispatch_rpc(
         for c in calls {
             let m = c.get("methodName").and_then(|v| v.as_str()).unwrap_or("");
             let p = c.get("params").cloned().unwrap_or_else(|| json!([]));
-            let r = dispatch_rpc(mgr, secret, rt, json!({ "id": 1, "method": m, "params": p }));
+            let r = dispatch_rpc(
+                mgr,
+                secret,
+                rt,
+                json!({ "id": 1, "method": m, "params": p }),
+            );
             if let Some(res) = r.get("result") {
                 results.push(json!([res]));
             } else if let Some(err) = r.get("error") {
@@ -598,7 +605,8 @@ fn execute_aria2_method(
                 rt.lock().unwrap().per_gid_options.insert(gid.clone(), opts);
                 return Ok(Value::String(gid));
             }
-            let (req, custom_gid) = build_add_request(primary, uris.into_iter().skip(1).collect(), &opts);
+            let (req, custom_gid) =
+                build_add_request(primary, uris.into_iter().skip(1).collect(), &opts);
             let rec = mgr.add(req).map_err(|e| (1, e.to_string()))?;
             let gid = custom_gid.unwrap_or_else(|| gid_for_download(rec.id));
             let mut g = rt.lock().unwrap();
@@ -706,17 +714,19 @@ fn execute_aria2_method(
                 return Ok(Value::String(gid.to_string()));
             }
             if let Some(tid) = rt.lock().unwrap().resolve_torrent_id(gid) {
-                mgr.delete_torrent(tid, false).map_err(|e| (1, e.to_string()))?;
+                mgr.delete_torrent(tid, false)
+                    .map_err(|e| (1, e.to_string()))?;
                 return Ok(Value::String(gid.to_string()));
             }
             Err((1, "GID bulunamadı".into()))
         }
         "aria2.tellStatus" => {
             let gid = req_gid(args)?;
-            let keys: Option<Vec<String>> = args
-                .get(1)
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+            let keys: Option<Vec<String>> = args.get(1).and_then(|v| v.as_array()).map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            });
             if let Some(did) = rt.lock().unwrap().resolve_download_id(gid) {
                 let rec = mgr
                     .list()
@@ -724,7 +734,10 @@ fn execute_aria2_method(
                     .into_iter()
                     .find(|r| r.id == did)
                     .ok_or((1, "GID bulunamadı".into()))?;
-                return Ok(filter_keys(record_to_aria2_status(&rec, gid), keys.as_deref()));
+                return Ok(filter_keys(
+                    record_to_aria2_status(&rec, gid),
+                    keys.as_deref(),
+                ));
             }
             Err((1, "GID bulunamadı".into()))
         }
@@ -760,7 +773,9 @@ fn execute_aria2_method(
                 .list()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|r| matches!(r.status, Status::Done | Status::Failed) && !purged.contains(&r.id))
+                .filter(|r| {
+                    matches!(r.status, Status::Done | Status::Failed) && !purged.contains(&r.id)
+                })
                 .skip(offset)
                 .take(num)
                 .map(|r| record_to_aria2_status(&r, &gid_for_download(r.id)))
@@ -953,7 +968,10 @@ fn build_add_request(
         .and_then(|s| s.parse::<usize>().ok());
     let expected_sha256 = opts
         .get("checksum")
-        .and_then(|c| c.strip_prefix("sha-256=").or_else(|| c.strip_prefix("SHA-256=")))
+        .and_then(|c| {
+            c.strip_prefix("sha-256=")
+                .or_else(|| c.strip_prefix("SHA-256="))
+        })
         .map(|s| s.trim().to_ascii_lowercase());
     let custom_gid = opts
         .get("gid")

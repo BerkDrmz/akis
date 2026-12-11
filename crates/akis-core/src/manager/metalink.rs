@@ -194,7 +194,9 @@ pub fn parse_metalink4(xml: &str) -> Result<Vec<MetalinkFile>, String> {
                 });
             }
             if let Some(s) = body_without_pieces.to_ascii_lowercase().find("<pieces")
-                && let Some(e) = body_without_pieces[s..].to_ascii_lowercase().find("</pieces>")
+                && let Some(e) = body_without_pieces[s..]
+                    .to_ascii_lowercase()
+                    .find("</pieces>")
             {
                 body_without_pieces.replace_range(s..s + e + "</pieces>".len(), "");
             }
@@ -454,11 +456,10 @@ impl Manager {
             .network()
             .client(url.starts_with("http://"))
             .map_err(|e| ManagerError::Refused(e.to_string()))?;
-        let resp = client
-            .head(url)
-            .send()
-            .await
-            .map_err(|e| ManagerError::Refused(format!("RFC 6249 HEAD isteği başarısız: {e}")))?;
+        let resp =
+            client.head(url).send().await.map_err(|e| {
+                ManagerError::Refused(format!("RFC 6249 HEAD isteği başarısız: {e}"))
+            })?;
         let mut hdrs = Vec::new();
         for (k, v) in resp.headers() {
             if let Ok(s) = v.to_str() {
@@ -481,8 +482,7 @@ impl Manager {
             let Some(primary) = mf.mirrors.first() else {
                 continue;
             };
-            let secondary: Vec<String> =
-                mf.mirrors.iter().skip(1).map(|m| m.url.clone()).collect();
+            let secondary: Vec<String> = mf.mirrors.iter().skip(1).map(|m| m.url.clone()).collect();
             let rec = self.add(AddRequest {
                 url: primary.url.clone(),
                 dir: dir.clone(),

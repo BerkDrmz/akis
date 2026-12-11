@@ -85,7 +85,10 @@ fn cmd_torrent_info(a: &Args) -> i32 {
         match akis_core::manager::torrent::parse_torrent(&bytes) {
             Ok(meta) => {
                 if a.json {
-                    println!("{}", serde_json::to_string_pretty(&meta).unwrap_or_default());
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&meta).unwrap_or_default()
+                    );
                 } else {
                     println!(
                         "{} · hash: {}\nBoyut: {} · {} parça ({}) · {} dosya · {} tracker",
@@ -134,7 +137,10 @@ fn cmd_torrent_create(a: &Args) -> i32 {
         Ok((bytes, meta)) => match std::fs::write(&out_path, &bytes) {
             Ok(()) => {
                 if a.json {
-                    println!("{}", serde_json::to_string_pretty(&meta).unwrap_or_default());
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&meta).unwrap_or_default()
+                    );
                 } else {
                     println!(
                         "oluşturuldu: {} ({} · hash: {} · {} parça)",
@@ -256,7 +262,9 @@ fn cmd_status(a: &Args) -> i32 {
                 r.id,
                 r.status,
                 r.name.as_deref().unwrap_or(&r.url),
-                r.size.map(|s| human(s as f64)).unwrap_or_else(|| "—".into())
+                r.size
+                    .map(|s| human(s as f64))
+                    .unwrap_or_else(|| "—".into())
             );
         }
     }
@@ -346,8 +354,10 @@ async fn cmd_api(a: &Args) -> i32 {
             if a.json {
                 println!(
                     "{}",
-                    serde_json::to_string(&serde_json::json!({ "enabled": true, "port": cfg.port, "token": tok }))
-                        .unwrap_or_default()
+                    serde_json::to_string(
+                        &serde_json::json!({ "enabled": true, "port": cfg.port, "token": tok })
+                    )
+                    .unwrap_or_default()
                 );
             } else {
                 println!("yerel API etkin (127.0.0.1:{})", cfg.port);
@@ -371,7 +381,10 @@ async fn cmd_api(a: &Args) -> i32 {
             });
             match m.start_automation_api(cfg.port, tok).await {
                 Ok(srv) => {
-                    eprintln!("Akış otomasyon API'si dinliyor: http://{} (Ctrl-C ile durdur)", srv.addr);
+                    eprintln!(
+                        "Akış otomasyon API'si dinliyor: http://{} (Ctrl-C ile durdur)",
+                        srv.addr
+                    );
                     let _ = tokio::signal::ctrl_c().await;
                     srv.stop();
                     0
@@ -411,7 +424,10 @@ async fn cmd_aria2(a: &Args) -> i32 {
             cfg.enabled = true;
             let _ = m.set_aria2_config(cfg.clone());
             let _ = m.ensure_aria2_secret();
-            println!("aria2 RPC etkin (port {}, LAN: {})", cfg.port, cfg.allow_lan);
+            println!(
+                "aria2 RPC etkin (port {}, LAN: {})",
+                cfg.port, cfg.allow_lan
+            );
             0
         }
         Some("off") => {
@@ -492,13 +508,22 @@ async fn cmd_video_info(a: &Args) -> i32 {
     match m.probe_video(url, None, None, None).await {
         Ok(info) => {
             if a.json {
-                println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&info).unwrap_or_default()
+                );
             } else {
                 println!(
                     "{}{}\nSüre: {} sn · {} kalite · {} altyazı · {} bölüm",
                     info.title,
-                    if info.drm_protected { " [KORUMALI / DRM]" } else { "" },
-                    info.duration_secs.map(|d| format!("{d:.0}")).unwrap_or_else(|| "—".into()),
+                    if info.drm_protected {
+                        " [KORUMALI / DRM]"
+                    } else {
+                        ""
+                    },
+                    info.duration_secs
+                        .map(|d| format!("{d:.0}"))
+                        .unwrap_or_else(|| "—".into()),
                     info.formats.len(),
                     info.subtitles.len(),
                     info.chapters.len()
@@ -507,10 +532,14 @@ async fn cmd_video_info(a: &Args) -> i32 {
                     println!(
                         "  {:>6}  {:>5}  {:<4}  {}  {}",
                         f.format_id,
-                        f.height.map(|h| format!("{h}p")).unwrap_or_else(|| "ses".into()),
+                        f.height
+                            .map(|h| format!("{h}p"))
+                            .unwrap_or_else(|| "ses".into()),
                         f.ext,
                         if f.hdr { "HDR" } else { "   " },
-                        f.filesize.map(|s| human(s as f64)).unwrap_or_else(|| "—".into())
+                        f.filesize
+                            .map(|s| human(s as f64))
+                            .unwrap_or_else(|| "—".into())
                     );
                 }
             }
@@ -558,7 +587,10 @@ async fn cmd_video_get(a: &Args) -> i32 {
     match m.download_video(req).await {
         Ok(path) => {
             if a.json {
-                println!("{}", serde_json::to_string(&serde_json::json!({ "path": path })).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({ "path": path })).unwrap_or_default()
+                );
             } else {
                 println!("indirildi: {}", path.display());
             }
@@ -580,7 +612,10 @@ async fn cmd_playlist_info(a: &Args) -> i32 {
     match m.probe_playlist(url, start, 50).await {
         Ok(page) => {
             if a.json {
-                println!("{}", serde_json::to_string_pretty(&page).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&page).unwrap_or_default()
+                );
             } else {
                 println!(
                     "{} ({} öğe, devamı: {})",
@@ -607,7 +642,10 @@ async fn cmd_playlist_get(a: &Args) -> i32 {
     };
     let m = open(a);
     let limit = a.max_files.unwrap_or(50);
-    let page = match m.probe_playlist(url, a.page_start.unwrap_or(1), limit).await {
+    let page = match m
+        .probe_playlist(url, a.page_start.unwrap_or(1), limit)
+        .await
+    {
         Ok(p) => p,
         Err(e) => {
             eprintln!("hata: {e}");
@@ -640,7 +678,10 @@ async fn cmd_playlist_get(a: &Args) -> i32 {
         }
     }
     if a.json {
-        println!("{}", serde_json::to_string(&serde_json::json!({ "downloaded": done })).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({ "downloaded": done })).unwrap_or_default()
+        );
     }
     0
 }
@@ -682,7 +723,10 @@ fn cmd_update_helpers(a: &Args) -> i32 {
     let m = open(a);
     let list = m.inspect_tools();
     if a.json {
-        println!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list).unwrap_or_default()
+        );
     } else {
         for t in list {
             println!(
@@ -715,12 +759,11 @@ async fn cmd_serve(a: &Args) -> i32 {
         .or_else(|| a.out.clone())
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     let _ = std::fs::create_dir_all(&dl_dir);
-    let db_path = a
-        .db
-        .clone()
-        .or_else(|| data_dir.as_ref().map(|d| d.join("akis.db")))
-        .or_else(akis_core::default_db_path)
-        .unwrap_or_else(|| die("veritabanı konumu bulunamadı; --data veya --db verin"));
+    let db_path =
+        a.db.clone()
+            .or_else(|| data_dir.as_ref().map(|d| d.join("akis.db")))
+            .or_else(akis_core::default_db_path)
+            .unwrap_or_else(|| die("veritabanı konumu bulunamadı; --data veya --db verin"));
     if let Some(p) = db_path.parent() {
         let _ = std::fs::create_dir_all(p);
     }
@@ -736,7 +779,10 @@ async fn cmd_serve(a: &Args) -> i32 {
         .store(a.allow_http, std::sync::atomic::Ordering::Relaxed);
 
     if let Some(cat_raw) = env_or(a.categories_flag.as_deref(), "AKIS_CATEGORIES") {
-        let on = matches!(cat_raw.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes");
+        let on = matches!(
+            cat_raw.to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        );
         let mut p = m.preferences();
         p.category_folders = on;
         let _ = m.set_preferences(p);
@@ -759,14 +805,21 @@ async fn cmd_serve(a: &Args) -> i32 {
 
     let enable_aria2 = a.aria2_flag
         || matches!(
-            std::env::var("AKIS_ARIA2").unwrap_or_default().to_ascii_lowercase().as_str(),
+            std::env::var("AKIS_ARIA2")
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str(),
             "1" | "true" | "on" | "yes"
         );
     let mut aria2_srv = None;
     if enable_aria2 {
         let a_port = a
             .aria2_port
-            .or_else(|| std::env::var("AKIS_ARIA2_PORT").ok().and_then(|s| s.parse().ok()))
+            .or_else(|| {
+                std::env::var("AKIS_ARIA2_PORT")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+            })
             .unwrap_or(akis_core::manager::aria2::DEFAULT_ARIA2_PORT);
         let secret = env_or(a.aria2_secret.as_deref(), "AKIS_ARIA2_SECRET")
             .unwrap_or_else(|| m.ensure_aria2_secret().unwrap_or_default());
@@ -801,7 +854,10 @@ async fn cmd_serve(a: &Args) -> i32 {
             srv.fingerprint,
             pair.code,
             pair.qr_uri,
-            hosts_note.as_deref().map(|h| format!("\nİzinli hostlar: {h}")).unwrap_or_default()
+            hosts_note
+                .as_deref()
+                .map(|h| format!("\nİzinli hostlar: {h}"))
+                .unwrap_or_default()
         );
     }
 
@@ -828,7 +884,10 @@ async fn cmd_pair(a: &Args) -> i32 {
     };
     let info = srv.generate_pairing_code(Some(listen));
     if a.json {
-        println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&info).unwrap_or_default()
+        );
     } else {
         println!(
             "Eşleştirme kodu: {}\nQR URI: {}\nParmak izi: {}\nSunucu açık (http://{}) — eşleşme bitince Ctrl-C ile çıkın.",
@@ -856,7 +915,10 @@ fn cmd_devices(a: &Args) -> i32 {
     } else {
         println!("Bu cihaza eşleşenler ({}):", devices.len());
         for d in &devices {
-            println!("  {}  {}  (eşleşme: {}, son: {})", d.id, d.name, d.paired_at, d.last_seen);
+            println!(
+                "  {}  {}  (eşleşme: {}, son: {})",
+                d.id, d.name, d.paired_at, d.last_seen
+            );
         }
         println!("Gönderim hedefleri ({}):", peers.len());
         for p in &peers {
@@ -874,9 +936,15 @@ async fn cmd_pair_with(a: &Args) -> i32 {
     match m.pair_with_remote(url, code, a.name.as_deref()).await {
         Ok(peer) => {
             if a.json {
-                println!("{}", serde_json::to_string_pretty(&peer).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&peer).unwrap_or_default()
+                );
             } else {
-                println!("eşleştirildi: {} ({} · {})", peer.name, peer.id, peer.base_url);
+                println!(
+                    "eşleştirildi: {} ({} · {})",
+                    peer.name, peer.id, peer.base_url
+                );
             }
             0
         }
@@ -1067,7 +1135,10 @@ async fn cmd_pac_test(a: &Args) -> i32 {
         }
     };
     if a.json {
-        println!("{}", serde_json::to_string_pretty(&dirs).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&dirs).unwrap_or_default()
+        );
     } else {
         for d in &dirs {
             println!("  {d:?}");
@@ -1091,7 +1162,10 @@ fn cmd_metalink_add(a: &Args) -> i32 {
     match m.add_metalink4(&xml, a.out.clone(), a.queue) {
         Ok(recs) => {
             if a.json {
-                println!("{}", serde_json::to_string_pretty(&recs).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&recs).unwrap_or_default()
+                );
             } else {
                 println!("{} Metalink dosyası eklendi", recs.len());
             }
@@ -1123,7 +1197,10 @@ fn cmd_plugins(a: &Args) -> i32 {
     } else {
         println!("Kurulu eklentiler ({}):", installed.len());
         for p in &installed {
-            println!("  {} v{} ({:?})", p.manifest.id, p.manifest.version, p.manifest.kind);
+            println!(
+                "  {} v{} ({:?})",
+                p.manifest.id, p.manifest.version, p.manifest.kind
+            );
         }
         println!("Örnek katalog ({}):", reference.len());
         for r in &reference {
@@ -1135,7 +1212,12 @@ fn cmd_plugins(a: &Args) -> i32 {
 
 fn cmd_stats(a: &Args) -> i32 {
     let m = open(a);
-    let win = match a.positional.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+    let win = match a
+        .positional
+        .get(1)
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("day") => akis_core::manager::stats::StatsWindow::Day,
         Some("month") => akis_core::manager::stats::StatsWindow::Month,
         Some("all") => akis_core::manager::stats::StatsWindow::All,
@@ -1171,7 +1253,11 @@ fn cmd_metered(a: &Args) -> i32 {
     } else {
         println!(
             "{}: {}",
-            if st.is_metered { "ölçülü bağlantı" } else { "normal ağ" },
+            if st.is_metered {
+                "ölçülü bağlantı"
+            } else {
+                "normal ağ"
+            },
             st.reason
         );
     }
@@ -1184,7 +1270,10 @@ async fn cmd_protocols(a: &Args) -> i32 {
         match m.probe_host_protocol(url).await {
             Ok(prof) => {
                 if a.json {
-                    println!("{}", serde_json::to_string_pretty(&prof).unwrap_or_default());
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&prof).unwrap_or_default()
+                    );
                 } else {
                     println!(
                         "{}: anlaşılan={:?}, tercih={:?}, Alt-Svc={} girdi",
@@ -1205,7 +1294,10 @@ async fn cmd_protocols(a: &Args) -> i32 {
         let mut list: Vec<_> = m.host_protocols().into_values().collect();
         list.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
         if a.json {
-            println!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&list).unwrap_or_default()
+            );
         } else if list.is_empty() {
             println!("Öğrenilmiş protokol önbelleği boş.");
         } else {
@@ -1240,7 +1332,9 @@ fn cmd_wasm_run(a: &Args) -> i32 {
             return 1;
         }
     };
-    let Some((mut manifest, _)) = akis_core::manager::plugins::reference_plugins().into_iter().next()
+    let Some((mut manifest, _)) = akis_core::manager::plugins::reference_plugins()
+        .into_iter()
+        .next()
     else {
         eprintln!("hata: referans eklenti manifesti bulunamadı");
         return 1;
@@ -1313,13 +1407,20 @@ fn cmd_wake_schedule(a: &Args) -> i32 {
         match akis_core::power::plan_wake_schedule(ts) {
             Ok(plan) => {
                 if a.json {
-                    println!("{}", serde_json::to_string_pretty(&plan).unwrap_or_default());
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&plan).unwrap_or_default()
+                    );
                 } else {
                     println!(
                         "Uyandırma planı ({}): {}\nYönetici izni: {}",
                         plan.platform,
                         plan.summary,
-                        if plan.requires_elevation { "gerekli" } else { "gerekmiyor" }
+                        if plan.requires_elevation {
+                            "gerekli"
+                        } else {
+                            "gerekmiyor"
+                        }
                     );
                 }
                 0
@@ -1332,7 +1433,10 @@ fn cmd_wake_schedule(a: &Args) -> i32 {
     } else {
         let wakes = akis_core::power::list_scheduled_wakes();
         if a.json {
-            println!("{}", serde_json::to_string_pretty(&wakes).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&wakes).unwrap_or_default()
+            );
         } else if wakes.is_empty() {
             println!("Kayıtlı sistem uyandırma zamanlayıcısı yok.");
         } else {

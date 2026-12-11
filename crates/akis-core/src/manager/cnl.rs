@@ -128,7 +128,10 @@ pub fn is_safe_public_url(url: &Url) -> bool {
         return is_public_ip(ip);
     }
     // Sayısal IPv4 kısaltmaları (ör. 0x7f000001, 2130706433, 0177.0.0.1) reddedilir.
-    if h.chars().all(|c| c.is_ascii_hexdigit() || c == '.' || c == 'x') && h.starts_with(|c: char| c.is_ascii_digit()) {
+    if h.chars()
+        .all(|c| c.is_ascii_hexdigit() || c == '.' || c == 'x')
+        && h.starts_with(|c: char| c.is_ascii_digit())
+    {
         return false;
     }
     h.contains('.')
@@ -276,7 +279,9 @@ fn strip_padding(data: &[u8]) -> &[u8] {
     let last = *data.last().unwrap() as usize;
     if (1..=16).contains(&last)
         && data.len() >= last
-        && data[data.len() - last..].iter().all(|&b| b as usize == last)
+        && data[data.len() - last..]
+            .iter()
+            .all(|&b| b as usize == last)
     {
         return &data[..data.len() - last];
     }
@@ -506,7 +511,13 @@ where
     }
 
     if method == "GET" && path == "/jdcheck.js" {
-        write_http(&mut stream, 200, "application/javascript", "jdownloader=true;\n").await?;
+        write_http(
+            &mut stream,
+            200,
+            "application/javascript",
+            "jdownloader=true;\n",
+        )
+        .await?;
         return Ok(());
     }
 
@@ -833,8 +844,16 @@ mod tests {
             let n = (b0 << 16) | (b1 << 8) | b2;
             out.push(T[((n >> 18) & 63) as usize] as char);
             out.push(T[((n >> 12) & 63) as usize] as char);
-            out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
-            out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+            out.push(if chunk.len() > 1 {
+                T[((n >> 6) & 63) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                T[(n & 63) as usize] as char
+            } else {
+                '='
+            });
         }
         out
     }
@@ -842,9 +861,18 @@ mod tests {
     #[test]
     fn fips197_aes128_vector_and_cnl2_decrypt() {
         // FIPS 197 Appendix C.1 AES-128 test vector
-        let key: [u8; 16] = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap().try_into().unwrap();
-        let ct: [u8; 16] = hex::decode("69c4e0d86a7b0430d8cdb78070b4c55a").unwrap().try_into().unwrap();
-        let expected: [u8; 16] = hex::decode("00112233445566778899aabbccddeeff").unwrap().try_into().unwrap();
+        let key: [u8; 16] = hex::decode("000102030405060708090a0b0c0d0e0f")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let ct: [u8; 16] = hex::decode("69c4e0d86a7b0430d8cdb78070b4c55a")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let expected: [u8; 16] = hex::decode("00112233445566778899aabbccddeeff")
+            .unwrap()
+            .try_into()
+            .unwrap();
         let rk = key_expansion(&key);
         assert_eq!(aes128_decrypt_block(&rk, &ct), expected);
 
@@ -859,7 +887,13 @@ mod tests {
             percent_encoding::utf8_percent_encode(jk, percent_encoding::NON_ALPHANUMERIC),
             percent_encoding::utf8_percent_encode(&b64, percent_encoding::NON_ALPHANUMERIC)
         );
-        let sub = parse_cnl_request("/flash/addcrypted2", &body, Some("https://site.example.com"), None).unwrap();
+        let sub = parse_cnl_request(
+            "/flash/addcrypted2",
+            &body,
+            Some("https://site.example.com"),
+            None,
+        )
+        .unwrap();
         assert_eq!(sub.site, "site.example.com");
         assert_eq!(sub.package, "Oyun");
         assert_eq!(sub.password.as_deref(), Some("gizli"));
@@ -886,8 +920,12 @@ mod tests {
             let u = Url::parse(bad).unwrap();
             assert!(!is_safe_public_url(&u), "should block {bad}");
         }
-        assert!(is_safe_public_url(&Url::parse("https://cdn.example.org/f.iso").unwrap()));
-        assert!(is_safe_public_url(&Url::parse("ftp://mirror.example.org/pub/f.tar.gz").unwrap()));
+        assert!(is_safe_public_url(
+            &Url::parse("https://cdn.example.org/f.iso").unwrap()
+        ));
+        assert!(is_safe_public_url(
+            &Url::parse("ftp://mirror.example.org/pub/f.tar.gz").unwrap()
+        ));
     }
 
     #[test]

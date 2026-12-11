@@ -274,7 +274,10 @@ async fn p1_bep52_hybrid_webseed_and_natpmp_pcp_mapping() {
     .unwrap();
     assert_eq!(pcp_res.protocol, "PCP");
     assert_eq!(pcp_res.external_port, 60001);
-    assert_eq!(pcp_res.external_ip, Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 42))));
+    assert_eq!(
+        pcp_res.external_ip,
+        Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 42)))
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

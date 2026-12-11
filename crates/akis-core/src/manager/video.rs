@@ -239,7 +239,9 @@ pub fn shorten_title_for_path(title: &str, dir: &Path, ext: &str) -> String {
         }
         end = idx + ch.len_utf8();
     }
-    clean[..end].trim_end_matches([' ', '.', '-', '_']).to_string()
+    clean[..end]
+        .trim_end_matches([' ', '.', '-', '_'])
+        .to_string()
 }
 
 /// I07: Kesilen video aralığı için tahmini bayt boyutu (`total_bytes` veya `tbr_kbps` üzerinden).
@@ -328,7 +330,11 @@ fn normalize_srt_timing_line(line: &str) -> String {
 }
 
 /// `yt-dlp --dump-single-json` çıktısını `VideoInfo` modeline çözümler (I02, I03, I05, I06, I14).
-pub fn parse_ytdlp_json(val: &Value, default_dir: &Path, used_ua: Option<String>) -> Result<VideoInfo, String> {
+pub fn parse_ytdlp_json(
+    val: &Value,
+    default_dir: &Path,
+    used_ua: Option<String>,
+) -> Result<VideoInfo, String> {
     let id = val
         .get("id")
         .and_then(|v| v.as_str())
@@ -352,7 +358,10 @@ pub fn parse_ytdlp_json(val: &Value, default_dir: &Path, used_ua: Option<String>
         .and_then(|v| v.as_str())
         .map(String::from);
     let duration_secs = val.get("duration").and_then(|v| v.as_f64());
-    let thumbnail = val.get("thumbnail").and_then(|v| v.as_str()).map(String::from);
+    let thumbnail = val
+        .get("thumbnail")
+        .and_then(|v| v.as_str())
+        .map(String::from);
     let is_live = val
         .get("is_live")
         .and_then(|v| v.as_bool())
@@ -432,7 +441,8 @@ pub fn parse_ytdlp_json(val: &Value, default_dir: &Path, used_ua: Option<String>
             let is_aac = acodec
                 .as_deref()
                 .is_some_and(|a| a.starts_with("mp4a") || a.contains("aac"));
-            let compatible_h264_aac = (is_h264 && is_aac) || (is_h264 && video_only && ext == "mp4");
+            let compatible_h264_aac =
+                (is_h264 && is_aac) || (is_h264 && video_only && ext == "mp4");
 
             formats.push(VideoFormat {
                 format_id: fid.to_string(),
@@ -632,7 +642,10 @@ impl Manager {
         p
     }
 
-    pub fn set_video_prefs(&self, prefs: VideoPreferences) -> Result<VideoPreferences, ManagerError> {
+    pub fn set_video_prefs(
+        &self,
+        prefs: VideoPreferences,
+    ) -> Result<VideoPreferences, ManagerError> {
         self.store.set_setting(VIDEO_PREFS_KEY, &prefs)?;
         Ok(prefs)
     }
@@ -692,62 +705,66 @@ impl Manager {
         let cookie_pr = cookie_profile.map(String::from);
         let ytdlp_cfg = tools_cfg.yt_dlp_config_path.clone();
 
-        let (info, winning_ua) = tokio::task::spawn_blocking(move || -> Result<(VideoInfo, Option<String>), String> {
-            let _guard = ToolUseGuard::acquire(ToolKind::YtDlp);
-            let mut last_err = String::new();
-            let mut try_cookies = true;
+        let (info, winning_ua) =
+            tokio::task::spawn_blocking(move || -> Result<(VideoInfo, Option<String>), String> {
+                let _guard = ToolUseGuard::acquire(ToolKind::YtDlp);
+                let mut last_err = String::new();
+                let mut try_cookies = true;
 
-            for ua in uas {
-                let mut cmd = safe_tool_command(&ytdlp, &default_dir);
-                cmd.args(["--dump-single-json", "--no-playlist", "--no-warnings"]);
-                if let Some(ref cfg_file) = ytdlp_cfg
-                    && Path::new(cfg_file).is_file()
-                {
-                    cmd.arg("--config-locations").arg(cfg_file);
-                }
-                if let Some(ref u) = ua {
-                    cmd.arg("--user-agent").arg(u);
-                }
-                if try_cookies {
-                    if let Some(ref br) = cookie_br
-                        && COOKIE_BROWSERS.contains(&br.as_str())
+                for ua in uas {
+                    let mut cmd = safe_tool_command(&ytdlp, &default_dir);
+                    cmd.args(["--dump-single-json", "--no-playlist", "--no-warnings"]);
+                    if let Some(ref cfg_file) = ytdlp_cfg
+                        && Path::new(cfg_file).is_file()
                     {
-                        let spec = match &cookie_pr {
-                            Some(p) if !p.trim().is_empty() => format!("{br}:{}", p.trim()),
-                            _ => br.clone(),
-                        };
-                        cmd.arg("--cookies-from-browser").arg(spec);
-                    } else if let Some(ref ch) = cookie_hdr
-                        && !ch.trim().is_empty()
-                    {
-                        cmd.arg("--add-header").arg(format!("Cookie: {}", ch.trim()));
+                        cmd.arg("--config-locations").arg(cfg_file);
                     }
-                }
-                cmd.arg("--").arg(&url_owned);
+                    if let Some(ref u) = ua {
+                        cmd.arg("--user-agent").arg(u);
+                    }
+                    if try_cookies {
+                        if let Some(ref br) = cookie_br
+                            && COOKIE_BROWSERS.contains(&br.as_str())
+                        {
+                            let spec = match &cookie_pr {
+                                Some(p) if !p.trim().is_empty() => format!("{br}:{}", p.trim()),
+                                _ => br.clone(),
+                            };
+                            cmd.arg("--cookies-from-browser").arg(spec);
+                        } else if let Some(ref ch) = cookie_hdr
+                            && !ch.trim().is_empty()
+                        {
+                            cmd.arg("--add-header")
+                                .arg(format!("Cookie: {}", ch.trim()));
+                        }
+                    }
+                    cmd.arg("--").arg(&url_owned);
 
-                let out = cmd.output().map_err(|e| format!("yt-dlp çalıştırılamadı: {e}"))?;
-                if out.status.success() {
-                    let val: Value = serde_json::from_slice(&out.stdout)
-                        .map_err(|e| format!("yt-dlp JSON ayrıştırılamadı: {e}"))?;
-                    let info = parse_ytdlp_json(&val, &default_dir, ua.clone())?;
-                    return Ok((info, ua));
+                    let out = cmd
+                        .output()
+                        .map_err(|e| format!("yt-dlp çalıştırılamadı: {e}"))?;
+                    if out.status.success() {
+                        let val: Value = serde_json::from_slice(&out.stdout)
+                            .map_err(|e| format!("yt-dlp JSON ayrıştırılamadı: {e}"))?;
+                        let info = parse_ytdlp_json(&val, &default_dir, ua.clone())?;
+                        return Ok((info, ua));
+                    }
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    // I12: 403 alınırsa çerezsiz bir kez daha dene!
+                    if try_cookies && stderr.contains("403") {
+                        try_cookies = false;
+                    }
+                    last_err = stderr;
                 }
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                // I12: 403 alınırsa çerezsiz bir kez daha dene!
-                if try_cookies && stderr.contains("403") {
-                    try_cookies = false;
-                }
-                last_err = stderr;
-            }
-            Err(if last_err.is_empty() {
-                "Video bilgisi alınamadı.".into()
-            } else {
-                last_err
+                Err(if last_err.is_empty() {
+                    "Video bilgisi alınamadı.".into()
+                } else {
+                    last_err
+                })
             })
-        })
-        .await
-        .map_err(|e| ManagerError::Refused(e.to_string()))?
-        .map_err(ManagerError::Refused)?;
+            .await
+            .map_err(|e| ManagerError::Refused(e.to_string()))?
+            .map_err(ManagerError::Refused)?;
 
         if let Some(ua) = winning_ua
             && !host.is_empty()
@@ -819,7 +836,11 @@ impl Manager {
                     entries.push(PlaylistEntry {
                         index: start + i,
                         id: e.get("id").and_then(|v| v.as_str()).unwrap_or("").into(),
-                        title: e.get("title").and_then(|v| v.as_str()).unwrap_or("Video").into(),
+                        title: e
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Video")
+                            .into(),
                         url: entry_url,
                         duration_secs: e.get("duration").and_then(|v| v.as_f64()),
                         uploader: e.get("uploader").and_then(|v| v.as_str()).map(String::from),
@@ -868,7 +889,13 @@ impl Manager {
         let _ = fs::create_dir_all(&dir);
 
         let ext = match req.audio_only {
-            Some(AudioOutputFormat::Mp3Vbr | AudioOutputFormat::Mp3_320 | AudioOutputFormat::Mp3_256 | AudioOutputFormat::Mp3_192 | AudioOutputFormat::Mp3_128) => "mp3",
+            Some(
+                AudioOutputFormat::Mp3Vbr
+                | AudioOutputFormat::Mp3_320
+                | AudioOutputFormat::Mp3_256
+                | AudioOutputFormat::Mp3_192
+                | AudioOutputFormat::Mp3_128,
+            ) => "mp3",
             Some(AudioOutputFormat::OpusCopy) => "opus",
             Some(AudioOutputFormat::Flac) => "flac",
             Some(AudioOutputFormat::Original) => "m4a",
@@ -920,7 +947,13 @@ impl Manager {
                 cmd.arg("--embed-thumbnail");
             }
             if !req.subtitle_langs.is_empty() {
-                cmd.args(["--write-subs", "--write-auto-subs", "--convert-subs", "srt", "--sub-langs"]);
+                cmd.args([
+                    "--write-subs",
+                    "--write-auto-subs",
+                    "--convert-subs",
+                    "srt",
+                    "--sub-langs",
+                ]);
                 cmd.arg(req.subtitle_langs.join(","));
                 if req.embed_subtitles {
                     cmd.arg("--embed-subs");
@@ -933,7 +966,8 @@ impl Manager {
                 cmd.arg("--split-chapters");
             }
             if let (Some(s), Some(e)) = (req.clip_start_secs, req.clip_end_secs) {
-                cmd.arg("--download-sections").arg(format!("*{s:.2}-{e:.2}"));
+                cmd.arg("--download-sections")
+                    .arg(format!("*{s:.2}-{e:.2}"));
                 if req.clip_mode == Some(ClipMode::ExactReencode) {
                     cmd.arg("--force-keyframes-at-cuts");
                 }

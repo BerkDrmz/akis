@@ -252,7 +252,10 @@ pub fn install_verified_binary(
 /// Önceki sürüme geri döner (`.prev` → etkin ikili).
 pub fn rollback_binary(kind: ToolKind, managed_dir: &Path) -> Result<PathBuf, String> {
     if is_tool_in_use(kind) {
-        return Err(format!("{} şu an kullanımda; geri alınamadı.", kind.display_name()));
+        return Err(format!(
+            "{} şu an kullanımda; geri alınamadı.",
+            kind.display_name()
+        ));
     }
     let bin_name = kind.bin_names()[0];
     let target = managed_dir.join(bin_name);
@@ -278,7 +281,16 @@ pub fn rollback_binary(kind: ToolKind, managed_dir: &Path) -> Result<PathBuf, St
 pub fn safe_tool_command(bin: &Path, work_dir: &Path) -> Command {
     let mut cmd = Command::new(bin);
     cmd.current_dir(work_dir).env_clear();
-    for key in ["HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "LANG", "LC_ALL"] {
+    for key in [
+        "HOME",
+        "USERPROFILE",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "LANG",
+        "LC_ALL",
+    ] {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
         }
@@ -392,12 +404,18 @@ impl Manager {
             let found = find_tool(kind, &cfg, Some(&mdir));
             let bin_name = kind.bin_names()[0];
             let can_rollback = mdir.join(format!("{bin_name}.prev")).is_file();
-            let version = found.as_ref().and_then(|(p, _)| probe_tool_version(kind, p));
+            let version = found
+                .as_ref()
+                .and_then(|(p, _)| probe_tool_version(kind, p));
             ToolStatus {
                 kind,
                 name: kind.display_name().into(),
-                path: found.as_ref().map(|(p, _)| p.to_string_lossy().into_owned()),
-                source: found.map(|(_, s)| s.to_string()).unwrap_or_else(|| "missing".into()),
+                path: found
+                    .as_ref()
+                    .map(|(p, _)| p.to_string_lossy().into_owned()),
+                source: found
+                    .map(|(_, s)| s.to_string())
+                    .unwrap_or_else(|| "missing".into()),
                 version,
                 can_rollback,
                 in_use: is_tool_in_use(kind),

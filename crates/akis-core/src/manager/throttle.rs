@@ -218,10 +218,7 @@ impl Manager {
             .unwrap_or_default()
     }
 
-    pub fn set_throttle_config(
-        &self,
-        cfg: ThrottleConfig,
-    ) -> Result<ThrottleConfig, ManagerError> {
+    pub fn set_throttle_config(&self, cfg: ThrottleConfig) -> Result<ThrottleConfig, ManagerError> {
         self.store.set_setting(THROTTLE_CONFIG_KEY, &cfg)?;
         let hour = current_local_hour();
         for (&id, (qid, bucket)) in self.limiters.lock().unwrap().iter() {

@@ -420,7 +420,11 @@ pub fn resolve_webseed_urls(
             } else {
                 format!("{base}/")
             };
-            format!("{root}{}/{}", enc_path(torrent_name), enc_path(file_rel_path))
+            format!(
+                "{root}{}/{}",
+                enc_path(torrent_name),
+                enc_path(file_rel_path)
+            )
         } else if base.ends_with('/') {
             format!("{base}{}", enc_path(file_rel_path))
         } else {

@@ -343,7 +343,9 @@ impl Manager {
     ) -> Result<DebridAccount, ManagerError> {
         let key = api_key.trim();
         if key.is_empty() {
-            return Err(ManagerError::Refused("API anahtarı veya jeton boş olamaz.".into()));
+            return Err(ManagerError::Refused(
+                "API anahtarı veya jeton boş olamaz.".into(),
+            ));
         }
         let id = format!(
             "{}-{}",
@@ -381,7 +383,11 @@ impl Manager {
         Ok(acc)
     }
 
-    pub fn set_debrid_enabled(&self, id: &str, enabled: bool) -> Result<Vec<DebridAccount>, ManagerError> {
+    pub fn set_debrid_enabled(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<Vec<DebridAccount>, ManagerError> {
         let mut list = self.debrid_accounts();
         for a in &mut list {
             if a.id == id {
@@ -419,7 +425,10 @@ impl Manager {
                     .map_err(|_| ManagerError::Refused("Real-Debrid yanıt vermedi.".into()))?
                     .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let val: serde_json::Value = serde_json::from_str(
-                    &resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+                    &resp
+                        .text()
+                        .await
+                        .map_err(|e| ManagerError::Refused(e.to_string()))?,
                 )
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let raw_ver = val
@@ -431,10 +440,21 @@ impl Manager {
                     validate_official_auth_url(provider, raw_ver).map_err(ManagerError::Refused)?;
                 Ok(DeviceAuthStart {
                     provider,
-                    user_code: val.get("user_code").and_then(|v| v.as_str()).unwrap_or("").into(),
-                    device_code: val.get("device_code").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    user_code: val
+                        .get("user_code")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .into(),
+                    device_code: val
+                        .get("device_code")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .into(),
                     verification_url,
-                    expires_in: val.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(600),
+                    expires_in: val
+                        .get("expires_in")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(600),
                     interval: val.get("interval").and_then(|v| v.as_u64()).unwrap_or(5),
                     check_code: None,
                 })
@@ -446,7 +466,10 @@ impl Manager {
                     .map_err(|_| ManagerError::Refused("AllDebrid yanıt vermedi.".into()))?
                     .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let val: serde_json::Value = serde_json::from_str(
-                    &resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+                    &resp
+                        .text()
+                        .await
+                        .map_err(|e| ManagerError::Refused(e.to_string()))?,
                 )
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let data = val
@@ -456,15 +479,28 @@ impl Manager {
                     .get("user_url")
                     .or_else(|| data.get("base_url"))
                     .and_then(|v| v.as_str())
-                    .ok_or_else(|| ManagerError::Refused("AllDebrid doğrulama adresi eksik.".into()))?;
+                    .ok_or_else(|| {
+                        ManagerError::Refused("AllDebrid doğrulama adresi eksik.".into())
+                    })?;
                 let verification_url =
                     validate_official_auth_url(provider, raw_ver).map_err(ManagerError::Refused)?;
                 Ok(DeviceAuthStart {
                     provider,
-                    user_code: data.get("pin").and_then(|v| v.as_str()).unwrap_or("").into(),
-                    device_code: data.get("pin").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    user_code: data
+                        .get("pin")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .into(),
+                    device_code: data
+                        .get("pin")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .into(),
                     verification_url,
-                    expires_in: data.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(600),
+                    expires_in: data
+                        .get("expires_in")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(600),
                     interval: 5,
                     check_code: data.get("check").and_then(|v| v.as_str()).map(String::from),
                 })
@@ -496,7 +532,10 @@ impl Manager {
                     return Ok(None); // Kullanıcı henüz onaylamadı.
                 }
                 let val: serde_json::Value = serde_json::from_str(
-                    &resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+                    &resp
+                        .text()
+                        .await
+                        .map_err(|e| ManagerError::Refused(e.to_string()))?,
                 )
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let (Some(cid), Some(csec)) = (
@@ -513,7 +552,10 @@ impl Manager {
                     REQ_TIMEOUT,
                     client
                         .post("https://api.real-debrid.com/oauth/v2/token")
-                        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .header(
+                            reqwest::header::CONTENT_TYPE,
+                            "application/x-www-form-urlencoded",
+                        )
                         .body(body)
                         .send(),
                 )
@@ -521,13 +563,18 @@ impl Manager {
                 .map_err(|_| ManagerError::Refused("Real-Debrid jeton alınamadı.".into()))?
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let tok_val: serde_json::Value = serde_json::from_str(
-                    &tok_resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+                    &tok_resp
+                        .text()
+                        .await
+                        .map_err(|e| ManagerError::Refused(e.to_string()))?,
                 )
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let access = tok_val
                     .get("access_token")
                     .and_then(|v| v.as_str())
-                    .ok_or_else(|| ManagerError::Refused("Real-Debrid erişim jetonu alınamadı.".into()))?;
+                    .ok_or_else(|| {
+                        ManagerError::Refused("Real-Debrid erişim jetonu alınamadı.".into())
+                    })?;
                 let acc = self.save_debrid_account(
                     DebridProvider::RealDebrid,
                     "Real-Debrid",
@@ -548,11 +595,18 @@ impl Manager {
                     .map_err(|_| ManagerError::Refused("AllDebrid yanıt vermedi.".into()))?
                     .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let val: serde_json::Value = serde_json::from_str(
-                    &resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+                    &resp
+                        .text()
+                        .await
+                        .map_err(|e| ManagerError::Refused(e.to_string()))?,
                 )
                 .map_err(|e| ManagerError::Refused(e.to_string()))?;
                 let data = val.get("data");
-                if data.and_then(|d| d.get("activated")).and_then(|v| v.as_bool()) != Some(true) {
+                if data
+                    .and_then(|d| d.get("activated"))
+                    .and_then(|v| v.as_bool())
+                    != Some(true)
+                {
                     return Ok(None);
                 }
                 let apikey = data
@@ -651,7 +705,10 @@ impl Manager {
                     client
                         .post("https://api.real-debrid.com/rest/1.0/torrents/addMagnet")
                         .bearer_auth(&token)
-                        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .header(
+                            reqwest::header::CONTENT_TYPE,
+                            "application/x-www-form-urlencoded",
+                        )
                         .body(format!("magnet={enc}"))
                         .send()
                         .await
@@ -660,7 +717,10 @@ impl Manager {
                     client
                         .post("https://api.alldebrid.com/v4/magnet/upload")
                         .bearer_auth(&token)
-                        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .header(
+                            reqwest::header::CONTENT_TYPE,
+                            "application/x-www-form-urlencoded",
+                        )
                         .body(format!("agent=Akis&magnets[]={enc}"))
                         .send()
                         .await
@@ -668,7 +728,10 @@ impl Manager {
                 DebridProvider::Premiumize => {
                     client
                         .post("https://www.premiumize.me/api/transfer/create")
-                        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .header(
+                            reqwest::header::CONTENT_TYPE,
+                            "application/x-www-form-urlencoded",
+                        )
                         .body(format!("apikey={token}&src={enc}"))
                         .send()
                         .await
@@ -677,7 +740,10 @@ impl Manager {
                     client
                         .post("https://api.torbox.app/v1/api/torrents/createtorrent")
                         .bearer_auth(&token)
-                        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .header(
+                            reqwest::header::CONTENT_TYPE,
+                            "application/x-www-form-urlencoded",
+                        )
                         .body(format!("magnet={enc}"))
                         .send()
                         .await
@@ -709,14 +775,19 @@ impl Manager {
                 client
                     .post("https://api.real-debrid.com/rest/1.0/unrestrict/link")
                     .bearer_auth(token)
-                    .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        "application/x-www-form-urlencoded",
+                    )
                     .body(format!("link={enc}"))
                     .send()
                     .await
             }
             DebridProvider::AllDebrid => {
                 client
-                    .get(format!("https://api.alldebrid.com/v4/link/unlock?agent=Akis&link={enc}"))
+                    .get(format!(
+                        "https://api.alldebrid.com/v4/link/unlock?agent=Akis&link={enc}"
+                    ))
                     .bearer_auth(token)
                     .send()
                     .await
@@ -724,7 +795,10 @@ impl Manager {
             DebridProvider::Premiumize => {
                 client
                     .post("https://www.premiumize.me/api/transfer/directdl")
-                    .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        "application/x-www-form-urlencoded",
+                    )
                     .body(format!("apikey={token}&src={enc}"))
                     .send()
                     .await
@@ -733,15 +807,23 @@ impl Manager {
                 client
                     .post("https://api.torbox.app/v1/api/webdl/createwebdownload")
                     .bearer_auth(token)
-                    .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        "application/x-www-form-urlencoded",
+                    )
                     .body(format!("link={enc}"))
                     .send()
                     .await
             }
             DebridProvider::MegaDebrid => {
                 client
-                    .post(format!("https://www.mega-debrid.eu/api.php?action=getLink&token={token}"))
-                    .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .post(format!(
+                        "https://www.mega-debrid.eu/api.php?action=getLink&token={token}"
+                    ))
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        "application/x-www-form-urlencoded",
+                    )
                     .body(format!("link={enc}"))
                     .send()
                     .await
@@ -771,39 +853,60 @@ impl Manager {
 
         let (dl, fname, size) = match acc.provider {
             DebridProvider::RealDebrid => (
-                val.get("download").and_then(|v| v.as_str()).map(String::from),
-                val.get("filename").and_then(|v| v.as_str()).map(String::from),
+                val.get("download")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                val.get("filename")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
                 val.get("filesize").and_then(|v| v.as_u64()),
             ),
             DebridProvider::AllDebrid => {
                 let d = val.get("data");
                 (
-                    d.and_then(|x| x.get("link")).and_then(|v| v.as_str()).map(String::from),
-                    d.and_then(|x| x.get("filename")).and_then(|v| v.as_str()).map(String::from),
+                    d.and_then(|x| x.get("link"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    d.and_then(|x| x.get("filename"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
                     d.and_then(|x| x.get("filesize")).and_then(|v| v.as_u64()),
                 )
             }
             DebridProvider::Premiumize => (
-                val.get("location").and_then(|v| v.as_str()).map(String::from),
-                val.get("filename").and_then(|v| v.as_str()).map(String::from),
+                val.get("location")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                val.get("filename")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
                 val.get("filesize").and_then(|v| v.as_u64()),
             ),
             DebridProvider::TorBox => {
                 let d = val.get("data");
                 (
-                    d.and_then(|x| x.get("link")).and_then(|v| v.as_str()).map(String::from),
-                    d.and_then(|x| x.get("name")).and_then(|v| v.as_str()).map(String::from),
+                    d.and_then(|x| x.get("link"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    d.and_then(|x| x.get("name"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
                     d.and_then(|x| x.get("size")).and_then(|v| v.as_u64()),
                 )
             }
             DebridProvider::MegaDebrid => (
-                val.get("debridLink").and_then(|v| v.as_str()).map(String::from),
-                val.get("filename").and_then(|v| v.as_str()).map(String::from),
+                val.get("debridLink")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                val.get("filename")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
                 val.get("size").and_then(|v| v.as_u64()),
             ),
         };
 
-        let url = dl.ok_or_else(|| ManagerError::Refused("Debrid indirme adresi dönmedi.".into()))?;
+        let url =
+            dl.ok_or_else(|| ManagerError::Refused("Debrid indirme adresi dönmedi.".into()))?;
         Ok(ResolvedLink {
             url,
             filename: fname,
@@ -819,10 +922,14 @@ impl Manager {
         raw: &str,
         cookie: Option<&str>,
     ) -> Result<ResolvedLink, ManagerError> {
-        let u = Url::parse(raw).map_err(|_| ManagerError::Refused("Geçersiz Google Drive adresi.".into()))?;
-        let id = extract_gdrive_file_id(&u)
-            .ok_or_else(|| ManagerError::Refused("Google Drive dosya kimliği bulunamadı.".into()))?;
-        let probe_url = format!("https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t");
+        let u = Url::parse(raw)
+            .map_err(|_| ManagerError::Refused("Geçersiz Google Drive adresi.".into()))?;
+        let id = extract_gdrive_file_id(&u).ok_or_else(|| {
+            ManagerError::Refused("Google Drive dosya kimliği bulunamadı.".into())
+        })?;
+        let probe_url = format!(
+            "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"
+        );
         let client = self.network().client_with(false, &[], None)?;
         let mut req = client.get(&probe_url);
         let mut headers = Vec::new();
@@ -913,7 +1020,8 @@ impl Manager {
     }
 
     async fn resolve_gofile(&self, raw: &str) -> Result<ResolvedLink, ManagerError> {
-        let u = Url::parse(raw).map_err(|_| ManagerError::Refused("Geçersiz Gofile adresi.".into()))?;
+        let u =
+            Url::parse(raw).map_err(|_| ManagerError::Refused("Geçersiz Gofile adresi.".into()))?;
         let content_id = u
             .path()
             .strip_prefix("/d/")
@@ -929,7 +1037,10 @@ impl Manager {
         .map_err(|_| ManagerError::Refused("Gofile oturumu açılamadı.".into()))?
         .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let acc_json: serde_json::Value = serde_json::from_str(
-            &acc_resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+            &acc_resp
+                .text()
+                .await
+                .map_err(|e| ManagerError::Refused(e.to_string()))?,
         )
         .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let token = acc_json
@@ -947,7 +1058,10 @@ impl Manager {
         .map_err(|_| ManagerError::Refused("Gofile içeriği okunamadı.".into()))?
         .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let cont_json: serde_json::Value = serde_json::from_str(
-            &cont_resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+            &cont_resp
+                .text()
+                .await
+                .map_err(|e| ManagerError::Refused(e.to_string()))?,
         )
         .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let children = cont_json
@@ -966,11 +1080,14 @@ impl Manager {
                 });
             }
         }
-        Err(ManagerError::Refused("Gofile klasöründe indirilebilir dosya bulunamadı.".into()))
+        Err(ManagerError::Refused(
+            "Gofile klasöründe indirilebilir dosya bulunamadı.".into(),
+        ))
     }
 
     async fn resolve_archive_org(&self, raw: &str) -> Result<ResolvedLink, ManagerError> {
-        let u = Url::parse(raw).map_err(|_| ManagerError::Refused("Geçersiz archive.org adresi.".into()))?;
+        let u = Url::parse(raw)
+            .map_err(|_| ManagerError::Refused("Geçersiz archive.org adresi.".into()))?;
         let item_id = u
             .path()
             .strip_prefix("/details/")
@@ -988,7 +1105,10 @@ impl Manager {
         .map_err(|_| ManagerError::Refused("archive.org yanıt vermedi.".into()))?
         .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let json: serde_json::Value = serde_json::from_str(
-            &resp.text().await.map_err(|e| ManagerError::Refused(e.to_string()))?,
+            &resp
+                .text()
+                .await
+                .map_err(|e| ManagerError::Refused(e.to_string()))?,
         )
         .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let files = json
@@ -1035,32 +1155,36 @@ mod tests {
 
     #[test]
     fn validates_only_official_https_debrid_auth_urls() {
-        assert!(validate_official_auth_url(
-            DebridProvider::RealDebrid,
-            "https://real-debrid.com/device?code=ABCD"
-        )
-        .is_ok());
-        assert!(validate_official_auth_url(
-            DebridProvider::AllDebrid,
-            "https://alldebrid.com/pin/"
-        )
-        .is_ok());
+        assert!(
+            validate_official_auth_url(
+                DebridProvider::RealDebrid,
+                "https://real-debrid.com/device?code=ABCD"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_official_auth_url(DebridProvider::AllDebrid, "https://alldebrid.com/pin/")
+                .is_ok()
+        );
         // HTTP, sahte alan adı ve kimlik bilgili URL reddedilmeli
-        assert!(validate_official_auth_url(
-            DebridProvider::RealDebrid,
-            "http://real-debrid.com/device"
-        )
-        .is_err());
-        assert!(validate_official_auth_url(
-            DebridProvider::RealDebrid,
-            "https://real-debrid.com.evil.example/device"
-        )
-        .is_err());
-        assert!(validate_official_auth_url(
-            DebridProvider::RealDebrid,
-            "https://user@real-debrid.com/device"
-        )
-        .is_err());
+        assert!(
+            validate_official_auth_url(DebridProvider::RealDebrid, "http://real-debrid.com/device")
+                .is_err()
+        );
+        assert!(
+            validate_official_auth_url(
+                DebridProvider::RealDebrid,
+                "https://real-debrid.com.evil.example/device"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_official_auth_url(
+                DebridProvider::RealDebrid,
+                "https://user@real-debrid.com/device"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1091,7 +1215,10 @@ mod tests {
         assert!(url.contains("confirm=t"));
         assert!(url.contains("uuid=u-99"));
 
-        assert!(parse_gdrive_confirm_html("1AbCd", "Sorry, download quota exceeded for this file").is_err());
+        assert!(
+            parse_gdrive_confirm_html("1AbCd", "Sorry, download quota exceeded for this file")
+                .is_err()
+        );
 
         let mf = r#"<a id="downloadButton" href="https://download2260.mediafire.com/xyz/test.zip">Download</a>"#;
         assert_eq!(

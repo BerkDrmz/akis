@@ -128,7 +128,11 @@ impl EncryptedVault {
         let key = Self::derive_key(passphrase, &salt)?;
         let mut in_out = raw[36..].to_vec();
         let plain = key
-            .open_in_place(Nonce::assume_unique_for_key(nonce_bytes), Aad::from(VAULT_MAGIC), &mut in_out)
+            .open_in_place(
+                Nonce::assume_unique_for_key(nonce_bytes),
+                Aad::from(VAULT_MAGIC),
+                &mut in_out,
+            )
             .map_err(|_| "Kasa parolası yanlış veya dosya bozuk.")?;
         serde_json::from_slice(plain).map_err(|e| format!("Kasa içeriği bozuk: {e}"))
     }
@@ -140,7 +144,8 @@ impl EncryptedVault {
         let rng = SystemRandom::new();
         let mut salt = [0u8; 16];
         let mut nonce_bytes = [0u8; 12];
-        rng.fill(&mut salt).map_err(|_| "Rastgele tuz üretilemedi")?;
+        rng.fill(&mut salt)
+            .map_err(|_| "Rastgele tuz üretilemedi")?;
         rng.fill(&mut nonce_bytes)
             .map_err(|_| "Rastgele nonce üretilemedi")?;
         let key = Self::derive_key(&self.passphrase, &salt)?;

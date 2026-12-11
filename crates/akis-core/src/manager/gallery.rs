@@ -44,17 +44,61 @@ pub struct GallerySiteInfo {
 
 /// J01: Doğrudan tanınan galeri siteleri (`gallery-dl` diğer siteleri de destekler).
 pub const KNOWN_GALLERY_SITES: &[GallerySiteInfo] = &[
-    GallerySiteInfo { id: "wikimedia", name: "Wikimedia Commons", domains: &["commons.wikimedia.org"] },
-    GallerySiteInfo { id: "flickr", name: "Flickr", domains: &["flickr.com", "flic.kr"] },
-    GallerySiteInfo { id: "deviantart", name: "DeviantArt", domains: &["deviantart.com"] },
-    GallerySiteInfo { id: "artstation", name: "ArtStation", domains: &["artstation.com"] },
-    GallerySiteInfo { id: "imgur", name: "Imgur", domains: &["imgur.com"] },
-    GallerySiteInfo { id: "pixiv", name: "Pixiv", domains: &["pixiv.net"] },
-    GallerySiteInfo { id: "pinterest", name: "Pinterest", domains: &["pinterest.com", "pin.it"] },
-    GallerySiteInfo { id: "danbooru", name: "Danbooru", domains: &["danbooru.donmai.us"] },
-    GallerySiteInfo { id: "gelbooru", name: "Gelbooru", domains: &["gelbooru.com"] },
-    GallerySiteInfo { id: "tumblr", name: "Tumblr", domains: &["tumblr.com"] },
-    GallerySiteInfo { id: "bluesky", name: "Bluesky", domains: &["bsky.app"] },
+    GallerySiteInfo {
+        id: "wikimedia",
+        name: "Wikimedia Commons",
+        domains: &["commons.wikimedia.org"],
+    },
+    GallerySiteInfo {
+        id: "flickr",
+        name: "Flickr",
+        domains: &["flickr.com", "flic.kr"],
+    },
+    GallerySiteInfo {
+        id: "deviantart",
+        name: "DeviantArt",
+        domains: &["deviantart.com"],
+    },
+    GallerySiteInfo {
+        id: "artstation",
+        name: "ArtStation",
+        domains: &["artstation.com"],
+    },
+    GallerySiteInfo {
+        id: "imgur",
+        name: "Imgur",
+        domains: &["imgur.com"],
+    },
+    GallerySiteInfo {
+        id: "pixiv",
+        name: "Pixiv",
+        domains: &["pixiv.net"],
+    },
+    GallerySiteInfo {
+        id: "pinterest",
+        name: "Pinterest",
+        domains: &["pinterest.com", "pin.it"],
+    },
+    GallerySiteInfo {
+        id: "danbooru",
+        name: "Danbooru",
+        domains: &["danbooru.donmai.us"],
+    },
+    GallerySiteInfo {
+        id: "gelbooru",
+        name: "Gelbooru",
+        domains: &["gelbooru.com"],
+    },
+    GallerySiteInfo {
+        id: "tumblr",
+        name: "Tumblr",
+        domains: &["tumblr.com"],
+    },
+    GallerySiteInfo {
+        id: "bluesky",
+        name: "Bluesky",
+        domains: &["bsky.app"],
+    },
 ];
 
 pub fn detect_gallery_site(raw_url: &str) -> Option<&'static GallerySiteInfo> {
@@ -153,8 +197,16 @@ pub fn parse_gallery_dl_json(raw: &str) -> Result<(Option<String>, Vec<GalleryIm
                 let meta = arr.get(2);
                 let filename = build_image_filename(url, meta, seq);
                 let id = meta
-                    .and_then(|m| m.get("id").or_else(|| m.get("post_id")).or_else(|| m.get("md5")))
-                    .and_then(|v| v.as_str().map(String::from).or_else(|| v.as_i64().map(|n| n.to_string())))
+                    .and_then(|m| {
+                        m.get("id")
+                            .or_else(|| m.get("post_id"))
+                            .or_else(|| m.get("md5"))
+                    })
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(String::from)
+                            .or_else(|| v.as_i64().map(|n| n.to_string()))
+                    })
                     .unwrap_or_else(|| url.to_string());
                 let referer = meta
                     .and_then(|m| m.get("referer").or_else(|| m.get("page_url")))
@@ -177,7 +229,10 @@ pub fn parse_gallery_dl_json(raw: &str) -> Result<(Option<String>, Vec<GalleryIm
                 .and_then(|v| v.as_str())
                 .unwrap_or(url)
                 .to_string();
-            let referer = obj.get("referer").and_then(|v| v.as_str()).map(String::from);
+            let referer = obj
+                .get("referer")
+                .and_then(|v| v.as_str())
+                .map(String::from);
             out.push(GalleryImage {
                 id,
                 url: url.to_string(),
@@ -251,10 +306,7 @@ fn build_image_filename(url: &str, meta: Option<&Value>, seq: usize) -> String {
         .unwrap_or_else(|| format!("resim-{seq:04}"));
 
     let safe_stem = sanitize_name(&stem);
-    if safe_stem
-        .to_ascii_lowercase()
-        .ends_with(&format!(".{ext}"))
-    {
+    if safe_stem.to_ascii_lowercase().ends_with(&format!(".{ext}")) {
         safe_stem
     } else {
         format!("{safe_stem}.{ext}")
@@ -334,45 +386,52 @@ impl Manager {
     ) -> Result<(Option<String>, Vec<GalleryImage>), ManagerError> {
         let tools_cfg = self.tools_config();
         let mdir = self.tools_managed_dir();
-        let (bin, _) = find_tool(ToolKind::GalleryDl, &tools_cfg, Some(&mdir)).ok_or_else(|| {
-            ManagerError::Refused(
-                "gallery-dl bulunamadı. Yardımcı Araçlar sekmesinden kurun veya yol seçin.".into(),
-            )
-        })?;
+        let (bin, _) =
+            find_tool(ToolKind::GalleryDl, &tools_cfg, Some(&mdir)).ok_or_else(|| {
+                ManagerError::Refused(
+                    "gallery-dl bulunamadı. Yardımcı Araçlar sekmesinden kurun veya yol seçin."
+                        .into(),
+                )
+            })?;
         let url_owned = url.trim().to_string();
         let work_dir = self.default_dir.clone();
 
-        tokio::task::spawn_blocking(move || -> Result<(Option<String>, Vec<GalleryImage>), String> {
-            let _guard = ToolUseGuard::acquire(ToolKind::GalleryDl);
-            let mut cmd = safe_tool_command(&bin, &work_dir);
-            cmd.arg("--dump-json");
-            if let Some(n) = max_files
-                && n > 0
-            {
-                cmd.args(["--range", &format!("1-{n}")]);
-            }
-            cmd.arg("--").arg(&url_owned);
-            let out = cmd
-                .output()
-                .map_err(|e| format!("gallery-dl çalıştırılamadı: {e}"))?;
-            if !out.status.success() {
-                let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Err(if err_txt.is_empty() {
-                    "gallery-dl başarısız oldu.".into()
-                } else {
-                    err_txt
-                });
-            }
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            parse_gallery_dl_json(&stdout)
-        })
+        tokio::task::spawn_blocking(
+            move || -> Result<(Option<String>, Vec<GalleryImage>), String> {
+                let _guard = ToolUseGuard::acquire(ToolKind::GalleryDl);
+                let mut cmd = safe_tool_command(&bin, &work_dir);
+                cmd.arg("--dump-json");
+                if let Some(n) = max_files
+                    && n > 0
+                {
+                    cmd.args(["--range", &format!("1-{n}")]);
+                }
+                cmd.arg("--").arg(&url_owned);
+                let out = cmd
+                    .output()
+                    .map_err(|e| format!("gallery-dl çalıştırılamadı: {e}"))?;
+                if !out.status.success() {
+                    let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return Err(if err_txt.is_empty() {
+                        "gallery-dl başarısız oldu.".into()
+                    } else {
+                        err_txt
+                    });
+                }
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                parse_gallery_dl_json(&stdout)
+            },
+        )
         .await
         .map_err(|e| ManagerError::Refused(e.to_string()))?
         .map_err(ManagerError::Refused)
     }
 
     /// Yeni galeri kaydı oluşturur veya aynı URL'deki mevcut kaydı döner (Sürdür için).
-    pub fn upsert_gallery_record(&self, req: &GalleryStartRequest) -> Result<GalleryRecord, ManagerError> {
+    pub fn upsert_gallery_record(
+        &self,
+        req: &GalleryStartRequest,
+    ) -> Result<GalleryRecord, ManagerError> {
         let url = req.url.trim().to_string();
         if url.is_empty() {
             return Err(ManagerError::Refused("Galeri adresi boş olamaz.".into()));
@@ -407,7 +466,8 @@ impl Manager {
             .unwrap_or_else(|| format!("{site} galerisi"));
         let dir = req.dir.clone().unwrap_or_else(|| {
             let folder = shorten_title_for_path(&title, &self.default_dir, "");
-            self.default_dir.join(if folder.is_empty() { "galeri" } else { &folder })
+            self.default_dir
+                .join(if folder.is_empty() { "galeri" } else { &folder })
         });
         let next_id = list.iter().map(|g| g.id).max().unwrap_or(0) + 1;
         let now = now_unix();
@@ -499,7 +559,11 @@ impl Manager {
                     .map_err(|_| "zaman aşımı".to_string())?
                     .map_err(|e| e.to_string())?;
                 if !resp.status().is_success() {
-                    return Err(format!("HTTP {} ({})", resp.status().as_u16(), img.filename));
+                    return Err(format!(
+                        "HTTP {} ({})",
+                        resp.status().as_u16(),
+                        img.filename
+                    ));
                 }
                 let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
                 let target = non_colliding_path(&d, &img.filename);

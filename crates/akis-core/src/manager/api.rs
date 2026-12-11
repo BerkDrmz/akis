@@ -177,9 +177,18 @@ struct ChunkStore {
 }
 
 impl ChunkStore {
-    fn push(&mut self, id: String, idx: usize, total: usize, urls: Vec<String>) -> Option<Vec<String>> {
+    fn push(
+        &mut self,
+        id: String,
+        idx: usize,
+        total: usize,
+        urls: Vec<String>,
+    ) -> Option<Vec<String>> {
         let total = total.clamp(1, 256);
-        let entry = self.batches.entry(id.clone()).or_insert_with(|| (total, HashMap::new()));
+        let entry = self
+            .batches
+            .entry(id.clone())
+            .or_insert_with(|| (total, HashMap::new()));
         entry.1.insert(idx, urls);
         if entry.1.len() >= entry.0 {
             let (t, mut chunks) = self.batches.remove(&id)?;
@@ -292,10 +301,7 @@ impl Manager {
     }
 
     pub fn to_api_item(&self, r: Record) -> ApiDownloadItem {
-        let file_exists = r
-            .path
-            .as_ref()
-            .is_some_and(|p| p.exists());
+        let file_exists = r.path.as_ref().is_some_and(|p| p.exists());
         let name = r.name.clone().unwrap_or_else(|| {
             r.url
                 .split(['?', '#'])
@@ -441,7 +447,12 @@ async fn handle_api_conn(
             break pos;
         }
         if buf.len() > 32 * 1024 {
-            return send_json(&mut stream, 431, &serde_json::json!({ "error": "Headers too large" })).await;
+            return send_json(
+                &mut stream,
+                431,
+                &serde_json::json!({ "error": "Headers too large" }),
+            )
+            .await;
         }
     };
 
@@ -493,7 +504,10 @@ async fn handle_api_conn(
 
     let provided = auth_header
         .as_deref()
-        .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
+        .and_then(|h| {
+            h.strip_prefix("Bearer ")
+                .or_else(|| h.strip_prefix("bearer "))
+        })
         .unwrap_or("");
     let Some(scope) = mgr.resolve_token_scope(provided, &token) else {
         return send_json(
@@ -637,7 +651,10 @@ async fn route_api(
             if let Some(lim) = q.get("limit").and_then(|v| v.parse::<usize>().ok()) {
                 items.truncate(lim.min(1000));
             }
-            (200, serde_json::json!({ "items": items, "counts": mgr.api_counts() }))
+            (
+                200,
+                serde_json::json!({ "items": items, "counts": mgr.api_counts() }),
+            )
         }
         ("GET", "/api/v1/downloads/recent") => {
             let lim = q
@@ -652,11 +669,17 @@ async fn route_api(
                 .take(lim)
                 .map(|r| mgr.to_api_item(r))
                 .collect();
-            (200, serde_json::json!({ "items": items, "counts": mgr.api_counts() }))
+            (
+                200,
+                serde_json::json!({ "items": items, "counts": mgr.api_counts() }),
+            )
         }
         ("POST", "/api/v1/downloads") => {
             let Ok(req_body) = serde_json::from_slice::<AddDownloadBody>(body) else {
-                return (400, serde_json::json!({ "error": "Geçersiz JSON gövdesi." }));
+                return (
+                    400,
+                    serde_json::json!({ "error": "Geçersiz JSON gövdesi." }),
+                );
             };
             let mut settings = DownloadSettings {
                 user_agent: req_body.user_agent,
@@ -693,7 +716,10 @@ async fn route_api(
         }
         ("POST", "/api/v1/downloads/batch") => {
             let Ok(b) = serde_json::from_slice::<BatchChunkBody>(body) else {
-                return (400, serde_json::json!({ "error": "Geçersiz toplu ekleme gövdesi." }));
+                return (
+                    400,
+                    serde_json::json!({ "error": "Geçersiz toplu ekleme gövdesi." }),
+                );
             };
             let all_urls = if b.chunk_count > 1 {
                 let bid = b.batch_id.unwrap_or_else(|| "default".into());
@@ -752,14 +778,19 @@ async fn route_api(
             Ok(qs) => (200, serde_json::json!({ "queues": qs })),
             Err(e) => (500, serde_json::json!({ "error": e.to_string() })),
         },
-        ("GET", "/api/v1/categories") => (200, serde_json::json!({ "categories": mgr.categories() })),
+        ("GET", "/api/v1/categories") => {
+            (200, serde_json::json!({ "categories": mgr.categories() }))
+        }
         ("GET", "/api/v1/throttle") => (
             200,
             serde_json::to_value(mgr.throttle_config()).unwrap_or_default(),
         ),
         ("PUT", "/api/v1/throttle") => {
             let Ok(cfg) = serde_json::from_slice::<super::throttle::ThrottleConfig>(body) else {
-                return (400, serde_json::json!({ "error": "Geçersiz hız sınırı gövdesi." }));
+                return (
+                    400,
+                    serde_json::json!({ "error": "Geçersiz hız sınırı gövdesi." }),
+                );
             };
             match mgr.set_throttle_config(cfg) {
                 Ok(saved) => (200, serde_json::to_value(saved).unwrap_or_default()),
@@ -832,10 +863,15 @@ async fn route_api(
                 None => (202, serde_json::json!({})),
             }
         }
-        ("GET", "/api/v1/torrents") => (200, serde_json::json!({ "torrents": mgr.list_torrents() })),
+        ("GET", "/api/v1/torrents") => {
+            (200, serde_json::json!({ "torrents": mgr.list_torrents() }))
+        }
         ("POST", "/api/v1/torrents") => {
             let Ok(t) = serde_json::from_slice::<AddTorrentBody>(body) else {
-                return (400, serde_json::json!({ "error": "Geçersiz torrent gövdesi." }));
+                return (
+                    400,
+                    serde_json::json!({ "error": "Geçersiz torrent gövdesi." }),
+                );
             };
             match mgr.add_magnet(
                 &t.magnet,
@@ -857,11 +893,19 @@ async fn route_api(
 fn route_dynamic_api(mgr: &Arc<Manager>, method: &str, path: &str) -> (u16, serde_json::Value) {
     let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
     // /api/v1/downloads/{id}[/{action}]
-    if segs.len() >= 4 && segs[0] == "api" && segs[1] == "v1" && segs[2] == "downloads"
+    if segs.len() >= 4
+        && segs[0] == "api"
+        && segs[1] == "v1"
+        && segs[2] == "downloads"
         && let Ok(id) = segs[3].parse::<DownloadId>()
     {
         if segs.len() == 4 && method == "GET" {
-            return match mgr.list().unwrap_or_default().into_iter().find(|r| r.id == id) {
+            return match mgr
+                .list()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|r| r.id == id)
+            {
                 Some(r) => (200, serde_json::json!({ "item": mgr.to_api_item(r) })),
                 None => (404, serde_json::json!({ "error": "İndirme bulunamadı." })),
             };
@@ -906,7 +950,10 @@ fn route_dynamic_api(mgr: &Arc<Manager>, method: &str, path: &str) -> (u16, serd
                 Ok(n) => (200, serde_json::json!({ "stopped": n })),
                 Err(e) => (400, serde_json::json!({ "error": e.to_string() })),
             },
-            _ => (404, serde_json::json!({ "error": "Bilinmeyen kuyruk eylemi." })),
+            _ => (
+                404,
+                serde_json::json!({ "error": "Bilinmeyen kuyruk eylemi." }),
+            ),
         };
     }
     (404, serde_json::json!({ "error": "Uç bulunamadı." }))
@@ -921,12 +968,7 @@ async fn send_json(
     send_raw(stream, code, "application/json; charset=utf-8", &body).await
 }
 
-async fn send_raw(
-    stream: &mut TcpStream,
-    code: u16,
-    ct: &str,
-    body: &str,
-) -> std::io::Result<()> {
+async fn send_raw(stream: &mut TcpStream, code: u16, ct: &str, body: &str) -> std::io::Result<()> {
     let reason = match code {
         200 => "OK",
         201 => "Created",

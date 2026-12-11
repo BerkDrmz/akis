@@ -64,13 +64,18 @@ pub fn import_from_manager_text(filename: &str, raw: &str) -> Result<ManagerImpo
     if trimmed.is_empty() {
         return Err("İçe aktarılacak dosya boş.".into());
     }
-    if lower_name.ends_with(".crawljob") || trimmed.contains("packageName=") || trimmed.contains("downloadFolder=") {
+    if lower_name.ends_with(".crawljob")
+        || trimmed.contains("packageName=")
+        || trimmed.contains("downloadFolder=")
+    {
         return Ok(parse_jdownloader_crawljob(trimmed));
     }
     if trimmed.starts_with('[') || trimmed.starts_with('{') {
         return parse_json_manager_export(trimmed);
     }
-    if trimmed.lines().next().is_some_and(|l| l.to_ascii_lowercase().contains("url,") || l.to_ascii_lowercase().contains("target_path")) {
+    if trimmed.lines().next().is_some_and(|l| {
+        l.to_ascii_lowercase().contains("url,") || l.to_ascii_lowercase().contains("target_path")
+    }) {
         return Ok(parse_browser_history_csv(trimmed));
     }
     Ok(parse_aria2_session(trimmed))
@@ -96,8 +101,12 @@ pub fn parse_aria2_session(raw: &str) -> ManagerImportBatch {
                 match key.as_str() {
                     "dir" if !val.is_empty() => cur.dir = Some(val.to_string()),
                     "out" => cur.name = clean_filename(val),
-                    "referer" if !val.is_empty() => cur.headers.push(("Referer".into(), val.to_string())),
-                    "user-agent" if !val.is_empty() => cur.headers.push(("User-Agent".into(), val.to_string())),
+                    "referer" if !val.is_empty() => {
+                        cur.headers.push(("Referer".into(), val.to_string()))
+                    }
+                    "user-agent" if !val.is_empty() => {
+                        cur.headers.push(("User-Agent".into(), val.to_string()))
+                    }
                     "header" => {
                         if let Some((hk, hv)) = val.split_once(':') {
                             cur.headers.push((hk.trim().into(), hv.trim().into()));
@@ -267,12 +276,12 @@ fn parse_json_manager_export(raw: &str) -> Result<ManagerImportBatch, String> {
             .or_else(|| it.get("target_path"))
             .and_then(|v| v.as_str())
             .and_then(clean_filename);
-        let dir = it
-            .get("dir")
-            .and_then(|v| v.as_str())
-            .map(String::from);
+        let dir = it.get("dir").and_then(|v| v.as_str()).map(String::from);
         let mut headers = Vec::new();
-        if let Some(ref_url) = it.get("referer").or_else(|| it.get("tab_url")).and_then(|v| v.as_str())
+        if let Some(ref_url) = it
+            .get("referer")
+            .or_else(|| it.get("tab_url"))
+            .and_then(|v| v.as_str())
             && !ref_url.is_empty()
         {
             headers.push(("Referer".into(), ref_url.to_string()));
@@ -307,7 +316,10 @@ fn parse_browser_history_csv(raw: &str) -> ManagerImportBatch {
         if tasks.len() >= MAX_IMPORT_ENTRIES {
             break;
         }
-        let cols: Vec<&str> = line.split(',').map(|s| s.trim().trim_matches('"')).collect();
+        let cols: Vec<&str> = line
+            .split(',')
+            .map(|s| s.trim().trim_matches('"'))
+            .collect();
         let Some(url) = cols.iter().copied().find(|c| is_supported_url(c)) else {
             if !line.trim().is_empty() {
                 skipped += 1;

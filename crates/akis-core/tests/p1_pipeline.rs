@@ -2,8 +2,8 @@
 //! deneme kipi (dry-run), onaysız betik reddi, Webhook/ntfy/Discord/Telegram bildirim
 //! kanalları ve antivirüs taraması (temiz / enfekte).
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use akis_core::manager::pipeline::{
     AntivirusConfig, AvVerdict, NotifyChannel, NotifyChannelKind, PipelineAction,
@@ -30,7 +30,9 @@ async fn spawn_notify_sink() -> (String, Arc<Mutex<Vec<String>>>, tokio::task::J
                 let raw = String::from_utf8_lossy(&buf[..n]).into_owned();
                 sink.lock().unwrap().push(raw);
                 let _ = sock
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
                     .await;
             });
         }
@@ -181,11 +183,23 @@ async fn p1_pipeline_conditions_templates_dryrun_notify_channels_and_antivirus()
     assert!(live[0].steps[1].ok); // ntfy
     assert!(live[0].steps[2].ok); // Telegram
     assert!(!live[0].steps[3].ok); // unapproved script refused!
-    assert!(tmp.join("Models/meta-llama-Llama-3/weights.safetensors").is_file());
+    assert!(
+        tmp.join("Models/meta-llama-Llama-3/weights.safetensors")
+            .is_file()
+    );
     assert!(!src_file.exists());
     assert_eq!(sink_reqs.lock().unwrap().len(), 2);
-    assert!(sink_reqs.lock().unwrap().iter().any(|r| r.to_ascii_lowercase().contains("authorization: bearer gizli-ntfy-tok")));
-    assert!(sink_reqs.lock().unwrap().iter().any(|r| r.contains("/bot999:BOTKEY/sendMessage")));
+    assert!(sink_reqs.lock().unwrap().iter().any(|r| {
+        r.to_ascii_lowercase()
+            .contains("authorization: bearer gizli-ntfy-tok")
+    }));
+    assert!(
+        sink_reqs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.contains("/bot999:BOTKEY/sendMessage"))
+    );
     assert_eq!(mgr.pipeline_logs().len(), 4);
 
     // 7. §13 #12 Antivirüs taraması (sahte tarayıcı betiğiyle temiz=0 ve enfekte=1)
@@ -195,7 +209,11 @@ async fn p1_pipeline_conditions_templates_dryrun_notify_channels_and_antivirus()
         let clean_bin = tmp.join("mock-clam-clean.sh");
         let virus_bin = tmp.join("mock-clam-virus.sh");
         std::fs::write(&clean_bin, "#!/bin/sh\necho 'OK'\nexit 0\n").unwrap();
-        std::fs::write(&virus_bin, "#!/bin/sh\necho 'Eicar-Signature FOUND'\nexit 1\n").unwrap();
+        std::fs::write(
+            &virus_bin,
+            "#!/bin/sh\necho 'Eicar-Signature FOUND'\nexit 1\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&clean_bin, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::set_permissions(&virus_bin, std::fs::Permissions::from_mode(0o700)).unwrap();
 

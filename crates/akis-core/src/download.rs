@@ -985,7 +985,11 @@ pub async fn run(
         detail: Some(LiveDetail {
             resumable: probe.ranges,
             protocol: probe.protocol.clone(),
-            done_ranges: if size > 0 { vec![(0, size)] } else { Vec::new() },
+            done_ranges: if size > 0 {
+                vec![(0, size)]
+            } else {
+                Vec::new()
+            },
             conns: Vec::new(),
         }),
     });

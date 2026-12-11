@@ -15,13 +15,25 @@ async fn p1_content_hash_dedupe_and_sidecar_checksum_signature_discovery() {
     // 1. GNU, BSD ve çıplak .sha256 ayrıştırıcıları
     let fake_hash = "a".repeat(64);
     let gnu = format!("{fake_hash}  app-1.0.tar.gz\n");
-    assert_eq!(parse_checksum_manifest(&gnu, "app-1.0.tar.gz", false).as_deref(), Some(fake_hash.as_str()));
+    assert_eq!(
+        parse_checksum_manifest(&gnu, "app-1.0.tar.gz", false).as_deref(),
+        Some(fake_hash.as_str())
+    );
     assert_eq!(parse_checksum_manifest(&gnu, "other.tar.gz", false), None);
 
     let bsd = format!("SHA256 (app-1.0.tar.gz) = {fake_hash}\n");
-    assert_eq!(parse_checksum_manifest(&bsd, "app-1.0.tar.gz", false).as_deref(), Some(fake_hash.as_str()));
-    assert_eq!(parse_checksum_manifest(&fake_hash, "app-1.0.tar.gz", true).as_deref(), Some(fake_hash.as_str()));
-    assert_eq!(parse_checksum_manifest(&fake_hash, "app-1.0.tar.gz", false), None);
+    assert_eq!(
+        parse_checksum_manifest(&bsd, "app-1.0.tar.gz", false).as_deref(),
+        Some(fake_hash.as_str())
+    );
+    assert_eq!(
+        parse_checksum_manifest(&fake_hash, "app-1.0.tar.gz", true).as_deref(),
+        Some(fake_hash.as_str())
+    );
+    assert_eq!(
+        parse_checksum_manifest(&fake_hash, "app-1.0.tar.gz", false),
+        None
+    );
 
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -42,13 +54,23 @@ async fn p1_content_hash_dedupe_and_sidecar_checksum_signature_discovery() {
 
     // 2. §13 #18: İçerik özetiyle kopya tespiti (farklı URL & farklı ad → aynı SHA-256!)
     let (sha1, dups1) = mgr
-        .index_and_find_content_duplicates(10, "https://mirror-a.example/app-1.0.tar.gz", "app-1.0.tar.gz", &f1)
+        .index_and_find_content_duplicates(
+            10,
+            "https://mirror-a.example/app-1.0.tar.gz",
+            "app-1.0.tar.gz",
+            &f1,
+        )
         .unwrap();
     assert_eq!(sha1, real_sha);
     assert!(dups1.is_empty());
 
     let (sha2, dups2) = mgr
-        .index_and_find_content_duplicates(11, "https://mirror-b.example/kopya-mirror.tar.gz", "kopya-mirror.tar.gz", &f2)
+        .index_and_find_content_duplicates(
+            11,
+            "https://mirror-b.example/kopya-mirror.tar.gz",
+            "kopya-mirror.tar.gz",
+            &f2,
+        )
         .unwrap();
     assert_eq!(sha2, real_sha);
     assert_eq!(dups2.len(), 1);
@@ -94,14 +116,22 @@ async fn p1_content_hash_dedupe_and_sidecar_checksum_signature_discovery() {
     let dl_url = format!("http://{addr}/rel/app-1.0.tar.gz");
     let rep = mgr.discover_sidecar_integrity(&dl_url, &f1).await.unwrap();
     assert_eq!(rep.checksum_matched, Some(true));
-    assert!(rep.checksum_source_url.as_deref().unwrap().ends_with("/rel/SHA256SUMS"));
+    assert!(
+        rep.checksum_source_url
+            .as_deref()
+            .unwrap()
+            .ends_with("/rel/SHA256SUMS")
+    );
     assert_eq!(rep.signature_status, SignatureStatus::FoundUnverified);
     assert!(rep.signature_url.as_deref().unwrap().ends_with(".minisig"));
 
     // Bozulmuş dosya → uyuşmazlık tespit edilmeli!
     let tampered = tmp.join("app-1.0.tar.gz");
     std::fs::write(&tampered, b"CORRUPTED-BYTES").unwrap();
-    let bad = mgr.discover_sidecar_integrity(&dl_url, &tampered).await.unwrap();
+    let bad = mgr
+        .discover_sidecar_integrity(&dl_url, &tampered)
+        .await
+        .unwrap();
     assert_eq!(bad.checksum_matched, Some(false));
 
     srv.abort();

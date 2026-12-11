@@ -19,14 +19,23 @@ fn p1_metered_network_policies_and_helper_skip() {
     let status = detect_metered_connection(&cfg);
     assert!(status.is_metered);
     assert!(should_skip_helper_update(&status, &cfg));
-    assert_eq!(evaluate_metered_download(&status, &cfg, Some(10 * 1024 * 1024)), MeteredDecision::Allow);
-    assert_eq!(evaluate_metered_download(&status, &cfg, Some(60 * 1024 * 1024)), MeteredDecision::BlockTooLargeForMetered);
+    assert_eq!(
+        evaluate_metered_download(&status, &cfg, Some(10 * 1024 * 1024)),
+        MeteredDecision::Allow
+    );
+    assert_eq!(
+        evaluate_metered_download(&status, &cfg, Some(60 * 1024 * 1024)),
+        MeteredDecision::BlockTooLargeForMetered
+    );
 
     let pause_cfg = MeteredConfig {
         policy: MeteredPolicy::PauseAll,
         ..cfg.clone()
     };
-    assert_eq!(evaluate_metered_download(&status, &pause_cfg, Some(1024)), MeteredDecision::PauseDueToMetered);
+    assert_eq!(
+        evaluate_metered_download(&status, &pause_cfg, Some(1024)),
+        MeteredDecision::PauseDueToMetered
+    );
 
     let unmetered_cfg = MeteredConfig {
         manual_override: Some(false),
@@ -35,7 +44,10 @@ fn p1_metered_network_policies_and_helper_skip() {
     let unmetered = detect_metered_connection(&unmetered_cfg);
     assert!(!unmetered.is_metered);
     assert!(!should_skip_helper_update(&unmetered, &unmetered_cfg));
-    assert_eq!(evaluate_metered_download(&unmetered, &unmetered_cfg, None), MeteredDecision::Allow);
+    assert_eq!(
+        evaluate_metered_download(&unmetered, &unmetered_cfg, None),
+        MeteredDecision::Allow
+    );
 }
 
 #[test]
@@ -102,7 +114,8 @@ extractPasswords=[\"sifre1\", \"sifre2\"]
     assert_eq!(b2.tasks[0].archive_passwords, vec!["sifre1", "sifre2"]);
 
     // 3. Motrix JSON
-    let motrix = r#"{"tasks":[{"uris":["https://motrix.example/a.zip"],"dir":"/dl","out":"a.zip"}]}"#;
+    let motrix =
+        r#"{"tasks":[{"uris":["https://motrix.example/a.zip"],"dir":"/dl","out":"a.zip"}]}"#;
     let b3 = import_from_manager_text("motrix.json", motrix).unwrap();
     assert_eq!(b3.source, ImportSourceKind::MotrixJson);
     assert_eq!(b3.tasks.len(), 1);

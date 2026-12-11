@@ -266,7 +266,10 @@ pub fn handle_mcp_request(mgr: &Arc<Manager>, req: &Value) -> Option<Value> {
         })),
         "tools/call" => {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let (is_err, payload) = match call_tool(mgr, name, &args) {
                 Ok(v) => (false, v),
                 Err(msg) => (true, json!({ "error": msg })),
@@ -346,14 +349,28 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
                 .ok_or("url alanı gerekli.")?
                 .to_string();
             let mut settings = DownloadSettings {
-                user_agent: args.get("user_agent").and_then(|v| v.as_str()).map(String::from),
-                private: args.get("private").and_then(|v| v.as_bool()).unwrap_or(false),
+                user_agent: args
+                    .get("user_agent")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                private: args
+                    .get("private")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
                 ..Default::default()
             };
-            if let Some(c) = args.get("cookies").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(c) = args
+                .get("cookies")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 settings.headers.push(("Cookie".into(), c.to_string()));
             }
-            if let Some(r) = args.get("referer").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if let Some(r) = args
+                .get("referer")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 settings.headers.push(("Referer".into(), r.to_string()));
             }
             let rec = mgr
@@ -366,7 +383,10 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
                     settings,
                     queue: args.get("queue").and_then(|v| v.as_bool()).unwrap_or(false),
                     queue_id: args.get("queue_id").and_then(|v| v.as_i64()),
-                    category: args.get("category").and_then(|v| v.as_str()).map(String::from),
+                    category: args
+                        .get("category")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
                     note: args.get("note").and_then(|v| v.as_str()).map(String::from),
                     on_duplicate: None,
                 })
@@ -375,7 +395,10 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
         }
         "add_torrent" => {
             let opts = TorrentAddOptions {
-                save_dir: args.get("save_dir").and_then(|v| v.as_str()).map(PathBuf::from),
+                save_dir: args
+                    .get("save_dir")
+                    .and_then(|v| v.as_str())
+                    .map(PathBuf::from),
                 start_paused: args
                     .get("start_paused")
                     .and_then(|v| v.as_bool())
@@ -390,7 +413,8 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
                 mgr.add_magnet(mag, opts).map_err(|e| e.to_string())?
             } else if let Some(path) = args.get("torrent_path").and_then(|v| v.as_str()) {
                 let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-                mgr.add_torrent_bytes(&bytes, opts).map_err(|e| e.to_string())?
+                mgr.add_torrent_bytes(&bytes, opts)
+                    .map_err(|e| e.to_string())?
             } else {
                 return Err("magnet veya torrent_path gerekli.".into());
             };
@@ -411,7 +435,10 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
         }
         "retry" => {
             let id = req_id(args)?;
-            let restart = args.get("restart").and_then(|v| v.as_bool()).unwrap_or(false);
+            let restart = args
+                .get("restart")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let rec = if restart {
                 mgr.restart(id).map_err(|e| e.to_string())?
             } else {
@@ -485,7 +512,9 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
                 .find(|r| r.id == id)
                 .ok_or("İndirme bulunamadı.")?;
             if rec.status != Status::Failed {
-                return Ok(json!({ "id": id, "status": rec.status, "message": "Bu indirme başarısız durumda değil." }));
+                return Ok(
+                    json!({ "id": id, "status": rec.status, "message": "Bu indirme başarısız durumda değil." }),
+                );
             }
             let code = rec.error_code.unwrap_or(crate::explain::Code::Network);
             let info = crate::explain::explain(code);
@@ -512,7 +541,9 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
                 .find(|r| crate::rules::site_matches(&r.site, &u))
                 .cloned();
             let cats = mgr.categories();
-            let fname = u.path_segments().and_then(|mut s| s.rfind(|p| !p.is_empty()));
+            let fname = u
+                .path_segments()
+                .and_then(|mut s| s.rfind(|p| !p.is_empty()));
             let cat = crate::categories::classify(&cats, fname, Some(&u)).map(|c| c.id.clone());
             Ok(json!({
                 "url": raw,

@@ -619,7 +619,10 @@ pub fn create_torrent(
     }
 
     let mut info = BTreeMap::new();
-    info.insert(b"name".to_vec(), BValue::Bytes(root_name.as_bytes().to_vec()));
+    info.insert(
+        b"name".to_vec(),
+        BValue::Bytes(root_name.as_bytes().to_vec()),
+    );
     info.insert(b"piece length".to_vec(), BValue::Int(piece_length as i64));
     info.insert(b"pieces".to_vec(), BValue::Bytes(pieces));
     if private {
@@ -634,7 +637,11 @@ pub fn create_torrent(
             fd.insert(b"length".to_vec(), BValue::Int(*sz as i64));
             fd.insert(
                 b"path".to_vec(),
-                BValue::List(segs.iter().map(|s| BValue::Bytes(s.as_bytes().to_vec())).collect()),
+                BValue::List(
+                    segs.iter()
+                        .map(|s| BValue::Bytes(s.as_bytes().to_vec()))
+                        .collect(),
+                ),
             );
             flist.push(BValue::Dict(fd));
         }
@@ -642,7 +649,10 @@ pub fn create_torrent(
     }
 
     let mut root = BTreeMap::new();
-    root.insert(b"created by".to_vec(), BValue::Bytes(CLIENT_USER_AGENT.as_bytes().to_vec()));
+    root.insert(
+        b"created by".to_vec(),
+        BValue::Bytes(CLIENT_USER_AGENT.as_bytes().to_vec()),
+    );
     root.insert(
         b"creation date".to_vec(),
         BValue::Int(
@@ -656,7 +666,10 @@ pub fn create_torrent(
         root.insert(b"comment".to_vec(), BValue::Bytes(c.as_bytes().to_vec()));
     }
     if let Some(first) = trackers.first() {
-        root.insert(b"announce".to_vec(), BValue::Bytes(first.as_bytes().to_vec()));
+        root.insert(
+            b"announce".to_vec(),
+            BValue::Bytes(first.as_bytes().to_vec()),
+        );
     }
     if trackers.len() > 1 {
         let tiers = trackers
@@ -729,13 +742,17 @@ impl IpBlocklist {
                 _ => line,
             };
             if let Some((a, b)) = spec.split_once('-') {
-                if let (Ok(ip1), Ok(ip2)) = (a.trim().parse::<Ipv4Addr>(), b.trim().parse::<Ipv4Addr>()) {
+                if let (Ok(ip1), Ok(ip2)) =
+                    (a.trim().parse::<Ipv4Addr>(), b.trim().parse::<Ipv4Addr>())
+                {
                     let s = u32::from(ip1);
                     let e = u32::from(ip2);
                     if s <= e {
                         bl.v4.push((s, e));
                     }
-                } else if let (Ok(ip1), Ok(ip2)) = (a.trim().parse::<Ipv6Addr>(), b.trim().parse::<Ipv6Addr>()) {
+                } else if let (Ok(ip1), Ok(ip2)) =
+                    (a.trim().parse::<Ipv6Addr>(), b.trim().parse::<Ipv6Addr>())
+                {
                     let s = u128::from(ip1);
                     let e = u128::from(ip2);
                     if s <= e {
@@ -743,15 +760,19 @@ impl IpBlocklist {
                     }
                 }
             } else if let Some((addr, prefix)) = spec.split_once('/') {
-                if let (Ok(ip), Ok(p)) = (addr.trim().parse::<Ipv4Addr>(), prefix.trim().parse::<u32>())
-                    && p <= 32
+                if let (Ok(ip), Ok(p)) = (
+                    addr.trim().parse::<Ipv4Addr>(),
+                    prefix.trim().parse::<u32>(),
+                ) && p <= 32
                 {
                     let mask = if p == 0 { 0 } else { !0u32 << (32 - p) };
                     let start = u32::from(ip) & mask;
                     let end = start | !mask;
                     bl.v4.push((start, end));
-                } else if let (Ok(ip), Ok(p)) = (addr.trim().parse::<Ipv6Addr>(), prefix.trim().parse::<u32>())
-                    && p <= 128
+                } else if let (Ok(ip), Ok(p)) = (
+                    addr.trim().parse::<Ipv6Addr>(),
+                    prefix.trim().parse::<u32>(),
+                ) && p <= 128
                 {
                     let mask = if p == 0 { 0 } else { !0u128 << (128 - p) };
                     let start = u128::from(ip) & mask;
@@ -863,4 +884,3 @@ pub fn is_allowed_tracker_url(raw: &str) -> bool {
     }
     h.contains('.')
 }
-

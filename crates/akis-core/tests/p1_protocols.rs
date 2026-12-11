@@ -109,12 +109,10 @@ async fn p1_s3_sigv4_presigned_url_and_download() {
 
     let signed = sign_s3_v4(&cfg, "GET", "dir/test.bin", &[], "20261211T090000Z").unwrap();
     assert_eq!(signed.signature.len(), 64);
-    assert!(
-        signed
-            .headers
-            .iter()
-            .any(|(k, v)| k == "Authorization" && v.starts_with("AWS4-HMAC-SHA256 Credential=AKIAEXAMPLEKEY/20261211/eu-central-1/s3/aws4_request"))
-    );
+    assert!(signed.headers.iter().any(|(k, v)| k == "Authorization"
+        && v.starts_with(
+            "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLEKEY/20261211/eu-central-1/s3/aws4_request"
+        )));
 
     let presigned = presign_s3_get(&cfg, "dir/test.bin", 900, "20261211T090000Z").unwrap();
     assert!(presigned.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"));
@@ -130,8 +128,8 @@ async fn p1_s3_sigv4_presigned_url_and_download() {
             let mut buf = [0u8; 4096];
             let n = s.read(&mut buf).await.unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
-            let authed = req.contains("authorization: aws4-hmac-sha256")
-                || req.contains("x-amz-signature=");
+            let authed =
+                req.contains("authorization: aws4-hmac-sha256") || req.contains("x-amz-signature=");
             if authed {
                 let payload = b"S3-SIGV4-OK";
                 let resp = format!(
@@ -142,7 +140,9 @@ async fn p1_s3_sigv4_presigned_url_and_download() {
                 let _ = s.write_all(payload).await;
             } else {
                 let _ = s
-                    .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
                     .await;
             }
         }
@@ -165,7 +165,8 @@ async fn p1_s3_sigv4_presigned_url_and_download() {
 
 #[test]
 fn p1_sftp_and_smb_url_validation_and_option_injection_defense() {
-    let sftp = parse_sftp_url("sftp://berk@files.example.com:2222/srv/data/archive.tar.zst").unwrap();
+    let sftp =
+        parse_sftp_url("sftp://berk@files.example.com:2222/srv/data/archive.tar.zst").unwrap();
     assert_eq!(sftp.user.as_deref(), Some("berk"));
     assert_eq!(sftp.port, 2222);
     assert_eq!(sftp.remote_path, "/srv/data/archive.tar.zst");

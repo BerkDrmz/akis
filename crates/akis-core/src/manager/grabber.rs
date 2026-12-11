@@ -87,7 +87,10 @@ pub fn classify_url_target(raw: &str) -> UrlTargetKind {
     let last_seg = path.rsplit('/').next().unwrap_or("");
     if let Some((_, ext)) = last_seg.rsplit_once('.') {
         let ext_l = ext.to_ascii_lowercase();
-        if matches!(ext_l.as_str(), "html" | "htm" | "xhtml" | "php" | "asp" | "aspx" | "jsp") {
+        if matches!(
+            ext_l.as_str(),
+            "html" | "htm" | "xhtml" | "php" | "asp" | "aspx" | "jsp"
+        ) {
             return UrlTargetKind::WebPage;
         }
         return UrlTargetKind::DirectFile;
@@ -185,7 +188,9 @@ pub fn multipart_stem(filename: &str) -> Option<String> {
         // `.7z.001`, `.zip.001`, `.rar.001`, `.tar.gz.001`, `.001`
         if ext.len() == 3 && ext.bytes().all(|b| b.is_ascii_digit()) {
             let mut stem = before_ext;
-            for suf in [".tar.gz", ".tar.xz", ".tar.bz2", ".7z", ".zip", ".rar", ".tar"] {
+            for suf in [
+                ".tar.gz", ".tar.xz", ".tar.bz2", ".7z", ".zip", ".rar", ".tar",
+            ] {
                 if stem.to_ascii_lowercase().ends_with(suf) {
                     stem = &stem[..stem.len() - suf.len()];
                     break;
@@ -506,11 +511,7 @@ fn matches_ext(name: &str, exts: &[String]) -> bool {
     exts.iter().any(|e| e.eq_ignore_ascii_case(ext))
 }
 
-fn item_from_url(
-    url: &Url,
-    pkg_hint: Option<String>,
-    pkg_kind: Option<PackageKind>,
-) -> GrabItem {
+fn item_from_url(url: &Url, pkg_hint: Option<String>, pkg_kind: Option<PackageKind>) -> GrabItem {
     let fname = name::from_url(url).unwrap_or_else(|| "dosya".into());
     GrabItem {
         url: url.to_string(),
@@ -635,7 +636,8 @@ impl Manager {
         if parse_index_of(&final_url, &html).is_some() {
             let mut visited = HashSet::new();
             visited.insert(final_url.as_str().to_string());
-            let mut queue: Vec<(Url, u8, Option<String>)> = vec![(final_url.clone(), 0, Some(html))];
+            let mut queue: Vec<(Url, u8, Option<String>)> =
+                vec![(final_url.clone(), 0, Some(html))];
             let mut items = Vec::new();
             let mut pages = 0usize;
             while let Some((cur, depth, preloaded)) = queue.pop() {
@@ -646,7 +648,9 @@ impl Manager {
                 let page_html = match preloaded {
                     Some(h) => h,
                     None => {
-                        let Ok(Ok(r)) = tokio::time::timeout(REQ_TIMEOUT, client.get(cur.clone()).send()).await else {
+                        let Ok(Ok(r)) =
+                            tokio::time::timeout(REQ_TIMEOUT, client.get(cur.clone()).send()).await
+                        else {
                             continue;
                         };
                         let Ok(b) = r.bytes().await else { continue };
@@ -662,7 +666,8 @@ impl Manager {
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| cur.host_str().unwrap_or("Klasör").to_string());
                 for f in files {
-                    let it = item_from_url(&f, Some(folder_name.clone()), Some(PackageKind::Folder));
+                    let it =
+                        item_from_url(&f, Some(folder_name.clone()), Some(PackageKind::Folder));
                     if matches_ext(&it.name, exts) {
                         items.push(it);
                     }
@@ -903,7 +908,10 @@ impl Manager {
         let entries: Vec<serde_json::Value> =
             serde_json::from_str(&text).map_err(|e| ManagerError::Refused(e.to_string()))?;
         let base_prefix = if hf.is_dataset {
-            format!("https://huggingface.co/datasets/{}/resolve/{pinned_rev}", hf.repo)
+            format!(
+                "https://huggingface.co/datasets/{}/resolve/{pinned_rev}",
+                hf.repo
+            )
         } else {
             format!("https://huggingface.co/{}/resolve/{pinned_rev}", hf.repo)
         };
@@ -943,7 +951,10 @@ impl Manager {
         }
         let mut packages = group_into_packages(items, Some(&hf.repo));
         if let Some(p) = packages.first_mut() {
-            p.note = Some(format!("commit: {}", &pinned_rev[..pinned_rev.len().min(12)]));
+            p.note = Some(format!(
+                "commit: {}",
+                &pinned_rev[..pinned_rev.len().min(12)]
+            ));
         }
         Ok(GrabResult {
             packages,
@@ -972,7 +983,10 @@ impl Manager {
             REQ_TIMEOUT,
             client
                 .get(&api_url)
-                .header(reqwest::header::USER_AGENT, format!("Akis/{}", env!("CARGO_PKG_VERSION")))
+                .header(
+                    reqwest::header::USER_AGENT,
+                    format!("Akis/{}", env!("CARGO_PKG_VERSION")),
+                )
                 .header(reqwest::header::ACCEPT, "application/vnd.github+json")
                 .send(),
         )
@@ -1070,15 +1084,30 @@ impl Manager {
         let mut items = Vec::new();
         for href in extract_attr_values(&html, "href") {
             let (id, mime) = if let Some(rest) = href.split("drive.google.com/file/d/").nth(1) {
-                (rest.split('/').next().unwrap_or(""), "application/octet-stream")
+                (
+                    rest.split('/').next().unwrap_or(""),
+                    "application/octet-stream",
+                )
             } else if let Some(rest) = href.split("docs.google.com/document/d/").nth(1) {
-                (rest.split('/').next().unwrap_or(""), "application/vnd.google-apps.document")
+                (
+                    rest.split('/').next().unwrap_or(""),
+                    "application/vnd.google-apps.document",
+                )
             } else if let Some(rest) = href.split("docs.google.com/spreadsheets/d/").nth(1) {
-                (rest.split('/').next().unwrap_or(""), "application/vnd.google-apps.spreadsheet")
+                (
+                    rest.split('/').next().unwrap_or(""),
+                    "application/vnd.google-apps.spreadsheet",
+                )
             } else if let Some(rest) = href.split("docs.google.com/presentation/d/").nth(1) {
-                (rest.split('/').next().unwrap_or(""), "application/vnd.google-apps.presentation")
+                (
+                    rest.split('/').next().unwrap_or(""),
+                    "application/vnd.google-apps.presentation",
+                )
             } else if let Some(rest) = href.split("docs.google.com/drawings/d/").nth(1) {
-                (rest.split('/').next().unwrap_or(""), "application/vnd.google-apps.drawing")
+                (
+                    rest.split('/').next().unwrap_or(""),
+                    "application/vnd.google-apps.drawing",
+                )
             } else {
                 continue;
             };
@@ -1103,9 +1132,8 @@ impl Manager {
         }
         let mut notices = Vec::new();
         if items.len() >= 50 {
-            notices.push(
-                "Google Drive herkese açık klasör görünümü ilk 50 öğeyle sınırlıdır.".into(),
-            );
+            notices
+                .push("Google Drive herkese açık klasör görünümü ilk 50 öğeyle sınırlıdır.".into());
         }
         Ok(GrabResult {
             packages: group_into_packages(items, Some(&pkg_name)),
@@ -1255,7 +1283,11 @@ fn parse_list_line(line: &str) -> Option<FtpDirEntry> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     if tokens.len() >= 4 {
         let is_dir = tokens[2].eq_ignore_ascii_case("<dir>");
-        let size = if is_dir { None } else { tokens[2].parse::<u64>().ok() };
+        let size = if is_dir {
+            None
+        } else {
+            tokens[2].parse::<u64>().ok()
+        };
         if is_dir || size.is_some() {
             let mut rest = line;
             for _ in 0..3 {
@@ -1324,25 +1356,32 @@ mod tests {
 
     #[test]
     fn parses_hf_github_and_gdrive_urls() {
-        let hf = parse_huggingface_url("https://huggingface.co/datasets/org/data/tree/v1/train").unwrap();
+        let hf = parse_huggingface_url("https://huggingface.co/datasets/org/data/tree/v1/train")
+            .unwrap();
         assert!(hf.is_dataset);
         assert_eq!(hf.repo, "org/data");
         assert_eq!(hf.revision, "v1");
         assert_eq!(hf.subpath, "train");
 
-        let gh = parse_github_release_url("https://github.com/rust-lang/rust/releases/tag/1.90.0").unwrap();
+        let gh = parse_github_release_url("https://github.com/rust-lang/rust/releases/tag/1.90.0")
+            .unwrap();
         assert_eq!(gh.owner, "rust-lang");
         assert_eq!(gh.repo, "rust");
         assert_eq!(gh.tag.as_deref(), Some("1.90.0"));
 
-        let gh_latest = parse_github_release_url("https://github.com/rust-lang/rust/releases/latest").unwrap();
+        let gh_latest =
+            parse_github_release_url("https://github.com/rust-lang/rust/releases/latest").unwrap();
         assert_eq!(gh_latest.tag, None);
 
         assert_eq!(
             parse_gdrive_folder_id("https://drive.google.com/drive/folders/1AbCdEfGh").as_deref(),
             Some("1AbCdEfGh")
         );
-        let (dl, fname) = gdrive_export_target("abc", "application/vnd.google-apps.document", "Rapor: 2026?");
+        let (dl, fname) = gdrive_export_target(
+            "abc",
+            "application/vnd.google-apps.document",
+            "Rapor: 2026?",
+        );
         assert!(dl.contains("format=docx"));
         assert_eq!(fname, "Rapor_ 2026_.docx");
     }

@@ -110,7 +110,9 @@ async fn p0_alt_svc_protocol_learning_and_h3_downgrade() {
     }
     assert!(ok, "indirme tamamlanmalı");
     let learned = mgr2.host_protocols();
-    let auto_prof = learned.get("127.0.0.1").expect("Alt-Svc otomatik kaydedilmeli");
+    let auto_prof = learned
+        .get("127.0.0.1")
+        .expect("Alt-Svc otomatik kaydedilmeli");
     assert_eq!(auto_prof.preferred, HttpProtocol::Http3);
     assert_eq!(auto_prof.alt_svc.len(), 2);
 
@@ -157,7 +159,11 @@ fn p2_wasm_signed_catalog_capabilities_pinning_and_rollback() {
 
     // IPFS örnek çözücü.
     assert_eq!(
-        resolve_ipfs_reference("ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/readme", "https://ipfs.io").unwrap(),
+        resolve_ipfs_reference(
+            "ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/readme",
+            "https://ipfs.io"
+        )
+        .unwrap(),
         "https://ipfs.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/readme"
     );
 
@@ -174,11 +180,15 @@ fn p2_wasm_signed_catalog_capabilities_pinning_and_rollback() {
     );
 
     // 1.1.0 sürümüne sabitle → 1.2.0 kurulumu engellenir!
-    mgr.pin_plugin_version(&m0.id, Some("1.1.0".into())).unwrap();
+    mgr.pin_plugin_version(&m0.id, Some("1.1.0".into()))
+        .unwrap();
     let mut m_v12 = m0.clone();
     m_v12.version = "1.2.0".into();
     let env_v12 = sign_plugin_manifest(m_v12, &kp).unwrap();
-    assert!(mgr.install_signed_plugin(&env_v12, &refs[0].1, &trusted).is_err());
+    assert!(
+        mgr.install_signed_plugin(&env_v12, &refs[0].1, &trusted)
+            .is_err()
+    );
 
     // Önceki sürüme geri al (rollback → 1.0.0).
     let rolled = mgr.rollback_plugin(&m0.id).unwrap();
@@ -335,7 +345,11 @@ fn build_infinite_loop_wasm() -> Vec<u8> {
     push_section(&mut wasm, 3, &[1, 0]);
     push_section(&mut wasm, 7, &[1, 4, b'h', b'a', b'n', b'g', 0x00, 0]);
     // body: 0 locals; loop; br 0; end; end
-    push_section(&mut wasm, 10, &[1, 6, 0, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b]);
+    push_section(
+        &mut wasm,
+        10,
+        &[1, 6, 0, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b],
+    );
     wasm
 }
 

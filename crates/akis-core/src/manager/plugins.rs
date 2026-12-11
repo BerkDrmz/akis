@@ -12,11 +12,11 @@ use sha2::{Digest as _, Sha256};
 use url::Url;
 
 use super::cnl::is_public_ip;
-use super::{Manager, ManagerError, now_ms};
 pub use super::wasm_vm::{
     DEFAULT_WASM_FUEL, MAX_WASM_PAGES, WASM_PAGE_SIZE, WasmExecResult, WasmSandbox, WasmTrap,
     execute_wasm_plugin, run_wasm_url_rewriter,
 };
+use super::{Manager, ManagerError, now_ms};
 
 const PLUGINS_KEY: &str = "installed_plugins";
 const MAX_WASM_BYTES: usize = 16 * 1024 * 1024;
@@ -306,7 +306,10 @@ pub fn reference_plugins() -> Vec<(PluginManifest, Vec<u8>)> {
             "Medya Etiketleyici",
             "1.0.0",
             PluginKind::PipelineStep,
-            vec![PluginCapability::FsReadOutput, PluginCapability::ReadMetadata],
+            vec![
+                PluginCapability::FsReadOutput,
+                PluginCapability::ReadMetadata,
+            ],
             "on_download_done",
             "İndirilen medya dosyalarına kaynak üst verisini işler.",
         ),

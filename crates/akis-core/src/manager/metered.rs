@@ -77,9 +77,7 @@ pub fn detect_metered_connection(cfg: &MeteredConfig) -> MeteredStatus {
     #[cfg(target_os = "macos")]
     {
         // macOS: scutil / networksetup ile kişisel erişim noktası (iPhone USB/Wi-Fi hotspot) kontrolü.
-        if let Ok(out) = Command::new("/usr/sbin/scutil")
-            .args(["--nwi"])
-            .output()
+        if let Ok(out) = Command::new("/usr/sbin/scutil").args(["--nwi"]).output()
             && out.status.success()
         {
             let txt = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();

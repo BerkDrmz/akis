@@ -242,7 +242,11 @@ pub fn hour_in_range(hour: u8, start: Option<u8>, end: Option<u8>) -> bool {
 }
 
 /// Kural koşulunun bir indirme kaydıyla eşleşip eşleşmediğini sınar (§6).
-pub fn condition_matches(cond: &PipelineCondition, rec: &Record, hour_override: Option<u8>) -> bool {
+pub fn condition_matches(
+    cond: &PipelineCondition,
+    rec: &Record,
+    hour_override: Option<u8>,
+) -> bool {
     let parsed = Url::parse(&rec.url).ok();
     let host = parsed
         .as_ref()
@@ -252,7 +256,11 @@ pub fn condition_matches(cond: &PipelineCondition, rec: &Record, hour_override: 
 
     if let Some(ref want_host) = cond.host {
         let h = want_host.trim().to_ascii_lowercase();
-        if !h.is_empty() && !parsed.as_ref().is_some_and(|u| crate::rules::site_matches(&h, u)) {
+        if !h.is_empty()
+            && !parsed
+                .as_ref()
+                .is_some_and(|u| crate::rules::site_matches(&h, u))
+        {
             return false;
         }
     }
@@ -314,7 +322,10 @@ pub fn condition_matches(cond: &PipelineCondition, rec: &Record, hour_override: 
                 .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
                 .map(|(_, v)| v.to_ascii_lowercase())
                 .unwrap_or_default();
-            if !referer.contains(&n) && !host.contains(&n) && !rec.url.to_ascii_lowercase().contains(&n) {
+            if !referer.contains(&n)
+                && !host.contains(&n)
+                && !rec.url.to_ascii_lowercase().contains(&n)
+            {
                 return false;
             }
         }
@@ -362,7 +373,11 @@ pub fn expand_template(tpl: &str, rec: &Record) -> String {
         .map(|u| {
             let segs: Vec<&str> = u.path().split('/').filter(|s| !s.is_empty()).collect();
             if segs.len() >= 2 {
-                format!("{}-{}", safe_token_segment(segs[0]), safe_token_segment(segs[1]))
+                format!(
+                    "{}-{}",
+                    safe_token_segment(segs[0]),
+                    safe_token_segment(segs[1])
+                )
             } else if let Some(first) = segs.first() {
                 safe_token_segment(first)
             } else {
@@ -406,7 +421,10 @@ pub fn expand_template(tpl: &str, rec: &Record) -> String {
     if let Some(rest) = out.strip_prefix("~/")
         && let Some(home) = std::env::var_os("HOME")
     {
-        out = PathBuf::from(home).join(rest).to_string_lossy().into_owned();
+        out = PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned();
     }
     out
 }
@@ -429,7 +447,11 @@ pub fn find_antivirus_scanner(cfg: &AntivirusConfig) -> Option<PathBuf> {
             "/usr/local/bin/clamscan",
         ]
     } else {
-        &["/usr/bin/clamdscan", "/usr/bin/clamscan", "/usr/local/bin/clamscan"]
+        &[
+            "/usr/bin/clamdscan",
+            "/usr/bin/clamscan",
+            "/usr/local/bin/clamscan",
+        ]
     };
     candidates.iter().map(PathBuf::from).find(|p| p.is_file())
 }
@@ -477,13 +499,24 @@ pub fn scan_file_antivirus(file: &Path, cfg: &AntivirusConfig) -> AvScanReport {
                 Some(0) => AvScanReport {
                     verdict: AvVerdict::Clean,
                     scanner: name,
-                    detail: if detail.is_empty() { "Temiz".into() } else { detail },
+                    detail: if detail.is_empty() {
+                        "Temiz".into()
+                    } else {
+                        detail
+                    },
                 },
-                Some(1) | Some(2) if detail.to_ascii_lowercase().contains("found") || out.status.code() == Some(1) => {
+                Some(1) | Some(2)
+                    if detail.to_ascii_lowercase().contains("found")
+                        || out.status.code() == Some(1) =>
+                {
                     AvScanReport {
                         verdict: AvVerdict::Infected,
                         scanner: name,
-                        detail: if detail.is_empty() { "Tehdit algılandı!".into() } else { detail },
+                        detail: if detail.is_empty() {
+                            "Tehdit algılandı!".into()
+                        } else {
+                            detail
+                        },
                     }
                 }
                 code => AvScanReport {
@@ -510,7 +543,10 @@ impl Manager {
             .unwrap_or_default()
     }
 
-    pub fn set_pipeline_rules(&self, rules: Vec<PipelineRule>) -> Result<Vec<PipelineRule>, ManagerError> {
+    pub fn set_pipeline_rules(
+        &self,
+        rules: Vec<PipelineRule>,
+    ) -> Result<Vec<PipelineRule>, ManagerError> {
         self.store.set_setting(PIPELINE_RULES_KEY, &rules)?;
         Ok(rules)
     }
@@ -568,7 +604,10 @@ impl Manager {
             .unwrap_or_default()
     }
 
-    pub fn set_antivirus_config(&self, cfg: AntivirusConfig) -> Result<AntivirusConfig, ManagerError> {
+    pub fn set_antivirus_config(
+        &self,
+        cfg: AntivirusConfig,
+    ) -> Result<AntivirusConfig, ManagerError> {
         self.store.set_setting(PIPELINE_AV_KEY, &cfg)?;
         Ok(cfg)
     }
@@ -613,7 +652,9 @@ impl Manager {
             return send_smtp_mail(&ch, sec.as_deref(), title, message).await;
         }
 
-        let allow_http = self.allow_insecure_http.load(std::sync::atomic::Ordering::Relaxed)
+        let allow_http = self
+            .allow_insecure_http
+            .load(std::sync::atomic::Ordering::Relaxed)
             || ch.endpoint.starts_with("http://127.0.0.1")
             || ch.endpoint.starts_with("http://localhost");
         let client = self.network().client_with(allow_http, &[], None)?;
@@ -623,7 +664,9 @@ impl Manager {
                 let mut r = client
                     .post(&ch.endpoint)
                     .header("Content-Type", "application/json")
-                    .body(json!({ "title": title, "message": message, "source": "Akis" }).to_string());
+                    .body(
+                        json!({ "title": title, "message": message, "source": "Akis" }).to_string(),
+                    );
                 if let Some(tok) = sec {
                     r = r.header("Authorization", format!("Bearer {tok}"));
                 }
@@ -663,7 +706,8 @@ impl Manager {
                 .header("Content-Type", "application/json")
                 .body(json!({ "content": format!("**{title}**\n{message}") }).to_string()),
             NotifyChannelKind::Telegram => {
-                let bot_token = sec.ok_or_else(|| ManagerError::Refused("Telegram bot jetonu eksik.".into()))?;
+                let bot_token =
+                    sec.ok_or_else(|| ManagerError::Refused("Telegram bot jetonu eksik.".into()))?;
                 let chat_id = ch
                     .target
                     .as_deref()
@@ -677,7 +721,10 @@ impl Manager {
                 client
                     .post(format!("{base}/bot{bot_token}/sendMessage"))
                     .header("Content-Type", "application/json")
-                    .body(json!({ "chat_id": chat_id, "text": format!("{title}\n{message}") }).to_string())
+                    .body(
+                        json!({ "chat_id": chat_id, "text": format!("{title}\n{message}") })
+                            .to_string(),
+                    )
             }
             NotifyChannelKind::Smtp => unreachable!(),
         };
@@ -689,9 +736,15 @@ impl Manager {
         let st = resp.status();
         if !st.is_success() {
             let txt = resp.text().await.unwrap_or_default();
-            return Err(ManagerError::Refused(format!("Bildirim reddedildi ({st}): {txt}")));
+            return Err(ManagerError::Refused(format!(
+                "Bildirim reddedildi ({st}): {txt}"
+            )));
         }
-        Ok(format!("{} bildirimi iletildi (HTTP {})", ch.name, st.as_u16()))
+        Ok(format!(
+            "{} bildirimi iletildi (HTTP {})",
+            ch.name,
+            st.as_u16()
+        ))
     }
 
     /// §6: Tüm etkin kuralları bir indirme üzerinde (gerçek veya deneme kipinde) çalıştırır.
@@ -856,7 +909,11 @@ impl Manager {
                         action: "extract_archive".into(),
                         ok: true,
                         dry_run: false,
-                        detail: format!("{} dosya çıkarıldı → {}", out.extracted_files, out.output_dir.display()),
+                        detail: format!(
+                            "{} dosya çıkarıldı → {}",
+                            out.extracted_files,
+                            out.output_dir.display()
+                        ),
                     },
                     Ok(Err(e)) => PipelineStepResult {
                         action: "extract_archive".into(),
@@ -872,7 +929,10 @@ impl Manager {
                     },
                 }
             }
-            PipelineAction::RenameMove { dest_dir, name_template } => {
+            PipelineAction::RenameMove {
+                dest_dir,
+                name_template,
+            } => {
                 let target_dir = PathBuf::from(expand_template(dest_dir, rec));
                 let target_name = name_template
                     .as_deref()
@@ -951,7 +1011,10 @@ impl Manager {
                         detail: format!("Bildirim ({channel_id}): {msg}"),
                     };
                 }
-                match self.send_channel_notification(channel_id, "Akış", &msg).await {
+                match self
+                    .send_channel_notification(channel_id, "Akış", &msg)
+                    .await
+                {
                     Ok(info) => PipelineStepResult {
                         action: "notify".into(),
                         ok: true,
@@ -994,7 +1057,11 @@ impl Manager {
                         action: "run_script".into(),
                         ok: true,
                         dry_run: true,
-                        detail: format!("Çalıştırılacak: {} {:?} ({timeout_secs}s)", prog.display(), args),
+                        detail: format!(
+                            "Çalıştırılacak: {} {:?} ({timeout_secs}s)",
+                            prog.display(),
+                            args
+                        ),
                     };
                 }
                 let file_str = current_path
@@ -1012,7 +1079,9 @@ impl Manager {
                     .unwrap_or_else(|| self.default_dir.clone());
                 let timeout = Duration::from_secs((*timeout_secs).clamp(1, 300));
                 let join = tokio::task::spawn_blocking(move || {
-                    safe_tool_command(&prog, &work_dir).args(&expanded_args).output()
+                    safe_tool_command(&prog, &work_dir)
+                        .args(&expanded_args)
+                        .output()
                 });
                 match tokio::time::timeout(timeout, join).await {
                     Ok(Ok(Ok(out))) if out.status.success() => PipelineStepResult {

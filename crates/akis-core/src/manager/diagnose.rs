@@ -466,7 +466,11 @@ impl Manager {
                     run.end(
                         2,
                         StepState::Ok,
-                        format!("{host} → {} ({}).", ips_text(&found), dns_name(&cfg.dns, en)),
+                        format!(
+                            "{host} → {} ({}).",
+                            ips_text(&found),
+                            dns_name(&cfg.dns, en)
+                        ),
                         None,
                     );
                     ips = found;
@@ -957,7 +961,9 @@ impl Manager {
                     7,
                     StepState::Ok,
                     if en {
-                        format!("File is ready (HTTP {status}{size}). No issue found with this link.")
+                        format!(
+                            "File is ready (HTTP {status}{size}). No issue found with this link."
+                        )
                     } else {
                         format!("Dosya hazır (HTTP {status}{size}). Bağlantıda sorun görünmüyor.")
                     },

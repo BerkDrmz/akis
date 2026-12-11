@@ -84,11 +84,19 @@ async fn p2_torrent_http_range_stream_server_for_vlc_mpv() {
         .unwrap();
     assert_eq!(resp.status().as_u16(), 206);
     assert_eq!(
-        resp.headers().get("content-type").unwrap().to_str().unwrap(),
+        resp.headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "video/mp4"
     );
     assert_eq!(
-        resp.headers().get("content-range").unwrap().to_str().unwrap(),
+        resp.headers()
+            .get("content-range")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         format!("bytes 10-35/{}", content.len())
     );
     let slice = resp.bytes().await.unwrap();
