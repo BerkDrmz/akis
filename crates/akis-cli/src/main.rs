@@ -81,6 +81,10 @@ const USAGE: &str = "kullanım:
   akis plugins [--json]         WASM eklenti listesi ve örnek katalog (#29)
   akis stats [day|week|month|all] [--json]   indirme istatistikleri (#20)
   akis metered [--json]         ölçülü bağlantı (hotspot) durumu (#15)
+  akis protocols [URL] [--json] HTTP/2 & Alt-Svc (H3) önbelleği / yoklama (#1)
+  akis wasm-run DOSYA.wasm URL [EXPORT] [--json]   yakıt sayaçlı WASM sanal alan (#29)
+  akis zsync-manifest DOSYA SÜRÜM URL   AppImage/ikili 64 KiB delta manifesti (P06)
+  akis wake-schedule [UNIX_SN] [--json] sistem uykudan uyandırma planı/listesi (E04)
 ağ (get/resume/test'te yalnızca o komut için):
   --proxy none|system|URL       URL: http, https, socks4, socks4a, socks5, socks5h
   --no-proxy LİSTE              proxy'siz adresler, virgülle (localhost,.yerel)

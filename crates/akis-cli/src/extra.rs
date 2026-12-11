@@ -42,6 +42,10 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "plugins" => Some(cmd_plugins(a)),
         "stats" => Some(cmd_stats(a)),
         "metered" => Some(cmd_metered(a)),
+        "protocols" => Some(cmd_protocols(a).await),
+        "wasm-run" => Some(cmd_wasm_run(a)),
+        "zsync-manifest" => Some(cmd_zsync_manifest(a)),
+        "wake-schedule" => Some(cmd_wake_schedule(a)),
         _ => None,
     }
 }
@@ -1172,4 +1176,170 @@ fn cmd_metered(a: &Args) -> i32 {
         );
     }
     0
+}
+
+async fn cmd_protocols(a: &Args) -> i32 {
+    let m = open(a);
+    if let Some(url) = a.positional.get(1) {
+        match m.probe_host_protocol(url).await {
+            Ok(prof) => {
+                if a.json {
+                    println!("{}", serde_json::to_string_pretty(&prof).unwrap_or_default());
+                } else {
+                    println!(
+                        "{}: anlaşılan={:?}, tercih={:?}, Alt-Svc={} girdi",
+                        prof.host,
+                        prof.negotiated,
+                        prof.preferred,
+                        prof.alt_svc.len()
+                    );
+                }
+                0
+            }
+            Err(e) => {
+                eprintln!("hata: {e}");
+                1
+            }
+        }
+    } else {
+        let mut list: Vec<_> = m.host_protocols().into_values().collect();
+        list.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+        if a.json {
+            println!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
+        } else if list.is_empty() {
+            println!("Öğrenilmiş protokol önbelleği boş.");
+        } else {
+            for p in &list {
+                println!(
+                    "  {}  {:?} → {:?}  (Alt-Svc: {}, h3 hata: {})",
+                    p.host,
+                    p.negotiated,
+                    p.preferred,
+                    p.alt_svc.len(),
+                    p.h3_failures
+                );
+            }
+        }
+        0
+    }
+}
+
+fn cmd_wasm_run(a: &Args) -> i32 {
+    let (Some(path), Some(url)) = (a.positional.get(1), a.positional.get(2)) else {
+        die("wasm-run bir DOSYA.wasm ve URL ister");
+    };
+    let export_name = a
+        .positional
+        .get(3)
+        .map(String::as_str)
+        .unwrap_or("resolve_url");
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let Some((mut manifest, _)) = akis_core::manager::plugins::reference_plugins().into_iter().next()
+    else {
+        eprintln!("hata: referans eklenti manifesti bulunamadı");
+        return 1;
+    };
+    manifest.entry_export = export_name.to_string();
+    match akis_core::manager::plugins::run_wasm_url_rewriter(
+        &bytes,
+        &manifest,
+        url,
+        akis_core::manager::plugins::DEFAULT_WASM_FUEL,
+    ) {
+        Ok((rewritten, exec)) => {
+            if a.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "rewritten": rewritten,
+                        "fuel_consumed": exec.fuel_consumed,
+                        "memory_pages": exec.memory_pages,
+                        "logs": exec.logs,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "çıktı: {rewritten}\nyakıt: {} yönerge · bellek: {} KiB",
+                    exec.fuel_consumed,
+                    exec.memory_pages * 64
+                );
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("WASM sanal alan hatası: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_zsync_manifest(a: &Args) -> i32 {
+    let (Some(file), Some(version), Some(url)) = (
+        a.positional.get(1),
+        a.positional.get(2),
+        a.positional.get(3),
+    ) else {
+        die("zsync-manifest bir DOSYA, SÜRÜM ve URL ister");
+    };
+    match akis_core::manager::zsync::build_zsync_manifest(
+        std::path::Path::new(file),
+        version,
+        url,
+        akis_core::manager::zsync::DEFAULT_ZSYNC_BLOCK_SIZE,
+    ) {
+        Ok(mf) => {
+            println!("{}", serde_json::to_string_pretty(&mf).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_wake_schedule(a: &Args) -> i32 {
+    if let Some(raw_ts) = a.positional.get(1) {
+        let Ok(ts) = raw_ts.parse::<i64>() else {
+            die("wake-schedule geçerli bir Unix zaman damgası (saniye) ister");
+        };
+        match akis_core::power::plan_wake_schedule(ts) {
+            Ok(plan) => {
+                if a.json {
+                    println!("{}", serde_json::to_string_pretty(&plan).unwrap_or_default());
+                } else {
+                    println!(
+                        "Uyandırma planı ({}): {}\nYönetici izni: {}",
+                        plan.platform,
+                        plan.summary,
+                        if plan.requires_elevation { "gerekli" } else { "gerekmiyor" }
+                    );
+                }
+                0
+            }
+            Err(e) => {
+                eprintln!("hata: {e}");
+                1
+            }
+        }
+    } else {
+        let wakes = akis_core::power::list_scheduled_wakes();
+        if a.json {
+            println!("{}", serde_json::to_string_pretty(&wakes).unwrap_or_default());
+        } else if wakes.is_empty() {
+            println!("Kayıtlı sistem uyandırma zamanlayıcısı yok.");
+        } else {
+            for w in &wakes {
+                println!("  {w}");
+            }
+        }
+        0
+    }
 }
