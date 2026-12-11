@@ -24,6 +24,7 @@ pub mod metalink;
 pub mod metered;
 pub mod pipeline;
 pub mod priority;
+pub mod protocols;
 pub mod remote;
 pub mod stats;
 pub mod streams;
