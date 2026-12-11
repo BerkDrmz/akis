@@ -4,8 +4,24 @@ import { formatBytes, formatEta } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 import { queueName as shownQueue, categoryName as shownCategory } from "@/lib/names";
 
-/** Liste sütunları (B01). Torrent sütunları (gönderme hızı, eş, oran) M5'te. */
-export type ColumnId = "name" | "size" | "status" | "eta" | "speed" | "queue" | "category" | "site" | "added" | "last" | "duration" | "note" | "folder";
+/** Liste sütunları (B01): HTTP + isteğe bağlı BitTorrent sütunları (gönderme hızı, eş, oran). */
+export type ColumnId =
+  | "name"
+  | "size"
+  | "status"
+  | "eta"
+  | "speed"
+  | "up_speed"
+  | "peers"
+  | "ratio"
+  | "queue"
+  | "category"
+  | "site"
+  | "added"
+  | "last"
+  | "duration"
+  | "note"
+  | "folder";
 
 /** Sütunun süzgeç türü (B03); canlı değerlerde (hız, kalan) yok. */
 export type FilterKind = "text" | "set" | "range" | "date";
@@ -29,6 +45,9 @@ export const COLUMN_DEFS: ColumnDef[] = [
   { id: "status", label: t("Durum", "Status"), width: 190, min: 96, filter: "set" },
   { id: "eta", label: t("Kalan", "Left"), long: t("Kalan süre", "Time left"), width: 76, min: 52, align: "right" },
   { id: "speed", label: t("Hız", "Speed"), long: t("Aktarım hızı", "Transfer speed"), width: 84, min: 56, align: "right" },
+  { id: "up_speed", label: t("Yükleme", "Upload"), long: t("Yükleme hızı", "Upload speed"), width: 84, min: 56, align: "right" },
+  { id: "peers", label: t("Eş", "Peers"), long: t("Bağlı eşler", "Connected peers"), width: 64, min: 48, align: "right" },
+  { id: "ratio", label: t("Oran", "Ratio"), long: t("Paylaşım oranı", "Share ratio"), width: 64, min: 48, align: "right" },
   { id: "queue", label: t("Kuyruk", "Queue"), width: 110, min: 64, filter: "set" },
   { id: "category", label: t("Kategori", "Category"), width: 110, min: 64, filter: "set" },
   { id: "site", label: t("Site", "Site"), long: t("Kaynak site", "Source site"), width: 140, min: 64, filter: "set" },
@@ -100,6 +119,12 @@ export function cellText(id: ColumnId, it: Item, ctx: Ctx): string {
       return etaText(it);
     case "speed":
       return it.status === "running" && it.bps > 0 ? `${formatBytes(it.bps)}/s` : "";
+    case "up_speed":
+      return it.up_bps && it.up_bps > 0 ? `${formatBytes(it.up_bps)}/s` : "";
+    case "peers":
+      return it.peers !== undefined && it.peers > 0 ? String(it.peers) : "";
+    case "ratio":
+      return it.ratio !== undefined ? it.ratio.toFixed(2) : "";
     case "queue":
       return queueName(it.queue_id, ctx);
     case "category":
@@ -136,6 +161,12 @@ export function sortValue(id: ColumnId, it: Item, ctx: Ctx): number | string {
       return remaining(it);
     case "speed":
       return it.bps;
+    case "up_speed":
+      return it.up_bps ?? 0;
+    case "peers":
+      return it.peers ?? 0;
+    case "ratio":
+      return it.ratio ?? -1;
     case "queue":
       return it.queue_id === null ? Infinity : it.queue_id * 1e9 + (it.queue_pos ?? 0);
     case "category":

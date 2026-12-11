@@ -11,6 +11,13 @@ import type { Language } from "@/lib/engine";
 
 export type Lang = "tr" | "en";
 
+const RTL_PREFIXES = ["ar", "fa", "he", "ur", "yi", "ps", "sd"];
+
+export function isRtlLocale(tag?: string): boolean {
+  const t0 = (tag ?? document.documentElement.lang ?? navigator.language ?? "").toLowerCase();
+  return RTL_PREFIXES.some((p) => t0 === p || t0.startsWith(`${p}-`));
+}
+
 const KEY = "akis-dil";
 const EVENT = "akis://language";
 
@@ -35,11 +42,16 @@ function cached(): Lang {
 
 let current: Lang = cached();
 document.documentElement.lang = current;
+document.documentElement.dir = isRtlLocale(current) ? "rtl" : "ltr";
 
 export const lang = (): Lang => current;
 export const isEn = () => current === "en";
+export const isRtl = () => document.documentElement.dir === "rtl";
 /** `Intl` / `toLocale…` için bölge. */
 export const locale = () => (current === "en" ? "en-US" : "tr-TR");
+/** Bölgesel sayı biçimlendirme (`10.200` / `10,200`). */
+export const formatNumber = (n: number, maxFractionDigits = 2) =>
+  new Intl.NumberFormat(locale(), { maximumFractionDigits: maxFractionDigits }).format(n);
 
 /** Şu anki dildeki metin. Türkçe her zaman önce yazılır. */
 export function t(tr: string, en: string): string {

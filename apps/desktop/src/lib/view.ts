@@ -8,6 +8,10 @@ import { locale, t } from "@/lib/i18n";
 export interface Item extends Record {
   bps: number;
   live: number;
+  /** BitTorrent isteğe bağlı canlı sütun verileri (B01). */
+  up_bps?: number;
+  peers?: number;
+  ratio?: number;
 }
 
 /** Kayıt IPC'den her seferinde yeni gelir; kopyalamak yerine yerinde genişletilir (10.000 kayıtta
