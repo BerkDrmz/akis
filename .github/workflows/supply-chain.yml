@@ -1,0 +1,54 @@
+name: Tedarik Zinciri (SBOM, SLSA Provenance ve Tekrarlanabilir Derleme)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, rust-tauri]
+    paths:
+      - "Cargo.lock"
+      - "apps/desktop/package-lock.json"
+      - "scripts/sbom.py"
+      - ".github/workflows/supply-chain.yml"
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust kur
+        uses: dtolnay/rust-toolchain@stable
+      - name: SOURCE_DATE_EPOCH belirle (tekrarlanabilir derleme)
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: CycloneDX 1.5 SBOM üret
+        run: python3 -I scripts/sbom.py --out dist/akis.cdx.json
+      - name: Tekrarlanabilir akis-cli derle
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/akis"
+        run: |
+          cargo build --release --locked -p akis-cli
+          mkdir -p dist
+          cp target/release/akis dist/akis-linux-x86_64
+      - name: SHA256SUMS ve SLSA v1.0 provenance üret
+        run: |
+          (cd dist && sha256sum akis-linux-x86_64 akis.cdx.json > SHA256SUMS)
+          python3 -I scripts/sbom.py \
+            --slsa-provenance dist/akis-linux-x86_64 \
+            --sbom dist/akis.cdx.json \
+            --out dist/akis-linux-x86_64.intoto.json
+      - name: GitHub SLSA Build Provenance kanıtı ekle
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/akis-linux-x86_64
+      - name: SBOM ve provenance çıktılarını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: akis-supply-chain
+          path: dist/

@@ -1,0 +1,23 @@
+{
+  "_meta": {
+    "locale": "tr",
+    "dir": "ltr",
+    "review_status": "human_reviewed"
+  },
+  "app.name": { "text": "Akış", "reviewed": true, "origin": "human" },
+  "action.add": { "text": "Ekle", "reviewed": true, "origin": "human" },
+  "action.pause": { "text": "Duraklat", "reviewed": true, "origin": "human" },
+  "action.resume": { "text": "Sürdür", "reviewed": true, "origin": "human" },
+  "action.delete": { "text": "Sil", "reviewed": true, "origin": "human" },
+  "action.undo": { "text": "Geri al", "reviewed": true, "origin": "human" },
+  "nav.all": { "text": "Tümü", "reviewed": true, "origin": "human" },
+  "nav.queues": { "text": "Kuyruklar", "reviewed": true, "origin": "human" },
+  "nav.categories": { "text": "Kategoriler", "reviewed": true, "origin": "human" },
+  "status.running": { "text": "İndiriliyor", "reviewed": true, "origin": "human" },
+  "status.done": { "text": "Tamamlandı", "reviewed": true, "origin": "human" },
+  "status.paused": { "text": "Duraklatıldı", "reviewed": true, "origin": "human" },
+  "status.failed": { "text": "Başarısız", "reviewed": true, "origin": "human" },
+  "sync.title": { "text": "Şifreli ayar eşitlemesi", "reviewed": true, "origin": "human" },
+  "map.title": { "text": "Sunucu haritası", "reviewed": true, "origin": "human" },
+  "msg.added_count": { "text": "{count} indirme eklendi.", "reviewed": true, "origin": "human" }
+}

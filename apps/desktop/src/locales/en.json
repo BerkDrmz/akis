@@ -1,0 +1,23 @@
+{
+  "_meta": {
+    "locale": "en",
+    "dir": "ltr",
+    "review_status": "human_reviewed"
+  },
+  "app.name": { "text": "Akış", "reviewed": true, "origin": "human" },
+  "action.add": { "text": "Add", "reviewed": true, "origin": "human" },
+  "action.pause": { "text": "Pause", "reviewed": true, "origin": "human" },
+  "action.resume": { "text": "Resume", "reviewed": true, "origin": "human" },
+  "action.delete": { "text": "Delete", "reviewed": true, "origin": "human" },
+  "action.undo": { "text": "Undo", "reviewed": true, "origin": "human" },
+  "nav.all": { "text": "All", "reviewed": true, "origin": "human" },
+  "nav.queues": { "text": "Queues", "reviewed": true, "origin": "human" },
+  "nav.categories": { "text": "Categories", "reviewed": true, "origin": "human" },
+  "status.running": { "text": "Downloading", "reviewed": true, "origin": "human" },
+  "status.done": { "text": "Completed", "reviewed": true, "origin": "human" },
+  "status.paused": { "text": "Paused", "reviewed": true, "origin": "human" },
+  "status.failed": { "text": "Failed", "reviewed": true, "origin": "human" },
+  "sync.title": { "text": "Encrypted settings sync", "reviewed": true, "origin": "human" },
+  "map.title": { "text": "Server map", "reviewed": true, "origin": "human" },
+  "msg.added_count": { "text": "Added {count} downloads.", "reviewed": true, "origin": "human" }
+}
