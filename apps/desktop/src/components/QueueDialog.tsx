@@ -101,11 +101,20 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
   const [max, setMax] = useState(String(queue?.max_active ?? 3));
   const [s, setS] = useState<Schedule>(queue?.schedule ?? emptySchedule());
   const [hibernate, setHibernate] = useState(false);
+  const [wakePlan, setWakePlan] = useState<{ summary: string; requires_elevation: boolean } | null>(null);
+  const [wakeCopied, setWakeCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ids = { name: useId(), max: useId(), launch: useId(), retries: useId(), awake: useId(), after: useId(), path: useId() };
   useEffect(() => {
     engine.canHibernate().then(setHibernate);
-  }, []);
+    if (queue?.next_start != null) {
+      const secs = Math.floor(queue.next_start / 1000);
+      void import("@/lib/engineExtra")
+        .then((m) => m.powerApi.planWake(secs))
+        .then((p) => setWakePlan({ summary: p.summary, requires_elevation: p.requires_elevation }))
+        .catch(() => setWakePlan(null));
+    }
+  }, [queue?.next_start]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -157,6 +166,30 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
         <TriggerEditor label={t("Başlat", "Start")} value={s.start} fallback={3 * 60} onChange={(start) => setS({ ...s, start })} />
         <TriggerEditor label={t("Durdur", "Stop")} value={s.stop} fallback={7 * 60} onChange={(stop) => setS({ ...s, stop })} />
         {next && <p className="text-xs text-muted-foreground">{t("Sonraki", "Next")}: {next}</p>}
+        {wakePlan && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-2.5 py-1.5 text-[11px]">
+            <div className="min-w-0">
+              <div className="font-medium text-foreground">{t("Uykudan uyandırma (E04)", "Wake from sleep (E04)")}</div>
+              <div className="truncate font-mono text-[10px] text-muted-foreground" title={wakePlan.summary}>{wakePlan.summary}</div>
+            </div>
+            {wakePlan.requires_elevation && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-6 shrink-0 px-2 text-[11px]"
+                onClick={() => {
+                  void navigator.clipboard.writeText(wakePlan.summary).then(() => {
+                    setWakeCopied(true);
+                    window.setTimeout(() => setWakeCopied(false), 1800);
+                  });
+                }}
+              >
+                {wakeCopied ? t("Kopyalandı", "Copied") : t("Komutu kopyala", "Copy cmd")}
+              </Button>
+            )}
+          </div>
+        )}
 
         <div className="flex items-center gap-2 text-sm">
           <label htmlFor={ids.retries}>{t("Başarısız dosyayı", "Retry a failed file")}</label>

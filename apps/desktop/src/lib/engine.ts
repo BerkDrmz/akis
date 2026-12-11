@@ -767,6 +767,7 @@ export interface SettingsSummary {
   network: boolean;
   site_rules: number | null;
   categories: number | null;
+  appearance?: boolean;
   /** Dışarıda bırakılan ya da uygulanmayan şeyler (Türkçe cümleler). */
   notes: string[];
 }

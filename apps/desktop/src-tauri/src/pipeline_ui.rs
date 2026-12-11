@@ -633,3 +633,13 @@ pub async fn network_probe_protocol(
 ) -> Result<HostProtocolProfile, String> {
     m.probe_host_protocol(url.trim()).await.map_err(err)
 }
+
+#[tauri::command]
+pub fn power_plan_wake(unix_secs: i64) -> Result<akis_core::power::WakeSchedulePlan, String> {
+    akis_core::power::plan_wake_schedule(unix_secs)
+}
+
+#[tauri::command]
+pub fn power_list_wakes() -> Vec<String> {
+    akis_core::power::list_scheduled_wakes()
+}

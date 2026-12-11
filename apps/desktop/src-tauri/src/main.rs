@@ -1009,6 +1009,8 @@ fn main() {
             pipeline_ui::plugins_run_sandbox_demo,
             pipeline_ui::network_host_protocols,
             pipeline_ui::network_probe_protocol,
+            pipeline_ui::power_plan_wake,
+            pipeline_ui::power_list_wakes,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

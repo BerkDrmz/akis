@@ -173,3 +173,18 @@ export const protocolCacheApi = {
   list: () => invoke<HostProtocolProfile[]>("network_host_protocols"),
   probe: (url: string) => invoke<HostProtocolProfile>("network_probe_protocol", { url }),
 };
+
+/** E04: Sistem uykudan uyandırma zamanlayıcısı planlama ve sorgulama. */
+export type WakeSchedulePlan = {
+  at_unix_secs: number;
+  platform: string;
+  command: string;
+  args: string[];
+  requires_elevation: boolean;
+  summary: string;
+};
+
+export const powerApi = {
+  planWake: (unixSecs: number) => invoke<WakeSchedulePlan>("power_plan_wake", { unixSecs }),
+  listWakes: () => invoke<string[]>("power_list_wakes"),
+};

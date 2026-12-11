@@ -11,6 +11,7 @@ function parts(s: SettingsSummary): string[] {
     s.network && t("ağ ayarı", "network settings"),
     s.site_rules !== null && t(`${s.site_rules} site kuralı`, `${s.site_rules} site ${plural(s.site_rules, "", "rule", "rules")}`),
     s.categories !== null && t(`${s.categories} kategori`, `${s.categories} ${plural(s.categories, "", "category", "categories")}`),
+    s.appearance && t("görünüm ayarları", "appearance settings"),
   ].filter((x): x is string => Boolean(x));
 }
 
@@ -44,7 +45,7 @@ export function SettingsTransfer() {
     <div className="grid gap-2">
       <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Ayarları taşı", "Transfer settings")}</h3>
       <p className="-mt-1 text-xs text-muted-foreground">
-        {t("Tercihler, ağ ayarı, site kuralları ve kategoriler. Parolalar, site girişleri, onaylı sertifikalar ve kısayol dışarıda kalır.", "Preferences, network settings, site rules and categories. Passwords, site logins, approved certificates and the shortcut are not included.")}
+        {t("Tercihler, görünüm, ağ ayarı, site kuralları ve kategoriler. Parolalar, site girişleri, onaylı sertifikalar ve kısayol dışarıda kalır.", "Preferences, appearance, network settings, site rules and categories. Passwords, site logins, approved certificates and the shortcut are not included.")}
       </p>
       <div className="grid grid-cols-2 gap-2">
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(async () => {
