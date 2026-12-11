@@ -1,5 +1,6 @@
 //! Kural motoru, "tamamlanınca" işlem hattı, antivirüs ve bildirim kanalları masaüstü köprüsü (§6, §13 #11–#13).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use akis_core::manager::ecosystem::{FinderTagColor, open_quick_look, set_macos_finder_tags};
@@ -11,6 +12,7 @@ use akis_core::manager::pipeline::{
     AntivirusConfig, AvScanReport, NotifyChannel, PipelineLogEntry, PipelineRule,
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
 };
+use akis_core::manager::priority::PriorityClass;
 use akis_core::manager::stats::{StatsSummary, StatsWindow, TimelineEvent};
 use akis_core::manager::sync::{SyncReport, SyncStatus};
 use akis_core::manager::throttle::{QuotaStatus, ThrottleConfig};
@@ -484,4 +486,18 @@ pub async fn network_load_pac(m: State<'_, Mgr>, url: String) -> Result<usize, S
         .map_err(err)?;
     let script = fetch_and_cache_pac(&client, &url).await?;
     Ok(script.len())
+}
+
+#[tauri::command]
+pub fn priority_get_all(m: State<'_, Mgr>) -> HashMap<DownloadId, PriorityClass> {
+    m.download_priorities()
+}
+
+#[tauri::command]
+pub fn priority_set(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+    class: PriorityClass,
+) -> Result<PriorityClass, String> {
+    m.set_download_priority(id, class).map_err(err)
 }

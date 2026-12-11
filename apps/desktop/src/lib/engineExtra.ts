@@ -82,3 +82,16 @@ export const networkExtraApi = {
   pickPacFile: () => invoke<string | null>("network_pick_pac_file"),
   loadPac: (url: string) => invoke<number>("network_load_pac", { url }),
 };
+
+/** §13 #14: DRR öncelik sınıfları ve §13 #31: yerel HTTP Range torrent akışı. */
+export type PriorityClass = "high" | "normal" | "background";
+
+export const priorityApi = {
+  getAll: () => invoke<Record<string, PriorityClass>>("priority_get_all"),
+  set: (id: number, cls: PriorityClass) => invoke<PriorityClass>("priority_set", { id, class: cls }),
+};
+
+export const torrentExtraApi = {
+  streamUrl: (torrentId: number, fileIndex: number) =>
+    invoke<string>("torrent_stream_url", { torrentId, fileIndex }),
+};

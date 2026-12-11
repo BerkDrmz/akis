@@ -25,6 +25,7 @@ import {
   type TorrentSettings,
 } from "@/lib/engine";
 import { t } from "@/lib/i18n";
+import { torrentExtraApi } from "@/lib/engineExtra";
 import { cn, formatBytes } from "@/lib/utils";
 
 type MainTab = "torrents" | "rss" | "settings";
@@ -532,6 +533,26 @@ export function TorrentDialog({
                                   {f.display_name}
                                 </span>
                                 <span className="font-mono text-[11px] text-muted-foreground">{formatBytes(f.size)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void torrentExtraApi
+                                      .streamUrl(active.id, f.index)
+                                      .then((u) => {
+                                        void engine.clipboardWrite(u).catch(() => {});
+                                        setInfo(
+                                          t(
+                                            `VLC / mpv akış adresi kopyalandı (sıralı kip açıldı): ${u}`,
+                                            `VLC / mpv stream URL copied (sequential enabled): ${u}`,
+                                          ),
+                                        );
+                                      })
+                                      .catch((err) => setError(errorText(err)));
+                                  }}
+                                  className="text-primary hover:underline"
+                                >
+                                  {t("Akıt (VLC/mpv)", "Stream (VLC/mpv)")}
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => {

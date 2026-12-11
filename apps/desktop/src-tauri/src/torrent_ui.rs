@@ -195,3 +195,29 @@ pub fn torrent_rss_delete_rule(m: State<'_, Mgr>, id: String) -> Result<RssState
 pub async fn torrent_rss_poll(m: State<'_, Mgr>) -> Result<RssPollSummary, String> {
     m.poll_rss_feeds().await.map_err(err)
 }
+
+static TORRENT_STREAMER: std::sync::OnceLock<
+    std::sync::Mutex<Option<akis_core::manager::torrent_stream::TorrentStreamServer>>,
+> = std::sync::OnceLock::new();
+
+/// §13 #31: Yalnızca localhost'ta dinleyen VLC / mpv HTTP Range akış sunucusunu başlatır ve
+/// seçilen torrent dosyası için akış adresini döner (torrenti otomatik sıralı kipe alır).
+#[tauri::command]
+pub async fn torrent_stream_url(
+    m: State<'_, Mgr>,
+    torrent_id: u64,
+    file_index: usize,
+) -> Result<String, String> {
+    let lock = TORRENT_STREAMER.get_or_init(|| std::sync::Mutex::new(None));
+    let existing = lock.lock().unwrap().clone();
+    let srv = match existing {
+        Some(s) => s,
+        None => {
+            let started = m.inner().start_torrent_stream_server(0).await.map_err(err)?;
+            *lock.lock().unwrap() = Some(started.clone());
+            started
+        }
+    };
+    let _ = m.set_torrent_sequential(torrent_id, true);
+    Ok(srv.stream_url(torrent_id, file_index))
+}

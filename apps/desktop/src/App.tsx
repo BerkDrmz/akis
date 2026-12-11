@@ -52,6 +52,7 @@ import { Button } from "@/components/ui/button";
 import { IconSelect } from "@/components/ui/icon-select";
 import { ICONS } from "@/components/add/parts";
 import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { priorityApi } from "@/lib/engineExtra";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatBytes } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -832,6 +833,15 @@ export default function App() {
       one && one.status !== "done" && { label: t("İlerleme penceresi", "Progress window"), icon: Activity, onSelect: () => act(engine.progressOpen(one.id)) },
       one && one.status !== "done" && { label: t("İndirilirken önizle", "Preview while downloading"), icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
       one && one.status !== "done" && { label: t("Sırayla indir", "Download in order"), icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
+      one && one.status !== "done" && {
+        label: t("Öncelik (DRR)", "Priority (DRR)"),
+        icon: ChevronsUp,
+        submenu: [
+          { label: t("Yüksek (4×)", "High (4×)"), onSelect: () => act(priorityApi.set(one.id, "high").then(() => setInfo(t("Öncelik: Yüksek (4×).", "Priority: High (4×).")))) },
+          { label: t("Normal (2×)", "Normal (2×)"), onSelect: () => act(priorityApi.set(one.id, "normal").then(() => setInfo(t("Öncelik: Normal (2×).", "Priority: Normal (2×).")))) },
+          { label: t("Arka plan (1×)", "Background (1×)"), onSelect: () => act(priorityApi.set(one.id, "background").then(() => setInfo(t("Öncelik: Arka plan (1×).", "Priority: Background (1×).")))) },
+        ],
+      },
       one && one.status !== "done" && "sep",
       resumable.length > 0 && { label: `${resumable.length === 1 && resumable[0].status === "queued" ? t("Başlat", "Start") : t("Sürdür", "Resume")}${resumable.length > 1 ? ` (${resumable.length})` : ""}`, icon: Play, hint: t("Boşluk", "Space"), onSelect: () => resumable.forEach((x) => act(engine.resume(x.id))) },
       pausable.length > 0 && { label: `${t("Durdur", "Pause")}${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, hint: t("Boşluk", "Space"), onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
