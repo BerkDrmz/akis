@@ -1,0 +1,13 @@
+"tab.downloads" = "İndirmeler";
+"tab.devices" = "Cihazlar";
+"tab.settings" = "Ayarlar";
+"action.add" = "İndirme Ekle";
+"action.delete" = "Sil";
+"action.undo" = "Geri Al";
+"action.cancel" = "Vazgeç";
+"add.queue_only" = "Başlatmadan sıraya ekle";
+"empty.title" = "Henüz indirme yok";
+"empty.subtitle" = "Bir bağlantı yapıştırın veya masaüstünden Cihaza Gönder ile aktarın.";
+"msg.deleted" = "İndirme silindi.";
+"settings.privacy" = "Gizlilik ve Eşleştirme";
+"settings.local_only" = "Akış telemetri göndermez; masaüstü eşleştirmesi yalnızca yerel ağda 6 haneli tek kullanımlık kodla yapılır.";

@@ -1,0 +1,21 @@
+name: iOS (SwiftUI)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, rust-tauri]
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "apps/ios/**"
+
+jobs:
+  swift-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift paket testlerini çalıştır
+        working-directory: apps/ios
+        run: swift test

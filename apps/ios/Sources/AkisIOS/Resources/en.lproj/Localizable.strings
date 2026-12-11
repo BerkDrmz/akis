@@ -1,0 +1,13 @@
+"tab.downloads" = "Downloads";
+"tab.devices" = "Devices";
+"tab.settings" = "Settings";
+"action.add" = "Add Download";
+"action.delete" = "Delete";
+"action.undo" = "Undo";
+"action.cancel" = "Cancel";
+"add.queue_only" = "Add to queue without starting";
+"empty.title" = "No downloads yet";
+"empty.subtitle" = "Paste a link or transfer from desktop via Send to Device.";
+"msg.deleted" = "Download deleted.";
+"settings.privacy" = "Privacy & Pairing";
+"settings.local_only" = "Akış sends no telemetry; desktop pairing runs only over LAN with a 6-digit one-time code.";
