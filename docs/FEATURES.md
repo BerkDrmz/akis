@@ -17,7 +17,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 11 | P1 | Kural motoru ve "tamamlanınca" işlem hattı | var | `manager/pipeline.rs` + `pipeline_ui.rs` + `PipelineDialog.tsx`: koşullar (alan adı, uzantı, boyut, kategori, kaynak, regex, saat penceresi), şablonlu taşıma (`{date}`/`{host}`/`{title}`/`{repo}`), arşiv çıkarma, doğrulama, onaylı betik, deneme kipi (dry-run) ve kalıcı eylem günlüğü (`tests/p1_pipeline.rs`) |
 | 12 | P1 | Antivirüs taraması | var | `pipeline.rs::scan_file_antivirus` + sağ tık menüsü + `PipelineDialog`: ClamAV (`clamdscan`/`clamscan`), Windows Defender (`MpCmdRun`) ve özel tarayıcı, macOS karantina korunumu (`tests/p1_pipeline.rs` temiz/enfekte tarayıcı) |
 | 13 | P1 | Bildirim kanalları | var | `pipeline.rs::send_channel_notification` + `PipelineDialog`: Webhook, ntfy, Telegram, Discord ve SMTP (sırlar `SecretStore`'da; `tests/p1_pipeline.rs`) |
-| 14 | P1 | Öncelik sınıfları ve adil paylaşım | yok | |
+| 14 | P1 | Öncelik sınıfları ve adil paylaşım | var | `manager/priority.rs`: Yüksek/Normal/Arka plan öncelik sınıfları (4:2:1 ağırlık), Shreedhar-Varghese Deficit Round-Robin (`DrrScheduler`) ve saat aralığına göre profil planı (`tests/p1_priority_stream.rs`) |
 | 15 | P1 | Ölçülü bağlantı farkındalığı | var | `manager/metered.rs` + `pipeline_ui.rs` + Komut Paleti: macOS/Linux ölçülü/hotspot algılama + elle geçersiz kılma, `AllowAll`/`PauseAll`/`SmallFilesOnly` politikaları ve ölçülü bağlantıda yardımcı araç güncelleme atlama (`tests/p1_metered_importers.rs`) |
 | 16 | P1 | Yeni protokoller | yok | |
 | 17 | P1 | BitTorrent v2 ve hybrid (BEP 52), webseed (BEP 19), NAT-PMP/PCP. | yok | |
@@ -34,7 +34,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 28 | P1 | Tedarik zinciri şeffaflığı | yok | |
 | 29 | P2 | WASM eklenti sistemi | yok | |
 | 30 | P2 | Başka yöneticilerden içe aktarma | var | `manager/importers.rs` + `pipeline_ui::import_manager_file` + Komut Paleti: aria2 `.session`, JDownloader `.crawljob` (paket/klasör/arşiv parolaları), Motrix JSON ve tarayıcı indirme geçmişi JSON/CSV içe aktarımı (`tests/p1_metered_importers.rs`) |
-| 31 | P2 | Torrent akış sunucusu | yok | |
+| 31 | P2 | Torrent akış sunucusu | var | `manager/torrent_stream.rs`: yalnızca `127.0.0.1` üzerinde `Origin` korumalı, RFC 7233 `206 Partial Content` destekli ve torrenti otomatik sıralı kipe alan VLC/mpv HTTP Range akış sunucusu (`tests/p1_priority_stream.rs`) |
 | 32 | P2 | Ayarların şifreli eşitlenmesi | yok | |
 | 33 | P2 | iOS uygulaması | yok | |
 | 34 | P2 | Sunucu haritası görselleştirmesi | yok | |
