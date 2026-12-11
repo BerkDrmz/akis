@@ -352,6 +352,8 @@ pub enum ManagerError {
     LoginRequired(Option<String>),
 }
 
+type LimiterMap = HashMap<DownloadId, (Option<QueueId>, Arc<throttle::TokenBucket>)>;
+
 pub struct Manager {
     store: Arc<Store>,
     default_dir: PathBuf,
@@ -398,6 +400,8 @@ pub struct Manager {
     scheduler: AtomicBool,
     /// Site parolaları (A01); testlerde bellekteki depo.
     secrets: RwLock<Arc<dyn crate::secrets::SecretStore>>,
+    /// C11 canlı hız sınırlayıcı havuzu (anlık hız değişimi için).
+    limiters: Mutex<LimiterMap>,
 }
 
 impl Manager {
@@ -480,6 +484,7 @@ impl Manager {
             } else {
                 Arc::new(crate::secrets::MemoryStore::default())
             }),
+            limiters: Mutex::default(),
         });
         if owns {
             me.purge_deleted(i64::MAX);
@@ -698,7 +703,19 @@ impl Manager {
         id: DownloadId,
     ) -> Result<crate::geo::ServerLocation, ManagerError> {
         let rec = self.store.get(id)?;
-        let opts = self.options(&rec);
+        let mut opts = self.options(&rec);
+        let init_bps = throttle::effective_limit_bps(
+            &self.throttle_config(),
+            id,
+            rec.queue_id,
+            throttle::current_local_hour(),
+        );
+        let bucket = Arc::new(throttle::TokenBucket::new(init_bps));
+        self.limiters
+            .lock()
+            .unwrap()
+            .insert(id, (rec.queue_id, bucket.clone()));
+        opts.limiter = Some(bucket);
         let mut loc = crate::geo::locate(&opts.network, &rec.url)
             .await
             .map_err(ManagerError::Refused)?;
@@ -1141,7 +1158,19 @@ impl Manager {
         let id = rec.id;
         let cancel = Arc::new(AtomicBool::new(false));
         self.active.lock().unwrap().insert(id, cancel.clone());
-        let opts = self.options(&rec);
+        let mut opts = self.options(&rec);
+        let init_bps = throttle::effective_limit_bps(
+            &self.throttle_config(),
+            id,
+            rec.queue_id,
+            throttle::current_local_hour(),
+        );
+        let bucket = Arc::new(throttle::TokenBucket::new(init_bps));
+        self.limiters
+            .lock()
+            .unwrap()
+            .insert(id, (rec.queue_id, bucket.clone()));
+        opts.limiter = Some(bucket);
         self.keeps
             .lock()
             .unwrap()
@@ -1168,6 +1197,7 @@ impl Manager {
                 me.active.lock().unwrap().remove(&id);
                 me.keeps.lock().unwrap().remove(&id);
                 me.live.lock().unwrap().remove(&id);
+                me.limiters.lock().unwrap().remove(&id);
                 me.emit_record(id);
                 if me.relaunch.lock().unwrap().remove(&id) {
                     let _ = me.resume(id);
@@ -1235,6 +1265,7 @@ impl Manager {
                         },
                     );
                     me.reclassify(id, &o.path);
+                    let _ = me.record_quota_bytes(o.size);
                     me.after_finish(id);
                     r
                 }
@@ -1278,6 +1309,7 @@ impl Manager {
             me.active.lock().unwrap().remove(&id);
             me.keeps.lock().unwrap().remove(&id);
             me.live.lock().unwrap().remove(&id);
+            me.limiters.lock().unwrap().remove(&id);
             // Geri alma süresindeki kayıt listede görünmez.
             if !me.store.is_deleting(id).unwrap_or(false) {
                 me.emit_record(id);

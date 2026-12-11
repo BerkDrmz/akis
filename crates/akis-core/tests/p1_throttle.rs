@@ -92,3 +92,80 @@ fn c12_rolling_window_quota_tracks_and_expires_old_usage() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn c11_c12_live_http_download_enforces_token_bucket_and_records_quota() {
+    use akis_core::{AddRequest, Event, Status};
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
+    let dir = tmp_dir("live-http");
+    let payload: Vec<u8> = (0..(256 * 1024)).map(|i| (i & 0xFF) as u8).collect();
+    let payload_arc = Arc::new(payload.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        // Tek akışlı (Accept-Ranges yok) sunucu — tüm 256 KiB tek bağlantıda TokenBucket'tan geçer.
+        if let Ok((mut s, _)) = listener.accept().await {
+            let mut req = [0u8; 1024];
+            let _ = s.read(&mut req).await;
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload_arc.len()
+            );
+            let _ = s.write_all(hdr.as_bytes()).await;
+            for chunk in payload_arc.chunks(32 * 1024) {
+                let _ = s.write_all(chunk).await;
+            }
+        }
+    });
+
+    let mgr = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
+    mgr.allow_insecure_http.store(true, Ordering::Relaxed);
+    mgr.set_throttle_config(ThrottleConfig {
+        enabled: true,
+        // 320 KiB/sn sınırı → 256 KiB dosya ~0,55 sn (patlama sonrası) sürmeli.
+        global_bps: 320 * 1024,
+        quota: Some(QuotaConfig {
+            enabled: true,
+            window_hours: 1,
+            max_bytes: 1_000_000,
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let mut rx = mgr.subscribe();
+    let t0 = Instant::now();
+    let rec = mgr
+        .add(AddRequest {
+            url: format!("http://{addr}/throttled.bin"),
+            dir: Some(dir.clone()),
+            name: Some("throttled.bin".into()),
+            connections: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+
+    loop {
+        if let Ok(Event::Updated { record }) = rx.recv().await
+            && record.id == rec.id
+            && record.status != Status::Running
+        {
+            assert_eq!(record.status, Status::Done);
+            break;
+        }
+    }
+    let dt = t0.elapsed();
+    assert!(
+        dt >= Duration::from_millis(350),
+        "Canlı HTTP indirmesi TokenBucket tarafından yavaşlatılmalıydı, geçen süre: {dt:?}"
+    );
+    let q = mgr.quota_status();
+    assert_eq!(q.used_bytes, 256 * 1024);
+    assert!(!q.exceeded);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

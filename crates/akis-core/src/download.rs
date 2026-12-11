@@ -117,6 +117,8 @@ pub struct DownloadOptions {
     pub ftp_active: bool,
     /// Çalışma sırasında öğrenilenler; yönetici sunucu profiline ve günlüğe yazar.
     pub report: Arc<Mutex<RunReport>>,
+    /// C11 canlı hız sınırlayıcı (0 = sınırsız; çalışma sırasında anlık güncellenebilir).
+    pub limiter: Option<Arc<crate::manager::throttle::TokenBucket>>,
 }
 
 /// Bir çalışmanın öğrettikleri (§4.2 sunucu profili, aynalar).
@@ -176,6 +178,7 @@ impl DownloadOptions {
             keep: Arc::default(),
             ftp_active: false,
             report: Arc::default(),
+            limiter: None,
         }
     }
 }
@@ -791,6 +794,7 @@ pub async fn run(
                 report: opts.report.clone(),
                 ramp: opts.ramp,
                 ramp_jump: opts.ramp_jump,
+                limiter: opts.limiter.clone(),
             };
             let reporter = {
                 let (planner, received, name, rates, protocol) = (
@@ -906,7 +910,7 @@ pub async fn run(
                 &opts.headers,
                 &part,
                 &received,
-                (&cancel, &opts.keep),
+                (&cancel, &opts.keep, opts.limiter.as_deref()),
                 &report,
             )
             .await?
@@ -1534,6 +1538,7 @@ struct Ctx {
     /// Son bitirilen segmentlerin hızları: boşta bekleyenler de "diğerleri" sayılır.
     recent: Arc<Mutex<std::collections::VecDeque<(Instant, f64)>>>,
     report: Arc<Mutex<RunReport>>,
+    limiter: Option<Arc<crate::manager::throttle::TokenBucket>>,
 }
 
 impl Ctx {
@@ -2205,6 +2210,16 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
                 .map_err(|e| Fail::Error(e.into(), None))?;
             src.bytes.fetch_add(acc.len, Ordering::Relaxed);
         }
+        if let Some(ref lim) = ctx.limiter {
+            let wait = lim.reserve(chunk.len());
+            if !wait.is_zero()
+                && or_cancel(&ctx.cancel, tokio::time::sleep(wait))
+                    .await
+                    .is_none()
+            {
+                return Err(DownloadError::Paused.into());
+            }
+        }
         // Disk yazması susma sayılmaz: zaman yazmadan sonra alınır.
         last = Instant::now();
         ctx.last_any_ms.store(ctx.now_ms(), Ordering::Relaxed);
@@ -2284,8 +2299,12 @@ async fn single_stream(
     headers: &[(String, String)],
     part: &PartFile,
     received: &AtomicU64,
-    // Duraklatma ve "durdur ve sakla" bayrakları.
-    (cancel, keep): (&AtomicBool, &AtomicBool),
+    // Duraklatma, "durdur ve sakla" bayrakları ve canlı hız sınırlayıcı.
+    (cancel, keep, limiter): (
+        &AtomicBool,
+        &AtomicBool,
+        Option<&crate::manager::throttle::TokenBucket>,
+    ),
     report: &impl Fn(Progress),
 ) -> Result<u64, DownloadError> {
     let resp = match probe.full_body.take() {
@@ -2322,6 +2341,15 @@ async fn single_stream(
         part.write_at(&chunk, offset)?;
         offset += chunk.len() as u64;
         received.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        if let Some(lim) = limiter {
+            let wait = lim.reserve(chunk.len());
+            if !wait.is_zero() && or_cancel(cancel, tokio::time::sleep(wait)).await.is_none() {
+                if kept(offset) {
+                    return Ok(offset);
+                }
+                return Err(DownloadError::Paused);
+            }
+        }
         let bps = offset as f64 / started.elapsed().as_secs_f64().max(1e-3);
         report(Progress {
             downloaded: offset,

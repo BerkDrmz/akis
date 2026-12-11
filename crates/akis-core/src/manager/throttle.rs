@@ -86,6 +86,19 @@ pub struct TokenBucket {
     state: Mutex<BucketState>,
 }
 
+impl std::fmt::Debug for TokenBucket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenBucket")
+            .field("rate_bps", &self.rate_bps())
+            .finish()
+    }
+}
+
+/// Yerel saat (0–23), saat penceresi hız profilleri için.
+pub fn current_local_hour() -> u8 {
+    jiff::ZonedDateTime::now().hour().clamp(0, 23) as u8
+}
+
 struct BucketState {
     rate_bps: u64,
     tokens: f64,
@@ -210,6 +223,10 @@ impl Manager {
         cfg: ThrottleConfig,
     ) -> Result<ThrottleConfig, ManagerError> {
         self.store.set_setting(THROTTLE_CONFIG_KEY, &cfg)?;
+        let hour = current_local_hour();
+        for (&id, (qid, bucket)) in self.limiters.lock().unwrap().iter() {
+            bucket.set_rate_bps(effective_limit_bps(&cfg, id, *qid, hour));
+        }
         Ok(cfg)
     }
 
