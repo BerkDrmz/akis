@@ -33,6 +33,15 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "pair-with" => Some(cmd_pair_with(a).await),
         "send" => Some(cmd_send(a).await),
         "unpair" => Some(cmd_unpair(a)),
+        "sync-export" => Some(cmd_sync_export(a)),
+        "sync-import" => Some(cmd_sync_import(a)),
+        "throttle" => Some(cmd_throttle(a)),
+        "quota" => Some(cmd_quota(a)),
+        "pac-test" => Some(cmd_pac_test(a).await),
+        "metalink-add" => Some(cmd_metalink_add(a)),
+        "plugins" => Some(cmd_plugins(a)),
+        "stats" => Some(cmd_stats(a)),
+        "metered" => Some(cmd_metered(a)),
         _ => None,
     }
 }
@@ -918,6 +927,249 @@ fn cmd_unpair(a: &Args) -> i32 {
     } else {
         eprintln!("bulunamadı: {id}");
         return 1;
+    }
+    0
+}
+
+fn cmd_sync_export(a: &Args) -> i32 {
+    let (Some(path), Some(pass)) = (a.positional.get(1), a.positional.get(2)) else {
+        die("sync-export bir DOSYA ve PAROLA ister");
+    };
+    let m = open(a);
+    match m.export_encrypted_sync(std::path::Path::new(path), pass) {
+        Ok(rep) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+            } else {
+                println!(
+                    "şifreli eşitleme yazıldı: {path} ({} bayt, {} kural)",
+                    rep.bytes, rep.pipeline_rules
+                );
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_sync_import(a: &Args) -> i32 {
+    let (Some(path), Some(pass)) = (a.positional.get(1), a.positional.get(2)) else {
+        die("sync-import bir DOSYA ve PAROLA ister");
+    };
+    let m = open(a);
+    match m.import_encrypted_sync(std::path::Path::new(path), pass, a.yes) {
+        Ok(rep) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+            } else {
+                println!(
+                    "şifreli eşitleme uygulandı (cihaz {}, {} kural)",
+                    rep.device_id, rep.pipeline_rules
+                );
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_throttle(a: &Args) -> i32 {
+    let m = open(a);
+    let mut cfg = m.throttle_config();
+    if let Some(arg) = a.positional.get(1) {
+        if arg.eq_ignore_ascii_case("off") || arg == "0" {
+            cfg.enabled = false;
+            cfg.global_bps = 0;
+        } else if let Ok(kbs) = arg.parse::<u64>() {
+            cfg.enabled = true;
+            cfg.global_bps = kbs * 1024;
+        } else {
+            die("throttle `off` veya KB/sn cinsinden sayı ister");
+        }
+        if let Err(e) = m.set_throttle_config(cfg.clone()) {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    }
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&cfg).unwrap_or_default());
+    } else if cfg.enabled && cfg.global_bps > 0 {
+        println!("hız sınırı etkin: {}/sn", human(cfg.global_bps as f64));
+    } else {
+        println!("hız sınırı kapalı (sınırsız)");
+    }
+    0
+}
+
+fn cmd_quota(a: &Args) -> i32 {
+    let m = open(a);
+    if let Some(arg) = a.positional.get(1) {
+        let mut cfg = m.throttle_config();
+        if arg.eq_ignore_ascii_case("off") {
+            cfg.quota = None;
+        } else {
+            let hours: u32 = arg
+                .parse()
+                .unwrap_or_else(|_| die("quota SAAT MB veya `off` ister"));
+            let mb: u64 = a
+                .positional
+                .get(2)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_else(|| die("quota SAAT MB ister"));
+            cfg.quota = Some(akis_core::manager::throttle::QuotaConfig {
+                enabled: true,
+                window_hours: hours,
+                max_bytes: mb * 1024 * 1024,
+            });
+        }
+        if let Err(e) = m.set_throttle_config(cfg) {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    }
+    let st = m.quota_status();
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&st).unwrap_or_default());
+    } else if st.enabled {
+        println!(
+            "kota ({} saat): {} / {} (kalan: {})",
+            st.window_hours,
+            human(st.used_bytes as f64),
+            human(st.max_bytes as f64),
+            human(st.remaining_bytes as f64)
+        );
+    } else {
+        println!("veri kotası kapalı");
+    }
+    0
+}
+
+async fn cmd_pac_test(a: &Args) -> i32 {
+    let (Some(pac_src), Some(target)) = (a.positional.get(1), a.positional.get(2)) else {
+        die("pac-test PAC_DOSYA_VEYA_URL HEDEF_URL ister");
+    };
+    let m = open(a);
+    let dirs = match m.test_pac_source(pac_src, target).await {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&dirs).unwrap_or_default());
+    } else {
+        for d in &dirs {
+            println!("  {d:?}");
+        }
+    }
+    0
+}
+
+fn cmd_metalink_add(a: &Args) -> i32 {
+    let Some(path) = a.positional.get(1) else {
+        die("metalink-add bir .meta4 dosyası ister");
+    };
+    let xml = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let m = open(a);
+    match m.add_metalink4(&xml, a.out.clone(), a.queue) {
+        Ok(recs) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&recs).unwrap_or_default());
+            } else {
+                println!("{} Metalink dosyası eklendi", recs.len());
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_plugins(a: &Args) -> i32 {
+    let m = open(a);
+    let installed = m.installed_plugins();
+    let reference: Vec<_> = akis_core::manager::plugins::reference_plugins()
+        .into_iter()
+        .map(|(mf, _)| mf)
+        .collect();
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "installed": installed,
+                "reference_catalog": reference,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!("Kurulu eklentiler ({}):", installed.len());
+        for p in &installed {
+            println!("  {} v{} ({:?})", p.manifest.id, p.manifest.version, p.manifest.kind);
+        }
+        println!("Örnek katalog ({}):", reference.len());
+        for r in &reference {
+            println!("  {} v{} — {}", r.id, r.version, r.name);
+        }
+    }
+    0
+}
+
+fn cmd_stats(a: &Args) -> i32 {
+    let m = open(a);
+    let win = match a.positional.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("day") => akis_core::manager::stats::StatsWindow::Day,
+        Some("month") => akis_core::manager::stats::StatsWindow::Month,
+        Some("all") => akis_core::manager::stats::StatsWindow::All,
+        _ => akis_core::manager::stats::StatsWindow::Week,
+    };
+    match m.stats_summary(win) {
+        Ok(st) => {
+            if a.json {
+                println!("{}", serde_json::to_string_pretty(&st).unwrap_or_default());
+            } else {
+                println!(
+                    "Toplam: {} ({} tamamlandı, {} başarısız · başarı %{:.1})",
+                    human(st.total_bytes as f64),
+                    st.completed,
+                    st.failed,
+                    st.success_rate_pct
+                );
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_metered(a: &Args) -> i32 {
+    let m = open(a);
+    let st = m.metered_status();
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&st).unwrap_or_default());
+    } else {
+        println!(
+            "{}: {}",
+            if st.is_metered { "ölçülü bağlantı" } else { "normal ağ" },
+            st.reason
+        );
     }
     0
 }

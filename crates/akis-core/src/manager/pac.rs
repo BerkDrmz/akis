@@ -496,3 +496,25 @@ pub fn apply_proxy_credentials(proxy_url: &str, user: &str, pass: &str) -> Resul
     }
     Ok(u.to_string())
 }
+
+impl super::Manager {
+    /// Verilen PAC kaynağı (dosya yolu veya HTTP(S) URL) üzerinde hedef adresi değerlendirir.
+    pub async fn test_pac_source(
+        &self,
+        pac_src: &str,
+        target_url: &str,
+    ) -> Result<Vec<PacDirective>, super::ManagerError> {
+        let client = self
+            .network()
+            .client(pac_src.trim().starts_with("http://"))
+            .map_err(|e| super::ManagerError::Refused(e.to_string()))?;
+        let script = fetch_and_cache_pac(&client, pac_src)
+            .await
+            .map_err(super::ManagerError::Refused)?;
+        let host = Url::parse(target_url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_else(|| target_url.to_string());
+        Ok(evaluate_pac(&script, target_url, &host))
+    }
+}

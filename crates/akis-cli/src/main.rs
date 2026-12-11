@@ -73,6 +73,14 @@ const USAGE: &str = "kullanım:
   akis pair-with URL KOD [--name AD]   uzak Akış cihazıyla eşleşir (N03)
   akis send HEDEF DOSYA|URL|MAGNET   eşleşmiş cihaza 4 MiB parçalı+SHA-256 veya URL gönderir (N03)
   akis unpair KİMLİK            eşleşmiş cihazı veya hedefi kaldırır (N01/N03)
+  akis sync-export DOSYA PAROLA | sync-import DOSYA PAROLA [--yes]   şifreli ayar eşitleme (#32)
+  akis throttle [off | KB_SN]   genel hız sınırı (C11)
+  akis quota [off | SAAT MB]    dönen zaman penceresi veri kotası (C12)
+  akis pac-test PAC URL         PAC proxy kuralını sınar (D01)
+  akis metalink-add DOSYA.meta4 [-o KLASÖR] [--queue]   Metalink 4 içe aktarır (#3)
+  akis plugins [--json]         WASM eklenti listesi ve örnek katalog (#29)
+  akis stats [day|week|month|all] [--json]   indirme istatistikleri (#20)
+  akis metered [--json]         ölçülü bağlantı (hotspot) durumu (#15)
 ağ (get/resume/test'te yalnızca o komut için):
   --proxy none|system|URL       URL: http, https, socks4, socks4a, socks5, socks5h
   --no-proxy LİSTE              proxy'siz adresler, virgülle (localhost,.yerel)
