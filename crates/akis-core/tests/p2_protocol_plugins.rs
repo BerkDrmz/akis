@@ -66,6 +66,54 @@ async fn p0_alt_svc_protocol_learning_and_h3_downgrade() {
     assert_eq!(downgraded.preferred, HttpProtocol::Http1);
     assert_eq!(downgraded.h3_failures, 1);
 
+    // Canlı HTTP indirme sırasında gelen `Alt-Svc` başlığı Manager::learn tarafından otomatik öğrenilir!
+    let dl_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dl_addr = dl_listener.local_addr().unwrap();
+    let payload = b"hello-alt-svc-payload";
+    tokio::spawn(async move {
+        for _ in 0..4 {
+            let Ok((mut s, _)) = dl_listener.accept().await else {
+                break;
+            };
+            let mut b = [0u8; 2048];
+            let _ = s.read(&mut b).await;
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nAlt-Svc: h3=\":443\"; ma=7200, h2=\":443\"; ma=3600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            let _ = s.write_all(hdr.as_bytes()).await;
+            let _ = s.write_all(payload).await;
+        }
+    });
+    let mgr2 = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
+    mgr2.allow_insecure_http
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let rec = mgr2
+        .add(akis_core::AddRequest {
+            url: format!("http://{dl_addr}/auto.bin"),
+            dir: Some(dir.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut ok = false;
+    for _ in 0..80 {
+        if mgr2
+            .list()
+            .unwrap()
+            .into_iter()
+            .any(|cur| cur.id == rec.id && cur.status == akis_core::Status::Done)
+        {
+            ok = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(ok, "indirme tamamlanmalı");
+    let learned = mgr2.host_protocols();
+    let auto_prof = learned.get("127.0.0.1").expect("Alt-Svc otomatik kaydedilmeli");
+    assert_eq!(auto_prof.preferred, HttpProtocol::Http3);
+    assert_eq!(auto_prof.alt_svc.len(), 2);
+
     let _ = fs::remove_dir_all(&dir);
 }
 

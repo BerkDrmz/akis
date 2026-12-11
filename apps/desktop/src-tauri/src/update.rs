@@ -13,8 +13,9 @@
 //! - Kurulumdan sonra yeniden başlatılır: macOS'ta eski süreç çıkınca yeni sürüm önde açılır
 //!   (`relaunch_in_front`), diğerlerinde `request_restart`.
 //!
-//! Bilinen sınır: AppImage güncellemesi bütün dosyayı indirir (zsync ile yalnızca değişen kısmı
-//! indirme yok).
+//! - Linux AppImage güncellemelerinde sunucu `.zsync.json` blok manifesti sağlıyorsa
+//!   (`akis_core::manager::zsync`) yalnızca değişen 64 KiB bloklar indirilir, SHA-256 ve
+//!   ardından `tauri-plugin-updater` Ed25519 imzası doğrulanır; manifest yoksa tam indirmeye düşer.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -416,26 +417,61 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     );
     let mut done = 0u64;
     let mut shown = Instant::now();
-    let bytes = u
-        .download(
-            |n, total| {
-                done += n as u64;
-                if shown.elapsed() >= Duration::from_millis(200) {
-                    shown = Instant::now();
-                    set(
-                        app,
-                        Status::Downloading {
-                            version: version.clone(),
-                            done,
-                            total,
-                        },
-                    );
-                }
-            },
-            || {},
+    // Linux AppImage'da (P06) önce zsync delta blok farkını dene; manifest yoksa tam indirmeye düş.
+    // Her iki yolda da çıktı baytları `u.install(bytes)` Ed25519 imza doğrulamasından geçer.
+    let delta_bytes = if let Some(appimage_path) = std::env::var_os("APPIMAGE")
+        && let Some(mgr) = app.try_state::<Mgr>()
+    {
+        match akis_core::manager::zsync::fetch_and_apply_appimage_delta(
+            &mgr.network(),
+            Path::new(&appimage_path),
+            u.download_url.as_str(),
         )
         .await
-        .map_err(|e| describe(&e, en))?;
+        {
+            Ok(Some((b, rep))) => {
+                log::info!(
+                    target: "akis",
+                    "AppImage zsync delta: {:.1}% tasarruf ({} / {} bayt, {} istek)",
+                    rep.saved_pct,
+                    rep.downloaded_bytes,
+                    rep.total_size,
+                    rep.http_requests
+                );
+                Some(b)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                log::warn!(target: "akis", "AppImage delta atlandı, tam indirmeye düşülüyor: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let bytes = match delta_bytes {
+        Some(b) => b,
+        None => u
+            .download(
+                |n, total| {
+                    done += n as u64;
+                    if shown.elapsed() >= Duration::from_millis(200) {
+                        shown = Instant::now();
+                        set(
+                            app,
+                            Status::Downloading {
+                                version: version.clone(),
+                                done,
+                                total,
+                            },
+                        );
+                    }
+                },
+                || {},
+            )
+            .await
+            .map_err(|e| describe(&e, en))?,
+    };
     // `install` imzayı (ve imzadaki sürümü) doğrular, sonra yerinde değiştirir.
     let u2 = u.clone();
     tauri::async_runtime::spawn_blocking(move || u2.install(bytes))
@@ -632,6 +668,22 @@ mod tests {
                 "/Applications/Akış.app/Contents/MacOS/akis-desktop"
             )),
             Some(PathBuf::from("/Applications"))
+        );
+    }
+
+    #[test]
+    fn appimage_delta_manifest_url_matches_appimage_only() {
+        assert_eq!(
+            akis_core::manager::zsync::appimage_delta_manifest_url(
+                "https://releases.example.com/Akis-0.9.0-x86_64.AppImage"
+            ),
+            Some("https://releases.example.com/Akis-0.9.0-x86_64.AppImage.zsync.json".into())
+        );
+        assert_eq!(
+            akis_core::manager::zsync::appimage_delta_manifest_url(
+                "https://releases.example.com/Akis-0.9.0.dmg"
+            ),
+            None
         );
     }
 }

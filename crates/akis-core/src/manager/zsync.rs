@@ -296,3 +296,56 @@ pub async fn apply_delta_update(
         sha256: final_sha,
     })
 }
+
+/// Bir `.AppImage` indirme adresinden eşlik eden `.zsync.json` delta manifest adresini türetir.
+pub fn appimage_delta_manifest_url(download_url: &str) -> Option<String> {
+    let mut parsed = url::Url::parse(download_url).ok()?;
+    let path = parsed.path().to_string();
+    if !path.to_ascii_lowercase().ends_with(".appimage") {
+        return None;
+    }
+    parsed.set_path(&format!("{path}.zsync.json"));
+    Some(parsed.into())
+}
+
+/// Linux AppImage güncellemesinde `.zsync.json` manifesti varsa yalnızca değişen 64 KiB blokları
+/// indirip SHA-256 doğrulamalı yeni ikili baytlarını döndürür; manifest yoksa `Ok(None)`.
+pub async fn fetch_and_apply_appimage_delta(
+    network: &crate::net::Network,
+    old_appimage: &Path,
+    download_url: &str,
+) -> Result<Option<(Vec<u8>, DeltaApplyReport)>, String> {
+    if !old_appimage.is_file() {
+        return Ok(None);
+    }
+    let Some(manifest_url) = appimage_delta_manifest_url(download_url) else {
+        return Ok(None);
+    };
+    let allow_http = manifest_url.starts_with("http://127.0.0.1")
+        || manifest_url.starts_with("http://localhost");
+    let client = network
+        .client(allow_http)
+        .map_err(|e| format!("Delta HTTP istemcisi kurulamadı: {e}"))?;
+    let resp = match client.get(&manifest_url).send().await {
+        Ok(r) if r.status().is_success() => r,
+        Ok(_) | Err(_) => return Ok(None),
+    };
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Delta manifesti okunamadı: {e}"))?;
+    let mut manifest: ZsyncManifest =
+        serde_json::from_str(&text).map_err(|e| format!("Geçersiz delta manifesti: {e}"))?;
+    // Manifest her zaman doğrulanmış güncelleme adresinden indirmeli (SSRF/yönlendirme önlemi).
+    manifest.url = download_url.to_string();
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let out_path = std::env::temp_dir().join(format!("akis-appimage-delta-{stamp}.bin"));
+    let report = apply_delta_update(&client, old_appimage, &manifest, &out_path).await?;
+    let bytes = fs::read(&out_path).map_err(|e| format!("Delta çıktısı okunamadı: {e}"));
+    let _ = fs::remove_file(&out_path);
+    Ok(Some((bytes?, report)))
+}

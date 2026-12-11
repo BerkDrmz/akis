@@ -1409,8 +1409,14 @@ impl Manager {
         p.ttfb_ms = r.ttfb_ms.or(p.ttfb_ms);
         p.protocol = r.protocol.clone().or(p.protocol);
         // Yoklama yapılan HTTP indirmesi CDN'i yeniden söyler (artık yoksa silinir).
-        if r.protocol.as_deref().is_some_and(|v| v.starts_with("HTTP")) {
+        if let Some(proto_str) = r.protocol.as_deref().filter(|v| v.starts_with("HTTP")) {
             p.cdn = r.cdn.clone();
+            let negotiated = match proto_str {
+                "HTTP/3" => protocol_cache::HttpProtocol::Http3,
+                "HTTP/2" => protocol_cache::HttpProtocol::Http2,
+                _ => protocol_cache::HttpProtocol::Http1,
+            };
+            let _ = self.record_host_protocol(host, negotiated, r.alt_svc.as_deref());
         }
         p.ranges = r.ranges.or(p.ranges);
         if let Some(l) = r.limit {

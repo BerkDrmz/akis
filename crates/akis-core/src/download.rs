@@ -144,6 +144,8 @@ pub struct RunReport {
     pub mirrors: Vec<MirrorReport>,
     /// Yanıt başlıklarından görülen CDN (C03).
     pub cdn: Option<String>,
+    /// RFC 7838 `Alt-Svc` yanıt başlığı (#1 HTTP/2 & HTTP/3 keşfi).
+    pub alt_svc: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -447,6 +449,8 @@ struct Probe {
     digests: Vec<(checksum::Algo, String)>,
     /// Yanıt başlıklarından CDN (C03).
     cdn: Option<&'static str>,
+    /// RFC 7838 `Alt-Svc` yanıt başlığı (#1).
+    alt_svc: Option<String>,
     /// Sunucu aralığı yok sayıp 200 ile tüm dosyayı göndermeye başladıysa o yanıt;
     /// ikinci istek açmak yerine buradan okunur.
     full_body: Option<reqwest::Response>,
@@ -699,6 +703,7 @@ pub async fn run(
         r.endless = probe.size.is_none();
         r.protocol = Some(probe.protocol.clone());
         r.cdn = probe.cdn.map(str::to_string);
+        r.alt_svc = probe.alt_svc.clone();
     }
     let wanted = opts
         .name
@@ -1188,6 +1193,12 @@ async fn probe(
     let content_type = text(header::CONTENT_TYPE);
     let digests = checksum::server_digests(h, status == StatusCode::OK);
     let cdn = crate::geo::cdn_from_headers(h);
+    let alt_svc = h
+        .get("alt-svc")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let protocol = match resp.version() {
         reqwest::Version::HTTP_09 => "HTTP/0.9",
         reqwest::Version::HTTP_10 => "HTTP/1.0",
@@ -1219,6 +1230,7 @@ async fn probe(
         content_type,
         digests,
         cdn,
+        alt_svc,
         head_body,
         full_body,
     })
