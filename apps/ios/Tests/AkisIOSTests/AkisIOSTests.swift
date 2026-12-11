@@ -44,3 +44,100 @@ import Testing
     store.undoDelete()
     #expect(store.items.count == 1)
 }
+
+final class MockAkisURLProtocol: URLProtocol, @unchecked Sendable {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        let fn = Self.handler
+        Self.lock.unlock()
+        guard let fn else {
+            client?.urlProtocol(self, didFailWithError: AkisRemoteError.invalidResponse)
+            return
+        }
+        do {
+            let (resp, data) = try fn(request)
+            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+@Test func remoteClientPairListAddChunkedUploadAndWebSocket() async throws {
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.protocolClasses = [MockAkisURLProtocol.self]
+    let session = URLSession(configuration: cfg)
+    let client = AkisRemoteClient(session: session)
+
+    let receivedChunks = NSLock()
+    nonisolated(unsafe) var offsets: [Int] = []
+
+    MockAkisURLProtocol.lock.withLock {
+        MockAkisURLProtocol.handler = { req in
+            let url = req.url!
+            let path = url.path
+            if path == "/api/pair" {
+                let json = #"{"token":"tok_abc","server_name":"MacBook","fingerprint":"fp99"}"#
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(json.utf8))
+            }
+            #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok_abc")
+            if path == "/api/v1/downloads" && req.httpMethod == "GET" {
+                let json = #"{"items":[{"id":7,"url":"https://example.com/a.iso","name":"a.iso","status":"done","downloaded":1024,"size":1024}]}"#
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(json.utf8))
+            }
+            if path == "/api/v1/downloads" && req.httpMethod == "POST" {
+                let json = #"{"item":{"id":8,"url":"https://example.com/b.zip","name":"b.zip","status":"running","downloaded":0,"size":null}}"#
+                return (HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!, Data(json.utf8))
+            }
+            if path == "/api/file" {
+                let off = Int(req.value(forHTTPHeaderField: "X-Akis-Offset") ?? "-1") ?? -1
+                receivedChunks.withLock { offsets.append(off) }
+                #expect(req.value(forHTTPHeaderField: "X-Akis-Filename") == "photo.bin")
+                #expect((req.value(forHTTPHeaderField: "X-Akis-Chunk-Sha256") ?? "").count == 64)
+                #expect((req.value(forHTTPHeaderField: "X-Akis-Sha256") ?? "").count == 64)
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data("{}".utf8))
+            }
+            if path == "/api/forget-self" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data("{}".utf8))
+            }
+            return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+        }
+    }
+
+    let pair = AkisPairPayload(host: "192.168.1.50", port: 8463, code: "123456")
+    let peer = try await client.pair(payload: pair, deviceName: "iPhone")
+    #expect(peer.token == "tok_abc")
+    #expect(peer.name == "MacBook")
+
+    let list = try await client.listDownloads(peer: peer)
+    #expect(list.count == 1)
+    #expect(list[0].name == "a.iso")
+
+    let added = try await client.addDownload(peer: peer, url: "https://example.com/b.zip", name: "b.zip")
+    #expect(added.id == 8)
+
+    // 10 KiB dosyayı 4 KiB parçalarla yükle (3 parça: 0, 4096, 8192) ve SHA-256 doğrula.
+    let blob = Data(repeating: 0xAB, count: 10_240)
+    let receipt = try await client.uploadFileChunked(peer: peer, fileName: "photo.bin", data: blob, chunkSize: 4096)
+    #expect(receipt.chunksSent == 3)
+    #expect(receipt.totalBytes == 10_240)
+    #expect(offsets == [0, 4096, 8192])
+    try AkisBackgroundSession.verifyDownloadedData(blob, expectedSha256: receipt.sha256)
+
+    // WebSocket URL üretimi.
+    let wsReq = try client.webSocketRequest(peer: peer)
+    #expect(wsReq.url?.absoluteString == "ws://192.168.1.50:8463/api/v1/ws")
+    #expect(wsReq.value(forHTTPHeaderField: "Authorization") == "Bearer tok_abc")
+
+    try await client.forgetSelf(peer: peer)
+}
