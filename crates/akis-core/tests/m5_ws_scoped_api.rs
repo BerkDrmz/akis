@@ -162,7 +162,55 @@ async fn m5_openapi31_scoped_tokens_and_rfc6455_websocket_stream() {
     assert!(live_msg.contains("ws-event.bin") || live_msg.contains("updated") || live_msg.contains("added"));
     drop(ws);
 
-    // 5. Read token iptal edilince hemen 401 döner.
+    // 5. Yeni REST uç noktaları: /api/v1/{throttle,quota,protocols,plugins} + kapsam denetimi.
+    let put_ro = client
+        .put(format!("{base}/api/v1/throttle"))
+        .bearer_auth(&read_tok)
+        .header("Content-Type", "application/json")
+        .body(r#"{"enabled":true,"global_bps":512000}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_ro.status(), 403);
+
+    let put_rw = client
+        .put(format!("{base}/api/v1/throttle"))
+        .bearer_auth(&write_tok)
+        .header("Content-Type", "application/json")
+        .body(r#"{"enabled":true,"global_bps":512000}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_rw.status(), 200);
+
+    for path in ["/api/v1/throttle", "/api/v1/quota", "/api/v1/protocols", "/api/v1/plugins"] {
+        let resp = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(&read_tok)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "{path}");
+    }
+
+    // 6. Yeni MCP araçları (get_throttle, set_throttle, get_quota, list_protocols, list_plugins).
+    let mcp_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 91,
+        "method": "tools/call",
+        "params": { "name": "list_plugins", "arguments": {} }
+    });
+    let mcp_resp = akis_core::manager::mcp::handle_mcp_request(&mgr, &mcp_req).unwrap();
+    assert_eq!(mcp_resp["result"]["isError"], false);
+    assert_eq!(
+        mcp_resp["result"]["structuredContent"]["reference_catalog"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // 7. Read token iptal edilince hemen 401 döner.
     assert!(mgr.revoke_scoped_api_token(&read_rec.id).unwrap());
     let revoked = client
         .get(format!("{base}/api/v1/health"))

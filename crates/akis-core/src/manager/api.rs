@@ -753,6 +753,41 @@ async fn route_api(
             Err(e) => (500, serde_json::json!({ "error": e.to_string() })),
         },
         ("GET", "/api/v1/categories") => (200, serde_json::json!({ "categories": mgr.categories() })),
+        ("GET", "/api/v1/throttle") => (
+            200,
+            serde_json::to_value(mgr.throttle_config()).unwrap_or_default(),
+        ),
+        ("PUT", "/api/v1/throttle") => {
+            let Ok(cfg) = serde_json::from_slice::<super::throttle::ThrottleConfig>(body) else {
+                return (400, serde_json::json!({ "error": "Geçersiz hız sınırı gövdesi." }));
+            };
+            match mgr.set_throttle_config(cfg) {
+                Ok(saved) => (200, serde_json::to_value(saved).unwrap_or_default()),
+                Err(e) => (400, serde_json::json!({ "error": e.to_string() })),
+            }
+        }
+        ("GET", "/api/v1/quota") => (
+            200,
+            serde_json::to_value(mgr.quota_status()).unwrap_or_default(),
+        ),
+        ("GET", "/api/v1/protocols") => {
+            let mut list: Vec<_> = mgr.host_protocols().into_values().collect();
+            list.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+            (200, serde_json::json!({ "protocols": list }))
+        }
+        ("GET", "/api/v1/plugins") => {
+            let reference: Vec<_> = super::plugins::reference_plugins()
+                .into_iter()
+                .map(|(mf, _)| mf)
+                .collect();
+            (
+                200,
+                serde_json::json!({
+                    "installed": mgr.installed_plugins(),
+                    "reference_catalog": reference
+                }),
+            )
+        }
         ("POST", "/api/v1/grab") => {
             let Ok(g) = serde_json::from_slice::<GrabBody>(body) else {
                 return (400, serde_json::json!({ "error": "Geçersiz istek." }));

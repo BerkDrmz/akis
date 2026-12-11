@@ -193,6 +193,41 @@ pub fn mcp_tools_catalog() -> Value {
                     "properties": { "url": { "type": "string" } }
                 },
                 "annotations": { "readOnlyHint": true }
+            },
+            {
+                "name": "get_throttle",
+                "description": "Get the active global speed limiter, time-of-day windows, and rolling quota configuration.",
+                "inputSchema": { "type": "object", "properties": {} },
+                "annotations": { "readOnlyHint": true }
+            },
+            {
+                "name": "set_throttle",
+                "description": "Enable/disable or update the global speed limit (bytes per second).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "global_bps": { "type": "integer", "minimum": 0 }
+                    }
+                }
+            },
+            {
+                "name": "get_quota",
+                "description": "Inspect rolling N-hour data quota usage, limit, and exceeded status.",
+                "inputSchema": { "type": "object", "properties": {} },
+                "annotations": { "readOnlyHint": true }
+            },
+            {
+                "name": "list_protocols",
+                "description": "List learned per-host HTTP/2 and Alt-Svc (HTTP/3) protocol profiles.",
+                "inputSchema": { "type": "object", "properties": {} },
+                "annotations": { "readOnlyHint": true }
+            },
+            {
+                "name": "list_plugins",
+                "description": "List installed Ed25519-signed WASM plugins and the reference plugin catalog.",
+                "inputSchema": { "type": "object", "properties": {} },
+                "annotations": { "readOnlyHint": true }
             }
         ]
     })
@@ -483,6 +518,34 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
                 "url": raw,
                 "matched_rule": matched,
                 "matched_category": cat
+            }))
+        }
+        "get_throttle" => serde_json::to_value(mgr.throttle_config()).map_err(|e| e.to_string()),
+        "set_throttle" => {
+            let mut cfg = mgr.throttle_config();
+            if let Some(en) = args.get("enabled").and_then(|v| v.as_bool()) {
+                cfg.enabled = en;
+            }
+            if let Some(bps) = args.get("global_bps").and_then(|v| v.as_u64()) {
+                cfg.global_bps = bps;
+            }
+            let saved = mgr.set_throttle_config(cfg).map_err(|e| e.to_string())?;
+            serde_json::to_value(saved).map_err(|e| e.to_string())
+        }
+        "get_quota" => serde_json::to_value(mgr.quota_status()).map_err(|e| e.to_string()),
+        "list_protocols" => {
+            let mut list: Vec<_> = mgr.host_protocols().into_values().collect();
+            list.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+            Ok(json!({ "protocols": list }))
+        }
+        "list_plugins" => {
+            let reference: Vec<_> = super::plugins::reference_plugins()
+                .into_iter()
+                .map(|(mf, _)| mf)
+                .collect();
+            Ok(json!({
+                "installed": mgr.installed_plugins(),
+                "reference_catalog": reference
             }))
         }
         other => Err(format!("Bilinmeyen MCP aracı: {other}")),

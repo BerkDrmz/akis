@@ -48,6 +48,34 @@
         "responses": { "200": { "description": "Statistics summary" } }
       }
     },
+    "/api/v1/throttle": {
+      "get": {
+        "summary": "Get global speed limiter and rolling quota config (read scope)",
+        "responses": { "200": { "description": "ThrottleConfig JSON" } }
+      },
+      "put": {
+        "summary": "Update global speed limiter and rolling quota config (write scope)",
+        "responses": { "200": { "description": "Updated ThrottleConfig JSON" }, "403": { "description": "Insufficient scope" } }
+      }
+    },
+    "/api/v1/quota": {
+      "get": {
+        "summary": "Rolling N-hour data quota usage and status (read scope)",
+        "responses": { "200": { "description": "QuotaStatus JSON" } }
+      }
+    },
+    "/api/v1/protocols": {
+      "get": {
+        "summary": "Learned per-host HTTP/2 and RFC 7838 Alt-Svc (HTTP/3) protocol cache (read scope)",
+        "responses": { "200": { "description": "HostProtocolProfile list" } }
+      }
+    },
+    "/api/v1/plugins": {
+      "get": {
+        "summary": "Installed signed WASM plugins and reference catalog (read scope)",
+        "responses": { "200": { "description": "Installed plugins and catalog" } }
+      }
+    },
     "/api/v1/downloads": {
       "get": {
         "summary": "List downloads with optional status, category and query filters (read scope)",
