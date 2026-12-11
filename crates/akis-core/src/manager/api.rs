@@ -18,6 +18,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
+use sha2::{Digest as _, Sha256};
+
+use super::bencode::sha1_digest;
 use super::grabber::GrabOptions;
 use super::torrent::TorrentAddOptions;
 use super::{AddRequest, Manager, ManagerError};
@@ -26,11 +29,34 @@ use crate::state::{DownloadId, QueueId, Record, Status};
 
 pub const API_CONFIG_KEY: &str = "automation_api";
 pub const API_TOKEN_SECRET_KEY: &str = "automation_api_token";
+const SCOPED_TOKENS_KEY: &str = "automation_api_scoped_tokens";
 pub const DEFAULT_API_PORT: u16 = 17420;
 const MAX_HTTP_BODY: usize = 2 * 1024 * 1024; // 2 MiB
+const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /// Yayımlanan JSON Şeması (`docs/automation-api.schema.json`).
 pub const SCHEMA_JSON: &str = include_str!("../../../../docs/automation-api.schema.json");
+/// Yayımlanan OpenAPI 3.1.0 şeması (`docs/openapi-3.1.json`, §9 / §13 #27).
+pub const OPENAPI_31_JSON: &str = include_str!("../../../../docs/openapi-3.1.json");
+
+/// Kapsamlı (scoped) otomasyon API jeton yetki düzeyi (§9, §13 #27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TokenScope {
+    Read,
+    Write,
+    Admin,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScopedTokenRecord {
+    pub id: String,
+    pub name: String,
+    pub scope: TokenScope,
+    /// Düz jeton asla SQLite'a yazılmaz; yalnızca SHA-256 özeti saklanır.
+    pub token_sha256: String,
+    pub created_at: i64,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -300,6 +326,64 @@ impl Manager {
     }
 
     /// Yerel `127.0.0.1:<port>` üzerinde kimlik doğrulamalı M03 otomasyon API'sini başlatır.
+    ///
+    /// Ana jeton `Admin` yetkisine sahiptir; ek kapsamlı (`Read`/`Write`/`Admin`) jetonlar
+    /// `issue_scoped_api_token` ile üretilir.
+    pub fn issue_scoped_api_token(
+        &self,
+        name: &str,
+        scope: TokenScope,
+    ) -> Result<(ScopedTokenRecord, String), ManagerError> {
+        let raw = generate_secret_token();
+        let hash = hex::encode(Sha256::digest(raw.as_bytes()));
+        let rec = ScopedTokenRecord {
+            id: format!("tok-{}", &hash[..12]),
+            name: name.trim().to_string(),
+            scope,
+            token_sha256: hash,
+            created_at: super::now_ms(),
+        };
+        let mut list = self.list_scoped_api_tokens();
+        list.push(rec.clone());
+        self.store.set_setting(SCOPED_TOKENS_KEY, &list)?;
+        Ok((rec, raw))
+    }
+
+    pub fn list_scoped_api_tokens(&self) -> Vec<ScopedTokenRecord> {
+        self.store
+            .setting::<Vec<ScopedTokenRecord>>(SCOPED_TOKENS_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub fn revoke_scoped_api_token(&self, id: &str) -> Result<bool, ManagerError> {
+        let mut list = self.list_scoped_api_tokens();
+        let before = list.len();
+        list.retain(|t| t.id != id);
+        if list.len() != before {
+            self.store.set_setting(SCOPED_TOKENS_KEY, &list)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn resolve_token_scope(&self, provided: &str, master_token: &str) -> Option<TokenScope> {
+        if provided.is_empty() {
+            return None;
+        }
+        if constant_time_eq(provided.as_bytes(), master_token.as_bytes()) {
+            return Some(TokenScope::Admin);
+        }
+        let provided_hash = hex::encode(Sha256::digest(provided.as_bytes()));
+        for t in self.list_scoped_api_tokens() {
+            if constant_time_eq(provided_hash.as_bytes(), t.token_sha256.as_bytes()) {
+                return Some(t.scope);
+            }
+        }
+        None
+    }
+
     pub async fn start_automation_api(
         self: &Arc<Self>,
         port: u16,
@@ -372,6 +456,8 @@ async fn handle_api_conn(
     let mut content_len = 0usize;
     let mut auth_header: Option<String> = None;
     let mut has_origin = false;
+    let mut ws_key: Option<String> = None;
+    let mut upgrade_ws = false;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let kl = k.trim().to_ascii_lowercase();
@@ -380,6 +466,8 @@ async fn handle_api_conn(
                 "content-length" => content_len = val.parse().unwrap_or(0),
                 "authorization" => auth_header = Some(val.to_string()),
                 "origin" => has_origin = true,
+                "sec-websocket-key" => ws_key = Some(val.to_string()),
+                "upgrade" if val.eq_ignore_ascii_case("websocket") => upgrade_ws = true,
                 _ => {}
             }
         }
@@ -395,20 +483,48 @@ async fn handle_api_conn(
         .await;
     }
 
-    // Şema salt okunurdur; kalan tüm uçlar Bearer token gerektirir.
+    // Şema ve OpenAPI 3.1.0 belgesi salt okunurdur; kalan tüm uçlar Bearer token gerektirir.
     if method == "GET" && path == "/api/v1/schema" {
         return send_raw(&mut stream, 200, "application/schema+json", SCHEMA_JSON).await;
+    }
+    if method == "GET" && path == "/api/v1/openapi.json" {
+        return send_raw(&mut stream, 200, "application/json", OPENAPI_31_JSON).await;
     }
 
     let provided = auth_header
         .as_deref()
         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
         .unwrap_or("");
-    if !constant_time_eq(provided.as_bytes(), token.as_bytes()) {
+    let Some(scope) = mgr.resolve_token_scope(provided, &token) else {
         return send_json(
             &mut stream,
             401,
             &serde_json::json!({ "error": "Geçersiz veya eksik Bearer jetonu." }),
+        )
+        .await;
+    };
+
+    // RFC 6455 WebSocket olay akışı (`GET /api/v1/ws`, en az `Read` kapsamı).
+    if method == "GET" && path == "/api/v1/ws" && upgrade_ws {
+        let Some(key) = ws_key else {
+            return send_json(
+                &mut stream,
+                400,
+                &serde_json::json!({ "error": "Sec-WebSocket-Key başlığı eksik." }),
+            )
+            .await;
+        };
+        return serve_websocket_events(stream, mgr, &key).await;
+    }
+
+    let needed = required_scope(method, path);
+    if scope < needed {
+        return send_json(
+            &mut stream,
+            403,
+            &serde_json::json!({
+                "error": format!("Bu işlem için `{needed:?}` yetkisi gerekli (mevcut: `{scope:?}`).")
+            }),
         )
         .await;
     }
@@ -795,4 +911,94 @@ async fn send_raw(
     stream.write_all(head.as_bytes()).await?;
     stream.write_all(body.as_bytes()).await?;
     stream.flush().await
+}
+
+fn required_scope(method: &str, path: &str) -> TokenScope {
+    if method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD") {
+        return TokenScope::Read;
+    }
+    if method.eq_ignore_ascii_case("DELETE")
+        || path.ends_with("/delete")
+        || path.ends_with("/remove")
+    {
+        return TokenScope::Admin;
+    }
+    TokenScope::Write
+}
+
+async fn write_ws_text_frame(stream: &mut TcpStream, text: &str) -> std::io::Result<()> {
+    let payload = text.as_bytes();
+    let mut header = Vec::with_capacity(10);
+    header.push(0x81); // FIN=1, opcode=1 (text)
+    if payload.len() < 126 {
+        header.push(payload.len() as u8);
+    } else if payload.len() <= u16::MAX as usize {
+        header.push(126);
+        header.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    } else {
+        header.push(127);
+        header.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    }
+    stream.write_all(&header).await?;
+    stream.write_all(payload).await?;
+    stream.flush().await
+}
+
+async fn serve_websocket_events(
+    mut stream: TcpStream,
+    mgr: Arc<Manager>,
+    ws_key: &str,
+) -> std::io::Result<()> {
+    let accept_src = format!("{}{WS_GUID}", ws_key.trim());
+    let accept = crate::links::base64_encode(&sha1_digest(accept_src.as_bytes()));
+    let handshake = format!(
+        "HTTP/1.1 101 Switching Protocols\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    stream.write_all(handshake.as_bytes()).await?;
+    stream.flush().await?;
+
+    let hello = serde_json::json!({
+        "event": "hello",
+        "version": "1",
+        "counts": mgr.api_counts(),
+    })
+    .to_string();
+    write_ws_text_frame(&mut stream, &hello).await?;
+
+    let mut rx = mgr.subscribe();
+    let mut ping_buf = [0u8; 64];
+    loop {
+        tokio::select! {
+            ev = rx.recv() => {
+                match ev {
+                    Ok(e) => {
+                        if let Ok(json) = serde_json::to_string(&e)
+                            && write_ws_text_frame(&mut stream, &json).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = write_ws_text_frame(&mut stream, r#"{"kind":"resync"}"#).await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            read_res = stream.read(&mut ping_buf) => {
+                match read_res {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        // RFC 6455 Close (opcode 0x8) çerçevesinde temiz kapan.
+                        if n > 0 && (ping_buf[0] & 0x0F) == 0x08 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }

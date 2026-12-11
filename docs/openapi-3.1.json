@@ -1,0 +1,95 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Akış Local Automation API",
+    "version": "1.0.0",
+    "description": "Localhost-only (127.0.0.1:17420) automation REST, WebSocket and Streamable HTTP MCP API for Akış. Cross-origin browser requests carrying an Origin header are rejected with 403. Protected with Bearer tokens supporting Read, Write and Admin scopes."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:17420",
+      "description": "Local Akış instance"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Master API token (admin scope) or scoped token (read / write / admin)."
+      }
+    }
+  },
+  "security": [{ "bearerAuth": [] }],
+  "paths": {
+    "/api/v1/openapi.json": {
+      "get": {
+        "summary": "OpenAPI 3.1.0 specification",
+        "security": [],
+        "responses": { "200": { "description": "OpenAPI 3.1 JSON document" } }
+      }
+    },
+    "/api/v1/schema": {
+      "get": {
+        "summary": "JSON Schema for automation payloads",
+        "security": [],
+        "responses": { "200": { "description": "JSON Schema document" } }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "summary": "Health and download status counts (read scope)",
+        "responses": { "200": { "description": "OK" }, "401": { "description": "Unauthorized" } }
+      }
+    },
+    "/api/v1/stats": {
+      "get": {
+        "summary": "Aggregate transfer statistics (read scope)",
+        "responses": { "200": { "description": "Statistics summary" } }
+      }
+    },
+    "/api/v1/downloads": {
+      "get": {
+        "summary": "List downloads with optional status, category and query filters (read scope)",
+        "responses": { "200": { "description": "Download list" } }
+      },
+      "post": {
+        "summary": "Add a download (write scope)",
+        "responses": { "201": { "description": "Created" }, "403": { "description": "Insufficient scope" } }
+      }
+    },
+    "/api/v1/downloads/batch": {
+      "post": {
+        "summary": "Chunked batch add downloads (write scope)",
+        "responses": { "200": { "description": "Batch processed or chunk accepted" } }
+      }
+    },
+    "/api/v1/downloads/{id}/{action}": {
+      "post": {
+        "summary": "Control a download: pause/resume/restart (write scope) or remove/delete (admin scope)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "enum": ["pause", "resume", "restart", "remove", "delete"] }
+          }
+        ],
+        "responses": { "200": { "description": "Action applied" }, "403": { "description": "Insufficient scope" } }
+      }
+    },
+    "/api/v1/ws": {
+      "get": {
+        "summary": "RFC 6455 WebSocket live Event stream (read scope)",
+        "responses": { "101": { "description": "Switching Protocols to WebSocket" } }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "summary": "Model Context Protocol (MCP) Streamable HTTP JSON-RPC 2.0 endpoint (write scope)",
+        "responses": { "200": { "description": "JSON-RPC 2.0 response" } }
+      }
+    }
+  }
+}
