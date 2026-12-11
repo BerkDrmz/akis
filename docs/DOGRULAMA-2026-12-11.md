@@ -34,7 +34,8 @@ K01–K08'in asıl eksiği kapandı: torrent artık gerçekten iniyor ve paylaş
 - **Bağlantı:** masaüstü, `akis scheduler` ve `akis serve` açılışta motoru başlatıyor; `akis torrent-get` indirip bitince çıkıyor. Torrent penceresi her saniye tazeleniyor (hız, eşler, tracker'lar).
 - **Testler:** `tests/bt_engine.rs` 4 uçtan uca test (yalnızca 127.0.0.1): elle yazılmış bağımsız paylaşıcıdan çok dosyalı indirme, bozuk veri gönderen eşin engellenmesi, yalnızca seçili dosya, yerel HTTP tracker üzerinden magnet ile iki Akış arasında üst veri + indirme + paylaşma, test kancası olmadan yerel eşe bağlanılmaması. Beş kez üst üste geçti. Birim testler: tel iletileri, tracker yanıtı, UDP tracker (9), DHT (12).
 - **Hız (yerel, tek eş, optimize derleme):** 512 MB Akış'tan Akış'a başlangıç dahil 2,08 sn (≈ 246 MB/sn).
-- **Kalan:** uTP, UPnP / NAT-PMP port açma, yerel eş keşfi yayını, torrent'e özel bağdaştırıcı yok; yalnızca v2 torrent indirilemiyor (açık hata). Gerçek bir sürüde (internet) ve masaüstü arayüzünde elle denenmedi.
+- **Gerçek sürü (2026-12-12):** `akis torrent-get` ile Debian'ın resmi `debian-13.8.0-amd64-netinst.iso` torrenti (795 MB), geçici veritabanıyla, gelen bağlantı ve DHT kapalı: 75 sn'de indi (ortalama ≈ 10,6 MB/sn, 27 eşe kadar; çoğu qBittorrent / Transmission). SHA256 Debian'ın listesiyle aynı, karantina işareti kondu. Aynı hatta curl ile doğrudan HTTP indirme ≈ 10,2 MB/sn: motor hattı dolduruyor. Eşler UDP tracker'lardan geldi (opentrackr, stealth.si; her biri ~50 eş). Debian'ın HTTP tracker'ı (6969) bu ağdan curl ile de bağlanmıyor; Akış "zaman aşımı" gösterdi. İndirilen dosya silindi.
+- **Kalan:** uTP, UPnP / NAT-PMP port açma, yerel eş keşfi yayını, torrent'e özel bağdaştırıcı yok; yalnızca v2 torrent indirilemiyor (açık hata). Magnet + DHT gerçek sürüde, masaüstü arayüzü elle denenmedi.
 
 ## 1. PARITY'de "var" görünen ama gerçekte olmayan / bağlı olmayanlar
 
