@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use akis_core::manager::ecosystem::{FinderTagColor, open_quick_look, set_macos_finder_tags};
 use akis_core::manager::importers::{ManagerImportBatch, import_from_manager_text};
 use akis_core::manager::integrity::{ContentDuplicate, SidecarDiscoveryReport};
 use akis_core::manager::metered::{MeteredConfig, MeteredStatus};
@@ -398,4 +399,33 @@ pub async fn sync_import_encrypted(
         .map_err(err)?
         .map(Some)
         .map_err(err)
+}
+
+#[tauri::command]
+pub fn ecosystem_quick_look(m: State<'_, Mgr>, id: DownloadId) -> Result<(), String> {
+    let rec = m
+        .list()
+        .map_err(err)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("İndirme bulunamadı.")?;
+    let path = rec.path.ok_or("Dosya yolu yok.")?;
+    open_quick_look(&path)
+}
+
+#[tauri::command]
+pub fn ecosystem_set_finder_tag(
+    m: State<'_, Mgr>,
+    id: DownloadId,
+    tag: String,
+    color: FinderTagColor,
+) -> Result<(), String> {
+    let rec = m
+        .list()
+        .map_err(err)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("İndirme bulunamadı.")?;
+    let path = rec.path.ok_or("Dosya yolu yok.")?;
+    set_macos_finder_tags(&path, &[(tag.as_str(), color)])
 }

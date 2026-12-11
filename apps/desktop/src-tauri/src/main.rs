@@ -988,6 +988,8 @@ fn main() {
             pipeline_ui::sync_status,
             pipeline_ui::sync_export_encrypted,
             pipeline_ui::sync_import_encrypted,
+            pipeline_ui::ecosystem_quick_look,
+            pipeline_ui::ecosystem_set_finder_tag,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,

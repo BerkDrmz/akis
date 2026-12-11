@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Akış
+GenericName=Download Manager
+GenericName[tr]=İndirme Yöneticisi
+Comment=Fast, quiet, trustworthy download manager
+Comment[tr]=Hızlı, sakin, güvenilir indirme yöneticisi
+Exec=akis-desktop %u
+Icon=com.akis.DownloadManager
+Terminal=false
+Categories=Network;FileTransfer;
+MimeType=x-scheme-handler/akis;x-scheme-handler/magnet;application/x-bittorrent;application/metalink4+xml;
+StartupNotify=true

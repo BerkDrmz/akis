@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Activity, AppWindow, BarChart3, Command, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
@@ -43,6 +43,8 @@ import type { MenuAction } from "@/lib/engine";
 import { SetupDialog } from "@/components/SetupDialog";
 import { onOpenSetup } from "@/lib/setup";
 import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate";
+
+const LazyServerMapDialog = lazy(() => import("@/components/ServerMapDialog"));
 
 const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
@@ -122,6 +124,7 @@ export default function App() {
   const [showPipeline, setShowPipeline] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [showSync, setShowSync] = useState(false);
+  const [showServerMap, setShowServerMap] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
@@ -1464,6 +1467,13 @@ export default function App() {
       <AnimatePresence>{showPipeline && <PipelineDialog onClose={() => setShowPipeline(false)} />}</AnimatePresence>
       <AnimatePresence>{showStats && <StatsDialog onClose={() => setShowStats(false)} />}</AnimatePresence>
       <AnimatePresence>
+        {showServerMap && (
+          <Suspense fallback={null}>
+            <LazyServerMapDialog items={items} onClose={() => setShowServerMap(false)} />
+          </Suspense>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
         {showSync && (
           <SyncDialog
             onClose={() => setShowSync(false)}
@@ -1523,6 +1533,13 @@ export default function App() {
                 group: t("Ayarlar", "Settings"),
                 keywords: "sync icloud syncthing nextcloud encrypted backup",
                 run: () => setShowSync(true),
+              },
+              {
+                id: "server-map-3d",
+                label: t("Sunucu haritası (3D)…", "Server map (3D)…"),
+                group: t("Araçlar", "Tools"),
+                keywords: "map globe 3d geo server location world",
+                run: () => setShowServerMap(true),
               },
               ...queues.map((q): PaletteCommand => ({
                 id: `q-${q.id}`,

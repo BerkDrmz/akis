@@ -1,0 +1,33 @@
+# Akış Linux Flatpak / Flathub Manifesti (§13 #26)
+id: com.akis.DownloadManager
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+command: akis-desktop
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=com.akis.DownloadManager
+  - --filesystem=xdg-download
+  - --env=GTK_USE_PORTAL=1
+modules:
+  - name: akis
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 akis-desktop /app/bin/akis-desktop
+      - install -Dm755 akis /app/bin/akis
+      - install -Dm644 com.akis.DownloadManager.desktop /app/share/applications/com.akis.DownloadManager.desktop
+      - install -Dm644 com.akis.DownloadManager.service /app/share/dbus-1/services/com.akis.DownloadManager.service
+    sources:
+      - type: dir
+        path: ../..

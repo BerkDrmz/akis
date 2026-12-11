@@ -13,6 +13,7 @@ pub mod aria2;
 pub mod bencode;
 pub mod bt_extra;
 pub mod cnl;
+pub mod ecosystem;
 pub mod extract;
 pub mod gallery;
 pub mod grabber;

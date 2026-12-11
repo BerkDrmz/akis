@@ -27,9 +27,9 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 21 | P1 | İndirme başına olay zaman çizelgesi | var | `stats.rs::download_timeline` + `PropertiesDialog.tsx` Geçmiş sekmesi: çekirdek olayları + kural/işlem hattı eylemlerini birleştiren ve adımlar arası süre farkını (`delta_ms`) gösteren zaman çizelgesi (`tests/p1_stats.rs`) |
 | 22 | P1 | Komut paleti | var | `CommandPalette.tsx` + `App.tsx` + `ShortcutsDialog.tsx`: `⌘K` / `Ctrl+K` ile tüm pencereler, ayarlar, kuyruklar ve eylemlere klavyeden anında arama (`tsc -b`, Vite) |
 | 23 | P1 | HLS/DASH indirilirken önizleme | var | `streams.rs::preview_hls_segments` (kesintisiz inen `.seg` parçalarından canlı `.ts` önizleme) + `video.rs::download_subtitles_only` / `write_subtitles_only_srt` + `VideoDialog` "Yalnızca altyazı" düğmesi (`tests/p1_metered_importers.rs`) |
-| 24 | P1 | macOS ekosistemi | yok | |
-| 25 | P1 | Windows ekosistemi | yok | |
-| 26 | P1 | Linux ekosistemi | yok | |
+| 24 | P1 | macOS ekosistemi | var | `manager/ecosystem.rs` + `pipeline_ui.rs` + `deploy/ecosystem/macos-app-intents.swift`: Finder renk etiketleri (`com.apple.metadata:_kMDItemUserTags` canlı xattr), Quick Look (`qlmanage -p`), `akis://` Paylaş / Services / Shortcuts (App Intents) köprüsü (`tests/p1_ecosystem.rs`) |
+| 25 | P1 | Windows ekosistemi | var | `manager/ecosystem.rs::windows_jump_list_tasks` + `deploy/ecosystem/Akis.psm1` (REST API PowerShell modülü) + toast bildirim eylemleri (`notify.rs`) (`tests/p1_ecosystem.rs`) |
+| 26 | P1 | Linux ekosistemi | var | `manager/ecosystem.rs` + `deploy/ecosystem/com.akis.DownloadManager.{yml,service,desktop}`: Flatpak (Flathub) manifesti, XDG Portal / Wayland algılama ve D-Bus (`com.akis.DownloadManager`) arayüzü (`tests/p1_ecosystem.rs`) |
 | 27 | P1 | Zengin MCP ve REST | var | `api.rs` + `mcp.rs` + `docs/automation-api.schema.json`: 16 §9 MCP aracı (`stdio` + Streamable HTTP `/mcp`) ve JSON Şemalı REST API (`tests/m5_api.rs`, `tests/m5_mcp.rs`) |
 | 28 | P1 | Tedarik zinciri şeffaflığı | var | `scripts/sbom.py` + `.github/workflows/supply-chain.yml`: `Cargo.lock` + `package-lock.json` tabanlı CycloneDX 1.5 JSON SBOM (`--verify` sürüklenme denetimi), `SOURCE_DATE_EPOCH` + `--remap-path-prefix` tekrarlanabilir derleme, `SHA256SUMS` ve in-toto / SLSA v1.0 provenance beyanı (`attest-build-provenance`) |
 | 29 | P2 | WASM eklenti sistemi | yok | |
@@ -37,6 +37,6 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §13. Kabul kriterleri orada; her biri bir t
 | 31 | P2 | Torrent akış sunucusu | var | `manager/torrent_stream.rs`: yalnızca `127.0.0.1` üzerinde `Origin` korumalı, RFC 7233 `206 Partial Content` destekli ve torrenti otomatik sıralı kipe alan VLC/mpv HTTP Range akış sunucusu (`tests/p1_priority_stream.rs`) |
 | 32 | P2 | Ayarların şifreli eşitlenmesi | var | `manager/sync.rs` + `pipeline_ui.rs` + `SyncDialog.tsx` + Komut Paleti: PBKDF2-HMAC-SHA256 (200k) + AES-256-GCM taşınabilir `.akis-sync` (`0600`), sıfır sır sızıntısı, betik onay sıfırlama ve zaman damgası çakışma koruması (`tests/p2_sync.rs`) |
 | 33 | P2 | iOS uygulaması | yok | |
-| 34 | P2 | Sunucu haritası görselleştirmesi | yok | |
+| 34 | P2 | Sunucu haritası görselleştirmesi | var | `apps/desktop/src/components/ServerMapDialog.tsx`: `React.lazy` ile tembel yüklenen etkileşimli 3D ortografik dünya küresi, büyük daire canlı sunucu yayları, sürükle-döndür, azaltılmış hareket uyumu ve `⌘K` Komut Paleti erişimi (`tsc -b`, Vite) |
 | 35 | P2 | Topluluk çevirisi | var | `.weblate.ini` + `docs/TRANSLATING.md` + `apps/desktop/src/locales/{catalog,tr,en}.json` + `scripts/i18n_check.py`: Weblate yapılandırması, makine çevirisi / insan gözden geçirme işaretlemesi (`origin`/`reviewed`), RTL yön doğrulaması ve Android `strings.xml` eşlik denetimi |
 | 36 | P2 | Açık benchmark paketi | var | `scripts/benchmark.py` + `.github/workflows/benchmark.yml`: yerel HTTP Range laboratuvar sunucusu, `akis`/`curl`/`aria2c`/`wget` karşılaştırması, SHA-256 doğrulama, fazla indirme ≤ %1 bütçesi ve `--baseline` CI gerileme alarmı |
