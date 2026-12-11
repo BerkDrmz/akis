@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
@@ -8,6 +8,7 @@ import { AccountsDialog } from "@/components/AccountsDialog";
 import { AutomationDialog } from "@/components/AutomationDialog";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
+import { VideoDialog } from "@/components/VideoDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
 import { ConnectionsDialog } from "@/components/ConnectionsDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
@@ -111,6 +112,7 @@ export default function App() {
   const [showAccounts, setShowAccounts] = useState(false);
   const [showAutomation, setShowAutomation] = useState(false);
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
+  const [videoDialog, setVideoDialog] = useState<{ url?: string } | null>(null);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
   const [crashNew, dismissCrash] = useNewCrashReports();
@@ -463,6 +465,12 @@ export default function App() {
     if (links.length > 1 || found.unsupported.length) {
       setUrl("");
       setAdding({ text: raw, when: target });
+      return;
+    }
+    // I01: Video/akış sayfası yapıştırılınca Video penceresi açılır.
+    if (links.length === 1 && (await engine.videoLooksLikeUrl(links[0]).catch(() => false))) {
+      setUrl("");
+      setVideoDialog({ url: links[0] });
       return;
     }
     if (prefs?.file_info && found.links.length === 1) {
@@ -969,6 +977,9 @@ export default function App() {
         <Button variant="ghost" size="icon" onClick={() => setTorrentDialog({})} aria-label={t("BitTorrent ve RSS", "BitTorrent & RSS")} title={t("BitTorrent, Magnet ve RSS", "BitTorrent, Magnet & RSS")}>
           <Magnet />
         </Button>
+        <Button variant="ghost" size="icon" onClick={() => setVideoDialog({})} aria-label={t("Video, ses ve canlı yayın", "Video, audio & live")} title={t("Video, ses, oynatma listesi, canlı yayın ve yardımcı araçlar", "Video, audio, playlists, live streams & helper tools")}>
+          <Film />
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t(`Toplu ekle, şablon, liste dosyası (${modKey}N / ${modKey}B)`, `Bulk add, pattern, list file (${modKey}N / ${modKey}B)`)}>
           <ListPlus />
         </Button>
@@ -1377,6 +1388,9 @@ export default function App() {
         {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} onClose={() => setTorrentDialog(null)} />}
       </AnimatePresence>
       <AnimatePresence>
+        {videoDialog && <VideoDialog initialUrl={videoDialog.url} onClose={() => setVideoDialog(null)} />}
+      </AnimatePresence>
+      <AnimatePresence>
         {grabber && (
           <LinkGrabberDialog
             key={grabber.cnl ? `cnl-${grabber.cnl.id}` : "grab"}
@@ -1491,6 +1505,7 @@ export default function App() {
             { label: t("Genel ayarlar…", "General settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setShowGeneral(true) },
             { label: t("Hesaplar ve site girişleri…", "Accounts & site logins…"), icon: ShieldCheck, onSelect: () => setShowAccounts(true) },
             { label: t("Otomasyon, aria2 ve MCP…", "Automation, aria2 & MCP…"), icon: Activity, onSelect: () => setShowAutomation(true) },
+            { label: t("Video, ses ve yardımcı araçlar…", "Video, audio & helper tools…"), icon: Film, onSelect: () => setVideoDialog({}) },
             { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
             { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
             { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },

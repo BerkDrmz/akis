@@ -1,0 +1,280 @@
+//! Video, ses, canlı yayın ve yardımcı araçlar masaüstü köprüsü (I01–I14).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use akis_core::manager::streams::{LiveRecordOutcome, StreamDownloadOutcome};
+use akis_core::manager::tools::{ToolKind, ToolStatus, ToolsConfig, rollback_binary};
+use akis_core::manager::video::{
+    PlaylistPage, VideoDownloadRequest, VideoInfo, VideoPreferences, estimate_clip_size,
+    looks_like_video_url, shorten_title_for_path,
+};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager as _, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::lang::{self, t};
+use crate::{Mgr, downloads_dir, err};
+
+/// Etkin canlı yayın kayıtlarının durdurma sinyalleri (I10).
+#[derive(Default)]
+pub struct LiveRecorders {
+    next_id: AtomicU64,
+    active: Mutex<HashMap<u64, LiveEntry>>,
+}
+
+struct LiveEntry {
+    info: ActiveLiveRecording,
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ActiveLiveRecording {
+    pub id: u64,
+    pub url: String,
+    pub title: String,
+    pub started_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LiveFinishedEvent {
+    pub id: u64,
+    pub title: String,
+    pub outcome: Option<LiveRecordOutcome>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn tools_inspect(m: State<'_, Mgr>) -> Vec<ToolStatus> {
+    m.inspect_tools()
+}
+
+#[tauri::command]
+pub fn tools_config_get(m: State<'_, Mgr>) -> ToolsConfig {
+    m.tools_config()
+}
+
+#[tauri::command]
+pub fn tools_config_set(m: State<'_, Mgr>, config: ToolsConfig) -> Result<ToolsConfig, String> {
+    m.set_tools_config(config).map_err(err)
+}
+
+#[tauri::command]
+pub async fn tools_pick_binary(app: AppHandle, kind: ToolKind) -> Option<String> {
+    let en = lang::is_en(&app);
+    let title = format!(
+        "{}: {}",
+        t(en, "Yardımcı araç ikilisini seç", "Select helper binary"),
+        kind.display_name()
+    );
+    app.dialog()
+        .file()
+        .set_title(title)
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn tools_pick_ytdlp_config(app: AppHandle) -> Option<String> {
+    let en = lang::is_en(&app);
+    app.dialog()
+        .file()
+        .set_title(t(
+            en,
+            "yt-dlp yapılandırma dosyasını seç",
+            "Select yt-dlp config file",
+        ))
+        .add_filter(t(en, "Yapılandırma", "Config"), &["conf", "txt", "cfg"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn tools_rollback(m: State<'_, Mgr>, kind: ToolKind) -> Result<String, String> {
+    let p = rollback_binary(kind, &m.tools_managed_dir())?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn video_prefs_get(m: State<'_, Mgr>) -> VideoPreferences {
+    m.video_prefs()
+}
+
+#[tauri::command]
+pub fn video_prefs_set(
+    m: State<'_, Mgr>,
+    prefs: VideoPreferences,
+) -> Result<VideoPreferences, String> {
+    m.set_video_prefs(prefs).map_err(err)
+}
+
+#[tauri::command]
+pub fn video_looks_like_url(url: String) -> bool {
+    looks_like_video_url(&url)
+}
+
+#[tauri::command]
+pub fn video_clip_estimate(
+    total_bytes: Option<u64>,
+    duration_secs: Option<f64>,
+    tbr_kbps: Option<f64>,
+    start_secs: f64,
+    end_secs: f64,
+) -> Option<u64> {
+    estimate_clip_size(total_bytes, duration_secs, tbr_kbps, start_secs, end_secs)
+}
+
+#[tauri::command]
+pub async fn video_probe(
+    m: State<'_, Mgr>,
+    url: String,
+    cookie_browser: Option<String>,
+    cookie_profile: Option<String>,
+) -> Result<VideoInfo, String> {
+    m.probe_video(
+        &url,
+        None,
+        cookie_browser.as_deref(),
+        cookie_profile.as_deref(),
+    )
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+pub async fn video_probe_playlist(
+    m: State<'_, Mgr>,
+    url: String,
+    start_index: usize,
+    page_size: Option<usize>,
+) -> Result<PlaylistPage, String> {
+    m.probe_playlist(&url, start_index, page_size.unwrap_or(50))
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn video_download(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    mut req: VideoDownloadRequest,
+) -> Result<String, String> {
+    if req.dir.is_none() {
+        req.dir = Some(downloads_dir(&app));
+    }
+    let out = m.download_video(req).await.map_err(err)?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn video_download_hls(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    url: String,
+    name: Option<String>,
+    dir: Option<PathBuf>,
+    concurrency: Option<usize>,
+) -> Result<StreamDownloadOutcome, String> {
+    let base_dir = dir.unwrap_or_else(|| downloads_dir(&app));
+    let safe = shorten_title_for_path(
+        name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("akis-stream"),
+        &base_dir,
+        "ts",
+    );
+    let out = base_dir.join(format!("{safe}.ts"));
+    m.download_hls_stream(&url, &out, concurrency.unwrap_or(4), &[])
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn video_live_list(recorders: State<'_, LiveRecorders>) -> Vec<ActiveLiveRecording> {
+    let mut out: Vec<_> = recorders
+        .active
+        .lock()
+        .unwrap()
+        .values()
+        .map(|e| e.info.clone())
+        .collect();
+    out.sort_by_key(|r| r.id);
+    out
+}
+
+#[tauri::command]
+pub async fn video_live_start(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    recorders: State<'_, LiveRecorders>,
+    url: String,
+    title: Option<String>,
+    dir: Option<PathBuf>,
+) -> Result<ActiveLiveRecording, String> {
+    let base_dir = dir.unwrap_or_else(|| downloads_dir(&app));
+    let label = title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("canli-yayin")
+        .to_string();
+    let id = recorders.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let started_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let safe = shorten_title_for_path(&format!("{label}-{started_at}"), &base_dir, "mp4");
+    let out_base = base_dir.join(safe);
+    let stop = Arc::new(AtomicBool::new(false));
+    let info = ActiveLiveRecording {
+        id,
+        url: url.clone(),
+        title: label.clone(),
+        started_at,
+    };
+    recorders.active.lock().unwrap().insert(
+        id,
+        LiveEntry {
+            info: info.clone(),
+            stop: stop.clone(),
+        },
+    );
+
+    let mgr = m.inner().clone();
+    let app_h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let res = mgr.record_live_hls(&url, &out_base, stop).await;
+        if let Some(st) = app_h.try_state::<LiveRecorders>() {
+            st.active.lock().unwrap().remove(&id);
+        }
+        let ev = match res {
+            Ok(outcome) => LiveFinishedEvent {
+                id,
+                title: label,
+                outcome: Some(outcome),
+                error: None,
+            },
+            Err(e) => LiveFinishedEvent {
+                id,
+                title: label,
+                outcome: None,
+                error: Some(e.to_string()),
+            },
+        };
+        let _ = app_h.emit("akis://live-finished", ev);
+    });
+
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn video_live_stop(recorders: State<'_, LiveRecorders>, id: u64) -> bool {
+    if let Some(entry) = recorders.active.lock().unwrap().get(&id) {
+        entry.stop.store(true, Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
+}

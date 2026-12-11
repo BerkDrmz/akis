@@ -1,6 +1,19 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { applyLanguage } from "@/lib/i18n";
+import type {
+  ActiveLiveRecording,
+  LiveFinishedEvent,
+  PlaylistPage,
+  StreamDownloadOutcome,
+  ToolKind,
+  ToolsConfig,
+  ToolStatus,
+  VideoDownloadRequest,
+  VideoInfo,
+  VideoPreferences,
+} from "@/lib/mediaTypes";
+export * from "@/lib/mediaTypes";
 
 export type Status = "queued" | "running" | "paused" | "done" | "failed";
 
@@ -1270,6 +1283,35 @@ export const engine = {
   automationSetAria2: (config: Aria2Config) => invoke<AutomationStatus>("automation_set_aria2", { config }),
   automationRotateAria2Secret: () => invoke<AutomationStatus>("automation_rotate_aria2_secret"),
   automationSchemaJson: () => invoke<string>("automation_schema_json"),
+  toolsInspect: () => invoke<ToolStatus[]>("tools_inspect"),
+  toolsConfig: () => invoke<ToolsConfig>("tools_config_get"),
+  setToolsConfig: (config: ToolsConfig) => invoke<ToolsConfig>("tools_config_set", { config }),
+  toolsPickBinary: (kind: ToolKind) => invoke<string | null>("tools_pick_binary", { kind }),
+  toolsPickYtdlpConfig: () => invoke<string | null>("tools_pick_ytdlp_config"),
+  toolsRollback: (kind: ToolKind) => invoke<string>("tools_rollback", { kind }),
+  videoPrefs: () => invoke<VideoPreferences>("video_prefs_get"),
+  setVideoPrefs: (prefs: VideoPreferences) => invoke<VideoPreferences>("video_prefs_set", { prefs }),
+  videoLooksLikeUrl: (url: string) => invoke<boolean>("video_looks_like_url", { url }),
+  videoClipEstimate: (
+    totalBytes: number | null,
+    durationSecs: number | null,
+    tbrKbps: number | null,
+    startSecs: number,
+    endSecs: number,
+  ) => invoke<number | null>("video_clip_estimate", { totalBytes, durationSecs, tbrKbps, startSecs, endSecs }),
+  videoProbe: (url: string, cookieBrowser?: string | null, cookieProfile?: string | null) =>
+    invoke<VideoInfo>("video_probe", { url, cookieBrowser: cookieBrowser ?? null, cookieProfile: cookieProfile ?? null }),
+  videoProbePlaylist: (url: string, startIndex: number, pageSize = 50) =>
+    invoke<PlaylistPage>("video_probe_playlist", { url, startIndex, pageSize }),
+  videoDownload: (req: VideoDownloadRequest) => invoke<string>("video_download", { req }),
+  videoDownloadHls: (url: string, name?: string | null, dir?: string | null, concurrency = 4) =>
+    invoke<StreamDownloadOutcome>("video_download_hls", { url, name: name ?? null, dir: dir ?? null, concurrency }),
+  videoLiveList: () => invoke<ActiveLiveRecording[]>("video_live_list"),
+  videoLiveStart: (url: string, title?: string | null, dir?: string | null) =>
+    invoke<ActiveLiveRecording>("video_live_start", { url, title: title ?? null, dir: dir ?? null }),
+  videoLiveStop: (id: number) => invoke<boolean>("video_live_stop", { id }),
+  onLiveFinished: (cb: (ev: LiveFinishedEvent) => void): Promise<UnlistenFn> =>
+    listen<LiveFinishedEvent>("akis://live-finished", (m) => cb(m.payload)),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

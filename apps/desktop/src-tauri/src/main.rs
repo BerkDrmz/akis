@@ -39,6 +39,7 @@ mod theme;
 mod torrent_ui;
 mod transfer;
 mod update;
+mod video_ui;
 mod winstate;
 
 use std::path::PathBuf;
@@ -701,6 +702,7 @@ fn main() {
             manager.clear_previews();
             let m_auto = manager.clone();
             app.manage(manager);
+            app.manage(video_ui::LiveRecorders::default());
             automation::restore(app.handle(), m_auto);
             // Güvenli yerel IPC sunucusu (M3, §10): 0600 Unix soketi / Windows named pipe.
             ipc::spawn(app.handle().clone());
@@ -929,6 +931,23 @@ fn main() {
             automation::automation_set_aria2,
             automation::automation_rotate_aria2_secret,
             automation::automation_schema_json,
+            video_ui::tools_inspect,
+            video_ui::tools_config_get,
+            video_ui::tools_config_set,
+            video_ui::tools_pick_binary,
+            video_ui::tools_pick_ytdlp_config,
+            video_ui::tools_rollback,
+            video_ui::video_prefs_get,
+            video_ui::video_prefs_set,
+            video_ui::video_looks_like_url,
+            video_ui::video_clip_estimate,
+            video_ui::video_probe,
+            video_ui::video_probe_playlist,
+            video_ui::video_download,
+            video_ui::video_download_hls,
+            video_ui::video_live_list,
+            video_ui::video_live_start,
+            video_ui::video_live_stop,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,
