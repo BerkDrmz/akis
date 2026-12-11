@@ -2,6 +2,8 @@
 //!
 //! Komutlar ve seçenekler için `USAGE`'a bakın.
 
+mod extra;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,7 +53,14 @@ const USAGE: &str = "kullanım:
   akis net set [AĞ]             ağ ayarını kaydet (uygulama da kullanır)
   akis net test [URL] [AĞ]      ayarla tek istek; çıkış IP'si ve süre
   akis torrent-info KAYNAK      .torrent dosyası veya magnet:? bilgisini gösterir (K01)
+  akis torrent-get KAYNAK [-o KLASÖR] [--sequential]   magnet veya .torrent ekler (K01)
   akis torrent-create YOL -o ÇIKTI.torrent [--tracker URL] [--piece-kb N] [--private] [--comment METİN]   .torrent oluşturur (K07)
+  akis add URL [--private] [--queue] [--category K] [--name AD] [-o KLASÖR]   indirme ekler (M02)
+  akis status [--json]          indirme listesi ve özet (list eşanlamlısı)
+  akis pause [ID|all] | start ID | remove ID | delete ID   hızlı kontrol komutları (M02)
+  akis api on|off|status|serve [--port P]   yerel otomasyon API'si (M03)
+  akis aria2 on|off|status|serve [--port P] [--lan]   aria2 JSON-RPC sunucusu (M04)
+  akis mcp                      stdio üzerinden MCP sunucusu çalıştırır (M05)
 ağ (get/resume/test'te yalnızca o komut için):
   --proxy none|system|URL       URL: http, https, socks4, socks4a, socks5, socks5h
   --no-proxy LİSTE              proxy'siz adresler, virgülle (localhost,.yerel)
@@ -90,12 +99,12 @@ async fn after_queue(action: &AfterQueue) {
 }
 
 /// Çıkış kodları: 0 tamam, 1 indirme hatası, 2 kullanım hatası, 3 duraklatıldı.
-fn die(msg: &str) -> ! {
+pub(crate) fn die(msg: &str) -> ! {
     eprintln!("{msg}\n\n{USAGE}");
     std::process::exit(2)
 }
 
-fn human(n: f64) -> String {
+pub(crate) fn human(n: f64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut v = n;
     let mut i = 0;
@@ -107,37 +116,40 @@ fn human(n: f64) -> String {
 }
 
 #[derive(Default)]
-struct Args {
-    positional: Vec<String>,
-    out: Option<PathBuf>,
-    connections: Option<usize>,
-    sha256: Option<String>,
-    name: Option<String>,
-    allow_http: bool,
-    json: bool,
-    keep_partial: bool,
-    db: Option<PathBuf>,
-    proxy: Option<String>,
-    no_proxy: Option<String>,
-    dns: Option<String>,
-    interface: Option<String>,
-    headers: Vec<(String, String)>,
-    user_agent: Option<String>,
-    mirrors: Vec<String>,
-    sequential: bool,
-    ftp_active: bool,
-    direct: bool,
-    via: Option<String>,
-    queue: bool,
-    dup: Option<DuplicatePolicy>,
-    clear: bool,
-    trust: bool,
-    yes: bool,
-    trackers: Vec<String>,
-    piece_kb: Option<u64>,
-    private: bool,
-    comment: Option<String>,
-    switches: Vec<(String, String)>,
+pub(crate) struct Args {
+    pub(crate) positional: Vec<String>,
+    pub(crate) out: Option<PathBuf>,
+    pub(crate) connections: Option<usize>,
+    pub(crate) sha256: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) allow_http: bool,
+    pub(crate) json: bool,
+    pub(crate) keep_partial: bool,
+    pub(crate) db: Option<PathBuf>,
+    pub(crate) proxy: Option<String>,
+    pub(crate) no_proxy: Option<String>,
+    pub(crate) dns: Option<String>,
+    pub(crate) interface: Option<String>,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) user_agent: Option<String>,
+    pub(crate) mirrors: Vec<String>,
+    pub(crate) sequential: bool,
+    pub(crate) ftp_active: bool,
+    pub(crate) direct: bool,
+    pub(crate) via: Option<String>,
+    pub(crate) queue: bool,
+    pub(crate) dup: Option<DuplicatePolicy>,
+    pub(crate) clear: bool,
+    pub(crate) trust: bool,
+    pub(crate) yes: bool,
+    pub(crate) trackers: Vec<String>,
+    pub(crate) piece_kb: Option<u64>,
+    pub(crate) private: bool,
+    pub(crate) comment: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) port: Option<u16>,
+    pub(crate) lan: bool,
+    pub(crate) switches: Vec<(String, String)>,
 }
 
 fn parse(raw: &[String]) -> Args {
@@ -194,6 +206,15 @@ fn parse(raw: &[String]) -> Args {
             }
             "--private" => a.private = true,
             "--comment" => a.comment = Some(val()),
+            "--category" => a.category = Some(val()),
+            "--port" => {
+                a.port = Some(
+                    val()
+                        .parse()
+                        .unwrap_or_else(|_| die("--port geçerli bir kapı numarası olmalı")),
+                )
+            }
+            "--lan" => a.lan = true,
             "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders"
             | "--mark-origin" | "--server-time" => {
                 let v = val();
@@ -210,7 +231,7 @@ fn parse(raw: &[String]) -> Args {
     a
 }
 
-fn open(a: &Args) -> Arc<Manager> {
+pub(crate) fn open(a: &Args) -> Arc<Manager> {
     let db =
         a.db.clone()
             .or_else(akis_core::default_db_path)
@@ -273,7 +294,7 @@ fn has_network_flags(a: &Args) -> bool {
 }
 
 /// Komut satırında ağ seçeneği varsa yalnızca bu süreç için uygular.
-fn apply_overrides(m: &Manager, a: &Args) {
+pub(crate) fn apply_overrides(m: &Manager, a: &Args) {
     if has_network_flags(a) {
         let cfg = network_from(m.network().config(), a);
         match Network::new(cfg) {
@@ -287,7 +308,7 @@ fn apply_overrides(m: &Manager, a: &Args) {
 }
 
 /// Komut satırındaki bağlantı ayarları (indirme veya site kuralı için).
-fn settings_from(a: &Args) -> DownloadSettings {
+pub(crate) fn settings_from(a: &Args) -> DownloadSettings {
     DownloadSettings {
         connections: a.connections,
         user_agent: a.user_agent.clone(),
@@ -1236,113 +1257,13 @@ async fn main() {
                 Some(other) => die(&format!("bilinmeyen net komutu: {other}")),
             }
         }
-        Some("torrent-info") => {
-            let Some(src) = a.positional.get(1) else {
-                die("torrent-info bir .torrent dosyası veya magnet:? bağlantısı ister");
-            };
-            if src.to_ascii_lowercase().starts_with("magnet:?") {
-                match akis_core::manager::torrent::parse_magnet(src) {
-                    Ok(m) => {
-                        if a.json {
-                            println!("{}", serde_json::to_string_pretty(&m).unwrap_or_default());
-                        } else {
-                            println!(
-                                "Magnet · hash: {}\nAd: {}\nTracker: {}",
-                                m.info_hash,
-                                m.name.as_deref().unwrap_or("—"),
-                                m.trackers.len()
-                            );
-                        }
-                        0
-                    }
-                    Err(e) => {
-                        eprintln!("hata: {e}");
-                        1
-                    }
-                }
+        Some(other) => {
+            if let Some(c) = extra::run_extra(other, &a).await {
+                c
             } else {
-                let bytes = match std::fs::read(src) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        eprintln!("hata: {e}");
-                        std::process::exit(1);
-                    }
-                };
-                match akis_core::manager::torrent::parse_torrent(&bytes) {
-                    Ok(meta) => {
-                        if a.json {
-                            println!("{}", serde_json::to_string_pretty(&meta).unwrap_or_default());
-                        } else {
-                            println!(
-                                "{} · hash: {}\nBoyut: {} · {} parça ({}) · {} dosya · {} tracker",
-                                meta.name,
-                                meta.info_hash,
-                                human(meta.total_size as f64),
-                                meta.piece_count,
-                                human(meta.piece_length as f64),
-                                meta.files.len(),
-                                meta.trackers.len()
-                            );
-                            for f in &meta.files {
-                                println!("  [{}] {} ({})", f.index, f.rel_path, human(f.size as f64));
-                            }
-                        }
-                        0
-                    }
-                    Err(e) => {
-                        eprintln!("hata: {e}");
-                        1
-                    }
-                }
+                die(&format!("bilinmeyen komut: {other}"))
             }
         }
-        Some("torrent-create") => {
-            let Some(src) = a.positional.get(1) else {
-                die("torrent-create bir kaynak dosya veya klasör ister");
-            };
-            let out_path = a.out.clone().unwrap_or_else(|| {
-                let p = std::path::Path::new(src);
-                let base = p
-                    .file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "cikti".into());
-                PathBuf::from(format!("{base}.torrent"))
-            });
-            let piece_bytes = a.piece_kb.map(|k| k.saturating_mul(1024));
-            match akis_core::manager::torrent::create_torrent(
-                std::path::Path::new(src),
-                &a.trackers,
-                piece_bytes,
-                a.private,
-                a.comment.as_deref(),
-            ) {
-                Ok((bytes, meta)) => match std::fs::write(&out_path, &bytes) {
-                    Ok(()) => {
-                        if a.json {
-                            println!("{}", serde_json::to_string_pretty(&meta).unwrap_or_default());
-                        } else {
-                            println!(
-                                "oluşturuldu: {} ({} · hash: {} · {} parça)",
-                                out_path.display(),
-                                human(meta.total_size as f64),
-                                meta.info_hash,
-                                meta.piece_count
-                            );
-                        }
-                        0
-                    }
-                    Err(e) => {
-                        eprintln!("yazılamadı: {e}");
-                        1
-                    }
-                },
-                Err(e) => {
-                    eprintln!("hata: {e}");
-                    1
-                }
-            }
-        }
-        Some(other) => die(&format!("bilinmeyen komut: {other}")),
         None => die("bir komut verin"),
     };
     std::process::exit(code);

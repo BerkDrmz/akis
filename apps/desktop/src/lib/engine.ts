@@ -371,6 +371,30 @@ export interface GrabAddSummary {
   errors: string[];
 }
 
+/** Otomasyon, aria2 JSON-RPC ve MCP (M03, M04, M05). */
+export interface AutomationApiConfig {
+  enabled: boolean;
+  port: number;
+}
+
+export interface Aria2Config {
+  enabled: boolean;
+  port: number;
+  allow_lan: boolean;
+}
+
+export interface AutomationStatus {
+  api: AutomationApiConfig;
+  api_running: boolean;
+  api_error: string | null;
+  api_token: string;
+  aria2: Aria2Config;
+  aria2_running: boolean;
+  aria2_error: string | null;
+  aria2_secret: string;
+  cli_path: string;
+}
+
 /** BitTorrent ve RSS (K01–K08, `torrent.rs`, `torrent_rss.rs`). */
 export type TorrentState = "downloading" | "seeding" | "paused" | "checking" | "done" | "error";
 
@@ -1240,6 +1264,12 @@ export const engine = {
   torrentRssSaveRule: (rule: RssRule) => invoke<RssState>("torrent_rss_save_rule", { rule }),
   torrentRssDeleteRule: (id: string) => invoke<RssState>("torrent_rss_delete_rule", { id }),
   torrentRssPoll: () => invoke<RssPollSummary>("torrent_rss_poll"),
+  automationStatus: () => invoke<AutomationStatus>("automation_status"),
+  automationSetApi: (config: AutomationApiConfig) => invoke<AutomationStatus>("automation_set_api", { config }),
+  automationRotateApiToken: () => invoke<AutomationStatus>("automation_rotate_api_token"),
+  automationSetAria2: (config: Aria2Config) => invoke<AutomationStatus>("automation_set_aria2", { config }),
+  automationRotateAria2Secret: () => invoke<AutomationStatus>("automation_rotate_aria2_secret"),
+  automationSchemaJson: () => invoke<string>("automation_schema_json"),
   onCnlRequest: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>

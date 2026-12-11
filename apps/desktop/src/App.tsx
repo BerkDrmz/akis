@@ -5,6 +5,7 @@ import { AddDialog, type AddTab } from "@/components/add/AddDialog";
 import { FileInfoDialog } from "@/components/add/FileInfoDialog";
 import { BrowsersDialog } from "@/components/BrowsersDialog";
 import { AccountsDialog } from "@/components/AccountsDialog";
+import { AutomationDialog } from "@/components/AutomationDialog";
 import { CnlApprovalDialog, LinkGrabberDialog } from "@/components/LinkGrabberDialog";
 import { TorrentDialog } from "@/components/TorrentDialog";
 import { CategoriesDialog } from "@/components/CategoriesDialog";
@@ -108,6 +109,7 @@ export default function App() {
   const [showGeneral, setShowGeneral] = useState(false);
   const [showBrowsers, setShowBrowsers] = useState(false);
   const [showAccounts, setShowAccounts] = useState(false);
+  const [showAutomation, setShowAutomation] = useState(false);
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
   const [cnlQueue, setCnlQueue] = useState<CnlSubmission[]>([]);
@@ -1370,6 +1372,7 @@ export default function App() {
       <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
       <AnimatePresence>{showBrowsers && <BrowsersDialog onClose={() => setShowBrowsers(false)} />}</AnimatePresence>
       <AnimatePresence>{showAccounts && <AccountsDialog onClose={() => setShowAccounts(false)} />}</AnimatePresence>
+      <AnimatePresence>{showAutomation && <AutomationDialog onClose={() => setShowAutomation(false)} />}</AnimatePresence>
       <AnimatePresence>
         {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} onClose={() => setTorrentDialog(null)} />}
       </AnimatePresence>
@@ -1487,6 +1490,7 @@ export default function App() {
           entries={[
             { label: t("Genel ayarlar…", "General settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setShowGeneral(true) },
             { label: t("Hesaplar ve site girişleri…", "Accounts & site logins…"), icon: ShieldCheck, onSelect: () => setShowAccounts(true) },
+            { label: t("Otomasyon, aria2 ve MCP…", "Automation, aria2 & MCP…"), icon: Activity, onSelect: () => setShowAutomation(true) },
             { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
             { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
             { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },

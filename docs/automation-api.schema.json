@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://akis.local/schemas/automation-api.v1.json",
+  "title": "Akış Local Automation API v1",
+  "description": "Localhost-only (127.0.0.1) authenticated JSON HTTP API for controlling Akış downloads, queues, categories, Link Grabber, hoster/Debrid resolution, and BitTorrent. Cross-origin browser requests carrying an Origin header are rejected.",
+  "type": "object",
+  "$defs": {
+    "HealthResponse": {
+      "type": "object",
+      "required": ["product", "version", "api_version", "counts"],
+      "properties": {
+        "product": { "const": "Akış" },
+        "version": { "type": "string" },
+        "api_version": { "const": "1" },
+        "counts": { "$ref": "#/$defs/DownloadCounts" }
+      }
+    },
+    "DownloadCounts": {
+      "type": "object",
+      "required": ["total", "running", "queued", "paused", "done", "failed"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "running": { "type": "integer", "minimum": 0 },
+        "queued": { "type": "integer", "minimum": 0 },
+        "paused": { "type": "integer", "minimum": 0 },
+        "done": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "DownloadItem": {
+      "type": "object",
+      "required": ["id", "url", "name", "status", "downloaded", "dir", "file_exists", "private"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "url": { "type": "string", "format": "uri" },
+        "name": { "type": "string" },
+        "status": { "enum": ["queued", "running", "paused", "done", "failed"] },
+        "size": { "type": ["integer", "null"], "minimum": 0 },
+        "downloaded": { "type": "integer", "minimum": 0 },
+        "bps": { "type": "number", "minimum": 0 },
+        "category": { "type": ["string", "null"] },
+        "queue_id": { "type": ["integer", "null"] },
+        "dir": { "type": "string" },
+        "path": { "type": ["string", "null"] },
+        "file_exists": { "type": "boolean" },
+        "private": { "type": "boolean" },
+        "error": { "type": ["string", "null"] },
+        "note": { "type": ["string", "null"] },
+        "created_at": { "type": "integer" }
+      }
+    },
+    "AddDownloadRequest": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": { "type": "string", "format": "uri" },
+        "dir": { "type": ["string", "null"] },
+        "name": { "type": ["string", "null"] },
+        "queue": { "type": "boolean", "default": false },
+        "queue_id": { "type": ["integer", "null"] },
+        "category": { "type": ["string", "null"] },
+        "private": { "type": "boolean", "default": false },
+        "silent": { "type": "boolean", "default": true },
+        "cookies": { "type": ["string", "null"] },
+        "referer": { "type": ["string", "null"] },
+        "user_agent": { "type": ["string", "null"] },
+        "expected_sha256": { "type": ["string", "null"] },
+        "note": { "type": ["string", "null"] },
+        "google_account": { "type": ["string", "null"] }
+      }
+    },
+    "BatchChunkRequest": {
+      "type": "object",
+      "required": ["urls"],
+      "properties": {
+        "batch_id": { "type": ["string", "null"] },
+        "chunk_index": { "type": "integer", "minimum": 0, "default": 0 },
+        "chunk_count": { "type": "integer", "minimum": 1, "default": 1 },
+        "urls": { "type": "array", "items": { "type": "string", "format": "uri" } },
+        "dir": { "type": ["string", "null"] },
+        "start": { "type": "boolean", "default": false },
+        "queue_id": { "type": ["integer", "null"] }
+      }
+    },
+    "BatchChunkResponse": {
+      "type": "object",
+      "required": ["complete", "received_chunks", "total_chunks"],
+      "properties": {
+        "complete": { "type": "boolean" },
+        "received_chunks": { "type": "integer" },
+        "total_chunks": { "type": "integer" },
+        "added": { "type": "integer" },
+        "skipped": { "type": "integer" }
+      }
+    },
+    "QueueItem": {
+      "type": "object",
+      "required": ["id", "name", "running", "max_active"],
+      "properties": {
+        "id": { "type": "integer" },
+        "name": { "type": "string" },
+        "running": { "type": "boolean" },
+        "max_active": { "type": "integer" }
+      }
+    },
+    "ResolveRequest": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": { "type": "string", "format": "uri" },
+        "cookie": { "type": ["string", "null"] },
+        "google_account": { "type": ["string", "null"] },
+        "direct_bypass": { "type": "boolean", "default": false }
+      }
+    },
+    "GrabRequest": {
+      "type": "object",
+      "required": ["input"],
+      "properties": {
+        "input": { "type": "string" },
+        "depth": { "type": "integer", "minimum": 0, "maximum": 10, "default": 3 },
+        "extensions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "AddTorrentRequest": {
+      "type": "object",
+      "required": ["magnet"],
+      "properties": {
+        "magnet": { "type": "string" },
+        "save_dir": { "type": ["string", "null"] },
+        "start_paused": { "type": "boolean", "default": false },
+        "sequential": { "type": "boolean", "default": false }
+      }
+    },
+    "StatsResponse": {
+      "type": "object",
+      "required": ["counts", "total_downloaded_bytes", "total_size_bytes", "live_bps"],
+      "properties": {
+        "counts": { "$ref": "#/$defs/DownloadCounts" },
+        "total_downloaded_bytes": { "type": "integer", "minimum": 0 },
+        "total_size_bytes": { "type": "integer", "minimum": 0 },
+        "live_bps": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": { "type": "string" }
+      }
+    }
+  }
+}

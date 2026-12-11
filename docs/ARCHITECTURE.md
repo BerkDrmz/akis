@@ -361,6 +361,13 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - **RSS otomasyonu (`crates/akis-core/src/manager/torrent_rss.rs`, K04)**: RSS 2.0/Atom besleme ayrıştırıcısı, joker ve regex içermeli/içermemeli kurallar, `1x5-8` / `S01E05` / `S01E05-E12` bölüm aralığı süzgeci, bölüm tekilleştirme (`seen_keys`), kural klasörü ve başlatmadan ekleme.
 - **Masaüstü (`torrent_ui.rs`, `TorrentDialog.tsx`, `App.tsx`)**: Üst çubukta BitTorrent düğmesi ve doğrudan `magnet:?` algılama; 5 sekmeli torrent inceleme (Dosyalar, Eşler, Tracker'lar, Parçalar haritası, Genel), RSS kuralları ve Ayarlar/Güvenlik ekranı.
 
+## Otomasyon, aria2 JSON-RPC ve MCP (0.8.0-dev, M5: M02–M05)
+
+- **Yerel otomasyon HTTP API'si (M03, `crates/akis-core/src/manager/api.rs`, `docs/automation-api.schema.json`)**: Varsayılan kapalı; yalnızca `127.0.0.1:17420` üzerinde dinler. `SecretStore`'da saklanan Bearer jetonu zorunludur (`constant_time_eq`); `Origin` başlığı taşıyan tarayıcı istekleri 403 ile reddedilir. İndirme listesi (`file_exists`, `private`, durum/kategori/arama), parçalı toplu ekleme (`/downloads/batch`), eylemler, kuyruklar, istatistikler, Link Grabber (`/grab`), site/Debrid çözümü (`/resolve`), torrentler ve yayımlanan JSON Şeması (`/api/v1/schema`) uçlarını sunar.
+- **aria2 JSON-RPC 2.0 + Metalink (M04, `crates/akis-core/src/manager/aria2.rs`)**: Varsayılan kapalı; `127.0.0.1:6800` (isteğe bağlı LAN). `token:<secret>` zorunludur, web sayfaları (`Origin`) 403 ile reddedilir, `on-download-*`/`on-bt-*` gibi kabuk komutu seçenekleri sessizce yok sayılır. `addUri`, `addTorrent`, `addMetalink` (RFC 5854/v3 XML ayrıştırıcı — ayna ve SHA-256 desteği), `pause`/`unpause`/`remove`, `tell*`, `getFiles`/`getUris`/`getServers`/`getPeers`/`getGlobalStat`, seçenek okuma/değiştirme, `purge`/`removeDownloadResult` ve `system.multicall`/`listMethods`/`listNotifications` desteklenir.
+- **MCP sunucusu (M05, `crates/akis-core/src/manager/mcp.rs`, `akis mcp`, `POST /mcp`)**: JSON-RPC 2.0 stdio ve Streamable HTTP üzerinden §9 şemasında 16 araç sunar (`search_downloads`, `get_download`, `add_download`, `add_torrent`, `pause`, `resume`, `retry`, `move`, `remove` [`destructiveHint: true`], `queue_*`, `get_stats`, `explain_failure`, `list_rules`, `dry_run_rule`).
+- **Masaüstü ve CLI (`automation.rs`, `AutomationDialog.tsx`, `crates/akis-cli/`)**: Ayarlar → Otomasyon, aria2 ve MCP ekranında sunucular açılıp kapatılır, jeton/gizli anahtar kopyalanıp yenilenir ve MCP yapılandırma bloğu tek tıkla kopyalanır. CLI `add --private`, `status`, `pause`, `start`, `remove`, `delete`, `torrent-info`/`get`/`create`, `api`, `aria2` ve `mcp` komutlarını sunar.
+
 
 
 

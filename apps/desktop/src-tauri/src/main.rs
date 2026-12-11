@@ -6,6 +6,7 @@
 mod adding;
 mod appearance;
 mod archive;
+mod automation;
 mod browsers;
 mod cnl;
 mod crash;
@@ -698,7 +699,9 @@ fn main() {
             tauri::async_runtime::spawn(async move { m3.run_scheduler() });
             // Önceki oturumun önizleme kopyaları.
             manager.clear_previews();
+            let m_auto = manager.clone();
             app.manage(manager);
+            automation::restore(app.handle(), m_auto);
             // Güvenli yerel IPC sunucusu (M3, §10): 0600 Unix soketi / Windows named pipe.
             ipc::spawn(app.handle().clone());
             adding::watch_clipboard(app.handle().clone());
@@ -920,6 +923,12 @@ fn main() {
             torrent_ui::torrent_rss_save_rule,
             torrent_ui::torrent_rss_delete_rule,
             torrent_ui::torrent_rss_poll,
+            automation::automation_status,
+            automation::automation_set_api,
+            automation::automation_rotate_api_token,
+            automation::automation_set_aria2,
+            automation::automation_rotate_aria2_secret,
+            automation::automation_schema_json,
             crash::send_crash_report,
             render::render_ready,
             render::render_info,
