@@ -1266,6 +1266,22 @@ impl Manager {
                     );
                     me.reclassify(id, &o.path);
                     let _ = me.record_quota_bytes(o.size);
+                    // Kaynak + Referer üstverisi (#9): gizli indirmelerde (B16) diske Referer yazılmaz.
+                    if me.preferences().mark_origin && !rec.settings.private {
+                        let referer = rec
+                            .settings
+                            .headers
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
+                            .map(|(_, v)| v.as_str());
+                        if referer.is_some() {
+                            let _ = ecosystem::apply_origin_with_referrer(
+                                &o.path,
+                                Some(&rec.url),
+                                referer,
+                            );
+                        }
+                    }
                     me.after_finish(id);
                     r
                 }

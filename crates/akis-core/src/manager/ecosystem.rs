@@ -346,3 +346,196 @@ pub fn linux_dbus_introspection_xml() -> &'static str {
 </node>
 "#
 }
+
+// ---------------------------------------------------------------------------
+// Kaynak etiketleri (#9): Referer / kaynak sayfa + Windows Zone.Identifier ADS
+// ---------------------------------------------------------------------------
+
+/// Kaynak veya Referer adresini disk üstverisi için temizler:
+/// kullanıcı/parola, sorgu dizgesi (token/imza sızmasın), parça ve CR/LF/NUL ayıklanır.
+pub fn sanitize_origin_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
+        return None;
+    }
+    let mut parsed = Url::parse(trimmed).ok()?;
+    match parsed.scheme() {
+        "http" | "https" | "ftp" | "ftps" | "ftpes" | "sftp" => {}
+        _ => return None,
+    }
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    let mut s: String = parsed.into();
+    if s.len() > 2048 {
+        let mut end = 2048;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    Some(s)
+}
+
+/// Windows NTFS `Zone.Identifier` Alternate Data Stream içeriğini üretir (#9).
+/// `ZoneId=3` (Internet Zone), temizlenmiş `ReferrerUrl` ve `HostUrl` içerir.
+pub fn build_windows_zone_identifier(
+    source_url: Option<&str>,
+    referrer_url: Option<&str>,
+) -> String {
+    let mut body = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
+    if let Some(ref_u) = referrer_url.and_then(sanitize_origin_url) {
+        body.push_str(&format!("ReferrerUrl={ref_u}\r\n"));
+    }
+    if let Some(host_u) = source_url.and_then(sanitize_origin_url) {
+        body.push_str(&format!("HostUrl={host_u}\r\n"));
+    }
+    body
+}
+
+/// Dosyaya platforma özgü kaynak + Referer üstverilerini yazar (#9):
+/// - macOS: `com.apple.metadata:kMDItemWhereFroms` ikili plist `[source_url, referrer_url]`
+/// - Linux: `user.xdg.origin.url` ve `user.xdg.referrer.url` xattr
+/// - Windows: `<dosya>:Zone.Identifier` ADS (`ZoneId=3`, `ReferrerUrl`, `HostUrl`)
+pub fn apply_origin_with_referrer(
+    path: &Path,
+    source_url: Option<&str>,
+    referrer_url: Option<&str>,
+) -> Result<(), String> {
+    if !path.exists() {
+        return Err("Kaynak etiketi yazılacak dosya bulunamadı.".into());
+    }
+    let clean_src = source_url.and_then(sanitize_origin_url);
+    let clean_ref = referrer_url.and_then(sanitize_origin_url);
+    if clean_src.is_none() && clean_ref.is_none() {
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt as _;
+        let mut items: Vec<&str> = Vec::with_capacity(2);
+        if let Some(s) = clean_src.as_deref() {
+            items.push(s);
+        }
+        if let Some(r) = clean_ref.as_deref() {
+            items.push(r);
+        }
+        let plist = crate::storage::binary_plist_strings(&items);
+        let c_path = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| "Dosya yolunda NUL karakteri var.".to_string())?;
+        let c_attr = CString::new("com.apple.metadata:kMDItemWhereFroms").unwrap();
+        let rc = unsafe {
+            libc::setxattr(
+                c_path.as_ptr(),
+                c_attr.as_ptr(),
+                plist.as_ptr().cast(),
+                plist.len(),
+                0,
+                0,
+            )
+        };
+        if rc != 0 {
+            return Err(format!(
+                "kMDItemWhereFroms yazılamadı: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt as _;
+        let c_path = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| "Dosya yolunda NUL karakteri var.".to_string())?;
+        if let Some(s) = clean_src.as_deref() {
+            let attr = CString::new("user.xdg.origin.url").unwrap();
+            unsafe {
+                libc::setxattr(
+                    c_path.as_ptr(),
+                    attr.as_ptr(),
+                    s.as_ptr().cast(),
+                    s.len(),
+                    0,
+                    0,
+                );
+            }
+        }
+        if let Some(r) = clean_ref.as_deref() {
+            let attr = CString::new("user.xdg.referrer.url").unwrap();
+            unsafe {
+                libc::setxattr(
+                    c_path.as_ptr(),
+                    attr.as_ptr(),
+                    r.as_ptr().cast(),
+                    r.len(),
+                    0,
+                    0,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        let mut ads = path.as_os_str().to_owned();
+        ads.push(":Zone.Identifier");
+        let body = build_windows_zone_identifier(clean_src.as_deref(), clean_ref.as_deref());
+        std::fs::write(std::path::PathBuf::from(ads), body)
+            .map_err(|e| format!("Zone.Identifier yazılamadı: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        let _ = (clean_src, clean_ref);
+        Ok(())
+    }
+}
+
+/// macOS'ta `com.apple.metadata:kMDItemWhereFroms` ham baytlarını okur (doğrulama ve test için).
+#[cfg(target_os = "macos")]
+pub fn read_macos_where_froms_raw(path: &Path) -> Result<Vec<u8>, String> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| "Dosya yolunda NUL karakteri var.".to_string())?;
+    let c_attr = CString::new("com.apple.metadata:kMDItemWhereFroms").unwrap();
+    let sz = unsafe {
+        libc::getxattr(
+            c_path.as_ptr(),
+            c_attr.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+        )
+    };
+    if sz <= 0 {
+        return Ok(Vec::new());
+    }
+    let mut buf = vec![0u8; sz as usize];
+    let n = unsafe {
+        libc::getxattr(
+            c_path.as_ptr(),
+            c_attr.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            0,
+            0,
+        )
+    };
+    if n < 0 {
+        return Err(format!(
+            "kMDItemWhereFroms okunamadı: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    buf.truncate(n as usize);
+    Ok(buf)
+}
