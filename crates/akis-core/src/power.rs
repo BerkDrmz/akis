@@ -10,6 +10,8 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
+use serde::{Deserialize, Serialize};
+
 use crate::schedule::AfterQueue;
 
 /// Bu sistemde hazırda bekletme sunulur mu (macOS'ta kullanıcıya açık bir hazırda bekletme yok).
@@ -243,6 +245,199 @@ pub fn run_system_action(action: &AfterQueue) -> io::Result<()> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// E04: Bilgisayarı uykudan uyandırma zamanlayıcısı (Windows / macOS / Linux)
+// ---------------------------------------------------------------------------
+
+/// Bir sonraki kuyruk başlangıcı için platforma özgü uyandırma planı (E04).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WakeSchedulePlan {
+    pub at_unix_secs: i64,
+    pub platform: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub requires_elevation: bool,
+    pub summary: String,
+}
+
+/// Unix zaman damgasını macOS `pmset schedule wakeorpoweron` biçimine (`MM/dd/yy HH:mm:ss`) çevirir.
+pub fn format_macos_pmset_time(unix_secs: i64) -> Result<String, String> {
+    let ts = jiff::Timestamp::from_second(unix_secs)
+        .map_err(|e| format!("Geçersiz zaman damgası: {e}"))?;
+    let local = ts.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let year_2 = local.year().rem_euclid(100);
+    Ok(format!(
+        "{:02}/{:02}/{:02} {:02}:{:02}:{:02}",
+        local.month(),
+        local.day(),
+        year_2,
+        local.hour(),
+        local.minute(),
+        local.second()
+    ))
+}
+
+/// Verilen Unix zamanında sistemi uykudan uyandırma planı üretir (E04).
+pub fn plan_wake_schedule(unix_secs: i64) -> Result<WakeSchedulePlan, String> {
+    if unix_secs <= 0 {
+        return Err("Uyandırma zamanı pozitif bir Unix zaman damgası olmalıdır.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let when = format_macos_pmset_time(unix_secs)?;
+        Ok(WakeSchedulePlan {
+            at_unix_secs: unix_secs,
+            platform: "macos".into(),
+            command: "pmset".into(),
+            args: vec!["schedule".into(), "wakeorpoweron".into(), when.clone()],
+            requires_elevation: true,
+            summary: format!("sudo pmset schedule wakeorpoweron \"{when}\""),
+        })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Ok(WakeSchedulePlan {
+            at_unix_secs: unix_secs,
+            platform: "linux".into(),
+            command: "rtcwake".into(),
+            args: vec![
+                "--mode".into(),
+                "no".into(),
+                "--time".into(),
+                unix_secs.to_string(),
+            ],
+            requires_elevation: true,
+            summary: format!("sudo rtcwake --mode no --time {unix_secs}"),
+        })
+    }
+    #[cfg(windows)]
+    {
+        Ok(WakeSchedulePlan {
+            at_unix_secs: unix_secs,
+            platform: "windows".into(),
+            command: "SetWaitableTimer".into(),
+            args: vec![unix_secs.to_string()],
+            requires_elevation: false,
+            summary: format!("Win32 SetWaitableTimer(fResume=TRUE, unix={unix_secs})"),
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        Err("Bu platformda uykudan uyandırma desteklenmiyor.".into())
+    }
+}
+
+/// `pmset -g sched` çıktısındaki zamanlanmış uyandırma satırlarını ayrıştırır.
+pub fn parse_macos_pmset_sched(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            let low = l.to_ascii_lowercase();
+            (low.contains("wake") || low.contains("poweron")) && !low.starts_with("scheduled")
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// İşletim sisteminde şu an kayıtlı uykudan uyandırma zamanlarını okur.
+pub fn list_scheduled_wakes() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("pmset")
+            .args(["-g", "sched"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| parse_macos_pmset_sched(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/sys/class/rtc/rtc0/wakealarm")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "0")
+            .into_iter()
+            .collect()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Vec::new()
+    }
+}
+
+/// Windows yerel uykudan uyandırma zamanlayıcısı (`CreateWaitableTimerW` + `SetWaitableTimer` `fResume=1`).
+/// Yönetici izni gerektirmez; düşürülünce zamanlayıcı iptal edilir.
+#[cfg(windows)]
+pub struct WakeTimerGuard {
+    handle: *mut std::ffi::c_void,
+}
+
+#[cfg(windows)]
+unsafe impl Send for WakeTimerGuard {}
+
+#[cfg(windows)]
+impl WakeTimerGuard {
+    pub fn schedule_after_secs(secs: u64) -> io::Result<Self> {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreateWaitableTimerW(
+                attrs: *const std::ffi::c_void,
+                manual_reset: i32,
+                name: *const u16,
+            ) -> *mut std::ffi::c_void;
+            fn SetWaitableTimer(
+                timer: *mut std::ffi::c_void,
+                due_time: *const i64,
+                period: i32,
+                completion: *const std::ffi::c_void,
+                arg: *const std::ffi::c_void,
+                resume: i32,
+            ) -> i32;
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        // SAFETY: NULL ad/öznitelik ile standart anonim beklenebilir zamanlayıcı.
+        let handle = unsafe { CreateWaitableTimerW(std::ptr::null(), 1, std::ptr::null()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // Göreli süre: 100 nanosaniyelik negatif birim.
+        let due_100ns = -(secs.min(365 * 86_400) as i64) * 10_000_000;
+        let ok = unsafe {
+            SetWaitableTimer(
+                handle,
+                &due_100ns,
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                1, // fResume = TRUE (uykudan uyandır)
+            )
+        };
+        if ok == 0 {
+            let e = io::Error::last_os_error();
+            unsafe { CloseHandle(handle) };
+            return Err(e);
+        }
+        Ok(Self { handle })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WakeTimerGuard {
+    fn drop(&mut self) {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CancelWaitableTimer(timer: *mut std::ffi::c_void) -> i32;
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        unsafe {
+            CancelWaitableTimer(self.handle);
+            CloseHandle(self.handle);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +466,32 @@ mod tests {
         assert!(listed());
         drop(g);
         assert!(!listed());
+    }
+
+    #[test]
+    fn wake_schedule_plans_and_parses_pmset_output() {
+        let ts = 1_800_000_000i64;
+        let formatted = format_macos_pmset_time(ts).unwrap();
+        // MM/dd/yy HH:mm:ss = 17 karakter
+        assert_eq!(formatted.len(), 17, "{formatted}");
+        assert_eq!(&formatted[2..3], "/");
+        assert_eq!(&formatted[5..6], "/");
+        assert_eq!(&formatted[8..9], " ");
+        assert_eq!(&formatted[11..12], ":");
+        assert_eq!(&formatted[14..15], ":");
+
+        let plan = plan_wake_schedule(ts).unwrap();
+        assert_eq!(plan.at_unix_secs, ts);
+        assert!(!plan.command.is_empty());
+        assert!(!plan.args.is_empty());
+        assert!(plan_wake_schedule(0).is_err());
+
+        let sample = "Scheduled power events:\n [0]  wakeorpoweron at 12/15/2026 03:00:00 by Akis\n [1]  sleep at 12/15/2026 05:00:00\n";
+        let events = parse_macos_pmset_sched(sample);
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("wakeorpoweron"));
+
+        // Canlı okuma (hata fırlatmamalı).
+        let _ = list_scheduled_wakes();
     }
 }

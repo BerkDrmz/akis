@@ -9,8 +9,29 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::appearance::{self, Appearance, AppearanceState};
 use crate::lang::{self, t};
 use crate::{Mgr, err};
+
+fn sync_appearance_to_core(app: &AppHandle, m: &Mgr) {
+    use tauri::Manager as _;
+    if let Some(st) = app.try_state::<AppearanceState>() {
+        let cur = st.current();
+        if let Ok(val) = serde_json::to_value(&cur) {
+            let _ = m.set_appearance_snapshot(val);
+        }
+    }
+}
+
+fn apply_imported_appearance(app: &AppHandle, m: &Mgr) {
+    use tauri::Manager as _;
+    if let Some(val) = m.appearance_snapshot()
+        && let Ok(parsed) = serde_json::from_value::<Appearance>(val)
+        && let Some(st) = app.try_state::<AppearanceState>()
+    {
+        let _ = appearance::set(app, &st, parsed);
+    }
+}
 
 /// İçe aktarılmayı bekleyen metin ve özeti.
 #[derive(Serialize)]
@@ -26,6 +47,7 @@ pub async fn export_settings_file(
     m: State<'_, Mgr>,
 ) -> Result<Option<(PathBuf, SettingsSummary)>, String> {
     let en = lang::is_en(&app);
+    sync_appearance_to_core(&app, &m);
     let (text, summary) = m.export_settings();
     let picked = app
         .dialog()
@@ -45,6 +67,7 @@ pub async fn export_settings_file(
 #[tauri::command]
 pub fn copy_settings(app: AppHandle, m: State<'_, Mgr>) -> Result<SettingsSummary, String> {
     let en = lang::is_en(&app);
+    sync_appearance_to_core(&app, &m);
     let (text, summary) = m.export_settings();
     arboard::Clipboard::new()
         .and_then(|mut c| c.set_text(text))
@@ -115,6 +138,7 @@ pub fn import_settings(
 ) -> Result<SettingsSummary, String> {
     let prev = m.preferences().language;
     let summary = m.import_settings(&text).map_err(err)?;
+    apply_imported_appearance(&app, &m);
     if m.preferences().language != prev {
         lang::apply(&app, m.inner());
     }

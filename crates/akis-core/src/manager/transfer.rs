@@ -34,6 +34,9 @@ pub struct SettingsFile {
     pub site_rules: Option<Vec<SiteRule>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<Category>>,
+    /// Görünüm tercihleri (O01: renk kipi, tema kimliği, yakınlaştırma, yazı tipi/boyutu, hareket).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<serde_json::Value>,
 }
 
 /// Dışa / içe aktarılanın özeti; arayüz onaydan önce gösterir.
@@ -43,6 +46,8 @@ pub struct SettingsSummary {
     pub network: bool,
     pub site_rules: Option<usize>,
     pub categories: Option<usize>,
+    #[serde(default)]
+    pub appearance: bool,
     /// Dışarıda bırakılan ya da uygulanmayan şeyler, kullanıcıya gösterilecek Türkçe cümleler.
     pub notes: Vec<String>,
 }
@@ -163,11 +168,13 @@ impl Manager {
         }
 
         let categories = self.categories();
+        let appearance = self.appearance_snapshot();
         let summary = SettingsSummary {
             preferences: true,
             network: true,
             site_rules: Some(rules.len()),
             categories: Some(categories.len()),
+            appearance: appearance.is_some(),
             notes,
         };
         let file = SettingsFile {
@@ -177,9 +184,29 @@ impl Manager {
             network: Some(network),
             site_rules: Some(rules),
             categories: Some(categories),
+            appearance,
         };
         let text = serde_json::to_string_pretty(&file).expect("ayarlar JSON'a çevrilebilir");
         (text, summary)
+    }
+
+    /// Çekirdek ayar deposunda saklanan görünüm anlık görüntüsü (O01, P03 ve #32 eşitleme için).
+    pub fn appearance_snapshot(&self) -> Option<serde_json::Value> {
+        self.store
+            .setting::<serde_json::Value>("appearance_transfer")
+            .ok()
+            .flatten()
+    }
+
+    /// Masaüstü görünümünü (`gorunum.json`) çekirdek ayar deposuna yansıtır (sır içermez).
+    pub fn set_appearance_snapshot(&self, value: serde_json::Value) -> Result<(), ManagerError> {
+        if !value.is_object() {
+            return Err(ManagerError::Refused(
+                "Görünüm ayarı geçerli bir JSON nesnesi olmalıdır.".into(),
+            ));
+        }
+        self.store.set_setting("appearance_transfer", &value)?;
+        Ok(())
     }
 
     /// İçe aktarmadan önce: dosya geçerli mi, neyi değiştirecek?
@@ -201,6 +228,9 @@ impl Manager {
         }
         if let Some(p) = file.preferences {
             self.set_preferences(p)?;
+        }
+        if let Some(a) = file.appearance {
+            self.set_appearance_snapshot(a)?;
         }
         Ok(summary)
     }
@@ -282,12 +312,14 @@ impl Manager {
             network: file.network.is_some(),
             site_rules: file.site_rules.as_ref().map(Vec::len),
             categories: file.categories.as_ref().map(Vec::len),
+            appearance: file.appearance.is_some(),
             notes,
         };
         if !summary.preferences
             && !summary.network
             && summary.site_rules.is_none()
             && summary.categories.is_none()
+            && !summary.appearance
         {
             return Err(ManagerError::Refused(
                 "Akış ayar dosyasında içe aktarılacak bir bölüm yok".into(),

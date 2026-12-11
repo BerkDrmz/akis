@@ -167,12 +167,22 @@ pub fn restore(app: &AppHandle) {
     app.manage(AppearanceState(Mutex::new(a)));
 }
 
+impl AppearanceState {
+    pub(crate) fn current(&self) -> Appearance {
+        self.0.lock().unwrap().clone()
+    }
+}
+
 #[tauri::command]
 pub fn appearance(st: State<'_, AppearanceState>) -> Appearance {
     st.0.lock().unwrap().clone()
 }
 
-fn set(app: &AppHandle, st: &AppearanceState, value: Appearance) -> Result<Appearance, String> {
+pub(crate) fn set(
+    app: &AppHandle,
+    st: &AppearanceState,
+    value: Appearance,
+) -> Result<Appearance, String> {
     let a = value.normalize();
     store(&a).map_err(|e| {
         if crate::lang::is_en(app) {
