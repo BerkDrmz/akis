@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { CheckCircle2, FolderOpen, Loader2, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { engine, type NetworkConfig, type TestReport } from "@/lib/engine";
-import { networkExtraApi } from "@/lib/engineExtra";
+import { networkExtraApi, protocolCacheApi, type HostProtocolProfile } from "@/lib/engineExtra";
 import { useUiBusy } from "@/lib/busy";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
@@ -47,6 +47,7 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
   const [customName, setCustomName] = useState("dns.quad9.net");
   const [customPath, setCustomPath] = useState("/dns-query");
   const [test, setTest] = useState<{ state: "idle" | "running" | "ok" | "error"; text?: string }>({ state: "idle" });
+  const [protocols, setProtocols] = useState<HostProtocolProfile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const ids = { proxy: useId(), url: useId(), pac: useId(), bypass: useId(), dns: useId(), iface: useId() };
 
@@ -62,6 +63,7 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
       }
     });
     engine.interfaces().then(setInterfaces).catch(() => setInterfaces([]));
+    protocolCacheApi.list().then(setProtocols).catch(() => setProtocols([]));
   }, []);
 
   useEffect(() => {
@@ -290,6 +292,22 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
           </select>
           <p className="mt-1.5 text-xs text-muted-foreground">{t("Seçilirse indirmeler yalnızca bu bağdaştırıcıdan çıkar; o bağdaştırıcı düşerse başka yoldan veri gönderilmez (VPN için).", "If selected, downloads go out only through this adapter; if it goes down, no data is sent any other way (for VPNs).")}</p>
         </div>
+
+        {protocols.length > 0 && (
+          <div className="mb-4 rounded-md border border-border bg-muted/20 p-2.5 text-xs">
+            <div className="mb-1 flex items-center justify-between font-medium">
+              <span>{t(`Öğrenilen HTTP/2 & Alt-Svc (H3) önbelleği (${protocols.length})`, `Learned HTTP/2 & Alt-Svc (H3) cache (${protocols.length})`)}</span>
+            </div>
+            <div className="grid max-h-24 gap-1 overflow-y-auto font-mono text-[11px]">
+              {protocols.slice(0, 8).map((p) => (
+                <div key={p.host} className="flex items-center justify-between gap-2 text-muted-foreground">
+                  <span className="truncate text-foreground">{p.host}</span>
+                  <span className="shrink-0">{p.negotiated.toUpperCase()} → {p.preferred.toUpperCase()}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div aria-live="polite" className="mb-4 min-h-5 text-sm">
           {test.state === "running" && <span className="inline-flex items-center gap-2 text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden /> {t("Deneniyor…", "Testing…")}</span>}

@@ -108,3 +108,15 @@ Clicking the menu bar icon opens a small panel showing the downloads in progress
 Passwords, site sign-ins, approved certificates, and the shortcut are not moved.
 
 **Portable mode**: create a folder named `akis-data` next to the Akış program. When Akış sees it, it writes its database, downloads, and cache there and leaves no trace on the computer. In this mode, passwords are not saved; they are forgotten when Akış quits.
+
+## Browser extension, video and BitTorrent {#medya}
+
+- **Browser extension**: open Settings → **Browser integration** to install the native bridge for Chrome, Firefox, Edge, Brave, Safari, or Vivaldi in one click. Cookies from private/incognito tabs are never persisted to disk.
+- **Video, audio and galleries**: use the film icon in the toolbar (or **⌘K**) for HLS/DASH streams, playlists, live stream recording, subtitles-only download, and image galleries (`yt-dlp`, `FFmpeg`, `gallery-dl` run only with your explicit approval).
+- **BitTorrent and Magnet**: use the magnet icon to add `.torrent` files or `magnet:` links, pick individual files, enable sequential streaming to VLC/mpv, and configure RSS feeds.
+
+## Speed limits, automation and sync {#ileri}
+
+- **Speed limiter and quota**: configure global bandwidth caps, time-of-day schedules, and rolling N-hour data quotas in Settings → **Speed limiter & data quota**, or adjust per-download limits live from the Progress window.
+- **Rule pipeline and antivirus**: automatically route completed downloads, run ClamAV/Defender scans, and send ntfy/Telegram/Discord/Webhook/Email notifications in Settings → **Rule pipeline, notifications & AV**.
+- **Encrypted sync, API and WASM plugins**: open **⌘K** or the Settings menu for PBKDF2 + AES-256-GCM encrypted settings sync, scoped (`Read`/`Write`/`Admin`) HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP server, and fuel-metered WASM plugins.

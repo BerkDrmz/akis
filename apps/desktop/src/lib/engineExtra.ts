@@ -146,7 +146,30 @@ export type PluginsSnapshot = {
   reference_catalog: PluginManifest[];
 };
 
+export type WasmSandboxDemoResult = {
+  rewritten: string;
+  fuel_consumed: number;
+  memory_pages: number;
+  logs: string[];
+};
+
 export const pluginsApi = {
   snapshot: () => invoke<PluginsSnapshot>("plugins_snapshot"),
   rollback: (id: string) => invoke<InstalledPlugin>("plugins_rollback", { id }),
+  runSandboxDemo: (url: string) => invoke<WasmSandboxDemoResult>("plugins_run_sandbox_demo", { url }),
+};
+
+/** §13 #1: Öğrenilen sunucu HTTP/2 & Alt-Svc (HTTP/3) protokol önbelleği. */
+export type HostProtocolProfile = {
+  host: string;
+  negotiated: "http1" | "http2" | "http3";
+  preferred: "http1" | "http2" | "http3";
+  alt_svc: { alpn: string; host: string | null; port: number; max_age_secs: number }[];
+  h3_failures: number;
+  updated_at: number;
+};
+
+export const protocolCacheApi = {
+  list: () => invoke<HostProtocolProfile[]>("network_host_protocols"),
+  probe: (url: string) => invoke<HostProtocolProfile>("network_probe_protocol", { url }),
 };

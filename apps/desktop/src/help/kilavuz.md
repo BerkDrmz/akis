@@ -108,3 +108,15 @@ Menü çubuğu simgesine tıklayınca süren indirmeleri gösteren küçük bir 
 Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 
 **Taşınabilir kip**: Akış'ın programının yanına `akis-data` adlı bir klasör açın. Akış bunu görünce veritabanını, indirmeleri ve önbelleği oraya yazar; bilgisayarda iz bırakmaz. Bu kipte parolalar kaydedilmez, Akış kapanınca unutulur.
+
+## Tarayıcı uzantısı, video ve BitTorrent {#medya}
+
+- **Tarayıcı uzantısı**: Ayarlar → **Tarayıcı entegrasyonu** penceresinden Chrome, Firefox, Edge, Brave, Safari veya Vivaldi köprüsünü tek tıkla kurabilirsiniz. Gizli sekmeden gelen indirmelerin çerezleri diske yazılmaz.
+- **Video, ses ve galeriler**: Üst çubuktaki film simgesi (veya **⌘K**) ile HLS/DASH akışları, oynatma listeleri, canlı yayın kaydı, altyazı indirme ve resim galerilerini (`yt-dlp`, `FFmpeg`, `gallery-dl` yalnızca izin verdiğinizde) indirebilirsiniz.
+- **BitTorrent ve Magnet**: Üst çubuktaki mıknatıs simgesinden `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
+
+## Hız sınırı, otomasyon ve eşitleme {#ileri}
+
+- **Hız sınırlayıcı ve kota**: Ayarlar → **Hız sınırlayıcı ve veri kotası** ile genel hız sınırı, saatlik zaman pencereleri ve N saatlik veri kotası tanımlanabilir; indirme penceresindeki **Hız sınırı** sekmesinden anlık ayarlanır.
+- **Kural motoru ve antivirüs**: Ayarlar → **Kural motoru, bildirim ve antivirüs** ile biten indirmeleri otomatik taşıyabilir, ClamAV/Defender ile taratabilir ve ntfy/Telegram/Discord/Webhook/E-posta bildirimleri gönderebilirsiniz.
+- **Şifreli eşitleme, API ve WASM eklentileri**: Ayarlar menüsü veya **⌘K** komut paletinden PBKDF2 + AES-256-GCM şifreli ayar eşitlemesine, kapsamlı (`Read`/`Write`/`Admin`) yerel HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP sunucusuna ve yakıt sayaçlı WASM eklentilerine ulaşabilirsiniz.
