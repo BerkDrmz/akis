@@ -25,7 +25,6 @@ Kapsam: Windows derlemesi ve elle deneme. Windows'a özgü kod `#[cfg(windows)]`
 
 ## Bilinen eksikler
 
-- Genel → "Pencere kapatılınca menü çubuğunda sürsün" açıklaması Windows'ta da "menü çubuğu" ve "⌘Q" diyor; Windows'ta "bildirim alanı" ve "Ctrl+Q" olmalı.
 - Günlük maskelemesi "Basic <sözcük>" kalıbını HTTP Basic parolası sanıyor; çizici adı günlükte "Microsoft Basic *** Driver" diye görünüyor (arayüzde doğru).
 - Windows derlemesinde 14 kullanılmayan kod / içe aktarma uyarısı var (macOS'a özgü yardımcılar `cfg` dışında kalıyor).
 - Çökme izleyicisi ayrı bir `akis-desktop` süreci olarak çalışır; Görev Yöneticisi'nde iki süreç görünmesi normaldir.
