@@ -503,6 +503,19 @@ export interface TorrentAddOptions {
   selected_files?: number[] | null;
 }
 
+/** Yönlendiricide port açma (NAT-PMP / PCP) durumu. */
+export interface PortMapStatus {
+  enabled: boolean;
+  active: boolean;
+  protocol: string | null;
+  gateway: string | null;
+  internal_port: number;
+  external_port: number | null;
+  external_ip: string | null;
+  udp: boolean;
+  error: string | null;
+}
+
 export interface TorrentSettings {
   seed_after_finish: boolean;
   seed_ratio_limit: number | null;
@@ -1287,6 +1300,7 @@ export const engine = {
   torrentList: () => invoke<TorrentRecord[]>("torrent_list"),
   torrentSettings: () => invoke<TorrentSettings>("torrent_settings_get"),
   setTorrentSettings: (settings: TorrentSettings) => invoke<TorrentSettings>("torrent_settings_set", { settings }),
+  torrentPortStatus: () => invoke<PortMapStatus>("torrent_port_status"),
   torrentAddMagnet: (magnet: string, options?: TorrentAddOptions | null) =>
     invoke<TorrentRecord>("torrent_add_magnet", { magnet, options: options ?? null }),
   torrentAddFile: (path: string, options?: TorrentAddOptions | null) =>

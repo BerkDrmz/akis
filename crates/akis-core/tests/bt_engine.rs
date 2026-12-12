@@ -1,6 +1,6 @@
 //! BitTorrent motoru uçtan uca (yalnızca 127.0.0.1): bağımsız yazılmış sahte paylaşıcıdan indirme,
 //! bozuk veri gönderen eş, dosya seçimi, yerel HTTP tracker üzerinden iki Akış arasında magnet
-//! (üst veri BEP 9) ile indirme ve paylaşma, yerel adres koruması, WebSeed (BEP 19).
+//! (üst veri BEP 9) ile indirme ve paylaşma, yerel adres koruması, WebSeed (BEP 19), port açma (NAT-PMP / PCP).
 
 use std::collections::HashMap;
 use std::fs;
@@ -737,4 +737,185 @@ async fn bench_local_throughput() {
     assert_eq!(done.downloaded_bytes, meta.total_size);
     assert!(fs::read(dl.join("buyuk.bin")).unwrap() == fs::read(&file).unwrap());
     let _ = fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------------------
+// Port açma (NAT-PMP / PCP): elle yazılmış sahte ağ geçidi.
+// ---------------------------------------------------------------------------
+
+/// (protokol, işlem/proto, iç port, istenen dış port, ömür, PCP nonce)
+type NatLog = Arc<Mutex<Vec<(&'static str, u8, u16, u16, u32, Vec<u8>)>>>;
+
+/// `pcp_only`: NAT-PMP isteğine "desteklenmeyen sürüm" der, yalnızca PCP eşler. Verilen dış port
+/// her zaman iç port + 1000 (yönlendiricinin başka port vermesi).
+async fn fake_nat_gateway(pcp_only: bool) -> (SocketAddr, NatLog) {
+    let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = sock.local_addr().unwrap();
+    let log: NatLog = Arc::new(Mutex::new(Vec::new()));
+    let log2 = log.clone();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 256];
+        loop {
+            let Ok((n, from)) = sock.recv_from(&mut buf).await else {
+                return;
+            };
+            let b = &buf[..n];
+            let reply: Vec<u8> = if b.len() >= 2 && b[0] == 0 {
+                let op = b[1];
+                if op == 0 {
+                    vec![0, 128, 0, 0, 0, 0, 0, 9, 203, 0, 113, 7]
+                } else if pcp_only {
+                    let mut r = vec![0u8; 16];
+                    r[1] = 128 + op;
+                    r[3] = 1; // desteklenmeyen sürüm
+                    r
+                } else {
+                    let internal = u16::from_be_bytes([b[4], b[5]]);
+                    let want = u16::from_be_bytes([b[6], b[7]]);
+                    let life = u32::from_be_bytes([b[8], b[9], b[10], b[11]]);
+                    log2.lock()
+                        .unwrap()
+                        .push(("NAT-PMP", op, internal, want, life, Vec::new()));
+                    let ext = if life == 0 { 0 } else { internal + 1000 };
+                    let mut r = vec![0, 128 + op, 0, 0, 0, 0, 0, 9];
+                    r.extend_from_slice(&internal.to_be_bytes());
+                    r.extend_from_slice(&ext.to_be_bytes());
+                    r.extend_from_slice(&life.to_be_bytes());
+                    r
+                }
+            } else if b.len() >= 60 && b[0] == 2 && b[1] == 1 {
+                let life = u32::from_be_bytes([b[4], b[5], b[6], b[7]]);
+                let internal = u16::from_be_bytes([b[40], b[41]]);
+                let want = u16::from_be_bytes([b[42], b[43]]);
+                log2.lock()
+                    .unwrap()
+                    .push(("PCP", b[36], internal, want, life, b[24..36].to_vec()));
+                let mut r = b[..60].to_vec();
+                r[1] = 0x81;
+                r[2] = 0;
+                r[3] = 0;
+                r[8..24].fill(0);
+                r[42..44].copy_from_slice(&(internal + 1000).to_be_bytes());
+                r[44..60].fill(0);
+                r[54] = 0xFF;
+                r[55] = 0xFF;
+                r[56..60].copy_from_slice(&[203, 0, 113, 9]);
+                r
+            } else {
+                continue;
+            };
+            let _ = sock.send_to(&reply, from).await;
+        }
+    });
+    (addr, log)
+}
+
+async fn port_mapping_case(pcp_only: bool) {
+    let root = tmp(if pcp_only { "pcp" } else { "natpmp" });
+    let (src, _files) = make_source(&root);
+    let (tracker, seen) = local_tracker().await;
+    let ann = format!("http://127.0.0.1:{}/announce", tracker.port());
+    let (bytes, _) = create_torrent(
+        &src,
+        std::slice::from_ref(&ann),
+        Some(32 * 1024),
+        false,
+        None,
+    )
+    .unwrap();
+    let (gw, log) = fake_nat_gateway(pcp_only).await;
+
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(
+        &dl,
+        BtHooks {
+            nat_gateway: Some(gw),
+            ..local_hooks(true)
+        },
+        false,
+    );
+    let mut cfg = m.torrent_settings();
+    cfg.incoming_enabled = true;
+    cfg.upnp_enabled = true;
+    m.set_torrent_settings(cfg.clone()).unwrap();
+    let r = m
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    m.run_torrent_engine();
+    let t0 = Instant::now();
+    let st = loop {
+        let st = m.torrent_port_mapping();
+        if st.active && st.udp {
+            break st;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(15),
+            "port açılmadı: {st:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let listen = m.torrent_listen_addr().unwrap().port();
+    assert_eq!(st.internal_port, listen);
+    assert_eq!(st.external_port, Some(listen + 1000));
+    assert_eq!(st.gateway.as_deref(), Some("127.0.0.1"));
+    let (proto, ip) = if pcp_only {
+        ("PCP", "203.0.113.9")
+    } else {
+        ("NAT-PMP", "203.0.113.7")
+    };
+    assert_eq!(st.protocol.as_deref(), Some(proto));
+    assert_eq!(st.external_ip.as_deref(), Some(ip));
+    {
+        let l = log.lock().unwrap();
+        assert!(l.iter().all(|e| e.0 == proto && e.2 == listen));
+        assert!(l.iter().any(|e| e.4 == 7200), "{l:?}");
+    }
+    // Yönlendiricinin verdiği dış port tracker'a duyurulur.
+    m.reannounce_torrent(r.id).await.unwrap();
+    let t0 = Instant::now();
+    while !seen.lock().unwrap().iter().any(|e| e.1 == listen + 1000) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "dış port duyurulmadı: {:?}",
+            seen.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Ayar kapanınca eşlemeler silinir (ömür 0); PCP'de aynı nonce ile.
+    cfg.upnp_enabled = false;
+    m.set_torrent_settings(cfg).unwrap();
+    let t0 = Instant::now();
+    loop {
+        let l = log.lock().unwrap().clone();
+        let deleted = l.iter().filter(|e| e.4 == 0).count();
+        if deleted >= 2 {
+            if pcp_only {
+                for d in l.iter().filter(|e| e.4 == 0) {
+                    assert!(
+                        l.iter().any(|e| e.4 == 7200 && e.1 == d.1 && e.5 == d.5),
+                        "silme isteği eşlemenin nonce'unu taşır"
+                    );
+                }
+            }
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "eşleme silinmedi: {l:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!m.torrent_port_mapping().enabled);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn natpmp_maps_and_announces_external_port() {
+    port_mapping_case(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pcp_is_used_when_natpmp_is_unsupported() {
+    port_mapping_case(true).await;
 }

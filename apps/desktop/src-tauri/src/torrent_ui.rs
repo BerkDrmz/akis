@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use akis_core::manager::bt_portmap::PortMapStatus;
 use akis_core::manager::torrent::{
     self, MAX_TORRENT_BYTES, TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState,
 };
@@ -20,6 +21,12 @@ pub fn torrent_list(m: State<'_, Mgr>) -> Vec<TorrentRecord> {
 #[tauri::command]
 pub fn torrent_settings_get(m: State<'_, Mgr>) -> TorrentSettings {
     m.torrent_settings()
+}
+
+/// Yönlendiricide port açma (NAT-PMP / PCP) durumu.
+#[tauri::command]
+pub fn torrent_port_status(m: State<'_, Mgr>) -> PortMapStatus {
+    m.torrent_port_mapping()
 }
 
 #[tauri::command]

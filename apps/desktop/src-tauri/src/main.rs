@@ -917,6 +917,7 @@ fn main() {
             torrent_ui::torrent_list,
             torrent_ui::torrent_settings_get,
             torrent_ui::torrent_settings_set,
+            torrent_ui::torrent_port_status,
             torrent_ui::torrent_add_magnet,
             torrent_ui::torrent_add_file,
             torrent_ui::torrent_pick_file,

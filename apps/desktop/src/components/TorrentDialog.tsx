@@ -19,6 +19,7 @@ import { area, Dialog, field } from "@/components/ui/dialog";
 import {
   engine,
   errorText,
+  type PortMapStatus,
   type RssMatchMode,
   type RssState,
   type TorrentRecord,
@@ -79,6 +80,7 @@ export function TorrentDialog({
   const [rulePaused, setRulePaused] = useState(false);
   const [ruleDir, setRuleDir] = useState("");
 
+  const [portStatus, setPortStatus] = useState<PortMapStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,6 +111,10 @@ export function TorrentDialog({
       engine
         .torrentList()
         .then(setList)
+        .catch(() => {});
+      engine
+        .torrentPortStatus()
+        .then(setPortStatus)
         .catch(() => {});
     }, 1000);
     return () => clearInterval(timer);
@@ -917,8 +923,24 @@ export function TorrentDialog({
                 checked={cfg.upnp_enabled}
                 onChange={(e) => void saveCfg({ ...cfg, upnp_enabled: e.target.checked })}
               />
-              {t("UPnP / NAT-PMP (henüz port açmıyor)", "UPnP / NAT-PMP (does not map ports yet)")}
+              {t("Yönlendiricide port aç (NAT-PMP / PCP; UPnP yok)", "Open port on router (NAT-PMP / PCP; no UPnP)")}
             </label>
+            {cfg.upnp_enabled && (
+              <p className="pl-6 text-xs text-muted-foreground" aria-live="polite">
+                {portStatus?.active
+                  ? `${portStatus.protocol}: ${t("dış port", "external port")} ${portStatus.external_port}${
+                      portStatus.external_ip ? ` · ${t("dış adres", "public address")} ${portStatus.external_ip}` : ""
+                    }${portStatus.udp ? "" : ` · ${t("yalnızca TCP", "TCP only")}`}`
+                  : portStatus?.error
+                    ? `${t("Port açılamadı", "Could not open port")}: ${portStatus.error}`
+                    : portStatus?.enabled
+                      ? t("Yönlendiriciye soruluyor…", "Asking the router…")
+                      : t(
+                          "Gelen bağlantı açık, proxy kapalı ve bir torrent etkinken çalışır.",
+                          "Works while incoming connections are on, no proxy is set and a torrent is active.",
+                        )}
+              </p>
+            )}
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"

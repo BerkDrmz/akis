@@ -14,7 +14,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,10 @@ use super::bencode::{
     IpBlocklist, MAX_WEB_SEEDS, is_allowed_peer, is_allowed_tracker_url, parse_torrent, sha1_digest,
 };
 use super::bt_dht::{DEFAULT_BOOTSTRAP, Dht, DhtConfig};
-use super::bt_extra::resolve_webseed_urls;
+use super::bt_extra::{PortProto, resolve_webseed_urls};
+use super::bt_portmap::{
+    Mapping, PORTMAP_SERVER_PORT, PortMapStatus, default_gateway, map_port, unmap_port,
+};
 use super::bt_tracker::{AnnounceEvent, AnnounceRequest, AnnounceResponse, announce_http};
 use super::bt_udp::{UdpAnnounceOptions, announce_udp};
 use super::bt_wire::{
@@ -80,6 +83,17 @@ pub struct BtHooks {
     /// DHT soket adresi ve önyükleme düğümleri.
     pub dht_bind: Option<SocketAddr>,
     pub dht_bootstrap: Option<Vec<String>>,
+    /// NAT-PMP / PCP sunucusu (verilirse sistemin ağ geçidi aranmaz).
+    pub nat_gateway: Option<SocketAddr>,
+}
+
+/// Port açma (NAT-PMP / PCP) görevi ve durumu.
+#[derive(Default)]
+struct NatSlot {
+    port: u16,
+    task: Option<AbortHandle>,
+    status: PortMapStatus,
+    mappings: Vec<Mapping>,
 }
 
 #[derive(Default)]
@@ -94,6 +108,9 @@ pub struct BtEngine {
     /// `.torrent` ile eklenenlerin ham `info` sözlüğü (başkalarına üst veri vermek için).
     info_cache: Mutex<HashMap<[u8; 20], Arc<Vec<u8>>>>,
     idle_since: Mutex<Option<Instant>>,
+    nat: Arc<Mutex<NatSlot>>,
+    /// Yönlendiricinin verdiği dış port (0: eşleme yok, dinleme portu duyurulur).
+    ext_port: Arc<AtomicU16>,
 }
 
 impl BtEngine {
@@ -135,6 +152,10 @@ impl BtEngine {
 
     pub fn listen_addr(&self) -> Option<SocketAddr> {
         self.listener.lock().unwrap().as_ref().map(|(a, _)| *a)
+    }
+
+    pub fn port_mapping(&self) -> PortMapStatus {
+        self.nat.lock().unwrap().status.clone()
     }
 }
 
@@ -843,6 +864,8 @@ struct TrackerSlot {
     fails: u32,
     in_flight: bool,
     started_sent: bool,
+    /// Yeniden duyuru istendi: istek yoldayken gelirse yanıttan sonra hemen yeniden duyurulur.
+    force: bool,
 }
 
 /// Magnet üst verisi toplama (BEP 9).
@@ -885,11 +908,20 @@ pub(super) struct Session {
     key: u32,
     /// Kalıcı hata veren WebSeed'ler (anahtar); bu oturumda yeniden denenmez.
     web_off: Mutex<HashSet<u64>>,
+    ext_port: Arc<AtomicU16>,
 }
 
 impl Session {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Duyurulan port: yönlendirici başka dış port verdiyse o, yoksa dinleme portu.
+    fn public_port(&self) -> u16 {
+        match self.ext_port.load(Ordering::Relaxed) {
+            0 => self.port,
+            p => p,
+        }
     }
 
     fn meta(&self) -> Option<Arc<Meta>> {
@@ -1046,6 +1078,11 @@ impl Manager {
     }
 
     /// Gelen bağlantıları dinlediği adres (motor çalışıyorsa).
+    /// Yönlendiricide port açma (NAT-PMP / PCP) durumu.
+    pub fn torrent_port_mapping(&self) -> PortMapStatus {
+        self.bt.port_mapping()
+    }
+
     pub fn torrent_listen_addr(&self) -> Option<SocketAddr> {
         self.bt.listen_addr()
     }
@@ -1087,6 +1124,7 @@ impl Manager {
         };
         for t in s.trackers.lock().unwrap().iter_mut() {
             t.next_at = Instant::now();
+            t.force = true;
         }
         true
     }
@@ -1238,9 +1276,58 @@ impl Manager {
                 self.bt_shutdown_network().await;
             }
         }
+        self.bt_nat_sync(&cfg).await;
+    }
+
+    /// Port açma görevini ayara ve dinleyiciye göre başlatır, yeniden başlatır ya da durdurur.
+    async fn bt_nat_sync(self: &Arc<Self>, cfg: &TorrentSettings) {
+        let listen = self.bt.listen_addr();
+        let proxied = peer_network(&self.network(), cfg).1;
+        let want = cfg.upnp_enabled && cfg.incoming_enabled && !proxied && listen.is_some();
+        let port = listen.map_or(0, |a| a.port());
+        let (cur, running) = {
+            let n = self.bt.nat.lock().unwrap();
+            (n.port, n.task.is_some())
+        };
+        if want == running && (!want || cur == port) {
+            return;
+        }
+        self.bt_nat_stop().await;
+        if !want {
+            return;
+        }
+        let gw = self.bt.hooks().nat_gateway;
+        let (nat, ext) = (self.bt.nat.clone(), self.bt.ext_port.clone());
+        let h = tokio::spawn(nat_loop(nat, ext, gw, port));
+        let mut n = self.bt.nat.lock().unwrap();
+        n.port = port;
+        n.task = Some(h.abort_handle());
+        n.status = PortMapStatus {
+            enabled: true,
+            internal_port: port,
+            ..Default::default()
+        };
+    }
+
+    /// Port açmayı durdurur ve yönlendiricideki eşlemeleri siler.
+    async fn bt_nat_stop(&self) {
+        let maps = {
+            let mut n = self.bt.nat.lock().unwrap();
+            if let Some(h) = n.task.take() {
+                h.abort();
+            }
+            n.port = 0;
+            n.status = PortMapStatus::default();
+            std::mem::take(&mut n.mappings)
+        };
+        self.bt.ext_port.store(0, Ordering::Relaxed);
+        for m in &maps {
+            unmap_port(m).await;
+        }
     }
 
     async fn bt_shutdown_network(&self) {
+        self.bt_nat_stop().await;
         if let Some((_, h)) = self.bt.listener.lock().unwrap().take() {
             h.abort();
         }
@@ -1437,6 +1524,7 @@ impl Manager {
                 fails: 0,
                 in_flight: false,
                 started_sent: false,
+                force: false,
             })
             .collect();
         let info = self.bt.info_cache.lock().unwrap().get(&info_hash).cloned();
@@ -1477,6 +1565,7 @@ impl Manager {
             blocklist: load_blocklist(cfg),
             key: u32::from_be_bytes(random_bytes::<4>()),
             web_off: Mutex::new(HashSet::new()),
+            ext_port: self.bt.ext_port.clone(),
         });
         // Bilinen eşler (önceki duyurudan) yeniden denenir.
         sess.add_peers(
@@ -1497,12 +1586,11 @@ impl Manager {
             tasks.push(tokio::spawn(dht_loop(sess.clone(), self.clone(), incoming)));
         }
         for (slot, base) in rec.web_seeds.iter().take(MAX_WEB_SEEDS).enumerate() {
-            for worker in 0..WEBSEED_WORKERS {
+            for _ in 0..WEBSEED_WORKERS {
                 tasks.push(tokio::spawn(webseed_loop(
                     sess.clone(),
                     self.clone(),
                     slot,
-                    worker,
                     base.clone(),
                 )));
             }
@@ -1700,7 +1788,7 @@ fn announce_request(s: &Session, event: AnnounceEvent) -> AnnounceRequest {
     AnnounceRequest {
         info_hash: s.info_hash,
         peer_id: s.peer_id,
-        port: s.port,
+        port: s.public_port(),
         uploaded: s.up_total.load(Ordering::Relaxed),
         downloaded: s.down_total.load(Ordering::Relaxed),
         left,
@@ -1837,6 +1925,7 @@ async fn tracker_loop(s: Arc<Session>, mgr: Arc<Manager>) {
                 let low_due = low && t.retry_low.is_some_and(|r| r <= now);
                 if t.next_at <= now || low_due || ev == AnnounceEvent::Completed {
                     t.in_flight = true;
+                    t.force = false;
                     v.push((i, t.view.url.clone(), ev));
                 }
             }
@@ -1881,7 +1970,7 @@ async fn tracker_loop(s: Arc<Session>, mgr: Arc<Manager>) {
                             t.view.seeders = resp.seeders;
                             t.view.leechers = resp.leechers;
                             t.view.peers = peers.len().max(added);
-                            t.next_at = now + resp.next_after();
+                            t.next_at = if t.force { now } else { now + resp.next_after() };
                             t.retry_low = Some(now + resp.min_interval.unwrap_or(Duration::from_secs(120)).max(Duration::from_secs(60)));
                         }
                         Err(e) => {
@@ -1917,7 +2006,7 @@ async fn dht_loop(s: Arc<Session>, mgr: Arc<Manager>, incoming: bool) {
         if s.stopped() || s.st.lock().unwrap().private {
             return;
         }
-        let ann = incoming.then_some(s.port);
+        let ann = incoming.then_some(s.public_port());
         let peers = dht.get_peers(s.info_hash, ann).await;
         let found = !peers.is_empty();
         s.add_peers(peers);
@@ -1939,6 +2028,75 @@ async fn dht_loop(s: Arc<Session>, mgr: Arc<Manager>, incoming: bool) {
             w
         };
         tokio::time::sleep(wait).await;
+    }
+}
+
+/// Yönlendiricide TCP (eşler) ve UDP (DHT) portunu açık tutar; ömrün yarısında yeniler.
+async fn nat_loop(
+    nat: Arc<Mutex<NatSlot>>,
+    ext: Arc<AtomicU16>,
+    hook: Option<SocketAddr>,
+    port: u16,
+) {
+    let gw = match hook {
+        Some(g) => Some(g),
+        None => tokio::task::spawn_blocking(default_gateway)
+            .await
+            .ok()
+            .flatten()
+            .map(|g| SocketAddr::new(g.into(), PORTMAP_SERVER_PORT)),
+    };
+    let Some(gw) = gw else {
+        nat.lock().unwrap().status.error =
+            Some("Yönlendirici bulunamadı (NAT arkasında değil ya da ağ yok).".into());
+        return;
+    };
+    nat.lock().unwrap().status.gateway = Some(gw.ip().to_string());
+    let (mut tcp, mut udp): (Option<Mapping>, Option<Mapping>) = (None, None);
+    loop {
+        let t = match map_port(gw, PortProto::Tcp, port, tcp.as_ref()).await {
+            Ok(m) => m,
+            Err(e) => {
+                log::info!("torrent: port açılamadı ({gw}): {e}");
+                tcp = None;
+                udp = None;
+                ext.store(0, Ordering::Relaxed);
+                {
+                    let mut n = nat.lock().unwrap();
+                    n.mappings.clear();
+                    n.status.active = false;
+                    n.status.external_port = None;
+                    n.status.udp = false;
+                    n.status.error = Some(e);
+                }
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                continue;
+            }
+        };
+        udp = map_port(gw, PortProto::Udp, port, udp.as_ref()).await.ok();
+        ext.store(
+            if t.external_port != port {
+                t.external_port
+            } else {
+                0
+            },
+            Ordering::Relaxed,
+        );
+        {
+            let mut n = nat.lock().unwrap();
+            n.mappings = std::iter::once(t).chain(udp).collect();
+            n.status.active = true;
+            n.status.protocol = Some(if t.pcp { "PCP" } else { "NAT-PMP" }.into());
+            n.status.external_port = Some(t.external_port);
+            n.status.external_ip = t.external_ip.map(|i| i.to_string());
+            n.status.udp = udp.is_some();
+            n.status.error = None;
+        }
+        tcp = Some(t);
+        tokio::time::sleep(Duration::from_secs(u64::from(
+            (t.lifetime_secs / 2).max(60),
+        )))
+        .await;
     }
 }
 
@@ -1994,13 +2152,7 @@ fn contiguous_runs(blocks: &[(u32, u32, u32)], piece_len: u64) -> Vec<Vec<(u32, 
     runs
 }
 
-async fn webseed_loop(
-    s: Arc<Session>,
-    mgr: Arc<Manager>,
-    slot: usize,
-    worker: usize,
-    base: String,
-) {
+async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: String) {
     let key = WEBSEED_KEY_BASE + slot as u64;
     // Magnet'te üst veri gelene kadar bekle.
     let meta = loop {
@@ -2056,21 +2208,22 @@ async fn webseed_loop(
     let Ok(client) = net.client_guarded(true, guard) else {
         return;
     };
-    if worker == 0 {
-        let host = url::Url::parse(&base)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string))
-            .unwrap_or_default();
-        s.st.lock().unwrap().peers.insert(
-            key,
-            PeerView {
-                client: "WebSeed".into(),
-                web: Some(host),
-                have: meta.count(),
-                ..Default::default()
-            },
-        );
-    }
+    // Görünüm, hangi işçi önce gelirse onunla ve indirmeden önce açılır (bırakılma bilgisi
+    // sonradan açılan görünümle silinmesin).
+    let host = url::Url::parse(&base)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_default();
+    s.st.lock()
+        .unwrap()
+        .peers
+        .entry(key)
+        .or_insert_with(|| PeerView {
+            client: "WebSeed".into(),
+            web: Some(host),
+            have: meta.count(),
+            ..Default::default()
+        });
     let per_run = (WEBSEED_MAX_RUN.min(meta.piece_len) / u64::from(BLOCK_LEN)).max(1) as usize;
     let mut backoff = Duration::from_secs(5);
     loop {
@@ -2365,6 +2518,7 @@ fn sync_from_record(s: &Session, mgr: &Manager) {
                     fails: 0,
                     in_flight: false,
                     started_sent: false,
+                    force: false,
                 });
             }
         }
@@ -2525,7 +2679,8 @@ async fn peer_session(
     let mut out: Vec<u8> = Vec::with_capacity(64 * 1024);
     if hs.supports_extensions() {
         let size = s.info_bytes.read().unwrap().as_ref().map(|b| b.len());
-        let port = (s.cfg.read().unwrap().incoming_enabled && !s.proxied).then_some(s.port);
+        let port =
+            (s.cfg.read().unwrap().incoming_enabled && !s.proxied).then_some(s.public_port());
         Message::Extended {
             id: EXT_HANDSHAKE,
             payload: ExtHandshake::encode(size, port, super::bencode::CLIENT_USER_AGENT),
