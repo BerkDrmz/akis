@@ -317,11 +317,15 @@ fn test_fault(app: &AppHandle) {
 }
 
 /// Donmada ana iş parçacığının yığını, aynı süreçten (başka sürece erişim yetkisi gerekmez):
-/// macOS'ta ana iş parçacığı kısa süre askıya alınır, yazmaçları okunur ve çerçeve işaretçisi
-/// zinciri yürünür. Askıdayken bellek ayrılmaz (malloc kilidi ana iş parçacığında olabilir).
+/// ana iş parçacığı kısa süre askıya alınır ve yazmaçları okunur. macOS'ta çerçeve işaretçisi
+/// zinciri, Windows'ta (x64 / ARM64) sistemin geri sarma tabloları (`RtlVirtualUnwind`) yürünür.
+/// Askıdayken bellek ayrılmaz (yığın kilidi ana iş parçacığında olabilir); adlar sonra çözülür.
 pub mod main_stack {
     #[cfg(target_os = "macos")]
     static MAIN: std::sync::OnceLock<(u32, usize, usize)> = std::sync::OnceLock::new();
+    /// Ana iş parçacığının gerçek tutamacı (`GetCurrentThread` yalnızca sözde tutamaç verir).
+    #[cfg(windows)]
+    static MAIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
     /// Ana iş parçacığında, Tauri başlamadan çağrılır.
     pub fn remember() {
@@ -334,20 +338,179 @@ pub mod main_stack {
             let lo = hi.saturating_sub(libc::pthread_get_stacksize_np(me));
             let _ = MAIN.set((port, lo, hi));
         }
+        #[cfg(windows)]
+        #[allow(unsafe_code)]
+        unsafe {
+            use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread};
+            let mut h = std::ptr::null_mut();
+            let me = GetCurrentProcess();
+            if DuplicateHandle(
+                me,
+                GetCurrentThread(),
+                me,
+                &mut h,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            ) != 0
+            {
+                let _ = MAIN.set(h as usize);
+            }
+        }
     }
 
     /// Ana iş parçacığının çerçeveleri, en içten dışa, adları çözülmüş. Desteklenmiyorsa boş.
     pub fn capture() -> String {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             let mut addrs = [0usize; 96];
             let n = walk(&mut addrs);
             format(&addrs[..n])
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             String::new()
         }
+    }
+
+    #[cfg(all(windows, any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[allow(unsafe_code)]
+    fn walk(out: &mut [usize]) -> usize {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            CONTEXT, GetThreadContext, RtlLookupFunctionEntry, RtlVirtualUnwind, UNW_FLAG_NHANDLER,
+        };
+        use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
+        /// `GetThreadContext` 16 bayt hizalı yapı ister.
+        #[repr(C, align(16))]
+        struct Aligned(CONTEXT);
+        let Some(&h) = MAIN.get() else {
+            return 0;
+        };
+        let h = h as windows_sys::Win32::Foundation::HANDLE;
+        let mut n = 0;
+        unsafe {
+            let mut c: Aligned = std::mem::zeroed();
+            #[cfg(target_arch = "aarch64")]
+            {
+                c.0.ContextFlags =
+                    windows_sys::Win32::System::Diagnostics::Debug::CONTEXT_FULL_ARM64;
+            }
+            #[cfg(target_arch = "x86_64")]
+            {
+                c.0.ContextFlags =
+                    windows_sys::Win32::System::Diagnostics::Debug::CONTEXT_FULL_AMD64;
+            }
+            if SuspendThread(h) == u32::MAX {
+                return 0;
+            }
+            if GetThreadContext(h, &mut c.0) != 0 {
+                let ctx = &mut c.0;
+                while n < out.len() {
+                    #[cfg(target_arch = "aarch64")]
+                    let pc = ctx.Pc as usize;
+                    #[cfg(target_arch = "x86_64")]
+                    let pc = ctx.Rip as usize;
+                    if pc == 0 || (n > 0 && pc == out[n - 1]) {
+                        break;
+                    }
+                    out[n] = pc;
+                    n += 1;
+                    let mut base = 0;
+                    let f = RtlLookupFunctionEntry(pc as _, &mut base, std::ptr::null_mut());
+                    if f.is_null() {
+                        // Tablosuz yaprak işlev: dönüş adresi LR'de (ARM64) ya da yığının tepesinde
+                        // (x64). Yalnızca en içteki çerçevede güvenilir.
+                        if n > 1 {
+                            break;
+                        }
+                        #[cfg(target_arch = "aarch64")]
+                        {
+                            ctx.Pc = ctx.Anonymous.Anonymous.Lr;
+                        }
+                        #[cfg(target_arch = "x86_64")]
+                        {
+                            ctx.Rip = *(ctx.Rsp as *const u64);
+                            ctx.Rsp += 8;
+                        }
+                        continue;
+                    }
+                    let mut data = std::ptr::null_mut();
+                    let mut frame = 0;
+                    RtlVirtualUnwind(
+                        UNW_FLAG_NHANDLER,
+                        base,
+                        pc as _,
+                        f,
+                        ctx,
+                        &mut data,
+                        &mut frame,
+                        std::ptr::null_mut(),
+                    );
+                }
+            }
+            ResumeThread(h);
+        }
+        n
+    }
+
+    #[cfg(all(windows, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    fn walk(_out: &mut [usize]) -> usize {
+        0
+    }
+
+    /// Adlar `backtrace` ile (Windows'ta dbghelp; PDB yanındaysa dosya:satır) çözülür.
+    #[cfg(windows)]
+    fn format(addrs: &[usize]) -> String {
+        let mut out = String::new();
+        for (i, &a) in addrs.iter().enumerate() {
+            // Dönüş adresleri çağrının ardını gösterir: çağrı yeri için bir geri.
+            let at = if i == 0 { a } else { a.saturating_sub(1) };
+            let module = module_name(at);
+            let mut text = None;
+            backtrace::resolve(at as *mut std::ffi::c_void, |sym| {
+                if text.is_some() {
+                    return;
+                }
+                let Some(name) = sym.name() else { return };
+                let mut t = format!("{name:#}");
+                if let Some(addr) = sym.addr() {
+                    t.push_str(&format!(" + {}", at.saturating_sub(addr as usize)));
+                }
+                if let (Some(file), Some(line)) = (sym.filename(), sym.lineno()) {
+                    let file = file
+                        .file_name()
+                        .map_or_else(|| file.to_string_lossy(), |f| f.to_string_lossy());
+                    t.push_str(&format!(" ({file}:{line})"));
+                }
+                text = Some(t);
+            });
+            let text = text.unwrap_or_else(|| format!("{a:#x}"));
+            out.push_str(&format!("  {i:>2} {module} {text}\n"));
+        }
+        out
+    }
+
+    /// Adresin bulunduğu modülün dosya adı (`akis-desktop.exe`, `ntdll.dll`…).
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    fn module_name(at: usize) -> String {
+        use windows_sys::Win32::System::LibraryLoader::{
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            GetModuleFileNameW, GetModuleHandleExW,
+        };
+        let mut m = std::ptr::null_mut();
+        let flags =
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+        let mut buf = [0u16; 260];
+        let len = unsafe {
+            if GetModuleHandleExW(flags, at as *const u16, &mut m) == 0 {
+                return String::new();
+            }
+            GetModuleFileNameW(m, buf.as_mut_ptr(), buf.len() as u32) as usize
+        };
+        let path = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+        path.rsplit('\\').next().unwrap_or_default().to_string()
     }
 
     #[cfg(target_os = "macos")]

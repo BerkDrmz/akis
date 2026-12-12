@@ -21,6 +21,7 @@ Kapsam: Windows derlemesi ve elle deneme. Windows'a özgü kod `#[cfg(windows)]`
 ## Deneme sonuçları (2026-12-12, Windows 11 ARM64 26300, WebView2 159)
 
 - **P08:** WebView2 grafik kartı olmadığı için WARP'a düşüyor; WebGL çizicisi `ANGLE (Microsoft, Microsoft Basic Render Driver … Direct3D11 …)` okunup yazılımsal sayılıyor. Normal açılışta `cizim.json` sayacı sıfırlanıyor. `{"pending":2}` ile açılış yedek kipe geçiyor (`--disable-gpu`; günlükte "yazılımsal çizim"), arayüz çiziliyor, `fallback: true` kalıcı oluyor. Genel → Çizim'de durum açıklaması doğru; "Grafik hızlandırmayı kullan" açılıp "Yeniden başlat"a basınca Akış yeniden açılıyor ve kayıt sıfırlanıyor.
+- **P07 donma:** `AKIS_TEST_FAULT=hang` ile 25 sn donma 8,8 sn'de algılandı; rapordaki ana iş parçacığı yığını `ZwWaitForSingleObject` → `std::thread::sleep` → `crash::test_fault` (crash.rs:298) → tao olay döngüsü → `akis_desktop::main` olarak, PDB exe'nin yanındayken dosya:satırla çözüldü; toparlanma süresi (26,4 sn) eklendi.
 - **O01:** Koyu kip başlık çubuğuyla birlikte anında geçiyor; arayüz boyutu %110'a çıkıyor; yazı tipi, yazı boyutu ve hareketi azalt görünüyor; "sistemin kenar yumuşatması" seçeneği Windows'ta gizli. Metin çizim kipi seçilemiyor: WebView2 bunu sayfaya bırakmıyor.
 
 ## Bilinen eksikler
