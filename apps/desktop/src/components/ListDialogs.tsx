@@ -275,7 +275,14 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
             {loginError && <p role="alert" className="text-xs text-destructive">{loginError}</p>}
           </div>
         )}
-        {row(ids.tray, "close_to_tray", t("Pencere kapatılınca menü çubuğunda sürsün", "Keep running in the menu bar when the window is closed"), t("İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.", "Downloads, queues and the scheduler keep running. To quit, choose \"Quit Akış\" from the menu bar icon or press ⌘Q."))}
+        {row(
+          ids.tray,
+          "close_to_tray",
+          mac ? t("Pencere kapatılınca menü çubuğunda sürsün", "Keep running in the menu bar when the window is closed") : t("Pencere kapatılınca bildirim alanında sürsün", "Keep running in the notification area when the window is closed"),
+          mac
+            ? t("İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için menü çubuğundaki simgeden \"Akış'tan çık\" ya da ⌘Q.", "Downloads, queues and the scheduler keep running. To quit, choose \"Quit Akış\" from the menu bar icon or press ⌘Q.")
+            : t("İndirmeler, kuyruklar ve zamanlayıcı çalışmaya devam eder. Çıkmak için bildirim alanındaki simgeye sağ tıklayıp \"Akış'tan çık\"ı seçin.", "Downloads, queues and the scheduler keep running. To quit, right-click the notification area icon and choose \"Quit Akış\"."),
+        )}
         {row(
           ids.mini,
           "minimize_to_tray",
