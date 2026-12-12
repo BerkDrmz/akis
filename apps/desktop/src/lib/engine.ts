@@ -442,6 +442,8 @@ export interface TorrentFileEntry {
   selected: boolean;
   owned_by_akis: boolean;
   completed_bytes: number;
+  /** BEP 47 dolgu dosyası: gösterilmez, seçilmez. */
+  pad?: boolean;
 }
 
 export interface TorrentTracker {

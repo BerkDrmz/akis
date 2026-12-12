@@ -1259,3 +1259,102 @@ async fn downloads_pure_v2_torrent_and_rechecks() {
     assert_eq!(again.downloaded_bytes, meta.total_size - pl as u64);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// BEP 47 dolgu dosyası olan (melez torrentlerdeki gibi) torrent: dolgu diske yazılmaz,
+/// paylaşan taraf dolgu baytlarını sıfır okur, var olan dosyaların denetimi dolguyla geçer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pad_files_are_never_written_and_are_served_as_zeros() {
+    use akis_core::manager::bencode::{BValue, encode_bencode};
+    use std::collections::BTreeMap;
+    let root = tmp("pad");
+    let src = root.join("kaynak/paket");
+    fs::create_dir_all(&src).unwrap();
+    let pl = 32 * 1024usize;
+    let (a, b) = (data(40_000, 7), data(30_000, 8));
+    fs::write(src.join("a.bin"), &a).unwrap();
+    fs::write(src.join("b.bin"), &b).unwrap();
+    let pad_len = 2 * pl - a.len();
+    let mut content = a.clone();
+    content.resize(2 * pl, 0);
+    content.extend_from_slice(&b);
+    let pieces: Vec<u8> = content
+        .chunks(pl)
+        .flat_map(akis_core::manager::bencode::sha1_digest)
+        .collect();
+    let bs = |s: &str| BValue::Bytes(s.as_bytes().to_vec());
+    let file = |len: usize, path: &[&str], attr: Option<&str>| {
+        let mut d = BTreeMap::new();
+        d.insert(b"length".to_vec(), BValue::Int(len as i64));
+        d.insert(
+            b"path".to_vec(),
+            BValue::List(path.iter().map(|p| bs(p)).collect()),
+        );
+        if let Some(a) = attr {
+            d.insert(b"attr".to_vec(), bs(a));
+        }
+        BValue::Dict(d)
+    };
+    let pad_name = pad_len.to_string();
+    let mut info = BTreeMap::new();
+    info.insert(
+        b"files".to_vec(),
+        BValue::List(vec![
+            file(a.len(), &["a.bin"], None),
+            file(pad_len, &[".pad", &pad_name], Some("p")),
+            file(b.len(), &["b.bin"], None),
+        ]),
+    );
+    info.insert(b"name".to_vec(), bs("paket"));
+    info.insert(b"piece length".to_vec(), BValue::Int(pl as i64));
+    info.insert(b"pieces".to_vec(), BValue::Bytes(pieces));
+    let (tracker, _seen) = local_tracker().await;
+    let mut top = BTreeMap::new();
+    top.insert(
+        b"announce".to_vec(),
+        bs(&format!("http://127.0.0.1:{}/announce", tracker.port())),
+    );
+    top.insert(b"info".to_vec(), BValue::Dict(info));
+    let bytes = encode_bencode(&BValue::Dict(top));
+
+    // A: kaynaktan paylaşır; dolgu diskte yokken denetim geçer.
+    let sa = manager(&root.join("kaynak"), local_hooks(true), true);
+    let ra = sa
+        .add_torrent_bytes(
+            &bytes,
+            TorrentAddOptions {
+                save_dir: Some(root.join("kaynak")),
+                use_existing_files: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(ra.state, TorrentState::Seeding, "{:?}", ra.pieces_have);
+    let pad = ra.files.iter().find(|f| f.pad).expect("dolgu işaretli");
+    assert!(!pad.selected);
+    sa.run_torrent_engine();
+
+    // B: indirir; dolgu dosyası oluşmaz.
+    let dl = root.join("b");
+    fs::create_dir_all(&dl).unwrap();
+    let mb = manager(&dl, local_hooks(true), false);
+    let rb = mb
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    // Seçimde dolgu istense de seçilmez.
+    let all: Vec<usize> = rb.files.iter().map(|f| f.index).collect();
+    let rb = mb.set_torrent_files(rb.id, &all).unwrap();
+    assert!(rb.files.iter().all(|f| f.selected != f.pad));
+    mb.run_torrent_engine();
+    let done = wait_for(&mb, rb.id, 30, "dolgulu indirme", |t| {
+        t.state == TorrentState::Done
+    })
+    .await;
+    assert!(!dl.join("paket/.pad").exists(), "dolgu klasörü yazılmadı");
+    for (name, want) in [("a.bin", &a), ("b.bin", &b)] {
+        let f = done.files.iter().find(|f| f.rel_path == name).unwrap();
+        assert!(fs::read(done.file_disk_path(f)).unwrap() == *want, "{name}");
+    }
+    let again = mb.recheck_torrent(rb.id).unwrap();
+    assert!(again.pieces_have.iter().all(|h| *h));
+    let _ = fs::remove_dir_all(&root);
+}

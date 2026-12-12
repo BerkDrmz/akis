@@ -502,7 +502,7 @@ export function TorrentDialog({
                 <div role="tablist" className="my-2 flex gap-1 text-xs">
                   {(
                     [
-                      ["files", `${t("Dosyalar", "Files")} (${active.files.length})`],
+                      ["files", `${t("Dosyalar", "Files")} (${active.files.filter((f) => !f.pad).length})`],
                       ["peers", `${t("Eşler", "Peers")} (${active.peers.length})`],
                       ["trackers", `${t("Tracker'lar", "Trackers")} (${active.trackers.length})`],
                       ["pieces", `${t("Parçalar", "Pieces")} (${active.piece_count})`],
@@ -533,7 +533,7 @@ export function TorrentDialog({
                           {t("Magnet üst verisi henüz alınmadı.", "Magnet metadata not fetched yet.")}
                         </p>
                       ) : (
-                        active.files.map((f) => (
+                        active.files.filter((f) => !f.pad).map((f) => (
                           <div key={f.index} className="flex flex-wrap items-center gap-2 py-1.5">
                             <input
                               type="checkbox"

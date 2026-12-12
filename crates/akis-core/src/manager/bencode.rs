@@ -226,6 +226,9 @@ pub struct TorrentMetaFile {
     pub index: usize,
     pub rel_path: String,
     pub size: u64,
+    /// BEP 47 dolgu dosyası (`attr` içinde `p`): yalnızca hizalama içindir, diske yazılmaz.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pad: bool,
 }
 
 /// Saf v2 (BEP 52) parça özeti: parça katmanı girdisi ya da (dosya bir parçadan küçükse)
@@ -371,6 +374,7 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
                 index: idx,
                 rel_path: f.rel_path,
                 size: f.size,
+                pad: false,
             });
         }
         // Saf v2'de eşler torrent'i SHA-256 özetinin ilk 20 baytıyla tanır (magnet `btmh` ile
@@ -395,11 +399,16 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
                 .filter_map(|p| p.as_str())
                 .collect();
             let rel = validate_torrent_rel_path(&segs)?;
+            let pad = f
+                .get("attr")
+                .and_then(|v| v.as_bytes())
+                .is_some_and(|a| a.contains(&b'p'));
             total_size = total_size.saturating_add(len);
             files.push(TorrentMetaFile {
                 index: idx,
                 rel_path: rel,
                 size: len,
+                pad,
             });
         }
     } else {
@@ -413,6 +422,7 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
             index: 0,
             rel_path: name.clone(),
             size: len,
+            pad: false,
         });
     }
 

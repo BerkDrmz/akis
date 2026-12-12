@@ -697,6 +697,8 @@ struct Span {
     path: PathBuf,
     selected: bool,
     owned: bool,
+    /// BEP 47 dolgu: okunurken sıfır, hiç yazılmaz.
+    pad: bool,
 }
 
 struct Files {
@@ -801,11 +803,16 @@ impl Files {
             if s_len == 0 || s_end <= offset || s_off >= end {
                 continue;
             }
+            let a = offset.max(s_off);
+            let b = end.min(s_end);
+            if self.spans[si].pad {
+                buf[(a - offset) as usize..(b - offset) as usize].fill(0);
+                filled += b - a;
+                continue;
+            }
             if !sel {
                 return Err(io::Error::other("seçilmemiş dosya"));
             }
-            let a = offset.max(s_off);
-            let b = end.min(s_end);
             // Yazma tutacağı da okuyabilir; yoksa salt okunur aç.
             let (f, _) = match self.handles.contains_key(&si) {
                 true => self.handle(si, true)?,
@@ -840,6 +847,7 @@ fn spans_from(rec: &TorrentRecord) -> Vec<Span> {
             path: rec.file_disk_path(f),
             selected: f.selected,
             owned: f.owned_by_akis,
+            pad: f.pad,
         })
         .collect()
 }

@@ -53,7 +53,7 @@ const USAGE: &str = "kullanım:
   akis net set [AĞ]             ağ ayarını kaydet (uygulama da kullanır)
   akis net test [URL] [AĞ]      ayarla tek istek; çıkış IP'si ve süre
   akis torrent-info KAYNAK      .torrent dosyası veya magnet:? bilgisini gösterir (K01)
-  akis torrent-get KAYNAK [-o KLASÖR] [--sequential] [--queue]   magnet veya .torrent indirir; --queue yalnızca ekler (K01)
+  akis torrent-get KAYNAK [-o KLASÖR] [--sequential] [--queue] [--files 0,2]   magnet veya .torrent indirir; --queue yalnızca ekler, --files yalnızca bu dosyaları (sıralar torrent-info'dan) (K01)
   akis torrent-create YOL -o ÇIKTI.torrent [--tracker URL] [--piece-kb N] [--private] [--comment METİN]   .torrent oluşturur (K07)
   akis add URL [--private] [--queue] [--category K] [--name AD] [-o KLASÖR]   indirme ekler (M02)
   akis status [--json]          indirme listesi ve özet (list eşanlamlısı)
@@ -163,6 +163,8 @@ pub(crate) struct Args {
     pub(crate) direct: bool,
     pub(crate) via: Option<String>,
     pub(crate) queue: bool,
+    /// `torrent-get --files`: yalnızca bu dosya sıraları.
+    pub(crate) torrent_files: Option<Vec<usize>>,
     pub(crate) dup: Option<DuplicatePolicy>,
     pub(crate) clear: bool,
     pub(crate) trust: bool,
@@ -232,6 +234,17 @@ fn parse(raw: &[String]) -> Args {
             "--sequential" => a.sequential = true,
             "--ftp-active" => a.ftp_active = true,
             "--queue" => a.queue = true,
+            "--files" => {
+                let v = val();
+                let list: Result<Vec<usize>, _> =
+                    v.split(',').map(|x| x.trim().parse::<usize>()).collect();
+                match list {
+                    Ok(l) if !l.is_empty() => a.torrent_files = Some(l),
+                    _ => die(&format!(
+                        "--files virgülle ayrılmış dosya sıraları ister: {v}"
+                    )),
+                }
+            }
             "--dup" => a.dup = Some(dup_policy(&val())),
             "--clear" => a.clear = true,
             "--trust" => a.trust = true,

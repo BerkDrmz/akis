@@ -117,6 +117,9 @@ pub struct TorrentFileEntry {
     /// K08: Bu dosyayı Akış mı oluşturdu? Yalnızca `true` olanlar silmede kaldırılır.
     pub owned_by_akis: bool,
     pub completed_bytes: u64,
+    /// BEP 47 dolgu dosyası: hiç seçilmez, diske yazılmaz, listede gösterilmez.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pad: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -531,7 +534,7 @@ impl Manager {
             .find(|t| t.id == id)
             .ok_or_else(|| ManagerError::Refused("Torrent bulunamadı.".into()))?;
         for f in &mut rec.files {
-            f.selected = selected.contains(&f.index);
+            f.selected = !f.pad && selected.contains(&f.index);
         }
         let out = rec.clone();
         self.save_torrents(&list)?;
@@ -794,15 +797,16 @@ pub(super) fn apply_meta(
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| f.rel_path.clone()),
             size: f.size,
-            selected: selected.is_none_or(|s| s.contains(&f.index)),
+            selected: !f.pad && selected.is_none_or(|s| s.contains(&f.index)),
             owned_by_akis: false,
             completed_bytes: 0,
+            pad: f.pad,
         })
         .collect();
     if !rec.use_existing_files {
         for idx in 0..rec.files.len() {
             let p = rec.file_disk_path(&rec.files[idx]);
-            if p.exists() {
+            if !rec.files[idx].pad && p.exists() {
                 let unique = non_colliding_name(
                     p.parent().unwrap_or(Path::new(".")),
                     &rec.files[idx].display_name,
@@ -827,11 +831,12 @@ fn verify_torrent_on_disk(rec: &mut TorrentRecord, max_open_files: usize) -> Res
         return Ok(());
     }
     let mut pool = OpenFilePool::new(max_open_files);
-    let mut file_ranges: Vec<(u64, u64, PathBuf)> = Vec::with_capacity(rec.files.len());
+    // Dolgu dosyaları diskte yoktur; aralıkları sıfırdır (`None`).
+    let mut file_ranges: Vec<(u64, u64, Option<PathBuf>)> = Vec::with_capacity(rec.files.len());
     let mut offset = 0u64;
     for f in &rec.files {
         let end = offset.saturating_add(f.size);
-        file_ranges.push((offset, end, rec.file_disk_path(f)));
+        file_ranges.push((offset, end, (!f.pad).then(|| rec.file_disk_path(f))));
         offset = end;
     }
 
@@ -854,6 +859,11 @@ fn verify_torrent_on_disk(rec: &mut TorrentRecord, max_open_files: usize) -> Res
             let r_end = p_end.min(*f_end);
             let want = (r_end - r_start) as usize;
             let file_off = r_start - *f_start;
+            let Some(path) = path else {
+                buf[written..written + want].fill(0);
+                written += want;
+                continue;
+            };
             let Ok(file) = pool.open_read(path) else {
                 ok_read = false;
                 break;

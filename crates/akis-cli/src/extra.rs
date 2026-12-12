@@ -97,10 +97,11 @@ fn cmd_torrent_info(a: &Args) -> i32 {
                         human(meta.total_size as f64),
                         meta.piece_count,
                         human(meta.piece_length as f64),
-                        meta.files.len(),
+                        meta.files.iter().filter(|f| !f.pad).count(),
                         meta.trackers.len()
                     );
-                    for f in &meta.files {
+                    // Dolgu dosyaları (BEP 47) gösterilmez; sıralar torrent-get --files içindir.
+                    for f in meta.files.iter().filter(|f| !f.pad) {
                         println!("  [{}] {} ({})", f.index, f.rel_path, human(f.size as f64));
                     }
                 }
@@ -169,11 +170,17 @@ async fn cmd_torrent_get(a: &Args) -> i32 {
     let Some(src) = a.positional.get(1) else {
         die("torrent-get bir magnet:? bağlantısı veya .torrent dosyası ister");
     };
+    if a.torrent_files.is_some() && src.to_ascii_lowercase().starts_with("magnet:?") {
+        die(
+            "--files yalnızca .torrent dosyasıyla kullanılır (magnet'in dosya listesi sonradan gelir)",
+        );
+    }
     let m = open(a);
     let opts = akis_core::manager::torrent::TorrentAddOptions {
         save_dir: a.out.clone(),
         sequential: a.sequential,
         start_paused: a.queue,
+        selected_files: a.torrent_files.clone(),
         ..Default::default()
     };
     let res = if src.to_ascii_lowercase().starts_with("magnet:?") {
