@@ -111,6 +111,26 @@ pub fn save_login(
         .map_err(err)
 }
 
+/// #16: `s3://` indirmeleri için S3 profili (gizli anahtar arayüze dönmez).
+#[tauri::command]
+pub fn s3_profile_get(m: State<'_, Mgr>) -> Option<akis_core::manager::cloud::S3Profile> {
+    m.s3_profile()
+}
+
+#[tauri::command]
+pub fn s3_profile_set(
+    m: State<'_, Mgr>,
+    profile: akis_core::manager::cloud::S3Profile,
+    secret: Option<String>,
+) -> Result<akis_core::manager::cloud::S3Profile, String> {
+    m.set_s3_profile(profile, secret.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+pub fn s3_profile_clear(m: State<'_, Mgr>) -> Result<(), String> {
+    m.clear_s3_profile().map_err(err)
+}
+
 #[tauri::command]
 pub fn forget_login(
     m: State<'_, Mgr>,

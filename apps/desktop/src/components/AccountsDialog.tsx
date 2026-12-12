@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Cloud, ExternalLink, KeyRound, Loader2, Lock, Plus, ShieldCheck, Trash2, Unlock } from "lucide-react";
+import { Cloud, Database, ExternalLink, KeyRound, Loader2, Lock, Plus, ShieldCheck, Trash2, Unlock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, field } from "@/components/ui/dialog";
 import {
@@ -10,11 +10,12 @@ import {
   type DeviceAuthStart,
   type Login,
   type PortableInfo,
+  type S3Profile,
 } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-type Tab = "debrid" | "logins";
+type Tab = "debrid" | "logins" | "s3";
 
 const PROVIDERS: { id: DebridProvider; name: string; supportsDevice: boolean }[] = [
   { id: "real_debrid", name: "Real-Debrid", supportsDevice: true },
@@ -51,19 +52,27 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
   const [vaultPass, setVaultPass] = useState("");
   const [vaultOpen, setVaultOpen] = useState(false);
 
+  // S3 profili (#16)
+  const [s3, setS3] = useState<S3Profile | null>(null);
+  const [s3Form, setS3Form] = useState<S3Profile>({ endpoint: "", region: "", access_key: "", path_style: false });
+  const [s3Secret, setS3Secret] = useState("");
+
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
-      const [accs, logs, port] = await Promise.all([
+      const [accs, logs, port, s3p] = await Promise.all([
         engine.debridAccounts(),
         engine.logins(),
         engine.portableInfo(),
+        engine.s3Profile(),
       ]);
       setAccounts(accs);
       setLogins(logs);
       setPortable(port);
+      setS3(s3p);
+      if (s3p) setS3Form(s3p);
     } catch (e) {
       setError(errorText(e));
     }
@@ -207,6 +216,19 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
           >
             <KeyRound className="mr-1.5 inline h-3.5 w-3.5" />
             {t("Site girişleri (HTTP/FTP)", "Site logins (HTTP/FTP)")} ({logins.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "s3"}
+            onClick={() => setTab("s3")}
+            className={cn(
+              "flex-1 rounded-md px-3 py-1.5 font-medium transition-colors",
+              tab === "s3" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Database className="mr-1.5 inline h-3.5 w-3.5" />
+            {t("S3 depolama", "S3 storage")}
           </button>
         </div>
 
@@ -434,6 +456,112 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
               </div>
             )}
           </div>
+        )}
+        {tab === "s3" && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError(null);
+              setInfo(null);
+              try {
+                const saved = await engine.setS3Profile(s3Form, s3Secret.trim() || null);
+                setS3(saved);
+                setS3Form(saved);
+                setS3Secret("");
+                setInfo(t("S3 profili kaydedildi. s3://kova/anahtar bağlantıları artık eklenebilir.", "S3 profile saved. s3://bucket/key links can now be added."));
+              } catch (err) {
+                setError(errorText(err));
+              }
+            }}
+            className="grid gap-2 rounded-lg border border-border/80 bg-muted/20 p-3 text-xs"
+          >
+            <p className="text-[11px] text-muted-foreground">
+              {t(
+                "AWS S3, Cloudflare R2, MinIO, Backblaze B2 gibi S3 uyumlu depolardan s3://kova/anahtar bağlantısıyla indirmek için. Her indirmede kısa ömürlü imzalı adres üretilir; WebDAV için davs:// bağlantısı yeterli.",
+                "For downloading from S3-compatible storage (AWS S3, Cloudflare R2, MinIO, Backblaze B2) with s3://bucket/key links. A short-lived signed URL is made for each download; for WebDAV a davs:// link is enough.",
+              )}
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="url"
+                value={s3Form.endpoint}
+                onChange={(e) => setS3Form({ ...s3Form, endpoint: e.target.value })}
+                placeholder={t("Uç nokta (https://s3.eu-central-1.amazonaws.com)", "Endpoint (https://s3.eu-central-1.amazonaws.com)")}
+                aria-label={t("Uç nokta", "Endpoint")}
+                className={cn(field, "h-8 px-2 text-xs")}
+              />
+              <input
+                type="text"
+                value={s3Form.region}
+                onChange={(e) => setS3Form({ ...s3Form, region: e.target.value })}
+                placeholder={t("Bölge (ör. eu-central-1; R2 için auto)", "Region (e.g. eu-central-1; auto for R2)")}
+                aria-label={t("Bölge", "Region")}
+                className={cn(field, "h-8 px-2 text-xs")}
+              />
+              <input
+                type="text"
+                value={s3Form.access_key}
+                onChange={(e) => setS3Form({ ...s3Form, access_key: e.target.value })}
+                placeholder={t("Erişim anahtarı", "Access key")}
+                aria-label={t("Erişim anahtarı", "Access key")}
+                className={cn(field, "h-8 px-2 font-mono text-xs")}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <input
+                type="password"
+                value={s3Secret}
+                onChange={(e) => setS3Secret(e.target.value)}
+                placeholder={s3 ? t("Gizli anahtar (değiştirmek için)", "Secret key (to change)") : t("Gizli anahtar", "Secret key")}
+                aria-label={t("Gizli anahtar", "Secret key")}
+                className={cn(field, "h-8 px-2 text-xs")}
+                autoComplete="new-password"
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 text-[11px]">
+              <input
+                type="checkbox"
+                checked={s3Form.path_style}
+                onChange={(e) => setS3Form({ ...s3Form, path_style: e.target.checked })}
+              />
+              {t("Yol biçimi (uç/kova/anahtar; MinIO ve R2'de genelde açık)", "Path style (endpoint/bucket/key; usually on for MinIO and R2)")}
+            </label>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {t("Gizli anahtar sistemin anahtar deposunda saklanır, geri gösterilmez.", "The secret key is kept in the system keychain and never shown again.")}
+              </span>
+              <div className="flex gap-2">
+                {s3 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await engine.clearS3Profile();
+                        setS3(null);
+                        setS3Form({ endpoint: "", region: "", access_key: "", path_style: false });
+                        setInfo(t("S3 profili silindi.", "S3 profile removed."));
+                      } catch (err) {
+                        setError(errorText(err));
+                      }
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    {t("Sil", "Remove")}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  type="submit"
+                  disabled={!s3Form.endpoint.trim() || !s3Form.region.trim() || !s3Form.access_key.trim() || (!s3 && !s3Secret.trim())}
+                >
+                  {t("Kaydet", "Save")}
+                </Button>
+              </div>
+            </div>
+          </form>
         )}
       </div>
     </Dialog>

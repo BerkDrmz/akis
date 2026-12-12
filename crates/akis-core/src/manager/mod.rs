@@ -17,6 +17,7 @@ pub mod bt_tracker;
 pub mod bt_udp;
 pub mod bt_upnp;
 pub mod bt_wire;
+pub mod cloud;
 pub mod cnl;
 mod diagnose;
 pub mod ecosystem;
@@ -733,7 +734,7 @@ impl Manager {
             .unwrap()
             .insert(id, (rec.queue_id, bucket.clone()));
         opts.limiter = Some(bucket);
-        let mut loc = crate::geo::locate(&opts.network, &rec.url)
+        let mut loc = crate::geo::locate(&opts.network, &opts.url)
             .await
             .map_err(ManagerError::Refused)?;
         let learned = url::Url::parse(&rec.url)
@@ -754,9 +755,19 @@ impl Manager {
     }
 
     fn check_url(&self, raw: &str) -> Result<String, ManagerError> {
-        let url = url::Url::parse(raw.trim())
+        let mut url = url::Url::parse(raw.trim())
             .map_err(|_| ManagerError::Refused("Geçersiz bağlantı.".into()))?;
+        // WebDAV dosyası düz HTTP(S) GET'tir (#16).
+        if let Some(http) = cloud::webdav_to_http(&url) {
+            url = url::Url::parse(&http)
+                .map_err(|_| ManagerError::Refused("Geçersiz WebDAV bağlantısı.".into()))?;
+        }
         match url.scheme() {
+            // S3: kova ve anahtar gerekli; profil yoksa şimdiden söylenir.
+            "s3" => {
+                self.presign_s3(url.as_str())?;
+                Ok(url.into())
+            }
             "https" => Ok(url.into()),
             "http" if self.allow_insecure_http.load(Ordering::Relaxed) => Ok(url.into()),
             "http" => Err(ManagerError::Refused(
@@ -766,6 +777,14 @@ impl Manager {
             s if crate::ftp::is_ftp(s) && url.host_str().is_some_and(|h| !h.is_empty()) => {
                 Ok(url.into())
             }
+            "sftp" | "scp" => Err(ManagerError::Refused(
+                "SFTP henüz desteklenmiyor; sunucu WebDAV (davs://) ya da HTTPS sunuyorsa onu kullanın."
+                    .into(),
+            )),
+            "smb" | "cifs" => Err(ManagerError::Refused(
+                "SMB paylaşımından indirme desteklenmiyor; paylaşımı Finder'da / Dosya Gezgini'nde bağlayıp dosyayı oradan kopyalayın."
+                    .into(),
+            )),
             s => Err(ManagerError::Refused(format!("Desteklenmeyen şema: {s}"))),
         }
     }
@@ -970,14 +989,23 @@ impl Manager {
         if rec.status == Status::Done {
             return Err(ManagerError::Finished);
         }
-        let url = self.check_url(url)?;
-        let mut opts = self.options(&Record { url, ..rec.clone() });
+        let url = self.keep_ftp_password(self.check_url(url)?)?;
+        let mut opts = self.options(&Record {
+            url: url.clone(),
+            ..rec.clone()
+        });
         opts.url = opts.url.trim().to_string();
         let size = rec.size.filter(|_| rec.downloaded > 0);
         let final_url = download::check_new_link(&opts, rec.name.as_deref(), size).await?;
         // Denetim sürerken başka biri başlatmış olabilir.
         self.stopped(id)?;
-        self.store.set_url(id, &final_url)?;
+        // S3'te imzalı adres değil, kalıcı s3:// adresi saklanır.
+        let keep = if url.starts_with("s3://") {
+            url
+        } else {
+            final_url
+        };
+        self.store.set_url(id, &keep)?;
         self.resume(id)
     }
 
@@ -1105,6 +1133,14 @@ impl Manager {
     /// Adres, klasör ve indirme ayarından istek seçenekleri: site kuralı, UA, giriş, proxy.
     fn options_for(&self, raw: &str, dir: PathBuf, settings: &DownloadSettings) -> DownloadOptions {
         let prefs = self.preferences();
+        // S3: her başlatmada yeni imzalı HTTPS adresi; kural, proxy ve UA onun sunucusuna göre.
+        let s3 = raw.starts_with("s3://");
+        let effective = if s3 {
+            self.presign_s3(raw).unwrap_or_else(|_| raw.to_string())
+        } else {
+            raw.to_string()
+        };
+        let raw = effective.as_str();
         let mut opts = DownloadOptions::new(raw.to_string(), dir);
         opts.allow_insecure_http = self.allow_insecure_http.load(Ordering::Relaxed);
         opts.allow_more_connections = prefs.allow_more_connections;
@@ -1140,7 +1176,8 @@ impl Manager {
                 .retain(|(k, _)| !k.eq_ignore_ascii_case("user-agent"));
             opts.headers.push(("User-Agent".into(), ua));
         }
-        if !has(&opts.headers, "authorization")
+        if !s3
+            && !has(&opts.headers, "authorization")
             && let Some(auth) = self.authorization(&url)
         {
             opts.headers.push(("Authorization".into(), auth));

@@ -419,8 +419,9 @@ impl Manager {
         })
     }
 
-    /// FTP adresindeki parola veritabanına yazılmaz: anahtar deposuna site girişi olarak
-    /// alınır, adreste yalnızca kullanıcı adı kalır (A14).
+    /// FTP ve HTTPS (ör. WebDAV) adresindeki parola veritabanına yazılmaz: anahtar deposuna
+    /// site girişi olarak alınır, adreste kullanıcı adı da kalmaz (A14, #16). Şifresiz HTTP'de
+    /// parolalı adres reddedilir: parola açık giderdi.
     pub(super) fn keep_ftp_password(&self, raw: String) -> Result<String, ManagerError> {
         let Ok(mut u) = url::Url::parse(&raw) else {
             return Ok(raw);
@@ -428,7 +429,12 @@ impl Manager {
         let Some(pass) = u.password().map(str::to_string) else {
             return Ok(raw);
         };
-        if !crate::ftp::is_ftp(u.scheme()) {
+        if u.scheme() == "http" {
+            return Err(ManagerError::Refused(
+                "Parola şifresiz HTTP'de gönderilmez; https:// ya da davs:// kullanın.".into(),
+            ));
+        }
+        if u.scheme() != "https" && !crate::ftp::is_ftp(u.scheme()) {
             return Ok(raw);
         }
         let dec = |s: &str| {

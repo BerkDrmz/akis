@@ -82,6 +82,7 @@ const USAGE: &str = "kullanım:
   akis stats [day|week|month|all] [--json]   indirme istatistikleri (#20)
   akis metered [--json]         ölçülü bağlantı (hotspot) durumu (#15)
   akis protocols [URL] [--json] HTTP/2 & Alt-Svc (H3) önbelleği / yoklama (#1)
+  akis s3-profile [set UÇ_NOKTA BÖLGE ERİŞİM_ANAHTARI [--path-style] | clear]   s3://kova/anahtar indirmeleri için profil; gizli anahtar AKIS_S3_SECRET ya da standart girdiden, anahtar deposuna (#16)
   akis wasm-run DOSYA.wasm URL [EXPORT] [--json]   yakıt sayaçlı WASM sanal alan (#29)
   akis zsync-manifest DOSYA SÜRÜM URL   AppImage/ikili 64 KiB delta manifesti (P06)
   akis wake-schedule [UNIX_SN] [--json] sistem uykudan uyandırma planı/listesi (E04)
@@ -165,6 +166,8 @@ pub(crate) struct Args {
     pub(crate) queue: bool,
     /// `torrent-get --files`: yalnızca bu dosya sıraları.
     pub(crate) torrent_files: Option<Vec<usize>>,
+    /// `s3-profile set --path-style`.
+    pub(crate) path_style: bool,
     pub(crate) dup: Option<DuplicatePolicy>,
     pub(crate) clear: bool,
     pub(crate) trust: bool,
@@ -234,6 +237,7 @@ fn parse(raw: &[String]) -> Args {
             "--sequential" => a.sequential = true,
             "--ftp-active" => a.ftp_active = true,
             "--queue" => a.queue = true,
+            "--path-style" => a.path_style = true,
             "--files" => {
                 let v = val();
                 let list: Result<Vec<usize>, _> =

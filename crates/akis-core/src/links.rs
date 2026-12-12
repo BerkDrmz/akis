@@ -141,14 +141,17 @@ pub fn classify(link: &str) -> Result<String, Unsupported> {
     }
     match url::Url::parse(target) {
         Ok(u)
-            if matches!(u.scheme(), "http" | "https" | "ftp" | "ftps" | "ftpes")
-                && u.host_str().is_some_and(|h| !h.is_empty()) =>
+            if matches!(
+                u.scheme(),
+                "http" | "https" | "ftp" | "ftps" | "ftpes" | "dav" | "davs" | "s3"
+            ) && u.host_str().is_some_and(|h| !h.is_empty()) =>
         {
             Ok(u.to_string())
         }
         Ok(_) => Err(Unsupported {
             link: target.to_string(),
-            reason: "Yalnızca http, https ve ftp adresleri indirilebilir".into(),
+            reason: "Yalnızca http, https, ftp, WebDAV (dav/davs) ve s3 adresleri indirilebilir"
+                .into(),
         }),
         Err(_) => Err(Unsupported {
             link: target.to_string(),

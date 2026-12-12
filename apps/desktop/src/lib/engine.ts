@@ -518,6 +518,14 @@ export interface PortMapStatus {
   error: string | null;
 }
 
+/** #16: S3 uyumlu depolama profili (gizli anahtar anahtar deposunda, burada yok). */
+export interface S3Profile {
+  endpoint: string;
+  region: string;
+  access_key: string;
+  path_style: boolean;
+}
+
 export interface TorrentSettings {
   seed_after_finish: boolean;
   seed_ratio_limit: number | null;
@@ -1442,6 +1450,9 @@ export const engine = {
   forgetLogin: (origin: string, pathPrefix?: string | null) =>
     invoke<void>("forget_login", { origin, pathPrefix: pathPrefix ?? null }),
   portableVaultUnlock: (passphrase: string) => invoke<boolean>("portable_vault_unlock", { passphrase }),
+  s3Profile: () => invoke<S3Profile | null>("s3_profile_get"),
+  setS3Profile: (profile: S3Profile, secret: string | null) => invoke<S3Profile>("s3_profile_set", { profile, secret }),
+  clearS3Profile: () => invoke<void>("s3_profile_clear"),
   debridAccounts: () => invoke<DebridAccount[]>("debrid_accounts"),
   debridSave: (provider: DebridProvider, label: string, apiKey: string, username?: string | null) =>
     invoke<DebridAccount>("debrid_save", { provider, label, apiKey, username: username ?? null }),

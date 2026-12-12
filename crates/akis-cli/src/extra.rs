@@ -43,10 +43,77 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "stats" => Some(cmd_stats(a)),
         "metered" => Some(cmd_metered(a)),
         "protocols" => Some(cmd_protocols(a).await),
+        "s3-profile" => Some(cmd_s3_profile(a)),
         "wasm-run" => Some(cmd_wasm_run(a)),
         "zsync-manifest" => Some(cmd_zsync_manifest(a)),
         "wake-schedule" => Some(cmd_wake_schedule(a)),
         _ => None,
+    }
+}
+
+fn cmd_s3_profile(a: &Args) -> i32 {
+    use akis_core::manager::cloud::S3Profile;
+    let m = open(a);
+    let show = |p: Option<S3Profile>| match p {
+        Some(p) if a.json => println!("{}", serde_json::to_string(&p).unwrap_or_default()),
+        Some(p) => println!(
+            "uç nokta: {}\nbölge: {}\nerişim anahtarı: {}\nyol biçimi: {}",
+            p.endpoint,
+            p.region,
+            p.access_key,
+            if p.path_style {
+                "uç/kova/anahtar"
+            } else {
+                "kova.uç/anahtar"
+            }
+        ),
+        None => println!("S3 profili yok"),
+    };
+    match a.positional.get(1).map(String::as_str) {
+        None => {
+            show(m.s3_profile());
+            0
+        }
+        Some("clear") => match m.clear_s3_profile() {
+            Ok(()) => {
+                println!("S3 profili silindi");
+                0
+            }
+            Err(e) => {
+                eprintln!("hata: {e}");
+                1
+            }
+        },
+        Some("set") => {
+            let [Some(endpoint), Some(region), Some(access_key)] =
+                [2, 3, 4].map(|i| a.positional.get(i).cloned())
+            else {
+                die("kullanım: akis s3-profile set UÇ_NOKTA BÖLGE ERİŞİM_ANAHTARI [--path-style]");
+            };
+            // Gizli anahtar komut satırında görünmesin: ortam değişkeni ya da standart girdi.
+            let secret = std::env::var("AKIS_S3_SECRET").ok().or_else(|| {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).ok()?;
+                Some(line.trim().to_string()).filter(|s| !s.is_empty())
+            });
+            let p = S3Profile {
+                endpoint,
+                region,
+                access_key,
+                path_style: a.path_style,
+            };
+            match m.set_s3_profile(p, secret.as_deref()) {
+                Ok(p) => {
+                    show(Some(p));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    1
+                }
+            }
+        }
+        Some(o) => die(&format!("bilinmeyen s3-profile işlemi: {o}")),
     }
 }
 
