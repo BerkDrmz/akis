@@ -1,6 +1,6 @@
 //! BitTorrent motoru uçtan uca (yalnızca 127.0.0.1): bağımsız yazılmış sahte paylaşıcıdan indirme,
 //! bozuk veri gönderen eş, dosya seçimi, yerel HTTP tracker üzerinden iki Akış arasında magnet
-//! (üst veri BEP 9) ile indirme ve paylaşma, yerel adres koruması.
+//! (üst veri BEP 9) ile indirme ve paylaşma, yerel adres koruması, WebSeed (BEP 19).
 
 use std::collections::HashMap;
 use std::fs;
@@ -322,6 +322,169 @@ async fn only_selected_file_is_written() {
         reqs < total_pieces * 2,
         "{reqs} istek, {total_pieces} parça"
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------------------
+// WebSeed (BEP 19): elle yazılmış Range destekli HTTP sunucusu.
+// ---------------------------------------------------------------------------
+
+/// `.torrent` köküne `url-list` ekler (info sözlüğü, dolayısıyla info hash değişmez).
+fn with_url_list(bytes: &[u8], url: &str) -> Vec<u8> {
+    assert_eq!(bytes[0], b'd');
+    let mut out = b"d8:url-list".to_vec();
+    out.extend_from_slice(format!("{}:{url}", url.len()).as_bytes());
+    out.extend_from_slice(&bytes[1..]);
+    out
+}
+
+/// `/ws/<ad>/<göreli yol>` adreslerini Range ile sunar; `corrupt` ise her yanıtın ilk baytı bozuk.
+async fn web_seed_server(
+    files: HashMap<String, Vec<u8>>,
+    corrupt: bool,
+) -> (SocketAddr, Arc<Mutex<usize>>) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let hits = Arc::new(Mutex::new(0usize));
+    let (files, hits2) = (Arc::new(files), hits.clone());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else {
+                return;
+            };
+            let (files, hits) = (files.clone(), hits2.clone());
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut tmp).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let range = head.lines().find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("range")
+                        .then(|| v.trim().to_string())
+                });
+                *hits.lock().unwrap() += 1;
+                let Some(body) = files.get(&path) else {
+                    let _ = s
+                        .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                        .await;
+                    return;
+                };
+                let (a, b) = range
+                    .as_deref()
+                    .and_then(|r| r.strip_prefix("bytes="))
+                    .and_then(|r| r.split_once('-'))
+                    .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+                    .unwrap();
+                let mut part = body[a..=b.min(body.len() - 1)].to_vec();
+                if corrupt {
+                    part[0] ^= 0xFF;
+                }
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\ncontent-length: {}\r\ncontent-range: bytes {a}-{}/{}\r\nconnection: close\r\n\r\n",
+                    part.len(),
+                    a + part.len() - 1,
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes()).await;
+                let _ = s.write_all(&part).await;
+            });
+        }
+    });
+    (addr, hits)
+}
+
+fn web_seed_files(name: &str, files: &[(String, Vec<u8>)]) -> HashMap<String, Vec<u8>> {
+    files
+        .iter()
+        .map(|(n, d)| (format!("/ws/{name}/{n}"), d.clone()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn downloads_from_web_seed_without_peers() {
+    let root = tmp("webseed");
+    let (src, files) = make_source(&root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(32 * 1024), false, None).unwrap();
+    let (ws, hits) = web_seed_server(web_seed_files(&meta.name, &files), false).await;
+    let bytes = with_url_list(&bytes, &format!("http://{ws}/ws/"));
+
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(&dl, local_hooks(true), false);
+    let r = m
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    assert_eq!(r.web_seeds, vec![format!("http://{ws}/ws/")]);
+    m.run_torrent_engine();
+    let done = wait_for(&m, r.id, 30, "WebSeed indirmesi", |t| {
+        t.state == TorrentState::Done
+    })
+    .await;
+    assert!(*hits.lock().unwrap() > 0);
+    assert!(done.error.is_none());
+    for f in &done.files {
+        let got = fs::read(done.file_disk_path(f)).unwrap();
+        let want = &files.iter().find(|(n, _)| *n == f.rel_path).unwrap().1;
+        assert!(got == **want, "{} içeriği aynı", f.rel_path);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn corrupt_web_seed_is_dropped_and_peer_finishes() {
+    let root = tmp("webseed-bad");
+    let (src, files) = make_source(&root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(32 * 1024), false, None).unwrap();
+    let order: Vec<String> = meta.files.iter().map(|f| f.rel_path.clone()).collect();
+    let content = Arc::new(concat(&files, &order));
+    let (ws, hits) = web_seed_server(web_seed_files(&meta.name, &files), true).await;
+    let bytes = with_url_list(&bytes, &format!("http://{ws}/ws/"));
+    let ih = hash20(&meta.info_hash);
+    let (good, _) = fake_seeder(ih, content, meta.piece_length as usize, false).await;
+
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(&dl, local_hooks(true), false);
+    let r = m
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    m.run_torrent_engine();
+    // WebSeed bozuk veri gönderip bırakılsın, sonra sağlam eş indirmeyi bitirsin.
+    let t0 = Instant::now();
+    loop {
+        let w = rec(&m, r.id)
+            .peers
+            .into_iter()
+            .find(|p| p.client.starts_with("WebSeed —"));
+        if w.is_some() {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "WebSeed bırakılmadı"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let after_drop = *hits.lock().unwrap();
+    add_peer_when_running(&m, r.id, good).await;
+    let done = wait_for(&m, r.id, 30, "eşten indirme", |t| {
+        t.state == TorrentState::Done
+    })
+    .await;
+    // Bırakıldıktan sonra en çok o an sürmekte olan istekler tamamlanır.
+    assert!(*hits.lock().unwrap() <= after_drop + 6);
+    for f in &done.files {
+        let got = fs::read(done.file_disk_path(f)).unwrap();
+        let want = &files.iter().find(|(n, _)| *n == f.rel_path).unwrap().1;
+        assert!(got == **want, "{} içeriği aynı", f.rel_path);
+    }
     let _ = fs::remove_dir_all(&root);
 }
 

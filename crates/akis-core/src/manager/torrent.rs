@@ -175,6 +175,9 @@ pub struct TorrentRecord {
     pub down_bps: u64,
     #[serde(default)]
     pub up_bps: u64,
+    /// BEP 19 WebSeed adresleri (`.torrent` `url-list` ya da magnet `ws`; SSRF denetimli).
+    #[serde(default)]
+    pub web_seeds: Vec<String>,
 }
 
 impl TorrentRecord {
@@ -405,8 +408,10 @@ impl Manager {
             private: false,
             down_bps: 0,
             up_bps: 0,
+            web_seeds: Vec::new(),
         };
         apply_meta(&mut rec, &meta, opts.selected_files.as_deref(), &cfg);
+        rec.web_seeds = self.allowed_web_seeds(&meta.web_seeds);
         list.insert(0, rec.clone());
         self.save_torrents(&list)?;
         Ok(rec)
@@ -434,6 +439,20 @@ impl Manager {
             }
         }
         trackers
+    }
+
+    /// BEP 19: Yalnızca herkese açık adresteki WebSeed'ler (test kancasıyla yerel adres de).
+    fn allowed_web_seeds(&self, urls: &[String]) -> Vec<String> {
+        let loopback = self.bt.allow_loopback();
+        urls.iter()
+            .filter(|u| {
+                is_allowed_tracker_url(u)
+                    || (loopback
+                        && (u.starts_with("http://127.0.0.1:")
+                            || u.starts_with("http://localhost:")))
+            })
+            .cloned()
+            .collect()
     }
 
     /// K01: Magnet URI'den yeni torrent ekler.
@@ -487,6 +506,7 @@ impl Manager {
             private: false,
             down_bps: 0,
             up_bps: 0,
+            web_seeds: self.allowed_web_seeds(&m.web_seeds),
         };
         list.insert(0, rec.clone());
         self.save_torrents(&list)?;

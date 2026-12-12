@@ -243,6 +243,9 @@ pub struct TorrentMeta {
     pub private: bool,
     pub comment: Option<String>,
     pub is_multi_file: bool,
+    /// BEP 19 `url-list`: parçaların HTTP(S) aynaları (WebSeed).
+    #[serde(default)]
+    pub web_seeds: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -252,6 +255,9 @@ pub struct MagnetLink {
     pub name: Option<String>,
     pub trackers: Vec<String>,
     pub exact_length: Option<u64>,
+    /// BEP 19 `ws`: WebSeed adresleri.
+    #[serde(default)]
+    pub web_seeds: Vec<String>,
 }
 
 /// K06/K08: Torrent içinden gelen adların güvenli disk yoluna çevrilip çevrilemeyeceğini denetler.
@@ -414,6 +420,22 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
 
     let private = info.get("private").and_then(|v| v.as_i64()) == Some(1);
     let comment = root.get("comment").and_then(|v| v.as_str());
+    let mut web_seeds = Vec::new();
+    match root.get("url-list") {
+        Some(BValue::List(l)) => {
+            for u in l {
+                if let Some(u) = u.as_str() {
+                    push_web_seed(&mut web_seeds, &u);
+                }
+            }
+        }
+        Some(v) => {
+            if let Some(u) = v.as_str() {
+                push_web_seed(&mut web_seeds, &u);
+            }
+        }
+        None => {}
+    }
     let piece_count = if !piece_hashes.is_empty() {
         piece_hashes.len()
     } else {
@@ -433,7 +455,24 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
         private,
         comment,
         is_multi_file,
+        web_seeds,
     })
+}
+
+/// En çok bu kadar WebSeed adresi saklanır (kötü niyetli torrent binlerce adres koyamasın).
+pub const MAX_WEB_SEEDS: usize = 8;
+
+/// Yalnızca `http(s)://` WebSeed adreslerini, tekrarsız ve sınırlı sayıda ekler.
+pub fn push_web_seed(out: &mut Vec<String>, raw: &str) {
+    let u = raw.trim();
+    let lower = u.to_ascii_lowercase();
+    if (lower.starts_with("http://") || lower.starts_with("https://"))
+        && u.len() <= 2048
+        && out.len() < MAX_WEB_SEEDS
+        && !out.iter().any(|x| x == u)
+    {
+        out.push(u.to_string());
+    }
 }
 
 /// Magnet URI çözümler (`btih` hex/base32 + `btmh` v2).
@@ -448,6 +487,7 @@ pub fn parse_magnet(raw: &str) -> Result<MagnetLink, String> {
     let mut name = None;
     let mut trackers = Vec::new();
     let mut exact_length = None;
+    let mut web_seeds = Vec::new();
 
     for (k, v) in u.query_pairs() {
         match k.as_ref() {
@@ -477,6 +517,7 @@ pub fn parse_magnet(raw: &str) -> Result<MagnetLink, String> {
                 }
             }
             "xl" => exact_length = v.parse::<u64>().ok(),
+            "ws" => push_web_seed(&mut web_seeds, &v),
             _ => {}
         }
     }
@@ -490,6 +531,7 @@ pub fn parse_magnet(raw: &str) -> Result<MagnetLink, String> {
         name,
         trackers,
         exact_length,
+        web_seeds,
     })
 }
 

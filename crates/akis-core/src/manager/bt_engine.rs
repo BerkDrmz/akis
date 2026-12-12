@@ -25,9 +25,10 @@ use tokio::task::{AbortHandle, JoinHandle};
 
 use super::Manager;
 use super::bencode::{
-    IpBlocklist, is_allowed_peer, is_allowed_tracker_url, parse_torrent, sha1_digest,
+    IpBlocklist, MAX_WEB_SEEDS, is_allowed_peer, is_allowed_tracker_url, parse_torrent, sha1_digest,
 };
 use super::bt_dht::{DEFAULT_BOOTSTRAP, Dht, DhtConfig};
+use super::bt_extra::resolve_webseed_urls;
 use super::bt_tracker::{AnnounceEvent, AnnounceRequest, AnnounceResponse, announce_http};
 use super::bt_udp::{UdpAnnounceOptions, announce_udp};
 use super::bt_wire::{
@@ -40,7 +41,7 @@ use super::torrent::{
     IDLE_SHUTDOWN_SECS, MAX_TORRENT_BYTES, TorrentPeer, TorrentRecord, TorrentSettings,
     TorrentState, TorrentTracker,
 };
-use crate::net::{Network, Proxy};
+use crate::net::{Network, Proxy, RedirectGuard};
 
 /// Torrent başına en çok bağlı eş.
 const MAX_PEERS: usize = 40;
@@ -180,6 +181,10 @@ struct PeerView {
     down_bps: u64,
     up_bps: u64,
     have: usize,
+    /// WebSeed görünümü: sunucu adı ve indirilen bayt (hız örneği bakım döngüsünde).
+    web: Option<String>,
+    web_total: u64,
+    web_sample: u64,
 }
 
 struct State {
@@ -406,6 +411,72 @@ impl State {
                         a.blocks[b] += 1;
                         out.push((*idx, begin, Self::block_len(&meta, *idx as usize, b)));
                     }
+                }
+            }
+        }
+        out
+    }
+
+    /// WebSeed için: ilk boştaki parçadan başlayarak ardışık parçalar (tek HTTP isteğinde
+    /// `max_bytes`a kadar; gidiş-dönüş başına daha çok veri).
+    fn pick_run(&mut self, max_bytes: u64) -> Vec<(u32, u32, u32)> {
+        let Some(meta) = self.meta.clone() else {
+            return Vec::new();
+        };
+        let n = self.have.len();
+        let free = |s: &Self, i: usize| {
+            s.wants(i) && !s.active.contains_key(&(i as u32)) && !s.verifying.contains(&(i as u32))
+        };
+        let Some(mut i) = (0..n).find(|&i| free(self, i)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut bytes = 0u64;
+        while i < n && free(self, i) && self.active.len() < self.max_active() {
+            let size = meta.piece_size(i) as usize;
+            if bytes > 0 && bytes + size as u64 > max_bytes {
+                break;
+            }
+            let blocks = size.div_ceil(BLOCK_LEN as usize);
+            for b in 0..blocks {
+                out.push((i as u32, b as u32 * BLOCK_LEN, Self::block_len(&meta, i, b)));
+            }
+            self.active.insert(
+                i as u32,
+                Active {
+                    blocks: vec![1; blocks],
+                    data: vec![0; size],
+                    left: blocks,
+                    from: HashSet::new(),
+                },
+            );
+            bytes += size as u64;
+            i += 1;
+        }
+        out
+    }
+
+    /// Yarım parçalarda kimsenin istemediği bloklar (bitiş kipi kopyası yok).
+    fn pick_free(&mut self, n: usize) -> Vec<(u32, u32, u32)> {
+        let Some(meta) = self.meta.clone() else {
+            return Vec::new();
+        };
+        let mut idxs: Vec<u32> = self.active.keys().copied().collect();
+        idxs.sort_unstable();
+        let mut out = Vec::new();
+        for idx in idxs {
+            let a = self.active.get_mut(&idx).unwrap();
+            for (b, slot) in a.blocks.iter_mut().enumerate() {
+                if out.len() >= n {
+                    return out;
+                }
+                if *slot == 0 {
+                    *slot = 1;
+                    out.push((
+                        idx,
+                        b as u32 * BLOCK_LEN,
+                        Self::block_len(&meta, idx as usize, b),
+                    ));
                 }
             }
         }
@@ -812,6 +883,8 @@ pub(super) struct Session {
     base_seeding: u64,
     blocklist: IpBlocklist,
     key: u32,
+    /// Kalıcı hata veren WebSeed'ler (anahtar); bu oturumda yeniden denenmez.
+    web_off: Mutex<HashSet<u64>>,
 }
 
 impl Session {
@@ -886,6 +959,16 @@ fn peer_list(st: &State) -> Vec<TorrentPeer> {
         .peers
         .values()
         .filter_map(|p| {
+            if let Some(host) = &p.web {
+                return Some(TorrentPeer {
+                    ip: host.clone(),
+                    port: 0,
+                    client: p.client.clone(),
+                    down_bps: p.down_bps,
+                    up_bps: 0,
+                    progress: 1.0,
+                });
+            }
             let a = p.addr?;
             Some(TorrentPeer {
                 ip: a.ip().to_string(),
@@ -1393,6 +1476,7 @@ impl Manager {
             base_seeding: rec.seeding_secs,
             blocklist: load_blocklist(cfg),
             key: u32::from_be_bytes(random_bytes::<4>()),
+            web_off: Mutex::new(HashSet::new()),
         });
         // Bilinen eşler (önceki duyurudan) yeniden denenir.
         sess.add_peers(
@@ -1411,6 +1495,17 @@ impl Manager {
         tasks.push(tokio::spawn(maintenance_loop(sess.clone(), self.clone())));
         if cfg.dht_enabled && !proxied {
             tasks.push(tokio::spawn(dht_loop(sess.clone(), self.clone(), incoming)));
+        }
+        for (slot, base) in rec.web_seeds.iter().take(MAX_WEB_SEEDS).enumerate() {
+            for worker in 0..WEBSEED_WORKERS {
+                tasks.push(tokio::spawn(webseed_loop(
+                    sess.clone(),
+                    self.clone(),
+                    slot,
+                    worker,
+                    base.clone(),
+                )));
+            }
         }
         sess.tasks.lock().unwrap().extend(tasks);
         Ok(())
@@ -1847,6 +1942,317 @@ async fn dht_loop(s: Arc<Session>, mgr: Arc<Manager>, incoming: bool) {
     }
 }
 
+// ============================================================================
+// WebSeed (BEP 19): parçaları HTTP(S) aynasından indirme
+// ============================================================================
+
+/// WebSeed görünümlerinin anahtarları (eş sayacıyla çakışmaz).
+const WEBSEED_KEY_BASE: u64 = 1 << 62;
+/// WebSeed adresi başına eşzamanlı istek.
+const WEBSEED_WORKERS: usize = 4;
+/// Tek istekte en çok bu kadar bayt (büyük parça bölünür).
+const WEBSEED_MAX_RUN: u64 = 4 * 1024 * 1024;
+const WEBSEED_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Torrentteki bir dosyanın konumu ve WebSeed'deki adresi.
+struct WebFile {
+    offset: u64,
+    len: u64,
+    url: String,
+}
+
+enum WebErr {
+    /// Geçici (ağ, 5xx, 429): beklenip yeniden denenir.
+    Retry(String),
+    /// Kalıcı (404, aralık desteği yok, bozuk veri): bu WebSeed bırakılır.
+    Fatal(String),
+}
+
+/// WebSeed ya da yönlendirme hedefi herkese açık bir HTTP(S) adresi mi?
+fn web_seed_allowed(u: &url::Url, loopback: bool) -> bool {
+    if !matches!(u.scheme(), "http" | "https") {
+        return false;
+    }
+    is_allowed_tracker_url(u.as_str())
+        || (loopback && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+}
+
+/// Seçicinin verdiği blokları torrent içinde ardışık aralıklara böler (parça sınırını
+/// aşabilir: bir parçanın son bloğunu sonraki parçanın ilk bloğu izliyorsa).
+fn contiguous_runs(blocks: &[(u32, u32, u32)], piece_len: u64) -> Vec<Vec<(u32, u32, u32)>> {
+    let mut runs: Vec<Vec<(u32, u32, u32)>> = Vec::new();
+    for &b in blocks {
+        let joins = |l: &(u32, u32, u32)| {
+            (l.0 == b.0 && l.1 + l.2 == b.1)
+                || (b.0 == l.0 + 1 && b.1 == 0 && u64::from(l.1 + l.2) == piece_len)
+        };
+        match runs.last_mut() {
+            Some(r) if r.last().is_some_and(joins) => r.push(b),
+            _ => runs.push(vec![b]),
+        }
+    }
+    runs
+}
+
+async fn webseed_loop(
+    s: Arc<Session>,
+    mgr: Arc<Manager>,
+    slot: usize,
+    worker: usize,
+    base: String,
+) {
+    let key = WEBSEED_KEY_BASE + slot as u64;
+    // Magnet'te üst veri gelene kadar bekle.
+    let meta = loop {
+        if s.stopped() {
+            return;
+        }
+        if let Some(m) = s.meta() {
+            break m;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    let Some(rec) = mgr.stored_torrents().into_iter().find(|t| t.id == s.id) else {
+        return;
+    };
+    let mut off = 0u64;
+    let files: Vec<WebFile> = rec
+        .files
+        .iter()
+        .map(|f| {
+            let url = resolve_webseed_urls(
+                std::slice::from_ref(&base),
+                &rec.name,
+                &f.rel_path,
+                rec.is_multi_file,
+            )
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+            let w = WebFile {
+                offset: off,
+                len: f.size,
+                url,
+            };
+            off += f.size;
+            w
+        })
+        .collect();
+    let loopback = s.hooks.allow_loopback;
+    let valid = off == meta.total
+        && files.iter().all(|f| {
+            f.len == 0 || url::Url::parse(&f.url).is_ok_and(|u| web_seed_allowed(&u, loopback))
+        });
+    if !valid {
+        return;
+    }
+    let guard: RedirectGuard = Arc::new(move |u: &url::Url| web_seed_allowed(u, loopback));
+    // Proxy açıkken WebSeed de proxy'den (adres sızmasın); değilse olağan ağ ayarı.
+    let net = if s.proxied {
+        s.net.clone()
+    } else {
+        mgr.network()
+    };
+    let Ok(client) = net.client_guarded(true, guard) else {
+        return;
+    };
+    if worker == 0 {
+        let host = url::Url::parse(&base)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_default();
+        s.st.lock().unwrap().peers.insert(
+            key,
+            PeerView {
+                client: "WebSeed".into(),
+                web: Some(host),
+                have: meta.count(),
+                ..Default::default()
+            },
+        );
+    }
+    let per_run = (WEBSEED_MAX_RUN.min(meta.piece_len) / u64::from(BLOCK_LEN)).max(1) as usize;
+    let mut backoff = Duration::from_secs(5);
+    loop {
+        if s.stopped() || s.web_off.lock().unwrap().contains(&key) {
+            return;
+        }
+        let blocks = {
+            let mut st = s.st.lock().unwrap();
+            if st.phase != Phase::Downloading || st.error.is_some() {
+                Vec::new()
+            } else {
+                // Önce ardışık yeni parçalar; kalmadıysa eşlerin bıraktığı boş bloklar.
+                let run = st.pick_run(WEBSEED_MAX_RUN);
+                if run.is_empty() {
+                    st.pick_free(per_run)
+                } else {
+                    run
+                }
+            }
+        };
+        if blocks.is_empty() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
+        let mut result = Ok(());
+        let mut done = 0usize;
+        for run in contiguous_runs(&blocks, meta.piece_len) {
+            let start = u64::from(run[0].0) * meta.piece_len + u64::from(run[0].1);
+            let len: u64 = run.iter().map(|b| u64::from(b.2)).sum();
+            let data = match webseed_fetch(&client, &files, start, len).await {
+                Ok(d) => d,
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            };
+            let mut at = 0usize;
+            for &(idx, begin, blen) in &run {
+                let chunk = &data[at..at + blen as usize];
+                at += blen as usize;
+                done += 1;
+                s.down_total.fetch_add(u64::from(blen), Ordering::Relaxed);
+                let wait = s.download.reserve(chunk.len());
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
+                let r = {
+                    let mut st = s.st.lock().unwrap();
+                    if let Some(v) = st.peers.get_mut(&key) {
+                        v.web_total += u64::from(blen);
+                    }
+                    st.on_block(idx, begin, chunk, key)
+                };
+                if let BlockResult::Complete(buf, from) = r {
+                    let sole = from == [key];
+                    if verify_piece(&s, &mgr, idx, buf, from).await.is_err() {
+                        return;
+                    }
+                    if sole && !s.st.lock().unwrap().have[idx as usize] {
+                        result = Err(WebErr::Fatal("WebSeed bozuk veri gönderdi".into()));
+                        break;
+                    }
+                }
+            }
+            if result.is_err() {
+                break;
+            }
+        }
+        match result {
+            Ok(()) => backoff = Duration::from_secs(5),
+            Err(e) => {
+                // Teslim edilmemiş bloklar başkasına (eşe ya da başka WebSeed'e) bırakılır.
+                {
+                    let mut st = s.st.lock().unwrap();
+                    for &(idx, begin, _) in blocks.iter().skip(done) {
+                        st.release(idx, begin);
+                    }
+                }
+                match e {
+                    WebErr::Fatal(msg) => {
+                        log::info!("torrent #{}: WebSeed bırakıldı ({base}): {msg}", s.id);
+                        s.web_off.lock().unwrap().insert(key);
+                        let mut st = s.st.lock().unwrap();
+                        if let Some(v) = st.peers.get_mut(&key) {
+                            v.client = format!("WebSeed — {msg}");
+                            v.down_bps = 0;
+                        }
+                        return;
+                    }
+                    WebErr::Retry(msg) => {
+                        log::debug!("torrent #{}: WebSeed geçici hata ({base}): {msg}", s.id);
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(Duration::from_secs(120));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Torrent içindeki `[start, start+len)` aralığını dosya dosya WebSeed'den indirir.
+async fn webseed_fetch(
+    client: &reqwest::Client,
+    files: &[WebFile],
+    start: u64,
+    len: u64,
+) -> Result<Vec<u8>, WebErr> {
+    let end = start + len;
+    let mut out = Vec::with_capacity(len as usize);
+    for f in files {
+        if f.len == 0 || f.offset + f.len <= start || f.offset >= end {
+            continue;
+        }
+        let a = start.max(f.offset) - f.offset;
+        let b = end.min(f.offset + f.len) - f.offset;
+        let r = tokio::time::timeout(WEBSEED_TIMEOUT, webseed_get(client, &f.url, a, b, &mut out))
+            .await;
+        match r {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => return Err(WebErr::Retry("zaman aşımı".into())),
+        }
+    }
+    if out.len() as u64 != len {
+        return Err(WebErr::Retry("eksik veri".into()));
+    }
+    Ok(out)
+}
+
+/// Tek dosyanın `[a, b)` aralığı; sunucu aralığı tam olarak döndürmeli.
+async fn webseed_get(
+    client: &reqwest::Client,
+    url: &str,
+    a: u64,
+    b: u64,
+    out: &mut Vec<u8>,
+) -> Result<(), WebErr> {
+    let want = (b - a) as usize;
+    let mut resp = client
+        .get(url)
+        .header(reqwest::header::RANGE, format!("bytes={a}-{}", b - 1))
+        .send()
+        .await
+        .map_err(|e| WebErr::Retry(e.to_string()))?;
+    let code = resp.status().as_u16();
+    match code {
+        206 => {
+            let first = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().strip_prefix("bytes "))
+                .and_then(|v| v.split('-').next())
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            if first != Some(a) {
+                return Err(WebErr::Fatal("sunucu yanlış aralık döndürdü".into()));
+            }
+        }
+        // Aralığı yok sayıp dosyanın tamamını gönderen sunucu: yalnızca baştan okunabilir.
+        200 if a == 0 => {}
+        200 => return Err(WebErr::Fatal("sunucu aralık isteğini desteklemiyor".into())),
+        408 | 429 | 500..=599 => return Err(WebErr::Retry(format!("HTTP {code}"))),
+        _ => return Err(WebErr::Fatal(format!("HTTP {code}"))),
+    }
+    let mut got = 0usize;
+    while got < want {
+        match resp.chunk().await {
+            Ok(Some(c)) => {
+                let take = (want - got).min(c.len());
+                out.extend_from_slice(&c[..take]);
+                got += take;
+            }
+            Ok(None) => break,
+            Err(e) => return Err(WebErr::Retry(e.to_string())),
+        }
+    }
+    if got < want {
+        return Err(WebErr::Retry("yanıt kısa kaldı".into()));
+    }
+    Ok(())
+}
+
 async fn maintenance_loop(s: Arc<Session>, mgr: Arc<Manager>) {
     let mut last_persist = Instant::now();
     loop {
@@ -1869,6 +2275,10 @@ async fn maintenance_loop(s: Arc<Session>, mgr: Arc<Manager>) {
             st.down_bps = ((d - d0) as f64 / dt) as u64;
             st.up_bps = ((u - u0) as f64 / dt) as u64;
             st.sample = (now, d, u);
+            for v in st.peers.values_mut().filter(|v| v.web.is_some()) {
+                v.down_bps = ((v.web_total - v.web_sample) as f64 / dt) as u64;
+                v.web_sample = v.web_total;
+            }
             // Bitti mi?
             if st.meta.is_some()
                 && st.phase == Phase::Downloading
@@ -2773,4 +3183,64 @@ async fn serve_uploads(s: &Arc<Session>, p: &mut Peer, out: &mut Vec<u8>) -> Res
         Message::Piece { index, begin, data }.encode(out);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manager::bencode::{parse_magnet, push_web_seed};
+
+    #[test]
+    fn web_seed_urls_are_filtered_and_capped() {
+        let mut v = Vec::new();
+        for u in [
+            "https://a.example/x",
+            "ftp://a.example/x",
+            "https://a.example/x",
+            "  http://b.example/  ",
+        ] {
+            push_web_seed(&mut v, u);
+        }
+        assert_eq!(v, vec!["https://a.example/x", "http://b.example/"]);
+        for i in 0..20 {
+            push_web_seed(&mut v, &format!("https://m{i}.example/"));
+        }
+        assert_eq!(v.len(), MAX_WEB_SEEDS);
+        let m = parse_magnet(
+            "magnet:?xt=urn:btih:e75a1a6b922815d64cfa9b8904208d3a85143495&ws=https%3A%2F%2Fmirror.example%2Fd.iso",
+        )
+        .unwrap();
+        assert_eq!(m.web_seeds, vec!["https://mirror.example/d.iso"]);
+    }
+
+    #[test]
+    fn web_seed_and_redirect_targets_must_be_public() {
+        let ok = |s: &str, lb: bool| web_seed_allowed(&url::Url::parse(s).unwrap(), lb);
+        assert!(ok("https://cdimage.example.org/a.iso", false));
+        assert!(!ok("http://192.168.1.1/a", false));
+        assert!(!ok("http://10.0.0.5/a", false));
+        assert!(!ok("http://127.0.0.1:8080/a", false));
+        assert!(!ok("http://router.local/a", false));
+        assert!(!ok("udp://tracker.example:80/a", false));
+        assert!(ok("http://127.0.0.1:8080/a", true));
+        assert!(!ok("http://192.168.1.1/a", true));
+    }
+
+    #[test]
+    fn runs_join_across_pieces_and_split_on_gap() {
+        let b = BLOCK_LEN;
+        let pl = u64::from(2 * b);
+        let runs = contiguous_runs(
+            &[(0, 0, b), (0, b, b), (1, 0, b), (1, 2 * b, 100), (3, 0, b)],
+            pl,
+        );
+        assert_eq!(
+            runs,
+            vec![
+                vec![(0, 0, b), (0, b, b), (1, 0, b)],
+                vec![(1, 2 * b, 100)],
+                vec![(3, 0, b)]
+            ]
+        );
+    }
 }

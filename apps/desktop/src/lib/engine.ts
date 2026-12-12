@@ -490,6 +490,8 @@ export interface TorrentRecord {
   /** Anlık hız (bayt/sn); yalnızca motor çalışırken dolu. */
   down_bps?: number;
   up_bps?: number;
+  /** BEP 19 WebSeed adresleri (HTTP aynaları). */
+  web_seeds?: string[];
 }
 
 export interface TorrentAddOptions {

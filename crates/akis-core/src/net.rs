@@ -343,11 +343,33 @@ impl Network {
         trusted: &[String],
         seen: Option<Seen>,
     ) -> Result<reqwest::Client, NetError> {
+        self.build_client(allow_insecure_http, trusted, seen, None)
+    }
+
+    /// Yönlendirme hedefi `guard`dan geçmezse izlenmez (güvenilmeyen kaynaktan gelen adresler
+    /// için, ör. torrent WebSeed'i: yerel ağa yönlendirilemesin).
+    pub fn client_guarded(
+        &self,
+        allow_insecure_http: bool,
+        guard: RedirectGuard,
+    ) -> Result<reqwest::Client, NetError> {
+        self.build_client(allow_insecure_http, &[], None, Some(guard))
+    }
+
+    fn build_client(
+        &self,
+        allow_insecure_http: bool,
+        trusted: &[String],
+        seen: Option<Seen>,
+        guard: Option<RedirectGuard>,
+    ) -> Result<reqwest::Client, NetError> {
         let policy = reqwest::redirect::Policy::custom(move |a| {
             if a.previous().len() >= 10 {
                 a.error("çok fazla yönlendirme")
             } else if !allow_insecure_http && a.url().scheme() != "https" {
                 a.error("HTTPS dışına yönlendirme reddedildi")
+            } else if guard.as_ref().is_some_and(|g| !g(a.url())) {
+                a.error("yerel / özel ağa yönlendirme reddedildi")
             } else {
                 a.follow()
             }
@@ -403,6 +425,9 @@ impl Network {
         b.build().map_err(|e| NetError::Client(e.to_string()))
     }
 }
+
+/// Yönlendirme hedefi denetimi (`true`: izlenebilir).
+pub type RedirectGuard = Arc<dyn Fn(&url::Url) -> bool + Send + Sync>;
 
 /// FTPS için TLS ayarı (A14): HTTP ile aynı kökler ve sertifika sabitleme, ALPN yok. Aynı
 /// ayar denetim ve veri bağlantısında kullanılır: oturum yeniden kullanımı (bazı sunucular

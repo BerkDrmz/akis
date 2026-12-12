@@ -609,9 +609,7 @@ export function TorrentDialog({
                       ) : (
                         active.peers.map((p) => (
                           <div key={`${p.ip}:${p.port}`} className="flex items-center justify-between py-1.5 font-mono">
-                            <span>
-                              {p.ip}:{p.port}
-                            </span>
+                            <span>{p.port ? `${p.ip}:${p.port}` : p.ip}</span>
                             <span className="text-muted-foreground">{p.client}</span>
                             <span className="tabular-nums text-muted-foreground">
                               ↓ {formatBytes(p.down_bps)}/s · ↑ {formatBytes(p.up_bps)}/s
@@ -697,6 +695,12 @@ export function TorrentDialog({
                         {stateText(active)}
                         {active.private ? ` · ${t("gizli torrent (DHT kapalı)", "private torrent (no DHT)")}` : ""}
                       </dd>
+                      {(active.web_seeds?.length ?? 0) > 0 && (
+                        <>
+                          <dt className="text-muted-foreground">WebSeed</dt>
+                          <dd className="break-all font-mono">{active.web_seeds?.join(", ")}</dd>
+                        </>
+                      )}
                       <dt className="text-muted-foreground">Info Hash (v1)</dt>
                       <dd className="font-mono break-all">{active.info_hash}</dd>
                       {active.info_hash_v2 && (
