@@ -1804,25 +1804,46 @@ async fn tracker_loop(s: Arc<Session>, mgr: Arc<Manager>) {
 }
 
 async fn dht_loop(s: Arc<Session>, mgr: Arc<Manager>, incoming: bool) {
-    // Üst veri gelince gizli torrent olduğu anlaşılırsa DHT kullanılmaz.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let Some(dht) = mgr.ensure_dht(s.port).await else {
         return;
     };
+    // Önyükleme bitmeden yapılan arama boş tabloyla boş döner: tablo dolsun (en çok 20 sn).
+    let t0 = Instant::now();
+    while dht.node_count() < 8 && t0.elapsed() < Duration::from_secs(20) {
+        if s.stopped() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let mut retry = Duration::from_secs(5);
     loop {
+        // Üst veri gelince gizli torrent olduğu anlaşılırsa DHT bırakılır.
         if s.stopped() || s.st.lock().unwrap().private {
             return;
         }
         let ann = incoming.then_some(s.port);
         let peers = dht.get_peers(s.info_hash, ann).await;
+        let found = !peers.is_empty();
         s.add_peers(peers);
         let few = s.book.lock().unwrap().connected.len() < 5;
-        tokio::time::sleep(if few {
+        let wait = if !few {
+            Duration::from_secs(300)
+        } else if found {
             Duration::from_secs(60)
         } else {
-            Duration::from_secs(300)
-        })
-        .await;
+            // Eş yoksa sık dene, giderek seyrelt (5, 10, 20, 40, 60 sn).
+            let w = retry;
+            retry = (retry * 2).min(Duration::from_secs(60));
+            if dht.node_count() < 8 {
+                let routers: Vec<String> =
+                    DEFAULT_BOOTSTRAP.iter().map(|r| r.to_string()).collect();
+                let routers = s.hooks.dht_bootstrap.clone().unwrap_or(routers);
+                dht.bootstrap(&routers).await;
+            }
+            w
+        };
+        tokio::time::sleep(wait).await;
     }
 }
 
