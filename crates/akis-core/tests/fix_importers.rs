@@ -8,13 +8,15 @@ use akis_core::manager::importers::{
     import_from_manager_text, vet_import_dir,
 };
 
-/// Her test kendi geçici klasöründe; içerik gerçekten dosyadan okunur.
+/// Her test kendi geçici klasöründe; içerik gerçekten dosyadan okunur. Ad süreç kimliği ve
+/// sayaçla tekil: paralel testler aynı zaman damgasını alıp birbirinin klasörünü silmesin.
 fn tmp_dir(tag: &str) -> PathBuf {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let d = std::env::temp_dir().join(format!("akis-fix-importers-{tag}-{stamp}"));
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!(
+        "akis-fix-importers-{tag}-{}-{n}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
