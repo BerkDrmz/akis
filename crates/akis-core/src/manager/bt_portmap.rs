@@ -266,29 +266,33 @@ pub async fn map_port(
     port: u16,
     prev: Option<&Mapping>,
 ) -> Result<Mapping, String> {
+    map_port_for(gateway, proto, port, prev, MAP_LIFETIME_SECS).await
+}
+
+/// `map_port`, istenen ömürle.
+pub async fn map_port_for(
+    gateway: SocketAddr,
+    proto: PortProto,
+    port: u16,
+    prev: Option<&Mapping>,
+    lifetime: u32,
+) -> Result<Mapping, String> {
     let external = prev.map_or(port, |m| m.external_port);
     match prev {
         Some(m) if m.pcp => {
-            return pcp_map(gateway, proto, port, external, MAP_LIFETIME_SECS, m.nonce).await;
+            return pcp_map(gateway, proto, port, external, lifetime, m.nonce).await;
         }
-        Some(_) => return natpmp_map(gateway, proto, port, external, MAP_LIFETIME_SECS).await,
+        Some(_) => return natpmp_map(gateway, proto, port, external, lifetime).await,
         None => {}
     }
-    match natpmp_map(gateway, proto, port, external, MAP_LIFETIME_SECS).await {
+    match natpmp_map(gateway, proto, port, external, lifetime).await {
         Ok(mut m) => {
             m.external_ip = natpmp_public_ip(gateway).await.map(IpAddr::V4);
             Ok(m)
         }
-        Err(e1) => pcp_map(
-            gateway,
-            proto,
-            port,
-            external,
-            MAP_LIFETIME_SECS,
-            random_nonce(),
-        )
-        .await
-        .map_err(|e2| format!("NAT-PMP: {e1}; PCP: {e2}")),
+        Err(e1) => pcp_map(gateway, proto, port, external, lifetime, random_nonce())
+            .await
+            .map_err(|e2| format!("NAT-PMP: {e1}; PCP: {e2}")),
     }
 }
 
@@ -326,6 +330,51 @@ mod tests {
         let win = "IPv4 Route Table\n===\nActive Routes:\nNetwork Destination        Netmask          Gateway       Interface  Metric\n          0.0.0.0          0.0.0.0      10.0.0.138      10.0.0.23     35\n===\n";
         assert_eq!(parse_route_print(win), Some(Ipv4Addr::new(10, 0, 0, 138)));
         assert_eq!(parse_route_get("gateway: link#5"), None);
+    }
+
+    /// Gerçek yönlendiricide kısa ömürlü eşleme ve silme (yalnızca elle:
+    /// `AKIS_LIVE_PORTMAP=1 cargo test -p akis-core --lib live_router -- --ignored --nocapture`).
+    /// Port dinlenmez; dış adres yazdırılmaz.
+    #[tokio::test]
+    #[ignore]
+    async fn live_router_map_and_unmap() {
+        if std::env::var("AKIS_LIVE_PORTMAP").as_deref() != Ok("1") {
+            return;
+        }
+        let gw = default_gateway().expect("NAT arkasında varsayılan ağ geçidi yok");
+        let gw = SocketAddr::new(gw.into(), PORTMAP_SERVER_PORT);
+        let port = 46881;
+        let t0 = std::time::Instant::now();
+        let m = map_port_for(gw, PortProto::Tcp, port, None, 120).await;
+        match &m {
+            Ok(m) => println!(
+                "eşlendi: {} {} -> dış {}, ömür {} sn, dış adres {}, {} ms",
+                if m.pcp { "PCP" } else { "NAT-PMP" },
+                m.internal_port,
+                m.external_port,
+                m.lifetime_secs,
+                if m.external_ip.is_some() {
+                    "alındı"
+                } else {
+                    "yok"
+                },
+                t0.elapsed().as_millis()
+            ),
+            Err(e) => println!("eşlenemedi: {e} ({} ms)", t0.elapsed().as_millis()),
+        }
+        if let Ok(m) = m {
+            let u = map_port_for(gw, PortProto::Udp, port, None, 120).await;
+            println!(
+                "UDP: {}",
+                u.as_ref()
+                    .map_or_else(|e| e.clone(), |u| format!("dış {}", u.external_port))
+            );
+            unmap_port(&m).await;
+            if let Ok(u) = u {
+                unmap_port(&u).await;
+            }
+            println!("silindi");
+        }
     }
 
     #[test]
