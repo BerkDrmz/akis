@@ -228,6 +228,17 @@ pub struct TorrentMetaFile {
     pub size: u64,
 }
 
+/// Saf v2 (BEP 52) parça özeti: parça katmanı girdisi ya da (dosya bir parçadan küçükse)
+/// dosyanın `pieces root`'u.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct V2Piece {
+    /// SHA-256 (hex).
+    pub hash: String,
+    /// `true`: özet dosyanın tüm Merkle köküdür.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_file: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TorrentMeta {
     pub info_hash: String,
@@ -246,6 +257,10 @@ pub struct TorrentMeta {
     /// BEP 19 `url-list`: parçaların HTTP(S) aynaları (WebSeed).
     #[serde(default)]
     pub web_seeds: Vec<String>,
+    /// Saf v2: parça başına özet (dosyalar parça sınırından başlar). Bir dosyanın parça katmanı
+    /// eksikse (magnet'ten gelen üst veri) boştur.
+    #[serde(default)]
+    pub v2_pieces: Vec<V2Piece>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -339,11 +354,15 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
         .get("file tree")
         .and_then(BValue::as_dict)
         .filter(|_| info.get("files").is_none() && info.get("length").is_none());
+    let mut v2_pieces = Vec::new();
     if let Some(tree) = v2_tree {
         let mut out = Vec::new();
         crate::manager::bt_extra::walk_file_tree(tree, &mut Vec::new(), &mut out)?;
         if out.is_empty() {
             return Err("Torrent `file tree` içinde dosya yok.".into());
+        }
+        if pieces_bytes.is_empty() {
+            v2_pieces = v2_piece_list(&root, &out, piece_length)?;
         }
         is_multi_file = !(out.len() == 1 && out[0].rel_path == name);
         for (idx, f) in out.into_iter().enumerate() {
@@ -438,6 +457,12 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
     }
     let piece_count = if !piece_hashes.is_empty() {
         piece_hashes.len()
+    } else if v2_tree.is_some() {
+        // Saf v2: her dosya kendi parçalarıyla (parça sınırından başlar).
+        files
+            .iter()
+            .map(|f| f.size.div_ceil(piece_length) as usize)
+            .sum()
     } else {
         total_size.div_ceil(piece_length) as usize
     };
@@ -456,7 +481,59 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
         comment,
         is_multi_file,
         web_seeds,
+        v2_pieces,
     })
+}
+
+/// Saf v2 parça listesi: dosya sırasıyla, bir parçadan büyük dosyalar için `piece layers`
+/// (kökle tutarlılığı denetlenir), küçük dosyalar için `pieces root`. Katman eksikse boş liste.
+fn v2_piece_list(
+    root: &BValue,
+    files: &[crate::manager::bt_extra::Bep52File],
+    piece_length: u64,
+) -> Result<Vec<V2Piece>, String> {
+    use crate::manager::bt_extra::root_from_piece_layer;
+    if !piece_length.is_power_of_two() || piece_length < 16 * 1024 {
+        return Err("v2 torrent parça boyutu 2'nin kuvveti ve en az 16 KiB olmalı.".into());
+    }
+    let layers = root.get("piece layers").and_then(BValue::as_dict);
+    let mut out = Vec::new();
+    for f in files {
+        if f.size == 0 {
+            continue;
+        }
+        let root_hex = f
+            .pieces_root_hex
+            .as_deref()
+            .ok_or("v2 torrentte dosyanın `pieces root`'u yok.")?;
+        if f.size <= piece_length {
+            out.push(V2Piece {
+                hash: root_hex.to_string(),
+                whole_file: true,
+            });
+            continue;
+        }
+        let root_bytes = hex::decode(root_hex).map_err(|e| e.to_string())?;
+        let Some(layer) = layers
+            .and_then(|l| l.get(root_bytes.as_slice()))
+            .and_then(BValue::as_bytes)
+        else {
+            return Ok(Vec::new());
+        };
+        let want = f.size.div_ceil(piece_length) as usize;
+        let (hashes, rest) = layer.as_chunks::<32>();
+        if !rest.is_empty() || hashes.len() != want {
+            return Err("v2 torrentte parça katmanı dosya boyutuyla uyuşmuyor.".into());
+        }
+        if root_from_piece_layer(hashes, piece_length as usize)[..] != root_bytes[..] {
+            return Err("v2 torrentte parça katmanı dosyanın köküyle uyuşmuyor.".into());
+        }
+        out.extend(hashes.iter().map(|h| V2Piece {
+            hash: hex::encode(h),
+            whole_file: false,
+        }));
+    }
+    Ok(out)
 }
 
 /// En çok bu kadar WebSeed adresi saklanır (kötü niyetli torrent binlerce adres koyamasın).

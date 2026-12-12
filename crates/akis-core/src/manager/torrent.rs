@@ -178,6 +178,9 @@ pub struct TorrentRecord {
     /// BEP 19 WebSeed adresleri (`.torrent` `url-list` ya da magnet `ws`; SSRF denetimli).
     #[serde(default)]
     pub web_seeds: Vec<String>,
+    /// Saf v2 (BEP 52) parça özetleri; doluysa dosyalar parça sınırından başlar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub v2_pieces: Vec<super::bencode::V2Piece>,
 }
 
 impl TorrentRecord {
@@ -409,6 +412,7 @@ impl Manager {
             down_bps: 0,
             up_bps: 0,
             web_seeds: Vec::new(),
+            v2_pieces: Vec::new(),
         };
         apply_meta(&mut rec, &meta, opts.selected_files.as_deref(), &cfg);
         rec.web_seeds = self.allowed_web_seeds(&meta.web_seeds);
@@ -507,6 +511,7 @@ impl Manager {
             down_bps: 0,
             up_bps: 0,
             web_seeds: self.allowed_web_seeds(&m.web_seeds),
+            v2_pieces: Vec::new(),
         };
         list.insert(0, rec.clone());
         self.save_torrents(&list)?;
@@ -774,6 +779,7 @@ pub(super) fn apply_meta(
     rec.piece_count = meta.piece_count;
     rec.pieces_have = vec![false; meta.piece_count];
     rec.piece_hashes_hex = meta.piece_hashes.iter().map(hex::encode).collect();
+    rec.v2_pieces = meta.v2_pieces.clone();
     rec.is_multi_file = meta.is_multi_file;
     rec.private = meta.private;
     rec.downloaded_bytes = 0;
@@ -814,6 +820,9 @@ pub(super) fn apply_meta(
 
 /// Diskteki torrent dosyalarını `OpenFilePool` bütçesi içinde gerçek SHA-1 parça özetleriyle doğrular.
 fn verify_torrent_on_disk(rec: &mut TorrentRecord, max_open_files: usize) -> Result<(), String> {
+    if rec.piece_length > 0 && rec.piece_hashes_hex.is_empty() && !rec.v2_pieces.is_empty() {
+        return verify_v2_on_disk(rec, max_open_files);
+    }
     if rec.piece_length == 0 || rec.piece_hashes_hex.is_empty() {
         return Ok(());
     }
@@ -866,6 +875,58 @@ fn verify_torrent_on_disk(rec: &mut TorrentRecord, max_open_files: usize) -> Res
         }
     }
 
+    rec.pieces_have = have;
+    rec.downloaded_bytes = verified_bytes;
+    if verified_bytes >= rec.total_size && rec.total_size > 0 {
+        rec.state = TorrentState::Done;
+        for f in &mut rec.files {
+            f.completed_bytes = f.size;
+        }
+    }
+    Ok(())
+}
+
+/// Saf v2: her dosya kendi parçalarıyla SHA-256 Merkle özetine göre doğrulanır.
+fn verify_v2_on_disk(rec: &mut TorrentRecord, max_open_files: usize) -> Result<(), String> {
+    use super::bt_extra::{merkle_root_bep52, piece_hash_v2};
+    let pl = rec.piece_length;
+    let mut pool = OpenFilePool::new(max_open_files);
+    let mut have = vec![false; rec.v2_pieces.len()];
+    let mut verified_bytes = 0u64;
+    let mut pidx = 0usize;
+    let mut buf = Vec::new();
+    let files: Vec<(u64, PathBuf)> = rec
+        .files
+        .iter()
+        .map(|f| (f.size, rec.file_disk_path(f)))
+        .collect();
+    for (size, path) in files {
+        let mut off = 0u64;
+        while off < size {
+            let Some(want) = rec.v2_pieces.get(pidx) else {
+                return Err("v2 parça sayısı dosyalarla uyuşmuyor.".into());
+            };
+            let len = (size - off).min(pl) as usize;
+            buf.clear();
+            buf.resize(len, 0);
+            let read = pool.open_read(&path).is_ok_and(|f| {
+                f.seek(SeekFrom::Start(off)).is_ok() && f.read_exact(&mut buf).is_ok()
+            });
+            if read {
+                let got = if want.whole_file {
+                    merkle_root_bep52(&buf)
+                } else {
+                    piece_hash_v2(&buf, pl as usize)
+                };
+                if hex::encode(got).eq_ignore_ascii_case(&want.hash) {
+                    have[pidx] = true;
+                    verified_bytes = verified_bytes.saturating_add(len as u64);
+                }
+            }
+            off += len as u64;
+            pidx += 1;
+        }
+    }
     rec.pieces_have = have;
     rec.downloaded_bytes = verified_bytes;
     if verified_bytes >= rec.total_size && rec.total_size > 0 {

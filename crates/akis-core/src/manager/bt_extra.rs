@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
@@ -105,6 +105,37 @@ pub fn merkle_root_bep52(data: &[u8]) -> [u8; 32] {
     merkle_root_from_leaves(leaves)
 }
 
+/// BEP 52: tek parçanın katman özeti (16 KiB yaprakları parça genişliğine sıfırla doldurulur).
+pub fn piece_hash_v2(data: &[u8], piece_length: usize) -> [u8; 32] {
+    let bpp = (piece_length / BEP52_BLOCK_SIZE).max(1);
+    let mut leaves: Vec<[u8; 32]> = data.chunks(BEP52_BLOCK_SIZE).map(sha256_bytes).collect();
+    leaves.resize(bpp.max(leaves.len()), [0u8; 32]);
+    merkle_root_from_leaves(leaves)
+}
+
+/// BEP 52: parça katmanından dosyanın `pieces root`'u (katman, sıfır yapraklı parça ağacının
+/// köküyle ikinin kuvvetine doldurulur).
+pub fn root_from_piece_layer(layer: &[[u8; 32]], piece_length: usize) -> [u8; 32] {
+    let bpp = (piece_length / BEP52_BLOCK_SIZE).max(1);
+    let pad = merkle_root_from_leaves(vec![[0u8; 32]; bpp]);
+    let mut nodes = layer.to_vec();
+    nodes.resize(layer.len().next_power_of_two().max(1), pad);
+    while nodes.len() > 1 {
+        nodes = nodes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| {
+                let mut h = Sha256::new();
+                h.update(p[0]);
+                h.update(p[1]);
+                h.finalize().into()
+            })
+            .collect();
+    }
+    nodes[0]
+}
+
 /// BEP 52: `piece_length` boyutlu her parça için 16 KiB alt-ağaç köklerini (`piece layers`) hesaplar.
 pub fn compute_piece_layer(data: &[u8], piece_length: usize) -> Vec<[u8; 32]> {
     if data.is_empty() || piece_length < BEP52_BLOCK_SIZE {
@@ -129,8 +160,14 @@ pub fn create_bep52_torrent(
     piece_length: u64,
     hybrid: bool,
 ) -> Result<Vec<u8>, String> {
+    if source.is_dir() {
+        if hybrid || !webseeds.is_empty() {
+            return Err("Klasörden yalnızca saf v2 (WebSeed'siz) oluşturulabilir.".into());
+        }
+        return create_bep52_dir_torrent(source, trackers, piece_length);
+    }
     if !source.is_file() {
-        return Err("BEP 52 oluşturucu şimdilik tek dosya kaynağını destekler.".into());
+        return Err("BEP 52 kaynağı bulunamadı.".into());
     }
     let piece_len = piece_length.max(BEP52_BLOCK_SIZE as u64);
     if !piece_len.is_power_of_two() {
@@ -206,6 +243,93 @@ pub fn create_bep52_torrent(
         top.insert(b"piece layers".to_vec(), BValue::Dict(layers_dict));
     }
 
+    Ok(encode_bencode(&BValue::Dict(top)))
+}
+
+/// Klasörden saf v2 `.torrent` (dosyalar `file tree` sırasıyla, her biri parça sınırından).
+fn create_bep52_dir_torrent(
+    source: &Path,
+    trackers: &[String],
+    piece_length: u64,
+) -> Result<Vec<u8>, String> {
+    let piece_len = piece_length.max(BEP52_BLOCK_SIZE as u64);
+    if !piece_len.is_power_of_two() {
+        return Err("BEP 52 parça boyutu 2'nin kuvveti (>= 16 KiB) olmalıdır.".into());
+    }
+    let name = source
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Geçersiz klasör adı")?
+        .to_string();
+    fn collect(
+        dir: &Path,
+        base: &Path,
+        out: &mut Vec<(Vec<String>, PathBuf)>,
+    ) -> Result<(), String> {
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let p = e.path();
+            if p.is_dir() {
+                collect(&p, base, out)?;
+            } else if p.is_file() {
+                let rel = p.strip_prefix(base).map_err(|e| e.to_string())?;
+                let segs = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                out.push((segs, p));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    collect(source, source, &mut files)?;
+    let mut tree: BTreeMap<Vec<u8>, BValue> = BTreeMap::new();
+    let mut layers = BTreeMap::new();
+    for (segs, path) in &files {
+        let data = fs::read(path).map_err(|e| format!("Kaynak dosya okunamadı: {e}"))?;
+        let mut leaf = BTreeMap::new();
+        leaf.insert(b"length".to_vec(), BValue::Int(data.len() as i64));
+        if !data.is_empty() {
+            let root = merkle_root_bep52(&data);
+            leaf.insert(b"pieces root".to_vec(), BValue::Bytes(root.to_vec()));
+            if data.len() as u64 > piece_len {
+                let layer: Vec<u8> = compute_piece_layer(&data, piece_len as usize).concat();
+                layers.insert(root.to_vec(), BValue::Bytes(layer));
+            }
+        }
+        let mut node = &mut tree;
+        for seg in segs {
+            let e = node
+                .entry(seg.as_bytes().to_vec())
+                .or_insert_with(|| BValue::Dict(BTreeMap::new()));
+            let BValue::Dict(d) = e else {
+                return Err("file tree çakışması".into());
+            };
+            node = d;
+        }
+        node.insert(Vec::new(), BValue::Dict(leaf));
+    }
+    let mut info = BTreeMap::new();
+    info.insert(b"file tree".to_vec(), BValue::Dict(tree));
+    info.insert(b"meta version".to_vec(), BValue::Int(2));
+    info.insert(b"name".to_vec(), BValue::Bytes(name.into_bytes()));
+    info.insert(b"piece length".to_vec(), BValue::Int(piece_len as i64));
+    let mut top = BTreeMap::new();
+    if let Some(first) = trackers.first() {
+        top.insert(
+            b"announce".to_vec(),
+            BValue::Bytes(first.as_bytes().to_vec()),
+        );
+    }
+    top.insert(b"info".to_vec(), BValue::Dict(info));
+    if !layers.is_empty() {
+        top.insert(b"piece layers".to_vec(), BValue::Dict(layers));
+    }
     Ok(encode_bencode(&BValue::Dict(top)))
 }
 

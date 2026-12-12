@@ -1183,3 +1183,79 @@ async fn honest_peer_survives_mixed_corrupt_pieces() {
     assert_eq!(done.downloaded_bytes, meta.total_size);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Saf v2 (BEP 52) torrent: dosyalar parça sınırından başlar, parçalar SHA-256 Merkle
+/// özetiyle (büyük dosyada parça katmanı, küçük dosyada dosya kökü) doğrulanır.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn downloads_pure_v2_torrent_and_rechecks() {
+    use akis_core::manager::bencode::parse_torrent;
+    use akis_core::manager::bt_extra::create_bep52_torrent;
+    let root = tmp("v2");
+    let (src, files) = make_source(&root);
+    let pl = 64 * 1024usize;
+    let bytes = create_bep52_torrent(&src, &[], &[], pl as u64, false).unwrap();
+    let meta = parse_torrent(&bytes).unwrap();
+    assert!(meta.piece_hashes.is_empty(), "saf v2");
+    // a.bin 3 parça, alt/b.bin 2, c.txt (< parça) 1: dosya kökü.
+    assert_eq!(meta.piece_count, 6);
+    assert_eq!(meta.v2_pieces.len(), 6);
+    assert_eq!(meta.v2_pieces.iter().filter(|p| p.whole_file).count(), 1);
+    // Eşin gördüğü adres alanı: her dosya parça sınırına hizalı.
+    let map: HashMap<&str, &Vec<u8>> = files.iter().map(|(n, d)| (n.as_str(), d)).collect();
+    let mut content = Vec::new();
+    for (i, f) in meta.files.iter().enumerate() {
+        content.extend_from_slice(map[f.rel_path.as_str()]);
+        if i + 1 < meta.files.len() {
+            content.resize(content.len().div_ceil(pl) * pl, 0);
+        }
+    }
+    let ih = hash20(&meta.info_hash);
+    assert_eq!(
+        meta.info_hash,
+        meta.info_hash_v2.as_deref().unwrap()[..40],
+        "eşler SHA-256'nın ilk 20 baytıyla tanır"
+    );
+    let (good, good_log) = fake_seeder(ih, Arc::new(content), pl, false).await;
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(&dl, local_hooks(true), false);
+    let r = m
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    m.run_torrent_engine();
+    add_peer_when_running(&m, r.id, good).await;
+    let done = wait_for(&m, r.id, 30, "v2 indirme", |t| {
+        t.state == TorrentState::Done
+    })
+    .await;
+    assert!(good_log.lock().unwrap().requests > 0);
+    assert_eq!(done.downloaded_bytes, meta.total_size);
+    for f in &done.files {
+        assert_eq!(f.completed_bytes, f.size, "{}", f.rel_path);
+        let got = fs::read(done.file_disk_path(f)).unwrap();
+        assert!(
+            got == *map[f.rel_path.as_str()],
+            "{} içeriği aynı",
+            f.rel_path
+        );
+    }
+    // Yeniden denetleme v2 özetleriyle: bozulan dosyanın parçası düşer.
+    let b = done
+        .files
+        .iter()
+        .find(|f| f.rel_path == "alt/b.bin")
+        .unwrap();
+    let path = done.file_disk_path(b);
+    let mut d = fs::read(&path).unwrap();
+    d[10] ^= 0xFF;
+    fs::write(&path, d).unwrap();
+    let again = m.recheck_torrent(r.id).unwrap();
+    assert_eq!(
+        again.pieces_have.iter().filter(|h| !**h).count(),
+        1,
+        "{:?}",
+        again.pieces_have
+    );
+    assert_eq!(again.downloaded_bytes, meta.total_size - pl as u64);
+    let _ = fs::remove_dir_all(&root);
+}

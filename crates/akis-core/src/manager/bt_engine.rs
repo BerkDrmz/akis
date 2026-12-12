@@ -28,7 +28,7 @@ use super::bencode::{
     IpBlocklist, MAX_WEB_SEEDS, is_allowed_peer, is_allowed_tracker_url, parse_torrent, sha1_digest,
 };
 use super::bt_dht::{DEFAULT_BOOTSTRAP, Dht, DhtConfig};
-use super::bt_extra::{PortProto, resolve_webseed_urls};
+use super::bt_extra::{PortProto, merkle_root_bep52, piece_hash_v2, resolve_webseed_urls};
 use super::bt_portmap::{
     MAP_LIFETIME_SECS, Mapping, PORTMAP_SERVER_PORT, PortMapStatus, default_gateway, map_port,
     unmap_port,
@@ -169,19 +169,116 @@ impl BtEngine {
 #[derive(Debug)]
 struct Meta {
     piece_len: u64,
+    /// Parça adres alanının sonu (v2'de dosyalar parça sınırından başladığı için boşluklu).
     total: u64,
+    /// Gerçek veri boyutu.
+    bytes: u64,
     hashes: Vec<[u8; 20]>,
+    /// Saf v2: parça başına (SHA-256, tüm dosyanın kökü mü) ve parça boyutu.
+    v2: Vec<([u8; 32], bool)>,
+    sizes: Vec<u32>,
 }
 
 impl Meta {
     fn count(&self) -> usize {
-        self.hashes.len()
+        if self.v2.is_empty() {
+            self.hashes.len()
+        } else {
+            self.v2.len()
+        }
     }
 
     fn piece_size(&self, i: usize) -> u32 {
+        if let Some(s) = self.sizes.get(i) {
+            return *s;
+        }
         let start = i as u64 * self.piece_len;
         (self.total.saturating_sub(start)).min(self.piece_len) as u32
     }
+
+    fn is_v2(&self) -> bool {
+        !self.v2.is_empty()
+    }
+
+    /// Kayıttan parça bilgisi (v1 SHA-1 ya da saf v2 SHA-256).
+    fn from_record(rec: &TorrentRecord) -> Result<Self, String> {
+        if rec.piece_length == 0 {
+            return Err("Torrentin parça boyutu yok.".into());
+        }
+        if rec.piece_hashes_hex.len() == rec.piece_count {
+            let hashes: Option<Vec<[u8; 20]>> = rec
+                .piece_hashes_hex
+                .iter()
+                .map(|h| hash_from_hex(h))
+                .collect();
+            return Ok(Self {
+                piece_len: rec.piece_length,
+                total: rec.total_size,
+                bytes: rec.total_size,
+                hashes: hashes.ok_or("Parça özetleri bozuk.")?,
+                v2: Vec::new(),
+                sizes: Vec::new(),
+            });
+        }
+        if rec.v2_pieces.len() != rec.piece_count || rec.piece_count == 0 {
+            return Err(if rec.info_hash_v2.is_some() {
+                "Bu v2 torrentin parça katmanları yok (magnet'ten gelen üst veride bulunmaz; \
+                 BEP 52 özet isteği henüz yok). .torrent dosyasıyla ekleyin."
+                    .into()
+            } else {
+                "Bu torrentin parça özetleri yok.".into()
+            });
+        }
+        let mut v2 = Vec::with_capacity(rec.v2_pieces.len());
+        for p in &rec.v2_pieces {
+            let h: [u8; 32] = hex::decode(&p.hash)
+                .ok()
+                .and_then(|v| v.try_into().ok())
+                .ok_or("v2 parça özeti bozuk.")?;
+            v2.push((h, p.whole_file));
+        }
+        let pl = rec.piece_length;
+        let mut sizes = Vec::with_capacity(v2.len());
+        for f in &rec.files {
+            let mut left = f.size;
+            while left > 0 {
+                let n = left.min(pl);
+                sizes.push(n as u32);
+                left -= n;
+            }
+        }
+        if sizes.len() != v2.len() {
+            return Err("v2 parça sayısı dosyalarla uyuşmuyor.".into());
+        }
+        let total = (sizes.len() as u64).saturating_sub(1) * pl
+            + u64::from(sizes.last().copied().unwrap_or(0));
+        Ok(Self {
+            piece_len: pl,
+            total,
+            bytes: rec.total_size,
+            hashes: Vec::new(),
+            v2,
+            sizes,
+        })
+    }
+}
+
+/// Dosyaların parça adres alanındaki başlangıçları (saf v2'de parça sınırına hizalı).
+fn file_starts(rec: &TorrentRecord) -> Vec<u64> {
+    let aligned = !rec.v2_pieces.is_empty() && rec.piece_length > 0;
+    let mut off = 0u64;
+    rec.files
+        .iter()
+        .map(|f| {
+            let start = off;
+            off += if aligned {
+                f.size.div_ceil(rec.piece_length) * rec.piece_length
+            } else {
+                f.size
+            };
+            start
+        })
+        .collect()
 }
 
 struct Active {
@@ -733,20 +830,16 @@ impl Files {
 }
 
 fn spans_from(rec: &TorrentRecord) -> Vec<Span> {
-    let mut off = 0u64;
     rec.files
         .iter()
-        .map(|f| {
-            let s = Span {
-                index: f.index,
-                offset: off,
-                len: f.size,
-                path: rec.file_disk_path(f),
-                selected: f.selected,
-                owned: f.owned_by_akis,
-            };
-            off += f.size;
-            s
+        .zip(file_starts(rec))
+        .map(|(f, offset)| Span {
+            index: f.index,
+            offset,
+            len: f.size,
+            path: rec.file_disk_path(f),
+            selected: f.selected,
+            owned: f.owned_by_akis,
         })
         .collect()
 }
@@ -1496,22 +1589,7 @@ impl Manager {
         st.private = rec.private;
         let mut spans = Vec::new();
         if rec.piece_count > 0 {
-            if rec.piece_hashes_hex.len() != rec.piece_count || rec.piece_length == 0 {
-                return Err(
-                    "Bu torrentin SHA-1 parça özetleri yok (yalnızca v2 torrent); henüz indirilemiyor."
-                        .into(),
-                );
-            }
-            let hashes: Option<Vec<[u8; 20]>> = rec
-                .piece_hashes_hex
-                .iter()
-                .map(|h| hash_from_hex(h))
-                .collect();
-            let meta = Arc::new(Meta {
-                piece_len: rec.piece_length,
-                total: rec.total_size,
-                hashes: hashes.ok_or("Parça özetleri bozuk.")?,
-            });
+            let meta = Arc::new(Meta::from_record(rec)?);
             spans = spans_from(rec);
             let mut have = rec.pieces_have.clone();
             // Dışarıda silinmiş dosyaların parçaları artık yok sayılır.
@@ -1707,10 +1785,9 @@ impl Manager {
                 && rec.piece_count == have.len()
             {
                 // Dosya başına tamamlanan bayt.
-                let mut off = 0u64;
-                for f in rec.files.iter_mut() {
-                    let (a, b) = (off, off + f.size);
-                    off = b;
+                let starts = file_starts(rec);
+                for (f, a) in rec.files.iter_mut().zip(starts) {
+                    let b = a + f.size;
                     let mut done = 0u64;
                     if f.size > 0 {
                         let first = (a / meta.piece_len) as usize;
@@ -1802,7 +1879,7 @@ fn load_blocklist(cfg: &TorrentSettings) -> IpBlocklist {
 fn announce_request(s: &Session, event: AnnounceEvent) -> AnnounceRequest {
     let st = s.st.lock().unwrap();
     let left = match &st.meta {
-        Some(m) => m.total.saturating_sub(st.verified_bytes),
+        Some(m) => m.bytes.saturating_sub(st.verified_bytes),
         None => 16 * 1024,
     };
     AnnounceRequest {
@@ -2219,7 +2296,9 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
         })
         .collect();
     let loopback = s.hooks.allow_loopback;
-    let valid = off == meta.total
+    // Saf v2'de dosyalar parça sınırından başlar; WebSeed adreslemesi desteklenmez.
+    let valid = !meta.is_v2()
+        && off == meta.total
         && files.iter().all(|f| {
             f.len == 0 || url::Url::parse(&f.url).is_ok_and(|u| web_seed_allowed(&u, loopback))
         });
@@ -2484,7 +2563,7 @@ async fn maintenance_loop(s: Arc<Session>, mgr: Arc<Manager>) {
                     .collect();
             }
             if let Phase::Seeding(since) = st.phase {
-                let total = st.meta.as_ref().map_or(1, |m| m.total.max(1));
+                let total = st.meta.as_ref().map_or(1, |m| m.bytes.max(1));
                 let ratio =
                     (s.base_uploaded + s.up_total.load(Ordering::Relaxed)) as f64 / total as f64;
                 let secs = s.base_seeding + since.elapsed().as_secs();
@@ -2980,16 +3059,23 @@ async fn verify_piece(
     from: Vec<u64>,
 ) -> Result<(), String> {
     let Some(meta) = s.meta() else { return Ok(()) };
-    let expected = meta.hashes[index as usize];
+    let expected = meta.hashes.get(index as usize).copied().unwrap_or_default();
     let offset = u64::from(index) * meta.piece_len;
     let block_hashes = |data: &[u8]| -> Vec<[u8; 20]> {
         data.chunks(BLOCK_LEN as usize).map(sha1_digest).collect()
     };
     let suspects = s.suspect.lock().unwrap().remove(&index);
     let s2 = s.clone();
+    let v2 = meta.v2.get(index as usize).copied();
+    let piece_len = meta.piece_len as usize;
     let r = tokio::task::spawn_blocking(move || -> io::Result<Checked> {
         let hashes = block_hashes(&data);
-        if sha1_digest(&data) != expected {
+        let ok = match v2 {
+            Some((h, true)) => merkle_root_bep52(&data) == h,
+            Some((h, false)) => piece_hash_v2(&data, piece_len) == h,
+            None => sha1_digest(&data) == expected,
+        };
+        if !ok {
             return Ok((None, hashes));
         }
         s2.files
@@ -3231,21 +3317,19 @@ fn install_metadata(s: &Session, mgr: &Manager, info: Vec<u8>) -> Result<(), Str
     wrapped.extend_from_slice(&info);
     wrapped.push(b'e');
     let meta = parse_torrent(&wrapped)?;
-    if meta.piece_hashes.is_empty() {
-        s.fail("Bu torrent yalnızca v2; SHA-1 parça özetleri olmadan henüz indirilemiyor.".into());
-        return Err("v2".into());
-    }
     let cfg = s.cfg.read().unwrap().clone();
     let rec = mgr
         .update_torrent(s.id, |rec| {
             super::torrent::apply_meta(rec, &meta, None, &cfg)
         })
         .ok_or("Torrent kaydı bulunamadı.")?;
-    let m = Arc::new(Meta {
-        piece_len: meta.piece_length,
-        total: meta.total_size,
-        hashes: meta.piece_hashes.clone(),
-    });
+    let m = match Meta::from_record(&rec) {
+        Ok(m) => Arc::new(m),
+        Err(e) => {
+            s.fail(e.clone());
+            return Err(e);
+        }
+    };
     let spans = spans_from(&rec);
     let wanted = wanted_from(&m, &spans);
     s.files.lock().unwrap().spans = spans;
