@@ -1,11 +1,14 @@
 //! K06 / #17: Yönlendiricide port açma: NAT-PMP (RFC 6886), olmazsa PCP (RFC 6887).
 //!
+//! Hiçbiri yoksa UPnP IGD (`bt_upnp`) denenir.
+//!
 //! Ağ geçidi işletim sisteminin varsayılan yolundan bulunur (yalnızca özel ağ adresi: NAT
 //! yoksa istek gönderilmez). İstekler bağlı (`connect`) UDP soketinden gider: çekirdek yalnızca
 //! ağ geçidinden gelen yanıtı verir, ağdaki başka bir cihaz sahte yanıt veremez. Kayıp pakete
 //! karşı 250 ms'den başlayıp ikiye katlanarak dört kez gönderilir (RFC 6886 §3.1).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +18,7 @@ use super::bt_extra::{
     PortProto, decode_natpmp_map_resp, decode_natpmp_public_addr_resp, decode_pcp_map_resp,
     encode_natpmp_map_req, encode_natpmp_public_addr_req, encode_pcp_map_req,
 };
+use super::bt_upnp::{self, UpnpError, UpnpService};
 
 /// NAT-PMP ve PCP sunucu kapısı.
 pub const PORTMAP_SERVER_PORT: u16 = 5351;
@@ -39,11 +43,19 @@ pub struct PortMapStatus {
     pub error: Option<String>,
 }
 
+/// Eşlemeyi yapan yöntem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapKind {
+    NatPmp,
+    Pcp,
+    Upnp,
+}
+
 /// Silinebilmesi için saklanan bir eşleme.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Mapping {
     pub gateway: SocketAddr,
-    pub pcp: bool,
+    pub kind: MapKind,
     pub proto: PortProto,
     pub internal_port: u16,
     pub external_port: u16,
@@ -51,6 +63,17 @@ pub struct Mapping {
     pub external_ip: Option<IpAddr>,
     nonce: [u8; 12],
     client_ip: IpAddr,
+    upnp: Option<Arc<UpnpService>>,
+}
+
+impl Mapping {
+    pub fn protocol_name(&self) -> &'static str {
+        match self.kind {
+            MapKind::NatPmp => "NAT-PMP",
+            MapKind::Pcp => "PCP",
+            MapKind::Upnp => "UPnP",
+        }
+    }
 }
 
 /// NAT arkasındaki ağ geçidi adresi mi (RFC 1918 ya da RFC 6598 paylaşılan alan)?
@@ -205,7 +228,7 @@ async fn natpmp_map(
     }
     Ok(Mapping {
         gateway,
-        pcp: false,
+        kind: MapKind::NatPmp,
         proto,
         internal_port: internal,
         external_port: r.external_port,
@@ -213,6 +236,7 @@ async fn natpmp_map(
         external_ip: None,
         nonce: [0; 12],
         client_ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        upnp: None,
     })
 }
 
@@ -247,7 +271,7 @@ async fn pcp_map(
     }
     Ok(Mapping {
         gateway,
-        pcp: true,
+        kind: MapKind::Pcp,
         proto,
         internal_port: internal,
         external_port: r.external_port,
@@ -255,18 +279,60 @@ async fn pcp_map(
         external_ip: r.external_ip,
         nonce,
         client_ip,
+        upnp: None,
     })
 }
 
-/// Port eşler ya da yeniler. `prev` verilirse aynı protokol ve (PCP'de) aynı nonce kullanılır;
-/// yoksa önce NAT-PMP, olmazsa PCP denenir.
+/// UPnP IGD ile eşleme; dış port doluysa (718) sonraki birkaç port denenir.
+async fn upnp_map(
+    svc: Arc<UpnpService>,
+    gateway: SocketAddr,
+    proto: PortProto,
+    internal: u16,
+    external: u16,
+    lifetime: u32,
+    fresh: bool,
+) -> Result<Mapping, String> {
+    let mut ext = external;
+    for _ in 0..if fresh { 8 } else { 1 } {
+        match bt_upnp::add_mapping(&svc, proto, internal, ext, lifetime).await {
+            Ok(lease) => {
+                let external_ip = if fresh {
+                    bt_upnp::external_ip(&svc).await
+                } else {
+                    None
+                };
+                return Ok(Mapping {
+                    gateway,
+                    kind: MapKind::Upnp,
+                    proto,
+                    internal_port: internal,
+                    external_port: ext,
+                    lifetime_secs: lease,
+                    external_ip,
+                    nonce: [0; 12],
+                    client_ip: svc.lan_ip,
+                    upnp: Some(svc),
+                });
+            }
+            Err(UpnpError::Conflict) if fresh => ext = ext.checked_add(1).unwrap_or(1024),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(UpnpError::Conflict.to_string())
+}
+
+/// Port eşler ya da yeniler. `prev` verilirse aynı yöntem, aynı dış port ve (PCP'de) aynı nonce
+/// kullanılır; yoksa sırayla NAT-PMP, PCP ve UPnP IGD denenir. `ssdp`: UPnP araması için hedef
+/// (testler; yoksa çok noktaya yayın).
 pub async fn map_port(
     gateway: SocketAddr,
     proto: PortProto,
     port: u16,
     prev: Option<&Mapping>,
+    ssdp: Option<SocketAddr>,
 ) -> Result<Mapping, String> {
-    map_port_for(gateway, proto, port, prev, MAP_LIFETIME_SECS).await
+    map_port_for(gateway, proto, port, prev, MAP_LIFETIME_SECS, ssdp).await
 }
 
 /// `map_port`, istenen ömürle.
@@ -276,34 +342,75 @@ pub async fn map_port_for(
     port: u16,
     prev: Option<&Mapping>,
     lifetime: u32,
+    ssdp: Option<SocketAddr>,
 ) -> Result<Mapping, String> {
     let external = prev.map_or(port, |m| m.external_port);
-    match prev {
-        Some(m) if m.pcp => {
-            return pcp_map(gateway, proto, port, external, lifetime, m.nonce).await;
-        }
-        Some(_) => return natpmp_map(gateway, proto, port, external, lifetime).await,
-        None => {}
+    if let Some(p) = prev {
+        let r = match (p.kind, &p.upnp) {
+            (MapKind::Pcp, _) => pcp_map(gateway, proto, port, external, lifetime, p.nonce).await,
+            (MapKind::Upnp, Some(svc)) => {
+                let lease = if p.lifetime_secs == 0 { 0 } else { lifetime };
+                upnp_map(svc.clone(), gateway, proto, port, external, lease, false).await
+            }
+            _ => natpmp_map(gateway, proto, port, external, lifetime).await,
+        };
+        // Yenilemede dış adres yeniden sorulmaz; öncekini koru.
+        return r.map(|mut m| {
+            m.external_ip = m.external_ip.or(p.external_ip);
+            m
+        });
     }
-    match natpmp_map(gateway, proto, port, external, lifetime).await {
+    let e1 = match natpmp_map(gateway, proto, port, external, lifetime).await {
         Ok(mut m) => {
             m.external_ip = natpmp_public_ip(gateway).await.map(IpAddr::V4);
-            Ok(m)
+            return Ok(m);
         }
-        Err(e1) => pcp_map(gateway, proto, port, external, lifetime, random_nonce())
+        Err(e) => e,
+    };
+    let e2 = match pcp_map(gateway, proto, port, external, lifetime, random_nonce()).await {
+        Ok(m) => return Ok(m),
+        Err(e) => e,
+    };
+    let lan_ip = local_ip_towards(gateway)
+        .await
+        .ok_or("Yerel adres bulunamadı.")?;
+    let e3 = match bt_upnp::discover(gateway.ip(), lan_ip, ssdp).await {
+        Ok(svc) => {
+            match upnp_map(
+                Arc::new(svc),
+                gateway,
+                proto,
+                port,
+                external,
+                lifetime,
+                true,
+            )
             .await
-            .map_err(|e2| format!("NAT-PMP: {e1}; PCP: {e2}")),
-    }
+            {
+                Ok(m) => return Ok(m),
+                Err(e) => e,
+            }
+        }
+        Err(e) => e,
+    };
+    Err(format!("NAT-PMP: {e1}; PCP: {e2}; UPnP: {e3}"))
 }
 
-/// Eşlemeyi siler (ömür 0). Hata yok sayılır: eşleme zaten süresi dolunca kalkar.
+/// Eşlemeyi siler. Hata yok sayılır: süreli eşleme zaten süresi dolunca kalkar.
 pub async fn unmap_port(m: &Mapping) {
-    let req: Vec<u8> = if m.pcp {
-        encode_pcp_map_req(m.client_ip, m.proto, m.internal_port, 0, 0, m.nonce).to_vec()
-    } else {
-        encode_natpmp_map_req(m.proto, m.internal_port, 0, 0).to_vec()
+    let req: Vec<u8> = match m.kind {
+        MapKind::Upnp => {
+            if let Some(svc) = &m.upnp {
+                bt_upnp::delete_mapping(svc, m.proto, m.external_port).await;
+            }
+            return;
+        }
+        MapKind::Pcp => {
+            encode_pcp_map_req(m.client_ip, m.proto, m.internal_port, 0, 0, m.nonce).to_vec()
+        }
+        MapKind::NatPmp => encode_natpmp_map_req(m.proto, m.internal_port, 0, 0).to_vec(),
     };
-    let pcp = m.pcp;
+    let pcp = m.kind == MapKind::Pcp;
     let _ = transact(m.gateway, &req, |b| {
         if pcp {
             b.len() >= 4 && b[0] == 2 && b[1] == 0x81
@@ -345,11 +452,11 @@ mod tests {
         let gw = SocketAddr::new(gw.into(), PORTMAP_SERVER_PORT);
         let port = 46881;
         let t0 = std::time::Instant::now();
-        let m = map_port_for(gw, PortProto::Tcp, port, None, 120).await;
+        let m = map_port_for(gw, PortProto::Tcp, port, None, 120, None).await;
         match &m {
             Ok(m) => println!(
                 "eşlendi: {} {} -> dış {}, ömür {} sn, dış adres {}, {} ms",
-                if m.pcp { "PCP" } else { "NAT-PMP" },
+                m.protocol_name(),
                 m.internal_port,
                 m.external_port,
                 m.lifetime_secs,
@@ -363,7 +470,7 @@ mod tests {
             Err(e) => println!("eşlenemedi: {e} ({} ms)", t0.elapsed().as_millis()),
         }
         if let Ok(m) = m {
-            let u = map_port_for(gw, PortProto::Udp, port, None, 120).await;
+            let u = map_port_for(gw, PortProto::Udp, port, Some(&m), 120, None).await;
             println!(
                 "UDP: {}",
                 u.as_ref()

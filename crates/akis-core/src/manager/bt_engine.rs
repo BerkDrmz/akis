@@ -30,7 +30,8 @@ use super::bencode::{
 use super::bt_dht::{DEFAULT_BOOTSTRAP, Dht, DhtConfig};
 use super::bt_extra::{PortProto, resolve_webseed_urls};
 use super::bt_portmap::{
-    Mapping, PORTMAP_SERVER_PORT, PortMapStatus, default_gateway, map_port, unmap_port,
+    MAP_LIFETIME_SECS, Mapping, PORTMAP_SERVER_PORT, PortMapStatus, default_gateway, map_port,
+    unmap_port,
 };
 use super::bt_tracker::{AnnounceEvent, AnnounceRequest, AnnounceResponse, announce_http};
 use super::bt_udp::{UdpAnnounceOptions, announce_udp};
@@ -85,6 +86,8 @@ pub struct BtHooks {
     pub dht_bootstrap: Option<Vec<String>>,
     /// NAT-PMP / PCP sunucusu (verilirse sistemin ağ geçidi aranmaz).
     pub nat_gateway: Option<SocketAddr>,
+    /// UPnP SSDP araması için hedef (verilirse çok noktaya yayın yerine buraya).
+    pub ssdp_target: Option<SocketAddr>,
 }
 
 /// Port açma (NAT-PMP / PCP) görevi ve durumu.
@@ -185,7 +188,8 @@ struct Active {
     blocks: Vec<u8>,
     data: Vec<u8>,
     left: usize,
-    from: HashSet<u64>,
+    /// Blok başına gönderen eş (akıllı engelleme için).
+    senders: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,8 +239,17 @@ struct State {
 enum BlockResult {
     Ignored,
     Stored,
+    /// Parça verisi ve blok başına gönderen.
     Complete(Vec<u8>, Vec<u64>),
 }
+
+const NO_SENDER: u64 = u64::MAX;
+/// Bozuk parçadaki bir blok: (blok sırası, gönderen, blok özeti).
+type SuspectBlock = (u32, SocketAddr, [u8; 20]);
+/// Doğrulama sonucu: yazıldıysa oluşturulan dosyalar ve blok özetleri.
+type Checked = (Option<Vec<usize>>, Vec<[u8; 20]>);
+/// Akıllı engelleme için hatırlanan bozuk parça sayısı üst sınırı.
+const MAX_SUSPECT_PIECES: usize = 256;
 
 impl State {
     fn new() -> Self {
@@ -393,7 +406,7 @@ impl State {
                 blocks: vec![0; blocks],
                 data: vec![0; size],
                 left: blocks,
-                from: HashSet::new(),
+                senders: vec![NO_SENDER; blocks],
             };
             for (b, slot) in a.blocks.iter_mut().enumerate() {
                 if out.len() >= n {
@@ -468,7 +481,7 @@ impl State {
                     blocks: vec![1; blocks],
                     data: vec![0; size],
                     left: blocks,
-                    from: HashSet::new(),
+                    senders: vec![NO_SENDER; blocks],
                 },
             );
             bytes += size as u64;
@@ -545,13 +558,13 @@ impl State {
         a.data[start..start + data.len()].copy_from_slice(data);
         a.blocks[b] = DONE;
         a.left -= 1;
-        a.from.insert(peer);
+        a.senders[b] = peer;
         if a.left > 0 {
             return BlockResult::Stored;
         }
         let a = self.active.remove(&idx).unwrap();
         self.verifying.insert(idx);
-        BlockResult::Complete(a.data, a.from.into_iter().collect())
+        BlockResult::Complete(a.data, a.senders)
     }
 
     fn on_verified(&mut self, idx: u32, ok: bool) {
@@ -888,6 +901,9 @@ pub(super) struct Session {
     st: Mutex<State>,
     files: Mutex<Files>,
     book: Mutex<PeerBook>,
+    /// Birden çok eşten gelip doğrulanamayan parçaların blokları: (blok, eş, blok özeti).
+    /// Parça sonra doğrulanınca farklı veri göndermiş eş engellenir (dürüst eş cezalanmaz).
+    suspect: Mutex<HashMap<u32, Vec<SuspectBlock>>>,
     fetch: Mutex<Option<MetaFetch>>,
     info_bytes: RwLock<Option<Arc<Vec<u8>>>>,
     have_tx: broadcast::Sender<u32>,
@@ -1296,9 +1312,12 @@ impl Manager {
         if !want {
             return;
         }
-        let gw = self.bt.hooks().nat_gateway;
+        let (gw, ssdp) = {
+            let h = self.bt.hooks();
+            (h.nat_gateway, h.ssdp_target)
+        };
         let (nat, ext) = (self.bt.nat.clone(), self.bt.ext_port.clone());
-        let h = tokio::spawn(nat_loop(nat, ext, gw, port));
+        let h = tokio::spawn(nat_loop(nat, ext, gw, ssdp, port));
         let mut n = self.bt.nat.lock().unwrap();
         n.port = port;
         n.task = Some(h.abort_handle());
@@ -1546,6 +1565,7 @@ impl Manager {
                 rec.use_existing_files,
             )),
             book: Mutex::new(PeerBook::default()),
+            suspect: Mutex::new(HashMap::new()),
             fetch: Mutex::new(None),
             info_bytes: RwLock::new(info),
             have_tx,
@@ -2036,6 +2056,7 @@ async fn nat_loop(
     nat: Arc<Mutex<NatSlot>>,
     ext: Arc<AtomicU16>,
     hook: Option<SocketAddr>,
+    ssdp: Option<SocketAddr>,
     port: u16,
 ) {
     let gw = match hook {
@@ -2054,7 +2075,7 @@ async fn nat_loop(
     nat.lock().unwrap().status.gateway = Some(gw.ip().to_string());
     let (mut tcp, mut udp): (Option<Mapping>, Option<Mapping>) = (None, None);
     loop {
-        let t = match map_port(gw, PortProto::Tcp, port, tcp.as_ref()).await {
+        let t = match map_port(gw, PortProto::Tcp, port, tcp.as_ref(), ssdp).await {
             Ok(m) => m,
             Err(e) => {
                 log::info!("torrent: port açılamadı ({gw}): {e}");
@@ -2073,7 +2094,11 @@ async fn nat_loop(
                 continue;
             }
         };
-        udp = map_port(gw, PortProto::Udp, port, udp.as_ref()).await.ok();
+        // UDP, TCP'nin bulduğu yöntemle (UPnP'de aynı denetim adresi, aynı dış port).
+        let udp_prev = udp.clone().or_else(|| Some(t.clone()));
+        udp = map_port(gw, PortProto::Udp, port, udp_prev.as_ref(), ssdp)
+            .await
+            .ok();
         ext.store(
             if t.external_port != port {
                 t.external_port
@@ -2084,19 +2109,22 @@ async fn nat_loop(
         );
         {
             let mut n = nat.lock().unwrap();
-            n.mappings = std::iter::once(t).chain(udp).collect();
+            n.mappings = std::iter::once(t.clone()).chain(udp.clone()).collect();
             n.status.active = true;
-            n.status.protocol = Some(if t.pcp { "PCP" } else { "NAT-PMP" }.into());
+            n.status.protocol = Some(t.protocol_name().into());
             n.status.external_port = Some(t.external_port);
             n.status.external_ip = t.external_ip.map(|i| i.to_string());
             n.status.udp = udp.is_some();
             n.status.error = None;
         }
+        // Süresiz UPnP eşlemesi de ara ara yenilenir (yönlendirici yeniden başlarsa).
+        let wait = if t.lifetime_secs == 0 {
+            MAP_LIFETIME_SECS / 2
+        } else {
+            (t.lifetime_secs / 2).max(60)
+        };
         tcp = Some(t);
-        tokio::time::sleep(Duration::from_secs(u64::from(
-            (t.lifetime_secs / 2).max(60),
-        )))
-        .await;
+        tokio::time::sleep(Duration::from_secs(u64::from(wait))).await;
     }
 }
 
@@ -2278,7 +2306,7 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
                     st.on_block(idx, begin, chunk, key)
                 };
                 if let BlockResult::Complete(buf, from) = r {
-                    let sole = from == [key];
+                    let sole = from.iter().all(|k| *k == key);
                     if verify_piece(&s, &mgr, idx, buf, from).await.is_err() {
                         return;
                     }
@@ -2954,17 +2982,27 @@ async fn verify_piece(
     let Some(meta) = s.meta() else { return Ok(()) };
     let expected = meta.hashes[index as usize];
     let offset = u64::from(index) * meta.piece_len;
+    let block_hashes = |data: &[u8]| -> Vec<[u8; 20]> {
+        data.chunks(BLOCK_LEN as usize).map(sha1_digest).collect()
+    };
+    let suspects = s.suspect.lock().unwrap().remove(&index);
     let s2 = s.clone();
-    let r = tokio::task::spawn_blocking(move || -> io::Result<Option<Vec<usize>>> {
+    let r = tokio::task::spawn_blocking(move || -> io::Result<Checked> {
+        let hashes = block_hashes(&data);
         if sha1_digest(&data) != expected {
-            return Ok(None);
+            return Ok((None, hashes));
         }
-        s2.files.lock().unwrap().write(offset, &data).map(Some)
+        s2.files
+            .lock()
+            .unwrap()
+            .write(offset, &data)
+            .map(|c| (Some(c), hashes))
     })
     .await
     .map_err(|e| e.to_string())?;
+    let addr_of = |k: &u64| s.st.lock().unwrap().peers.get(k).and_then(|v| v.addr);
     match r {
-        Ok(Some(created)) => {
+        Ok((Some(created), hashes)) => {
             {
                 let mut st = s.st.lock().unwrap();
                 st.on_verified(index, true);
@@ -2972,30 +3010,49 @@ async fn verify_piece(
                     st.urgent = true;
                 }
             }
+            // Akıllı engelleme: daha önce bozuk gelen bloğu doğru veriden farklı olan eş.
+            if let Some(list) = suspects {
+                let mut book = s.book.lock().unwrap();
+                for (b, a, h) in list {
+                    if hashes.get(b as usize).is_some_and(|good| *good != h) {
+                        book.ban(a);
+                    }
+                }
+            }
             let _ = s.have_tx.send(index);
             Ok(())
         }
-        Ok(None) => {
+        Ok((None, hashes)) => {
             s.st.lock().unwrap().on_verified(index, false);
-            // Bozuk parça: tek gönderen engellenir, birden çoksa her birine ihtar.
-            let addrs: Vec<SocketAddr> = {
-                let st = s.st.lock().unwrap();
-                from.iter()
-                    .filter_map(|k| st.peers.get(k).and_then(|v| v.addr))
-                    .collect()
-            };
-            let mut book = s.book.lock().unwrap();
-            for a in addrs {
-                let sole = from.len() == 1;
-                let k = book.known.entry(a).or_insert(Known {
-                    fails: 0,
-                    next_try: Instant::now(),
-                    banned: false,
-                    strikes: 0,
-                });
-                k.strikes += 1;
-                if sole || k.strikes >= 2 {
-                    k.banned = true;
+            let mut uniq: Vec<u64> = from.iter().copied().filter(|k| *k != NO_SENDER).collect();
+            uniq.sort_unstable();
+            uniq.dedup();
+            if let [only] = uniq[..] {
+                // Tek gönderen: kesin bozuk, engellenir.
+                if let Some(a) = addr_of(&only) {
+                    s.book.lock().unwrap().ban(a);
+                }
+            } else {
+                // Birden çok gönderen: kim olduğu belli değil; bloklar hatırlanır, parça
+                // doğrulanınca farklı veri gönderen engellenir.
+                let blocks: Vec<SuspectBlock> = from
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(b, k)| Some((b as u32, addr_of(k)?, *hashes.get(b)?)))
+                    .collect();
+                let mut sus = s.suspect.lock().unwrap();
+                if sus.len() < MAX_SUSPECT_PIECES || sus.contains_key(&index) {
+                    sus.entry(index).or_default().extend(blocks);
+                }
+                for a in uniq.iter().filter_map(&addr_of) {
+                    let mut book = s.book.lock().unwrap();
+                    let k = book.known.entry(a).or_insert(Known {
+                        fails: 0,
+                        next_try: Instant::now(),
+                        banned: false,
+                        strikes: 0,
+                    });
+                    k.strikes += 1;
                 }
             }
             let _ = mgr;

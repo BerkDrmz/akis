@@ -919,3 +919,267 @@ async fn natpmp_maps_and_announces_external_port() {
 async fn pcp_is_used_when_natpmp_is_unsupported() {
     port_mapping_case(true).await;
 }
+
+// ---------------------------------------------------------------------------
+// Port açma (UPnP IGD): NAT-PMP / PCP yok; elle yazılmış SSDP + HTTP/SOAP yönlendirici.
+// ---------------------------------------------------------------------------
+
+/// (eylem, protokol, dış port, süre, iç adres)
+type UpnpLog = Arc<Mutex<Vec<(String, String, u16, u32, String)>>>;
+
+fn xml_tag(s: &str, tag: &str) -> String {
+    let open = format!("<{tag}>");
+    s.find(&open)
+        .and_then(|i| {
+            let rest = &s[i + open.len()..];
+            rest.find('<').map(|j| rest[..j].to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// Yönlendirici süreli eşleme istemez (725); iç porta eşit dış TCP portu doludur (718).
+async fn fake_upnp_router() -> (SocketAddr, UpnpLog) {
+    const ST: &str = "urn:schemas-upnp-org:service:WANIPConnection:1";
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http_port = http.local_addr().unwrap().port();
+    let log: UpnpLog = Arc::new(Mutex::new(Vec::new()));
+    let log2 = log.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut c, _)) = http.accept().await else {
+                return;
+            };
+            let log = log2.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let (head, body) = loop {
+                    let n = c.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    let s = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(i) = s.find("\r\n\r\n") {
+                        let head = s[..i].to_string();
+                        let len = head
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= i + 4 + len {
+                            break (head, s[i + 4..].to_string());
+                        }
+                    }
+                };
+                let (status, resp) = if head.starts_with("GET /desc.xml") {
+                    (
+                        200,
+                        format!(
+                            "<?xml version=\"1.0\"?><root><device><deviceList><device><deviceList><device><serviceList>\
+                             <service><serviceType>{ST}</serviceType><controlURL>/ctl/IPConn</controlURL></service>\
+                             </serviceList></device></deviceList></device></deviceList></device></root>"
+                        ),
+                    )
+                } else if head.starts_with("POST /ctl/IPConn") {
+                    let action = head
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("SOAPAction: ")
+                                .or(l.strip_prefix("soapaction: "))
+                        })
+                        .and_then(|v| v.trim_matches('"').split('#').nth(1).map(str::to_string))
+                        .unwrap_or_default();
+                    let proto = xml_tag(&body, "NewProtocol");
+                    let ext: u16 = xml_tag(&body, "NewExternalPort").parse().unwrap_or(0);
+                    let lease: u32 = xml_tag(&body, "NewLeaseDuration").parse().unwrap_or(0);
+                    let client = xml_tag(&body, "NewInternalClient");
+                    let internal: u16 = xml_tag(&body, "NewInternalPort").parse().unwrap_or(0);
+                    log.lock()
+                        .unwrap()
+                        .push((action.clone(), proto.clone(), ext, lease, client));
+                    let fault = |code: u16| {
+                        format!(
+                            "<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>{code}</errorCode>\
+                             </UPnPError></detail></s:Fault></s:Body></s:Envelope>"
+                        )
+                    };
+                    match action.as_str() {
+                        "AddPortMapping" if lease != 0 => (500, fault(725)),
+                        "AddPortMapping" if proto == "TCP" && ext == internal => (500, fault(718)),
+                        "GetExternalIPAddress" => (
+                            200,
+                            format!(
+                                "<s:Envelope><s:Body><u:GetExternalIPAddressResponse xmlns:u=\"{ST}\">\
+                                 <NewExternalIPAddress>203.0.113.11</NewExternalIPAddress>\
+                                 </u:GetExternalIPAddressResponse></s:Body></s:Envelope>"
+                            ),
+                        ),
+                        _ => (200, "<s:Envelope><s:Body/></s:Envelope>".to_string()),
+                    }
+                } else {
+                    (404, String::new())
+                };
+                let out = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                    resp.len()
+                );
+                let _ = c.write_all(out.as_bytes()).await;
+            });
+        }
+    });
+    let ssdp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let ssdp_addr = ssdp.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 1024];
+        loop {
+            let Ok((n, from)) = ssdp.recv_from(&mut buf).await else {
+                return;
+            };
+            if !String::from_utf8_lossy(&buf[..n]).starts_with("M-SEARCH") {
+                continue;
+            }
+            let r = format!(
+                "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=120\r\nLOCATION: http://127.0.0.1:{http_port}/desc.xml\r\nST: {ST}\r\n\r\n"
+            );
+            let _ = ssdp.send_to(r.as_bytes(), from).await;
+        }
+    });
+    (ssdp_addr, log)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upnp_is_used_when_natpmp_and_pcp_are_missing() {
+    let root = tmp("upnp");
+    let (src, _files) = make_source(&root);
+    let (tracker, seen) = local_tracker().await;
+    let ann = format!("http://127.0.0.1:{}/announce", tracker.port());
+    let (bytes, _) = create_torrent(
+        &src,
+        std::slice::from_ref(&ann),
+        Some(32 * 1024),
+        false,
+        None,
+    )
+    .unwrap();
+    // NAT-PMP / PCP: kapalı UDP portu (istek reddedilir).
+    let dead = {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        s.local_addr().unwrap()
+    };
+    let (ssdp, log) = fake_upnp_router().await;
+
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(
+        &dl,
+        BtHooks {
+            nat_gateway: Some(dead),
+            ssdp_target: Some(ssdp),
+            ..local_hooks(true)
+        },
+        false,
+    );
+    let mut cfg = m.torrent_settings();
+    cfg.incoming_enabled = true;
+    cfg.upnp_enabled = true;
+    m.set_torrent_settings(cfg.clone()).unwrap();
+    let r = m
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    m.run_torrent_engine();
+    let t0 = Instant::now();
+    let st = loop {
+        let st = m.torrent_port_mapping();
+        if st.active && st.udp {
+            break st;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "port açılmadı: {st:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let listen = m.torrent_listen_addr().unwrap().port();
+    // 718 yüzünden bir sonraki port; 725 yüzünden süresiz eşleme.
+    assert_eq!(st.protocol.as_deref(), Some("UPnP"));
+    assert_eq!(st.internal_port, listen);
+    assert_eq!(st.external_port, Some(listen + 1));
+    assert_eq!(st.external_ip.as_deref(), Some("203.0.113.11"));
+    {
+        let l = log.lock().unwrap();
+        let adds: Vec<_> = l.iter().filter(|e| e.0 == "AddPortMapping").collect();
+        assert!(
+            adds.iter().any(|e| e.3 == 7200),
+            "önce süreli denenir: {l:?}"
+        );
+        assert!(
+            adds.iter()
+                .any(|e| e.1 == "TCP" && e.2 == listen + 1 && e.3 == 0)
+        );
+        assert!(
+            adds.iter()
+                .any(|e| e.1 == "UDP" && e.2 == listen + 1 && e.3 == 0)
+        );
+        assert!(adds.iter().all(|e| e.4 == "127.0.0.1"), "{l:?}");
+    }
+    m.reannounce_torrent(r.id).await.unwrap();
+    let t0 = Instant::now();
+    while !seen.lock().unwrap().iter().any(|e| e.1 == listen + 1) {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "dış port duyurulmadı: {:?}",
+            seen.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    cfg.upnp_enabled = false;
+    m.set_torrent_settings(cfg).unwrap();
+    let t0 = Instant::now();
+    loop {
+        let l = log.lock().unwrap().clone();
+        let dels: Vec<_> = l.iter().filter(|e| e.0 == "DeletePortMapping").collect();
+        if dels.len() >= 2 {
+            assert!(dels.iter().all(|e| e.2 == listen + 1), "{l:?}");
+            assert!(dels.iter().any(|e| e.1 == "TCP") && dels.iter().any(|e| e.1 == "UDP"));
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "eşleme silinmedi: {l:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Bozuk ve dürüst eş aynı anda: karışık parçalar düşse de dürüst eş engellenmez (akıllı
+/// engelleme), indirme biter.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn honest_peer_survives_mixed_corrupt_pieces() {
+    let root = tmp("smartban");
+    let (src, files) = make_source(&root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(32 * 1024), false, None).unwrap();
+    let order: Vec<String> = meta.files.iter().map(|f| f.rel_path.clone()).collect();
+    let content = Arc::new(concat(&files, &order));
+    let ih = hash20(&meta.info_hash);
+    let (bad, bad_log) = fake_seeder(ih, content.clone(), meta.piece_length as usize, true).await;
+    let (good, good_log) = fake_seeder(ih, content, meta.piece_length as usize, false).await;
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(&dl, local_hooks(true), false);
+    let r = m
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    m.run_torrent_engine();
+    add_peer_when_running(&m, r.id, bad).await;
+    add_peer_when_running(&m, r.id, good).await;
+    let done = wait_for(&m, r.id, 30, "indirme", |t| t.state == TorrentState::Done).await;
+    assert!(bad_log.lock().unwrap().requests > 0);
+    assert!(good_log.lock().unwrap().requests > 0);
+    assert_eq!(done.downloaded_bytes, meta.total_size);
+    let _ = fs::remove_dir_all(&root);
+}

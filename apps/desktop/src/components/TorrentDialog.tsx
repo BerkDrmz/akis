@@ -923,7 +923,7 @@ export function TorrentDialog({
                 checked={cfg.upnp_enabled}
                 onChange={(e) => void saveCfg({ ...cfg, upnp_enabled: e.target.checked })}
               />
-              {t("Yönlendiricide port aç (NAT-PMP / PCP; UPnP yok)", "Open port on router (NAT-PMP / PCP; no UPnP)")}
+              {t("Yönlendiricide port aç (UPnP / NAT-PMP / PCP)", "Open port on router (UPnP / NAT-PMP / PCP)")}
             </label>
             {cfg.upnp_enabled && (
               <p className="pl-6 text-xs text-muted-foreground" aria-live="polite">
