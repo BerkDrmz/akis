@@ -24,8 +24,19 @@ Kapsam: Windows derlemesi ve elle deneme. Windows'a özgü kod `#[cfg(windows)]`
 - **P07 donma:** `AKIS_TEST_FAULT=hang` ile 25 sn donma 8,8 sn'de algılandı; rapordaki ana iş parçacığı yığını `ZwWaitForSingleObject` → `std::thread::sleep` → `crash::test_fault` (crash.rs:298) → tao olay döngüsü → `akis_desktop::main` olarak, PDB exe'nin yanındayken dosya:satırla çözüldü; toparlanma süresi (26,4 sn) eklendi.
 - **O01:** Koyu kip başlık çubuğuyla birlikte anında geçiyor; arayüz boyutu %110'a çıkıyor; yazı tipi, yazı boyutu ve hareketi azalt görünüyor; "sistemin kenar yumuşatması" seçeneği Windows'ta gizli. Metin çizim kipi seçilemiyor: WebView2 bunu sayfaya bırakmıyor.
 
+## Paketler (P05, 2026-12-13)
+
+```bash
+scripts/windows-arm64.sh                       # yayın derlemesi
+cargo xwin build --release -p akis-cli --target aarch64-pc-windows-msvc   # sarmalayıcı PATH'teyken
+python3 scripts/package.py paketle --target aarch64-pc-windows-msvc --out <klasör>
+```
+
+Zip ve taşınabilir zip üretilir; `-setup.exe` için `makensis` gerekir (Mac'te kurulu değil, üretilmedi). Taşınabilir zip sanal makinede açıldı: bütün veri (veritabanı, `webview`, günlük, raporlar, `İndirilenler`) `akis-data` içinde, `%APPDATA%` / `%LOCALAPPDATA%` değişmedi; `akis-cli` aynı veritabanını kullandı. Paketteki program `Akis.exe` olduğu için süreç adı `Akis` (hata ayıklama derlemesinde `akis-desktop`).
+
 ## Bilinen eksikler
 
+- Taşınabilir kipte `akis-cli add` `-o` verilmezse çalışma klasörüne indirir; masaüstü uygulaması `akis-data/İndirilenler` kullanır. Düzeltme `crates/akis-cli` içinde (varsayılan klasör sırasına `portable_dir()` eklenmeli).
 - Günlük maskelemesi "Basic <sözcük>" kalıbını HTTP Basic parolası sanıyor; çizici adı günlükte "Microsoft Basic *** Driver" diye görünüyor (arayüzde doğru).
 - Windows derlemesinde 14 kullanılmayan kod / içe aktarma uyarısı var (macOS'a özgü yardımcılar `cfg` dışında kalıyor).
-- Çökme izleyicisi ayrı bir `akis-desktop` süreci olarak çalışır; Görev Yöneticisi'nde iki süreç görünmesi normaldir.
+- Çökme izleyicisi ayrı bir `akis-desktop` (paketlerde `Akis`) süreci olarak çalışır; Görev Yöneticisi'nde iki süreç görünmesi normaldir.
