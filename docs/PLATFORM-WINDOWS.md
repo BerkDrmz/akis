@@ -32,11 +32,10 @@ cargo xwin build --release -p akis-cli --target aarch64-pc-windows-msvc   # sarm
 python3 scripts/package.py paketle --target aarch64-pc-windows-msvc --out <klasör>
 ```
 
-Zip ve taşınabilir zip üretilir; `-setup.exe` için `makensis` gerekir (Mac'te kurulu değil, üretilmedi). Taşınabilir zip sanal makinede açıldı: bütün veri (veritabanı, `webview`, günlük, raporlar, `İndirilenler`) `akis-data` içinde, `%APPDATA%` / `%LOCALAPPDATA%` değişmedi; `akis-cli` aynı veritabanını kullandı. Paketteki program `Akis.exe` olduğu için süreç adı `Akis` (hata ayıklama derlemesinde `akis-desktop`).
+Zip ve taşınabilir zip üretilir; `-setup.exe` için `makensis` gerekir (Mac'te kurulu değil, üretilmedi). Taşınabilir zip sanal makinede açıldı: bütün veri (veritabanı, `webview`, günlük, raporlar, `İndirilenler`) `akis-data` içinde, `%APPDATA%` / `%LOCALAPPDATA%` değişmedi; `akis-cli` aynı veritabanını kullandı. Denemede CLI `-o` verilmeyince çalışma klasörüne indiriyordu; artık taşınabilir kipte `akis-data/İndirilenler`'i kullanıyor. Paketteki program `Akis.exe` olduğu için süreç adı `Akis` (hata ayıklama derlemesinde `akis-desktop`).
 
 ## Bilinen eksikler
 
-- Taşınabilir kipte `akis-cli add` `-o` verilmezse çalışma klasörüne indirir; masaüstü uygulaması `akis-data/İndirilenler` kullanır. Düzeltme `crates/akis-cli` içinde (varsayılan klasör sırasına `portable_dir()` eklenmeli).
 - Günlük maskelemesi "Basic <sözcük>" kalıbını HTTP Basic parolası sanıyor; çizici adı günlükte "Microsoft Basic *** Driver" diye görünüyor (arayüzde doğru).
 - Windows derlemesinde 14 kullanılmayan kod / içe aktarma uyarısı var (macOS'a özgü yardımcılar `cfg` dışında kalıyor).
 - Çökme izleyicisi ayrı bir `akis-desktop` (paketlerde `Akis`) süreci olarak çalışır; Görev Yöneticisi'nde iki süreç görünmesi normaldir.

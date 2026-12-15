@@ -97,7 +97,15 @@ bağlantı ayarı (get, set, rules add):
   --sequential (baştan sona sırayla; indirilirken önizleme için, yalnızca get/set)
   --ftp-active (FTP'de pasif kip kapalı: veri bağlantısını sunucu açar; yalnızca get/set)
 ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)
-  -o yoksa indirme klasörü AKIS_DOWNLOADS, o da yoksa çalışma klasörüdür";
+  -o yoksa indirme klasörü AKIS_DOWNLOADS, taşınabilir kipte akis-data/İndirilenler,
+  o da yoksa çalışma klasörüdür";
+
+/// Taşınabilir kipte (P04) masaüstüyle aynı varsayılan indirme klasörü: `akis-data/İndirilenler`.
+fn portable_downloads() -> Option<PathBuf> {
+    let d = akis_core::portable_dir()?.join("İndirilenler");
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d)
+}
 
 /// Kuyruk bitince işi (E05). Bilgisayarı uyutan veya kapatan işler 60 sn geri sayımla; Ctrl-C vazgeçer.
 async fn after_queue(action: &AfterQueue) {
@@ -330,7 +338,7 @@ pub(crate) fn open(a: &Args) -> Arc<Manager> {
         eprintln!("hata: {e}");
         std::process::exit(1)
     });
-    // `-o` > `AKIS_DOWNLOADS` (masaüstü ve `serve` ile aynı) > çalışma klasörü.
+    // `-o` > `AKIS_DOWNLOADS` (masaüstü ve `serve` ile aynı) > taşınabilir kip > çalışma klasörü.
     let dir = a
         .out
         .clone()
@@ -340,6 +348,7 @@ pub(crate) fn open(a: &Args) -> Arc<Manager> {
         eprintln!("hata: {e}");
         std::process::exit(1)
     });
+        .or_else(portable_downloads)
     m.allow_insecure_http.store(a.allow_http, Ordering::Relaxed);
     m
 }

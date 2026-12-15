@@ -895,6 +895,7 @@ async fn cmd_serve(a: &Args) -> i32 {
         .clone()
         .or_else(|| std::env::var_os("AKIS_DOWNLOADS").map(PathBuf::from))
         .or_else(|| a.out.clone())
+        .or_else(crate::portable_downloads)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     let _ = std::fs::create_dir_all(&dl_dir);
     let db_path =
