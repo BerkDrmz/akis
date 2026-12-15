@@ -128,8 +128,8 @@ pub async fn start(body: Vec<u8>, faults: Faults) -> Lab {
     launch(body, faults, None).await
 }
 
-/// HTTPS sürümü: `localhost` ve `127.0.0.1` için kendinden imzalı sertifika.
-pub async fn start_tls(body: Vec<u8>, faults: Faults) -> Lab {
+/// `localhost` ve `127.0.0.1` için kendinden imzalı sertifikalı TLS kabul edici ve sertifika (DER).
+pub fn self_signed_acceptor() -> (tokio_rustls::TlsAcceptor, Vec<u8>) {
     let ck = rcgen::generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()])
         .expect("sertifika");
     let der = ck.cert.der().to_vec();
@@ -143,12 +143,13 @@ pub async fn start_tls(body: Vec<u8>, faults: Faults) -> Lab {
     .with_no_client_auth()
     .with_single_cert(vec![der.clone().into()], key)
     .expect("tls");
-    let mut lab = launch(
-        body,
-        faults,
-        Some(tokio_rustls::TlsAcceptor::from(Arc::new(cfg))),
-    )
-    .await;
+    (tokio_rustls::TlsAcceptor::from(Arc::new(cfg)), der)
+}
+
+/// HTTPS sürümü: `localhost` ve `127.0.0.1` için kendinden imzalı sertifika.
+pub async fn start_tls(body: Vec<u8>, faults: Faults) -> Lab {
+    let (acceptor, der) = self_signed_acceptor();
+    let mut lab = launch(body, faults, Some(acceptor)).await;
     lab.cert_der = der;
     lab
 }

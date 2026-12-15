@@ -121,12 +121,14 @@ pub struct NotifyChannel {
     pub name: String,
     pub kind: NotifyChannelKind,
     /// Webhook/ntfy/Discord URL, Telegram için `https://api.telegram.org` (veya test sunucusu),
-    /// SMTP için `host:port`.
+    /// SMTP için `host:port`, `smtp://host:587` (STARTTLS) ya da `smtps://host:465` (doğrudan TLS).
     pub endpoint: String,
     /// Telegram chat_id, ntfy başlığı veya SMTP alıcı e-posta.
     pub target: Option<String>,
     /// Sırlar (`SecretStore`'da saklanır); burada yalnızca varlığı gösterilir.
     pub has_secret: bool,
+    /// SMTP gönderen adresi; parola varsa oturum açma kullanıcı adı da budur.
+    pub sender: Option<String>,
 }
 
 impl Default for NotifyChannel {
@@ -138,6 +140,7 @@ impl Default for NotifyChannel {
             endpoint: String::new(),
             target: None,
             has_secret: false,
+            sender: None,
         }
     }
 }
@@ -659,7 +662,19 @@ impl Manager {
             .flatten();
 
         if ch.kind == NotifyChannelKind::Smtp {
-            return send_smtp_mail(&ch, sec.as_deref(), title, message).await;
+            let ep = SmtpEndpoint::parse(&ch.endpoint)?;
+            // Kendinden imzalı posta sunucusu: kullanıcının onayladığı parmak izi (site kuralı).
+            let trusted = url::Url::parse(&format!("https://{}/", ep.host))
+                .map(|u| {
+                    crate::rules::resolve(
+                        &self.rules.read().unwrap(),
+                        &u,
+                        &crate::DownloadSettings::default(),
+                    )
+                    .trusted_certs
+                })
+                .unwrap_or_default();
+            return send_smtp_mail(&ch, &ep, &trusted, sec.as_deref(), title, message).await;
         }
 
         let allow_http = self
@@ -1161,77 +1176,280 @@ impl Manager {
     }
 }
 
-/// Hafif SMTP gönderici (STARTTLS olmayan yerel/relay testi + RFC 5321 temel oturum; §13 #13).
+/// SMTP uç noktası: `host:port`, `smtp://host[:587]`, `smtps://host[:465]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmtpEndpoint {
+    pub host: String,
+    pub port: u16,
+    /// Bağlanır bağlanmaz TLS (465 / `smtps://`); değilse STARTTLS.
+    pub implicit_tls: bool,
+}
+
+impl SmtpEndpoint {
+    pub fn parse(raw: &str) -> Result<Self, ManagerError> {
+        let bad = || ManagerError::Refused("SMTP sunucusu `sunucu:port` biçiminde olmalı.".into());
+        let raw = raw.trim();
+        let (scheme, rest) = match raw.split_once("://") {
+            Some((s, r)) => (s.to_ascii_lowercase(), r),
+            None => (String::new(), raw),
+        };
+        let rest = rest.trim_end_matches('/');
+        let u = url::Url::parse(&format!("smtp://{rest}")).map_err(|_| bad())?;
+        let host = u
+            .host_str()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(bad)?
+            .trim_matches(['[', ']'])
+            .to_string();
+        if !u.username().is_empty() || u.path().len() > 1 {
+            return Err(bad());
+        }
+        let implicit = match scheme.as_str() {
+            "smtps" => true,
+            "" | "smtp" => u.port() == Some(465),
+            _ => return Err(bad()),
+        };
+        let port = u.port().unwrap_or(if implicit { 465 } else { 587 });
+        Ok(Self {
+            host,
+            port,
+            implicit_tls: implicit,
+        })
+    }
+
+    /// Şifresiz SMTP yalnızca bu bilgisayardaki bir aktarıcıya (ileti makineden çıkmaz).
+    pub fn plaintext_allowed(&self) -> bool {
+        self.host.eq_ignore_ascii_case("localhost")
+            || self
+                .host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    }
+}
+
+fn smtp_address(raw: Option<&str>, what: &str) -> Result<Option<String>, ManagerError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        // Adres SMTP komutuna girer: satır sonu ya da köşeli ayraç komut sızdırabilir.
+        Some(a) if a.contains('@') && !a.contains(['\r', '\n', '<', '>', ' ']) => {
+            Ok(Some(a.to_string()))
+        }
+        Some(_) => Err(ManagerError::Refused(format!(
+            "SMTP {what} adresi geçersiz."
+        ))),
+    }
+}
+
+/// SMTP gönderici (RFC 5321): 465'te doğrudan TLS, diğerlerinde zorunlu STARTTLS (yalnızca bu
+/// bilgisayardaki aktarıcıda şifresiz), parola varsa AUTH PLAIN / LOGIN (§13 #13).
 async fn send_smtp_mail(
     ch: &NotifyChannel,
-    _secret: Option<&str>,
+    ep: &SmtpEndpoint,
+    trusted_certs: &[String],
+    secret: Option<&str>,
     title: &str,
     message: &str,
 ) -> Result<String, ManagerError> {
-    use tokio::io::{AsyncWriteExt as _, BufReader};
+    use tokio::io::BufReader;
     use tokio::net::TcpStream;
 
-    // Alıcı adresi SMTP komutuna girer: satır sonu ya da köşeli ayraç komut sızdırabilir.
-    let to = ch
-        .target
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| s.contains('@') && !s.contains(['\r', '\n', '<', '>', ' ']))
+    let to = smtp_address(ch.target.as_deref(), "alıcı")?
         .ok_or_else(|| ManagerError::Refused("SMTP alıcı adresi geçersiz.".into()))?;
-    let refused = |m: String| ManagerError::Refused(m);
-    let stream = tokio::time::timeout(NOTIFY_TIMEOUT, TcpStream::connect(ch.endpoint.trim()))
-        .await
-        .map_err(|_| refused("SMTP bağlantısı zaman aşımı.".into()))?
-        .map_err(|e| refused(format!("SMTP bağlanamadı: {e}")))?;
-    let (r, mut w) = stream.into_split();
-    let mut reader = BufReader::new(r);
-
-    let expect = async |reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
-                        step: &str,
-                        ok: &[u16]|
-           -> Result<(), ManagerError> {
-        let (code, text) = tokio::time::timeout(NOTIFY_TIMEOUT, smtp_reply(reader))
+    let sender = smtp_address(ch.sender.as_deref(), "gönderen")?;
+    let secret = secret.filter(|s| !s.is_empty());
+    if secret.is_some() && sender.is_none() {
+        return Err(ManagerError::Refused(
+            "SMTP parolası için gönderen adresi (kullanıcı adı) gerekli.".into(),
+        ));
+    }
+    let mail = SmtpMail {
+        to: &to,
+        sender: sender.as_deref(),
+        secret,
+        title,
+        message,
+    };
+    let refused = ManagerError::Refused;
+    let tcp = tokio::time::timeout(
+        NOTIFY_TIMEOUT,
+        TcpStream::connect((ep.host.as_str(), ep.port)),
+    )
+    .await
+    .map_err(|_| refused("SMTP bağlantısı zaman aşımı.".into()))?
+    .map_err(|e| refused(format!("SMTP bağlanamadı: {e}")))?;
+    let tls = tokio_rustls::TlsConnector::from(
+        crate::net::ftp_tls(trusted_certs).map_err(|e| refused(e.to_string()))?,
+    );
+    let name = rustls::pki_types::ServerName::try_from(ep.host.clone())
+        .map_err(|_| refused("SMTP sunucu adı geçersiz.".into()))?;
+    let handshake = async |tcp: TcpStream| {
+        tokio::time::timeout(NOTIFY_TIMEOUT, tls.connect(name.clone(), tcp))
             .await
-            .map_err(|_| refused(format!("SMTP yanıtı gelmedi ({step}).")))??;
-        if ok.contains(&code) {
-            Ok(())
-        } else {
-            Err(refused(format!(
-                "SMTP sunucusu reddetti ({step}): {code} {text}"
-            )))
-        }
+            .map_err(|_| refused("SMTP TLS el sıkışması zaman aşımı.".into()))?
+            .map_err(|e| {
+                refused(format!(
+                    "SMTP sunucusuyla güvenli bağlantı kurulamadı: {e}. Kendinden imzalı \
+                     sertifikaysa parmak izini site kurallarında onaylayın."
+                ))
+            })
     };
 
-    expect(&mut reader, "bağlantı", &[220]).await?;
-    for (cmd, step, ok) in [
-        ("EHLO akis.local\r\n".to_string(), "EHLO", &[250][..]),
-        (
-            "MAIL FROM:<akis@localhost>\r\n".to_string(),
-            "MAIL FROM",
-            &[250][..],
-        ),
-        (format!("RCPT TO:<{to}>\r\n"), "RCPT TO", &[250, 251][..]),
-        ("DATA\r\n".to_string(), "DATA", &[354][..]),
-    ] {
-        w.write_all(cmd.as_bytes())
-            .await
-            .map_err(|e| refused(e.to_string()))?;
-        expect(&mut reader, step, ok).await?;
+    if ep.implicit_tls {
+        let mut r = BufReader::new(handshake(tcp).await?);
+        smtp_expect(&mut r, "bağlantı", &[220]).await?;
+        let caps = smtp_ehlo(&mut r).await?;
+        return smtp_deliver(&mut r, &caps, mail).await;
     }
-    w.write_all(smtp_message(to, title, message).as_bytes())
-        .await
-        .map_err(|e| refused(e.to_string()))?;
-    expect(&mut reader, "ileti", &[250]).await?;
-    let _ = w.write_all(b"QUIT\r\n").await;
-    Ok(format!("SMTP iletisi gönderildi → {to}"))
+    let mut r = BufReader::new(tcp);
+    smtp_expect(&mut r, "bağlantı", &[220]).await?;
+    let caps = smtp_ehlo(&mut r).await?;
+    if caps.iter().any(|c| c.eq_ignore_ascii_case("STARTTLS")) {
+        smtp_command(&mut r, "STARTTLS\r\n", "STARTTLS", &[220]).await?;
+        // STARTTLS'ten önce sıkıştırılmış komut yanıtları şifreli oturuma taşınmasın.
+        if !r.buffer().is_empty() {
+            return Err(refused(
+                "SMTP sunucusu STARTTLS'ten sonra beklenmedik veri gönderdi.".into(),
+            ));
+        }
+        let mut r = BufReader::new(handshake(r.into_inner()).await?);
+        let caps = smtp_ehlo(&mut r).await?;
+        return smtp_deliver(&mut r, &caps, mail).await;
+    }
+    if !ep.plaintext_allowed() {
+        return Err(refused(
+            "SMTP sunucusu şifreleme (STARTTLS) sunmuyor; ileti ve parola açık giderdi. \
+             Sağlayıcının 465 (SSL/TLS) ya da 587 (STARTTLS) portunu kullanın."
+                .into(),
+        ));
+    }
+    smtp_deliver(&mut r, &caps, mail).await
 }
 
-/// Çok satırlı SMTP yanıtı (`250-…` … `250 …`): kod ve son satırın metni.
+#[derive(Clone, Copy)]
+struct SmtpMail<'a> {
+    to: &'a str,
+    sender: Option<&'a str>,
+    secret: Option<&'a str>,
+    title: &'a str,
+    message: &'a str,
+}
+
+async fn smtp_expect<S: tokio::io::AsyncRead + Unpin>(
+    r: &mut tokio::io::BufReader<S>,
+    step: &str,
+    ok: &[u16],
+) -> Result<Vec<String>, ManagerError> {
+    let (code, lines) = tokio::time::timeout(NOTIFY_TIMEOUT, smtp_reply(r))
+        .await
+        .map_err(|_| ManagerError::Refused(format!("SMTP yanıtı gelmedi ({step}).")))??;
+    if ok.contains(&code) {
+        Ok(lines)
+    } else {
+        Err(ManagerError::Refused(format!(
+            "SMTP sunucusu reddetti ({step}): {code} {}",
+            lines.last().map(String::as_str).unwrap_or("")
+        )))
+    }
+}
+
+async fn smtp_command<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    r: &mut tokio::io::BufReader<S>,
+    cmd: &str,
+    step: &str,
+    ok: &[u16],
+) -> Result<Vec<String>, ManagerError> {
+    use tokio::io::AsyncWriteExt as _;
+    let w = r.get_mut();
+    w.write_all(cmd.as_bytes())
+        .await
+        .map_err(|e| ManagerError::Refused(format!("SMTP yazılamadı ({step}): {e}")))?;
+    w.flush()
+        .await
+        .map_err(|e| ManagerError::Refused(format!("SMTP yazılamadı ({step}): {e}")))?;
+    smtp_expect(r, step, ok).await
+}
+
+/// EHLO; sunucunun duyurduğu yetenekler (ilk satır selamlama, atlanır).
+async fn smtp_ehlo<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    r: &mut tokio::io::BufReader<S>,
+) -> Result<Vec<String>, ManagerError> {
+    let lines = smtp_command(r, "EHLO akis.local\r\n", "EHLO", &[250]).await?;
+    Ok(lines.into_iter().skip(1).collect())
+}
+
+async fn smtp_deliver<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    r: &mut tokio::io::BufReader<S>,
+    caps: &[String],
+    mail: SmtpMail<'_>,
+) -> Result<String, ManagerError> {
+    use crate::links::base64_encode as b64;
+    use tokio::io::AsyncWriteExt as _;
+
+    if let (Some(pass), Some(user)) = (mail.secret, mail.sender) {
+        let mechs: Vec<String> = caps
+            .iter()
+            .filter_map(|c| {
+                let up = c.to_ascii_uppercase();
+                up.strip_prefix("AUTH ")
+                    .or_else(|| up.strip_prefix("AUTH="))
+                    .map(str::to_string)
+            })
+            .flat_map(|m| m.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+            .collect();
+        if mechs.iter().any(|m| m == "PLAIN") {
+            let token = b64(format!("\0{user}\0{pass}").as_bytes());
+            smtp_command(r, &format!("AUTH PLAIN {token}\r\n"), "oturum açma", &[235]).await?;
+        } else if mechs.iter().any(|m| m == "LOGIN") {
+            smtp_command(r, "AUTH LOGIN\r\n", "oturum açma", &[334]).await?;
+            smtp_command(
+                r,
+                &format!("{}\r\n", b64(user.as_bytes())),
+                "kullanıcı adı",
+                &[334],
+            )
+            .await?;
+            smtp_command(
+                r,
+                &format!("{}\r\n", b64(pass.as_bytes())),
+                "parola",
+                &[235],
+            )
+            .await?;
+        } else {
+            return Err(ManagerError::Refused(
+                "SMTP sunucusu parolayla oturum açmayı (AUTH PLAIN / LOGIN) sunmuyor.".into(),
+            ));
+        }
+    }
+    let from = mail.sender.unwrap_or("akis@localhost");
+    smtp_command(r, &format!("MAIL FROM:<{from}>\r\n"), "MAIL FROM", &[250]).await?;
+    smtp_command(
+        r,
+        &format!("RCPT TO:<{}>\r\n", mail.to),
+        "RCPT TO",
+        &[250, 251],
+    )
+    .await?;
+    smtp_command(r, "DATA\r\n", "DATA", &[354]).await?;
+    smtp_command(
+        r,
+        &smtp_message(from, mail.to, mail.title, mail.message),
+        "ileti",
+        &[250],
+    )
+    .await?;
+    let _ = r.get_mut().write_all(b"QUIT\r\n").await;
+    let _ = r.get_mut().shutdown().await;
+    Ok(format!("SMTP iletisi gönderildi → {}", mail.to))
+}
+
+/// Çok satırlı SMTP yanıtı (`250-…` … `250 …`): kod ve satırların metni.
 async fn smtp_reply<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
-) -> Result<(u16, String), ManagerError> {
+) -> Result<(u16, Vec<String>), ManagerError> {
     use tokio::io::AsyncBufReadExt as _;
     let mut line = String::new();
+    let mut lines = Vec::new();
     for _ in 0..64 {
         line.clear();
         let n = reader
@@ -1246,8 +1464,9 @@ async fn smtp_reply<R: tokio::io::AsyncBufRead + Unpin>(
             .get(..3)
             .and_then(|c| c.parse::<u16>().ok())
             .ok_or_else(|| ManagerError::Refused(format!("SMTP yanıtı anlaşılamadı: {t}")))?;
+        lines.push(t.get(4..).unwrap_or("").to_string());
         if t.as_bytes().get(3) != Some(&b'-') {
-            return Ok((code, t.get(4..).unwrap_or("").to_string()));
+            return Ok((code, lines));
         }
     }
     Err(ManagerError::Refused("SMTP yanıtı çok uzun.".into()))
@@ -1255,7 +1474,7 @@ async fn smtp_reply<R: tokio::io::AsyncBufRead + Unpin>(
 
 /// İleti gövdesi: konu RFC 2047 ile kodlanır, satır sonları CRLF olur, "." ile başlayan satır
 /// ikilenir (gövde erken bitmesin) ve `CRLF.CRLF` ile kapanır.
-fn smtp_message(to: &str, title: &str, message: &str) -> String {
+fn smtp_message(from: &str, to: &str, title: &str, message: &str) -> String {
     let subject: String = title.chars().filter(|c| !c.is_control()).collect();
     let subject = if subject.is_ascii() {
         subject
@@ -1278,7 +1497,7 @@ fn smtp_message(to: &str, title: &str, message: &str) -> String {
         body.push_str("\r\n");
     }
     format!(
-        "Subject: {subject}\r\nFrom: akis@localhost\r\nTo: {to}\r\nMIME-Version: 1.0\r\n\
+        "Subject: {subject}\r\nFrom: {from}\r\nTo: {to}\r\nMIME-Version: 1.0\r\n\
          Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{body}.\r\n"
     )
 }

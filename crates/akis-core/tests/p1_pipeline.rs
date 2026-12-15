@@ -119,6 +119,7 @@ async fn p1_pipeline_conditions_templates_dryrun_notify_channels_and_antivirus()
             endpoint: format!("{sink_url}/akis-topic"),
             target: None,
             has_secret: false,
+            sender: None,
         },
         Some("gizli-ntfy-tok"),
     )
@@ -131,6 +132,7 @@ async fn p1_pipeline_conditions_templates_dryrun_notify_channels_and_antivirus()
             endpoint: sink_url.clone(),
             target: Some("123456".into()),
             has_secret: false,
+            sender: None,
         },
         Some("999:BOTKEY"),
     )

@@ -123,6 +123,7 @@ async fn infected_file_stops_the_pipeline_and_is_quarantined() {
             endpoint: sink,
             target: None,
             has_secret: false,
+            sender: None,
         },
         None,
     )
@@ -340,6 +341,7 @@ async fn smtp_manager(endpoint: String, to: &str) -> Arc<Manager> {
             endpoint,
             target: Some(to.into()),
             has_secret: false,
+            sender: None,
         },
         None,
     )

@@ -64,7 +64,7 @@ K01–K08'in asıl eksiği kapandı: torrent artık gerçekten iniyor ve paylaş
 
 ## 3. Doğruluk hataları
 
-- **SMTP:** ~~sunucu 550/503 dönse de "gönderildi" diyor~~ (düzeltildi); STARTTLS ve AUTH yok (gerçek sağlayıcıyla çalışmaz); konu RFC 2047 kodlanmıyor.
+- **SMTP:** ~~sunucu 550/503 dönse de "gönderildi" diyor~~ (düzeltildi); ~~STARTTLS ve AUTH yok~~ (2026-12-16: STARTTLS, 465'te TLS, AUTH PLAIN / LOGIN eklendi; yerel sahte sunucuyla sınandı, gerçek sağlayıcıyla denenmedi); ~~konu RFC 2047 kodlanmıyor~~ (düzeltildi).
 - **HLS (`download_hls_stream`):** SAMPLE-AES şifreli baytları olduğu gibi yazıyor; fMP4 `#EXT-X-MAP` ve `#EXT-X-BYTERANGE` yok sayılıyor (dosya iki kez birleştiriliyor); canlı liste VOD gibi alınıp "tamam" deniyor; ayrı ses akışı yok sayılıyor. Düz VOD ve AES-128 (açık/örtük IV, anahtar değişimi) doğru.
 - **PAC:** dize içinde `//` geçen satır (`"http://cdn.*"`) yorum sanılıp kuralı bozuyor, tüm betik `DIRECT` dönüyor (`pac.rs:208-212`). `dnsResolve`, `dnsDomainLevels`, `host ==` desteklenmiyor ve sessizce yanlış sayılıyor.
 - **İçe aktarıcılar (#30):** tarayıcı CSV'sinde `tab_url` sütunu `url`'den önce gelirse sayfa adresi alınıyor; tırnaklı virgül kesiliyor; yeni JSON `.crawljob` sessizce 0; eski `.crawljob`'da `filename=` tüm adreslere uygulanıyor; aria2 RPC/Motrix `uris[].uri` biçimi atlanıyor; masaüstü içe aktarmada `dir` doğrulanmıyor ve hatalar yutuluyor (`pipeline_ui.rs` ~322).

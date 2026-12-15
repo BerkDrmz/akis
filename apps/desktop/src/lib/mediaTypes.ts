@@ -290,6 +290,8 @@ export interface NotifyChannel {
   endpoint: string;
   target: string | null;
   has_secret: boolean;
+  /** SMTP gönderen adresi; parola varsa oturum açma kullanıcı adı. */
+  sender?: string | null;
 }
 
 export interface AntivirusConfig {

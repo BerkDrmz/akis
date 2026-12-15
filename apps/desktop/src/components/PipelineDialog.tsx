@@ -46,6 +46,7 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
   const [chEndpoint, setChEndpoint] = useState("");
   const [chTarget, setChTarget] = useState("");
   const [chSecret, setChSecret] = useState("");
+  const [chSender, setChSender] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -294,22 +295,45 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
                 <input
                   value={chEndpoint}
                   onChange={(e) => setChEndpoint(e.target.value)}
-                  placeholder={chKind === "smtp" ? "smtp.example.com:25" : "https://ntfy.sh/akis"}
+                  placeholder={chKind === "smtp" ? t("smtp.gmail.com:587 (465 = SSL)", "smtp.gmail.com:587 (465 = SSL)") : "https://ntfy.sh/akis"}
                   className={field}
                 />
                 <input
                   value={chTarget}
                   onChange={(e) => setChTarget(e.target.value)}
-                  placeholder={t("Hedef (Telegram chat_id / e-posta)", "Target (Telegram chat_id / email)")}
+                  placeholder={chKind === "smtp" ? t("Alıcı e-posta", "Recipient email") : t("Hedef (Telegram chat_id / e-posta)", "Target (Telegram chat_id / email)")}
                   className={field}
                 />
+                {chKind === "smtp" && (
+                  <input
+                    type="email"
+                    value={chSender}
+                    onChange={(e) => setChSender(e.target.value)}
+                    placeholder={t("Gönderen e-posta (oturum açma adı)", "Sender email (login name)")}
+                    className={cn(field, "col-span-2")}
+                    autoComplete="off"
+                  />
+                )}
               </div>
+              {chKind === "smtp" && (
+                <p className="text-[11px] text-muted-foreground">
+                  {t(
+                    "Bağlantı her zaman şifreli (587'de STARTTLS, 465'te SSL); yalnızca bu bilgisayardaki bir aktarıcıya şifresiz gider. Gmail ve iCloud için hesap parolası değil, uygulamaya özel parola girin.",
+                    "The connection is always encrypted (STARTTLS on 587, SSL on 465); only a relay on this computer is used unencrypted. For Gmail and iCloud use an app-specific password, not your account password.",
+                  )}
+                </p>
+              )}
               <div className="flex gap-2">
                 <input
                   type="password"
                   value={chSecret}
                   onChange={(e) => setChSecret(e.target.value)}
-                  placeholder={t("Jeton / Bot anahtarı (Anahtar Zinciri'nde saklanır)", "Token / Bot key (stored in Keychain)")}
+                  placeholder={
+                    chKind === "smtp"
+                      ? t("SMTP parolası (isteğe bağlı, Anahtar Zinciri'nde saklanır)", "SMTP password (optional, stored in Keychain)")
+                      : t("Jeton / Bot anahtarı (Anahtar Zinciri'nde saklanır)", "Token / Bot key (stored in Keychain)")
+                  }
+                  autoComplete="new-password"
                   className={cn(field, "flex-1")}
                 />
                 <Button
@@ -325,6 +349,7 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
                             endpoint: chEndpoint.trim(),
                             target: chTarget.trim() || null,
                             has_secret: false,
+                            sender: chKind === "smtp" ? chSender.trim() || null : null,
                           },
                           chSecret.trim() || null,
                         ),
@@ -333,6 +358,7 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
                       setChEndpoint("");
                       setChTarget("");
                       setChSecret("");
+                      setChSender("");
                       setNotice(t("Bildirim kanalı kaydedildi.", "Notification channel saved."));
                     } catch (e) {
                       setError(errorText(e));
