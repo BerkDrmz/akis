@@ -31,7 +31,11 @@ data class QueueItem(
     val running: Boolean = false,
     val scheduledHour: Int? = null,
     val scheduledMinute: Int? = null,
-)
+) {
+    /** Ana kuyruğun kayıtlı adı boştur; cihazın dilindeki "Ana kuyruk" gösterilir. */
+    fun displayName(context: android.content.Context): String =
+        name.ifBlank { context.getString(app.akis.android.R.string.main_queue) }
+}
 
 enum class MediaStreamKind { HLS, DASH, VIDEO, AUDIO }
 

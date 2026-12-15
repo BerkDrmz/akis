@@ -19,15 +19,33 @@ import app.akis.android.R
 import app.akis.android.core.*
 import kotlinx.coroutines.launch
 
-/** Q01: Kuyruklar ve tam alarm izniyle zamanlama ekranı. */
+/** Q01: Kuyruklar: başlat / durdur, aynı anda indirme sayısı, günlük başlama saati, ekle / sil. */
 @Composable
 fun QueuesScreen(
     queues: List<QueueItem>,
+    downloads: List<DownloadItem>,
     onToggleQueue: (QueueItem) -> Unit,
     onScheduleQueue: (QueueItem, Int, Int) -> Boolean,
+    onClearSchedule: (QueueItem) -> Unit,
+    onMaxConcurrent: (QueueItem, Int) -> Unit,
+    onAddQueue: (String) -> Unit,
+    onDeleteQueue: (QueueItem) -> Unit,
 ) {
     val context = LocalContext.current
-    val hasExactAlarm = remember { QueueAlarmScheduler.canScheduleExact(context) }
+    var hasExactAlarm by remember { mutableStateOf(QueueAlarmScheduler.canScheduleExact(context)) }
+    // Ayarlardan izin verilip dönülünce kartı gizle.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasExactAlarm = QueueAlarmScheduler.canScheduleExact(context)
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    var showNewQueue by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<QueueItem?>(null) }
 
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!hasExactAlarm) {
@@ -36,37 +54,141 @@ fun QueuesScreen(
                     Text(stringResource(R.string.exact_alarm_required), style = MaterialTheme.typography.bodyMedium)
                     Button(onClick = {
                         context.startActivity(QueueAlarmScheduler.exactAlarmSettingsIntent(context))
-                    }) { Text("Alarm izni ver") }
+                    }) { Text(stringResource(R.string.grant_alarm)) }
                 }
             }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(queues, key = { it.id }) { q ->
+                val inQueue = downloads.filter { it.queueId == q.id }
+                val waiting = inQueue.count { it.status == DownloadStatus.QUEUED }
+                val running = inQueue.count { it.status == DownloadStatus.RUNNING }
                 Card(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(q.name, style = MaterialTheme.typography.titleMedium)
-                            val sched = if (q.scheduledHour != null && q.scheduledMinute != null) {
-                                " · Zamanlı %02d:%02d".format(q.scheduledHour, q.scheduledMinute)
-                            } else ""
-                            Text("Aynı anda: ${q.maxConcurrent}$sched", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { onScheduleQueue(q, 2, 0) }) {
-                                Icon(Icons.Default.Alarm, contentDescription = null)
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(q.displayName(context), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    stringResource(R.string.queue_counts, running, waiting),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (q.id != QueueEngine.MAIN_QUEUE_ID) {
+                                IconButton(onClick = { deleting = q }) {
+                                    Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete_queue))
+                                }
                             }
                             Button(onClick = { onToggleQueue(q) }) {
-                                Text(if (q.running) "Durdur" else "Başlat")
+                                Text(stringResource(if (q.running) R.string.stop else R.string.start))
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                stringResource(R.string.max_concurrent, q.maxConcurrent),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            val less = stringResource(R.string.decrease)
+                            val more = stringResource(R.string.increase)
+                            IconButton(
+                                onClick = { onMaxConcurrent(q, q.maxConcurrent - 1) },
+                                enabled = q.maxConcurrent > 1,
+                            ) { Icon(Icons.Default.Remove, contentDescription = less) }
+                            IconButton(
+                                onClick = { onMaxConcurrent(q, q.maxConcurrent + 1) },
+                                enabled = q.maxConcurrent < QueueEngine.MAX_CONCURRENT_LIMIT,
+                            ) { Icon(Icons.Default.Add, contentDescription = more) }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val h = q.scheduledHour
+                            val m = q.scheduledMinute
+                            Text(
+                                if (h != null && m != null) {
+                                    stringResource(
+                                        R.string.scheduled_at,
+                                        android.text.format.DateFormat.getTimeFormat(context).format(
+                                            java.util.Calendar.getInstance().apply {
+                                                set(java.util.Calendar.HOUR_OF_DAY, h)
+                                                set(java.util.Calendar.MINUTE, m)
+                                            }.time,
+                                        ),
+                                    )
+                                } else {
+                                    stringResource(R.string.not_scheduled)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                enabled = hasExactAlarm,
+                                onClick = {
+                                    android.app.TimePickerDialog(
+                                        context,
+                                        { _, hour, minute -> onScheduleQueue(q, hour, minute) },
+                                        h ?: 2,
+                                        m ?: 0,
+                                        android.text.format.DateFormat.is24HourFormat(context),
+                                    ).show()
+                                },
+                            ) {
+                                Icon(Icons.Default.Alarm, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.set_time))
+                            }
+                            if (h != null && m != null) {
+                                TextButton(onClick = { onClearSchedule(q) }) { Text(stringResource(R.string.clear_schedule)) }
                             }
                         }
                     }
                 }
             }
         }
+        OutlinedButton(onClick = { showNewQueue = true }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.new_queue))
+        }
+    }
+
+    if (showNewQueue) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewQueue = false },
+            title = { Text(stringResource(R.string.new_queue)) },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.queue_name)) },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        onAddQueue(name)
+                        showNewQueue = false
+                    },
+                ) { Text(stringResource(R.string.create)) }
+            },
+            dismissButton = { TextButton(onClick = { showNewQueue = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    deleting?.let { q ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(stringResource(R.string.delete_queue)) },
+            text = { Text(stringResource(R.string.delete_queue_body, q.displayName(context))) },
+            confirmButton = {
+                Button(onClick = {
+                    onDeleteQueue(q)
+                    deleting = null
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 

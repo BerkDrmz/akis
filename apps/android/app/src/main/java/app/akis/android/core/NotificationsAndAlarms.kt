@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import app.akis.android.R
 import java.util.Calendar
 
 /** Q01: Biten ve başarısız indirmeler için Android bildirim kanalları. */
@@ -21,10 +22,10 @@ object NotificationHelper {
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_DONE, "Completed downloads", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CHANNEL_DONE, context.getString(R.string.channel_done), NotificationManager.IMPORTANCE_DEFAULT),
         )
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_FAILED, "Failed downloads", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(CHANNEL_FAILED, context.getString(R.string.channel_failed), NotificationManager.IMPORTANCE_HIGH),
         )
     }
 
@@ -34,7 +35,7 @@ object NotificationHelper {
         val notif = NotificationCompat.Builder(context, CHANNEL_DONE)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(item.name)
-            .setContentText("Download complete")
+            .setContentText(context.getString(R.string.download_complete))
             .setAutoCancel(true)
             .build()
         nm.notify(item.id.toInt(), notif)
@@ -46,7 +47,7 @@ object NotificationHelper {
         val notif = NotificationCompat.Builder(context, CHANNEL_FAILED)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle(item.name)
-            .setContentText(item.errorMessage ?: "Download failed")
+            .setContentText(item.errorMessage ?: context.getString(R.string.download_failed))
             .setAutoCancel(true)
             .build()
         nm.notify(item.id.toInt(), notif)
@@ -73,13 +74,7 @@ object QueueAlarmScheduler {
     fun scheduleQueue(context: Context, queueId: Long, hour: Int, minute: Int): Boolean {
         if (!canScheduleExact(context)) return false
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, QueueAlarmReceiver::class.java).putExtra("queue_id", queueId)
-        val pi = PendingIntent.getBroadcast(
-            context,
-            queueId.toInt(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val pi = pendingIntent(context, queueId)
         val cal = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, hour)
             set(Calendar.MINUTE, minute)
@@ -89,17 +84,40 @@ object QueueAlarmScheduler {
         am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
         return true
     }
+
+    fun cancelQueue(context: Context, queueId: Long) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(pendingIntent(context, queueId))
+    }
+
+    private fun pendingIntent(context: Context, queueId: Long): PendingIntent {
+        val intent = Intent(context, QueueAlarmReceiver::class.java).putExtra("queue_id", queueId)
+        return PendingIntent.getBroadcast(
+            context,
+            queueId.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 }
 
+/** Zamanı gelen kuyruğu başlatır ve ertesi gün için yeniden kurar. */
 class QueueAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val queueId = intent.getLongExtra("queue_id", 1L)
+        val queueId = intent.getLongExtra("queue_id", -1L)
+        val repo = AkisRepository.get(context)
+        val queue = repo.state.value.queues.firstOrNull { it.id == queueId } ?: return
+        val h = queue.scheduledHour
+        val m = queue.scheduledMinute
+        if (h == null || m == null) return
+        repo.startQueue(queueId)
+        QueueAlarmScheduler.scheduleQueue(context, queueId, h, m)
         NotificationHelper.ensureChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val n = NotificationCompat.Builder(context, NotificationHelper.CHANNEL_DONE)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Akış")
-            .setContentText("Scheduled queue #$queueId started")
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.queue_started, queue.displayName(context)))
             .setAutoCancel(true)
             .build()
         nm.notify(9000 + queueId.toInt(), n)

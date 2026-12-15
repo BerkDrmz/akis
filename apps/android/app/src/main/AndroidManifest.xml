@@ -34,5 +34,10 @@
         <receiver
             android:name=".core.QueueAlarmReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".core.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>
