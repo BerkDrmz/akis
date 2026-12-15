@@ -1336,35 +1336,231 @@ fn cmd_metalink_add(a: &Args) -> i32 {
 }
 
 fn cmd_plugins(a: &Args) -> i32 {
-    let m = open(a);
-    let installed = m.installed_plugins();
-    let reference: Vec<_> = akis_core::manager::plugins::reference_plugins()
-        .into_iter()
-        .map(|(mf, _)| mf)
-        .collect();
-    if a.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "installed": installed,
-                "reference_catalog": reference,
-            }))
-            .unwrap_or_default()
-        );
-    } else {
-        println!("Kurulu eklentiler ({}):", installed.len());
-        for p in &installed {
+    use akis_core::manager::plugins as pl;
+    let arg = |i: usize, what: &str| -> String {
+        a.positional
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| die(&format!("akis plugins {}: {what} gerekli", a.positional[1])))
+    };
+    let read = |path: &str| std::fs::read(path).unwrap_or_else(|e| die(&format!("{path}: {e}")));
+    let write_new = |path: &std::path::Path, bytes: &[u8], private: bool| {
+        use std::io::Write as _;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            o.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        o.open(path)
+            .and_then(|mut f| f.write_all(bytes))
+            .unwrap_or_else(|e| die(&format!("{}: {e}", path.display())));
+    };
+    let done = |r: Result<(), akis_core::ManagerError>, msg: &str| match r {
+        Ok(()) => {
+            println!("{msg}");
+            0
+        }
+        Err(e) => {
+            eprintln!("hata: {e}");
+            1
+        }
+    };
+    match a.positional.get(1).map(String::as_str) {
+        None | Some("list") => {
+            let m = open(a);
+            let installed = m.installed_plugins();
+            let keys = m.trusted_plugin_keys();
+            if a.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "installed": installed,
+                        "trusted_keys": keys,
+                    }))
+                    .unwrap_or_default()
+                );
+                return 0;
+            }
+            println!("Kurulu eklentiler ({}):", installed.len());
+            for p in &installed {
+                let trusted = keys.iter().any(|k| {
+                    k.public_key_hex
+                        .eq_ignore_ascii_case(&p.signer_public_key_hex)
+                });
+                println!(
+                    "  {} v{} — {}{}{}",
+                    p.manifest.id,
+                    p.manifest.version,
+                    p.manifest.name,
+                    if p.enabled { "" } else { " (kapalı)" },
+                    if trusted {
+                        ""
+                    } else {
+                        " (imzacıya artık güvenilmiyor; çalışmaz)"
+                    }
+                );
+            }
+            println!("Güvenilen imzacılar ({}):", keys.len());
+            for k in &keys {
+                println!("  {} — {}", k.public_key_hex, k.label);
+            }
+            0
+        }
+        Some("keygen") => {
+            let path = PathBuf::from(arg(2, "anahtar dosyası"));
+            let key = pl::generate_signing_key().unwrap_or_else(|e| die(&e));
+            write_new(&path, &key, true);
             println!(
-                "  {} v{} ({:?})",
-                p.manifest.id, p.manifest.version, p.manifest.kind
+                "İmza anahtarı yazıldı: {} (gizli tutun)\nGenel anahtar: {}",
+                path.display(),
+                pl::signing_key_public_hex(&key).unwrap_or_default()
             );
+            0
         }
-        println!("Örnek katalog ({}):", reference.len());
-        for r in &reference {
-            println!("  {} v{} — {}", r.id, r.version, r.name);
+        Some("pubkey") => {
+            let key = read(&arg(2, "anahtar dosyası"));
+            match pl::signing_key_public_hex(&key) {
+                Ok(h) => {
+                    println!("{h}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    1
+                }
+            }
         }
+        Some("example") => {
+            let dir = PathBuf::from(arg(2, "klasör"));
+            let Some((mut mf, wasm)) = pl::reference_plugins()
+                .into_iter()
+                .find(|(m, _)| m.kind == pl::PluginKind::SiteResolver)
+            else {
+                die("örnek eklenti yok");
+            };
+            mf.wasm_sha256 = String::new();
+            let json = serde_json::to_vec_pretty(&mf).unwrap_or_default();
+            write_new(&dir.join("ipfs-resolver.wasm"), &wasm, false);
+            write_new(&dir.join("ipfs-resolver.json"), &json, false);
+            println!(
+                "Örnek yazıldı: {0}/ipfs-resolver.json ve {0}/ipfs-resolver.wasm\n\
+                 İmzalamak için: akis plugins sign {0}/ipfs-resolver.json {0}/ipfs-resolver.wasm ANAHTAR",
+                dir.display()
+            );
+            0
+        }
+        Some("sign") => {
+            let (mf_path, wasm_path, key_path) = (
+                arg(2, "manifest.json"),
+                arg(3, "eklenti.wasm"),
+                arg(4, "anahtar dosyası"),
+            );
+            let mf: pl::PluginManifest = serde_json::from_slice(&read(&mf_path))
+                .unwrap_or_else(|e| die(&format!("{mf_path}: {e}")));
+            let bundle = pl::sign_plugin_bundle(mf, &read(&wasm_path), &read(&key_path))
+                .unwrap_or_else(|e| die(&e));
+            let out = a.out.clone().unwrap_or_else(|| {
+                PathBuf::from(format!(
+                    "{}-{}.{}",
+                    bundle.envelope.manifest.id,
+                    bundle.envelope.manifest.version,
+                    pl::PLUGIN_BUNDLE_EXT
+                ))
+            });
+            write_new(
+                &out,
+                &serde_json::to_vec(&bundle).unwrap_or_default(),
+                false,
+            );
+            println!("İmzalı paket: {}", out.display());
+            0
+        }
+        Some("inspect") => {
+            let m = open(a);
+            match m.inspect_plugin_bundle(&read(&arg(2, "paket"))) {
+                Ok(i) if a.json => {
+                    println!("{}", serde_json::to_string_pretty(&i).unwrap_or_default());
+                    0
+                }
+                Ok(i) => {
+                    println!(
+                        "{} v{} ({})\n{}\nİzinler: {}\nİmzacı: {} — {}\nBoyut: {} bayt{}",
+                        i.manifest.name,
+                        i.manifest.version,
+                        i.manifest.id,
+                        i.manifest.description,
+                        serde_json::to_string(&i.manifest.capabilities).unwrap_or_default(),
+                        i.signer_public_key_hex,
+                        i.signer_label.as_deref().unwrap_or("GÜVENİLMİYOR"),
+                        i.wasm_size,
+                        i.installed_version
+                            .map(|v| format!("\nKurulu sürüm: {v}"))
+                            .unwrap_or_default()
+                    );
+                    0
+                }
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    1
+                }
+            }
+        }
+        Some("install") => {
+            let m = open(a);
+            match m.install_plugin_bundle(&read(&arg(2, "paket"))) {
+                Ok(p) => {
+                    println!("Kuruldu: {} v{}", p.manifest.id, p.manifest.version);
+                    0
+                }
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    1
+                }
+            }
+        }
+        Some("trust") => {
+            let key = arg(2, "genel anahtar");
+            let label = a.positional.get(3..).unwrap_or_default().join(" ");
+            let r = open(a).trust_plugin_key(&key, &label).map(|_| ());
+            done(r, "İmzacıya güveniliyor.")
+        }
+        Some("untrust") => {
+            let r = open(a).untrust_plugin_key(&arg(2, "genel anahtar"));
+            done(
+                r,
+                "İmzacıya güven kaldırıldı; imzaladığı eklentiler artık çalışmaz.",
+            )
+        }
+        Some("remove") => done(open(a).uninstall_plugin(&arg(2, "kimlik")), "Kaldırıldı."),
+        Some(op @ ("enable" | "disable")) => {
+            let r = open(a)
+                .set_plugin_enabled(&arg(2, "kimlik"), op == "enable")
+                .map(|_| ());
+            done(
+                r,
+                if op == "enable" {
+                    "Açıldı."
+                } else {
+                    "Kapatıldı."
+                },
+            )
+        }
+        Some("rollback") => {
+            let r = open(a).rollback_plugin(&arg(2, "kimlik")).map(|_| ());
+            done(r, "Önceki sürüme dönüldü.")
+        }
+        Some("pin") => {
+            let r = open(a)
+                .pin_plugin_version(&arg(2, "kimlik"), a.positional.get(3).cloned())
+                .map(|_| ());
+            done(r, "Sürüm sabitlemesi güncellendi.")
+        }
+        Some(o) => die(&format!("bilinmeyen plugins işlemi: {o}")),
     }
-    0
 }
 
 fn cmd_stats(a: &Args) -> i32 {

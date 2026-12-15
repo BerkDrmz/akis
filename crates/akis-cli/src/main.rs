@@ -78,7 +78,12 @@ const USAGE: &str = "kullanım:
   akis quota [off | SAAT MB]    dönen zaman penceresi veri kotası (C12)
   akis pac-test PAC URL         PAC proxy kuralını sınar (D01)
   akis metalink-add DOSYA.meta4 [-o KLASÖR] [--queue]   Metalink 4 içe aktarır (#3)
-  akis plugins [--json]         WASM eklenti listesi ve örnek katalog (#29)
+  akis plugins [--json]         kurulu WASM eklentileri ve güvenilen imzacılar (#29)
+  akis plugins inspect|install PAKET.akisplugin   imzalı eklentiyi incele / kur (imzacı güvenilir olmalı)
+  akis plugins trust ANAHTAR [AD] | untrust ANAHTAR   eklenti imzacısına güven / güveni kaldır
+  akis plugins enable|disable|remove|rollback KİMLİK   ·   akis plugins pin KİMLİK [SÜRÜM]
+  akis plugins keygen ANAHTAR_DOSYASI | pubkey ANAHTAR_DOSYASI | example KLASÖR
+  akis plugins sign MANIFEST.json EKLENTİ.wasm ANAHTAR_DOSYASI [-o PAKET.akisplugin]   eklenti yazarı için
   akis stats [day|week|month|all] [--json]   indirme istatistikleri (#20)
   akis metered [--json]         ölçülü bağlantı (hotspot) durumu (#15)
   akis protocols [URL] [--json] HTTP/2 & Alt-Svc (H3) önbelleği / yoklama (#1)

@@ -15,7 +15,7 @@ use akis_core::manager::pipeline::{
     PipelineRunReport, find_antivirus_scanner, scan_file_antivirus,
 };
 use akis_core::manager::plugins::{
-    DEFAULT_WASM_FUEL, InstalledPlugin, PluginManifest, reference_plugins, run_wasm_url_rewriter,
+    InstalledPlugin, PLUGIN_BUNDLE_EXT, PluginBundleInfo, TrustedPluginKey,
 };
 use akis_core::manager::priority::PriorityClass;
 use akis_core::manager::protocol_cache::HostProtocolProfile;
@@ -657,14 +657,14 @@ pub fn priority_set(
 #[derive(Debug, Clone, Serialize)]
 pub struct PluginsSnapshot {
     pub installed: Vec<InstalledPlugin>,
-    pub reference_catalog: Vec<PluginManifest>,
+    pub trusted_keys: Vec<TrustedPluginKey>,
 }
 
 #[tauri::command]
 pub fn plugins_snapshot(m: State<'_, Mgr>) -> PluginsSnapshot {
     PluginsSnapshot {
         installed: m.installed_plugins(),
-        reference_catalog: reference_plugins().into_iter().map(|(mf, _)| mf).collect(),
+        trusted_keys: m.trusted_plugin_keys(),
     }
 }
 
@@ -673,98 +673,67 @@ pub fn plugins_rollback(m: State<'_, Mgr>, id: String) -> Result<InstalledPlugin
     m.rollback_plugin(&id).map_err(err)
 }
 
+/// #29: `.akisplugin` paketi seçtirir; kurmadan önce gösterilecek özetle yolunu döner.
 #[derive(Debug, Clone, Serialize)]
-pub struct WasmSandboxDemoResult {
-    pub rewritten: String,
-    pub fuel_consumed: u64,
-    pub memory_pages: usize,
-    pub logs: Vec<String>,
+pub struct PickedPlugin {
+    pub path: PathBuf,
+    pub info: PluginBundleInfo,
 }
 
-/// Referans IPFS eklentisi için canlı yakıt sayaçlı WASM bayt kodu normalleştirici modülü üretip çalıştırır.
 #[tauri::command]
-pub fn plugins_run_sandbox_demo(url: String) -> Result<WasmSandboxDemoResult, String> {
-    let (manifest, _) = reference_plugins()
-        .into_iter()
-        .next()
-        .ok_or_else(|| "Referans eklenti bulunamadı.".to_string())?;
-    let wasm = demo_lowercase_wasm();
-    let (rewritten, exec) =
-        run_wasm_url_rewriter(&wasm, &manifest, url.trim(), DEFAULT_WASM_FUEL)
-            .map_err(|trap| trap.to_string())?;
-    Ok(WasmSandboxDemoResult {
-        rewritten,
-        fuel_consumed: exec.fuel_consumed,
-        memory_pages: exec.memory_pages,
-        logs: exec.logs,
-    })
+pub async fn plugins_pick_bundle(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+) -> Result<Option<PickedPlugin>, String> {
+    let en = lang::is_en(&app);
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_title(t(en, "İmzalı eklenti paketi seç", "Select a signed plugin package"))
+        .add_filter(t(en, "Akış eklentisi", "Akış plugin"), &[PLUGIN_BUNDLE_EXT])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let info = m.inspect_plugin_bundle(&bytes).map_err(err)?;
+    Ok(Some(PickedPlugin { path, info }))
 }
 
-fn demo_lowercase_wasm() -> Vec<u8> {
-    fn push_sec(out: &mut Vec<u8>, id: u8, body: &[u8]) {
-        out.push(id);
-        let mut v = body.len() as u32;
-        loop {
-            let mut b = (v & 0x7F) as u8;
-            v >>= 7;
-            if v != 0 {
-                b |= 0x80;
-            }
-            out.push(b);
-            if v == 0 {
-                break;
-            }
-        }
-        out.extend_from_slice(body);
+/// Seçilen paketi kurar. `trust_signer`: kullanıcı özeti görüp imzacıya güvenmeyi seçtiyse.
+#[tauri::command]
+pub fn plugins_install(
+    m: State<'_, Mgr>,
+    path: PathBuf,
+    trust_signer: bool,
+) -> Result<InstalledPlugin, String> {
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if trust_signer {
+        let info = m.inspect_plugin_bundle(&bytes).map_err(err)?;
+        m.trust_plugin_key(&info.signer_public_key_hex, &info.manifest.name)
+            .map_err(err)?;
     }
-    let mut w = b"\0asm\x01\0\0\0".to_vec();
-    push_sec(&mut w, 1, &[2, 0x60, 2, 0x7f, 0x7f, 0, 0x60, 2, 0x7f, 0x7f, 1, 0x7f]);
-    let mut imp = vec![2u8];
-    for (name, tidx) in [("akis_log", 0u8), ("akis_http_check", 1u8)] {
-        imp.push(3);
-        imp.extend_from_slice(b"env");
-        imp.push(name.len() as u8);
-        imp.extend_from_slice(name.as_bytes());
-        imp.push(0x00);
-        imp.push(tidx);
-    }
-    push_sec(&mut w, 2, &imp);
-    push_sec(&mut w, 3, &[1, 1]);
-    push_sec(&mut w, 5, &[1, 1, 1, 2]);
-    let mut exp = vec![1u8, 11];
-    exp.extend_from_slice(b"resolve_url");
-    exp.extend_from_slice(&[0x00, 2]);
-    push_sec(&mut w, 7, &exp);
-    #[rustfmt::skip]
-    let ops: Vec<u8> = vec![
-        1, 2, 0x7f,
-        0x41, 0x00, 0x21, 0x02,
-        0x02, 0x40,
-          0x03, 0x40,
-            0x20, 0x02, 0x20, 0x01, 0x4e, 0x0d, 0x01,
-            0x20, 0x00, 0x20, 0x02, 0x6a, 0x2d, 0x00, 0x00, 0x22, 0x03,
-            0x41, 0xc1, 0x00, 0x4e,
-            0x04, 0x40,
-              0x20, 0x03, 0x41, 0xda, 0x00, 0x4c,
-              0x04, 0x40,
-                0x20, 0x00, 0x20, 0x02, 0x6a,
-                0x20, 0x03, 0x41, 0x20, 0x6a,
-                0x3a, 0x00, 0x00,
-              0x0b,
-            0x0b,
-            0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02,
-            0x0c, 0x00,
-          0x0b,
-        0x0b,
-        0x20, 0x00, 0x20, 0x01, 0x10, 0x00,
-        0x20, 0x00, 0x20, 0x01, 0x10, 0x01, 0x1a,
-        0x20, 0x01,
-        0x0b,
-    ];
-    let mut sec10 = vec![1u8, ops.len() as u8];
-    sec10.extend_from_slice(&ops);
-    push_sec(&mut w, 10, &sec10);
-    w
+    m.install_plugin_bundle(&bytes).map_err(err)
+}
+
+#[tauri::command]
+pub fn plugins_set_enabled(
+    m: State<'_, Mgr>,
+    id: String,
+    enabled: bool,
+) -> Result<InstalledPlugin, String> {
+    m.set_plugin_enabled(&id, enabled).map_err(err)
+}
+
+#[tauri::command]
+pub fn plugins_remove(m: State<'_, Mgr>, id: String) -> Result<(), String> {
+    m.uninstall_plugin(&id).map_err(err)
+}
+
+#[tauri::command]
+pub fn plugins_untrust(m: State<'_, Mgr>, key: String) -> Result<(), String> {
+    m.untrust_plugin_key(&key).map_err(err)
 }
 
 #[tauri::command]

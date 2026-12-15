@@ -141,22 +141,32 @@ export type InstalledPlugin = {
   installed_at: number;
 };
 
+export type TrustedPluginKey = { public_key_hex: string; label: string; added_at: number };
+
 export type PluginsSnapshot = {
   installed: InstalledPlugin[];
-  reference_catalog: PluginManifest[];
+  trusted_keys: TrustedPluginKey[];
 };
 
-export type WasmSandboxDemoResult = {
-  rewritten: string;
-  fuel_consumed: number;
-  memory_pages: number;
-  logs: string[];
+export type PluginBundleInfo = {
+  manifest: PluginManifest;
+  signer_public_key_hex: string;
+  signer_trusted: boolean;
+  signer_label: string | null;
+  wasm_size: number;
+  installed_version: string | null;
 };
+
+export type PickedPlugin = { path: string; info: PluginBundleInfo };
 
 export const pluginsApi = {
   snapshot: () => invoke<PluginsSnapshot>("plugins_snapshot"),
   rollback: (id: string) => invoke<InstalledPlugin>("plugins_rollback", { id }),
-  runSandboxDemo: (url: string) => invoke<WasmSandboxDemoResult>("plugins_run_sandbox_demo", { url }),
+  pickBundle: () => invoke<PickedPlugin | null>("plugins_pick_bundle"),
+  install: (path: string, trustSigner: boolean) => invoke<InstalledPlugin>("plugins_install", { path, trustSigner }),
+  setEnabled: (id: string, enabled: boolean) => invoke<InstalledPlugin>("plugins_set_enabled", { id, enabled }),
+  remove: (id: string) => invoke<void>("plugins_remove", { id }),
+  untrust: (key: string) => invoke<void>("plugins_untrust", { key }),
 };
 
 /** §13 #1: Öğrenilen sunucu HTTP/2 & Alt-Svc (HTTP/3) protokol önbelleği. */

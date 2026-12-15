@@ -785,7 +785,11 @@ impl Manager {
                 "SMB paylaşımından indirme desteklenmiyor; paylaşımı Finder'da / Dosya Gezgini'nde bağlayıp dosyayı oradan kopyalayın."
                     .into(),
             )),
-            s => Err(ManagerError::Refused(format!("Desteklenmeyen şema: {s}"))),
+            // Tanınmayan şema: kurulu site çözücü eklentilerine sorulur (#29).
+            s => match self.resolve_with_plugins(url.as_str())? {
+                Some(resolved) => Ok(resolved),
+                None => Err(ManagerError::Refused(format!("Desteklenmeyen şema: {s}"))),
+            },
         }
     }
 
