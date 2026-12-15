@@ -70,7 +70,7 @@ const USAGE: &str = "kullanım:
   akis serve [--data D] [--downloads D] [--listen IP] [--port P] [--hosts H] [--categories on|off] [--aria2] [--aria2-port P] [--aria2-secret S]   headless sunucu (N02; AKIS_* ortam değişkenlerini de okur)
   akis pair [--listen IP] [--port P]   tek seferlik 6 haneli eşleştirme kodu ve QR URI üretir (N01)
   akis devices [--json]         eşleşmiş cihaz ve hedef sunucu listesi (N01/N03)
-  akis pair-with URL KOD [--name AD]   uzak Akış cihazıyla eşleşir (N03)
+  akis pair-with https://IP:PORT KOD [--fp PARMAK_İZİ] [--name AD] | pair-with 'akis://pair?…'   uzak Akış cihazıyla TLS üstünden eşleşir (N03)
   akis send HEDEF DOSYA|URL|MAGNET   eşleşmiş cihaza 4 MiB parçalı+SHA-256 veya URL gönderir (N03)
   akis unpair KİMLİK            eşleşmiş cihazı veya hedefi kaldırır (N01/N03)
   akis sync-export DOSYA PAROLA | sync-import DOSYA PAROLA [--yes]   şifreli ayar eşitleme (#32)
@@ -161,6 +161,8 @@ pub(crate) struct Args {
     pub(crate) connections: Option<usize>,
     pub(crate) sha256: Option<String>,
     pub(crate) name: Option<String>,
+    /// `pair-with --fp`: karşı cihazın eşleştirme ekranındaki sertifika parmak izi.
+    pub(crate) fingerprint: Option<String>,
     pub(crate) allow_http: bool,
     pub(crate) json: bool,
     pub(crate) keep_partial: bool,
@@ -230,6 +232,7 @@ fn parse(raw: &[String]) -> Args {
             }
             "--sha256" => a.sha256 = Some(val()),
             "--name" => a.name = Some(val()),
+            "--fp" => a.fingerprint = Some(val()),
             "--db" => a.db = Some(val().into()),
             "--proxy" => a.proxy = Some(val()),
             "--no-proxy" => a.no_proxy = Some(val()),

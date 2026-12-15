@@ -136,8 +136,18 @@ final class MockAkisURLProtocol: URLProtocol, @unchecked Sendable {
 
     // WebSocket URL üretimi.
     let wsReq = try client.webSocketRequest(peer: peer)
-    #expect(wsReq.url?.absoluteString == "ws://192.168.1.50:8463/api/v1/ws")
+    #expect(wsReq.url?.absoluteString == "wss://192.168.1.50:8463/api/v1/ws")
     #expect(wsReq.value(forHTTPHeaderField: "Authorization") == "Bearer tok_abc")
 
     try await client.forgetSelf(peer: peer)
+}
+
+@Test func pinningFingerprintNormalization() {
+    let colon = (0..<32).map { _ in "AB" }.joined(separator: ":")
+    #expect(AkisPinningDelegate.normalize(colon) == String(repeating: "ab", count: 32))
+    #expect(AkisPinningDelegate.normalize("abc123") == nil)
+    #expect(AkisPinningDelegate.normalize(String(repeating: "zz", count: 32)) == nil)
+    #expect(AkisRemoteClient.pinned(to: colon) != nil)
+    #expect(AkisRemoteClient.pinned(to: "fp99") == nil)
+    #expect(AkisPinningDelegate.sha256Hex(Data("abc".utf8)) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 }

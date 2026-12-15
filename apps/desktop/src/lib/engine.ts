@@ -1381,7 +1381,8 @@ export const engine = {
     invoke<PairingCodeInfo>("remote_generate_code", { hostHint: hostHint ?? null }),
   remoteSetSendWindow: (open: boolean) => invoke<DiscoveryState | null>("remote_set_send_window", { open }),
   remoteUnpairDevice: (deviceId: string) => invoke<RemoteStatus>("remote_unpair_device", { deviceId }),
-  remotePairPeer: (baseUrl: string, code: string) => invoke<RemoteStatus>("remote_pair_peer", { baseUrl, code }),
+  remotePairPeer: (baseUrl: string, code: string, fingerprint?: string | null) =>
+    invoke<RemoteStatus>("remote_pair_peer", { baseUrl, code, fingerprint: fingerprint ?? null }),
   remoteRemovePeer: (peerId: string) => invoke<RemoteStatus>("remote_remove_peer", { peerId }),
   remoteSendToPeer: (peerId: string, target: string) => invoke<SendOutcome>("remote_send_to_peer", { peerId, target }),
   pipelineState: () => invoke<PipelineStateSnapshot>("pipeline_state"),

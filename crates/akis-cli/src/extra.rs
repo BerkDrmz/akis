@@ -1085,11 +1085,17 @@ fn cmd_devices(a: &Args) -> i32 {
 }
 
 async fn cmd_pair_with(a: &Args) -> i32 {
-    let (Some(url), Some(code)) = (a.positional.get(1), a.positional.get(2)) else {
-        die("pair-with bir URL ve 6 haneli KOD ister");
+    let Some(url) = a.positional.get(1) else {
+        die(
+            "pair-with bir https://IP:PORT adresi ve 6 haneli KOD ya da QR'daki akis://pair?… adresini ister",
+        );
     };
+    let code = a.positional.get(2).map(String::as_str).unwrap_or("");
     let m = open(a);
-    match m.pair_with_remote(url, code, a.name.as_deref()).await {
+    match m
+        .pair_with_remote(url, code, a.name.as_deref(), a.fingerprint.as_deref())
+        .await
+    {
         Ok(peer) => {
             if a.json {
                 println!(
@@ -1098,9 +1104,14 @@ async fn cmd_pair_with(a: &Args) -> i32 {
                 );
             } else {
                 println!(
-                    "eşleştirildi: {} ({} · {})",
-                    peer.name, peer.id, peer.base_url
+                    "eşleştirildi: {} ({} · {})\nkarşı cihazın sertifikası: {}",
+                    peer.name, peer.id, peer.base_url, peer.fingerprint
                 );
+                if a.fingerprint.is_none() && !url.starts_with("akis://") {
+                    println!(
+                        "Bu parmak izi karşı cihazın eşleştirme ekranındakiyle aynı olmalı; değilse `akis unpair` ile kaldırın."
+                    );
+                }
             }
             0
         }

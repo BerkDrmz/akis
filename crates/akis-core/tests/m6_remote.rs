@@ -45,7 +45,7 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     // 2. Sunucuyu başlat (varsayılan kapalı ayarı koruyarak test portunda)
     assert!(!receiver.remote_config().enabled);
     let srv = receiver.start_remote_server("127.0.0.1", 0).await.unwrap();
-    let base = format!("http://{}", srv.addr);
+    let base = format!("https://{}", srv.addr);
 
     // N03 keşif penceresi varsayılan kapalı, açılınca etkinleşir
     assert!(!srv.discovery_state().active);
@@ -54,7 +54,11 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     assert_eq!(disc.service_type, "_akis._tcp.local.");
     assert!(disc.ephemeral_id.starts_with("akis-"));
 
-    let http = reqwest::Client::new();
+    // Ham API çağrıları için test istemcisi; Akış'ın kendi istemcileri parmak izine sabitler.
+    let http = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
 
     // 3. Çapraz köken web sayfası 403 ile engellenmeli
     let cors_resp = http
@@ -80,7 +84,7 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     assert!(pair_info.qr_uri.contains(&pair_info.fingerprint));
 
     let peer = sender
-        .pair_with_remote(&base, &pair_info.code, Some("Gönderen Dizüstü"))
+        .pair_with_remote(&base, &pair_info.code, Some("Gönderen Dizüstü"), None)
         .await
         .unwrap();
     assert_eq!(peer.fingerprint, pair_info.fingerprint);
@@ -89,7 +93,7 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     // Aynı kod ikinci kez reddedilmeli (tek kullanımlık)
     assert!(
         sender
-            .pair_with_remote(&base, &pair_info.code, Some("İkinci"))
+            .pair_with_remote(&base, &pair_info.code, Some("İkinci"), None)
             .await
             .is_err()
     );
@@ -181,4 +185,88 @@ async fn n01_n03_remote_pairing_lan_origin_revocation_and_resumable_4mb_file_tra
     srv.stop();
     let _ = std::fs::remove_dir_all(&recv_dir);
     let _ = std::fs::remove_dir_all(&send_dir);
+}
+
+/// N01: taşıma TLS; düz HTTP'de hiçbir uç çalışmaz; eşleştirme sertifikayı sabitler.
+#[tokio::test]
+async fn n01_remote_transport_is_tls_and_pairing_pins_the_certificate() {
+    let dir = std::env::temp_dir().join(format!("akis-m6-tls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let receiver = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
+    let sender = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
+    let srv = receiver.start_remote_server("127.0.0.1", 0).await.unwrap();
+    let addr = srv.addr;
+
+    // Parmak izi gerçekten sunulan sertifikanın SHA-256'sı ve yeniden başlatınca değişmiyor.
+    let seen = akis_core::net::certificate(&sender.network(), &format!("https://{addr}/"))
+        .await
+        .unwrap();
+    assert_eq!(
+        seen.sha256,
+        srv.fingerprint.replace(':', "").to_ascii_lowercase()
+    );
+    assert!(!seen.valid, "kendinden imzalı");
+    assert_eq!(receiver.remote_fingerprint(), srv.fingerprint);
+
+    // Düz HTTP: API 426, tarayıcı https'e yönlenir; eşleştirme kodu işlenmez.
+    let mut code = srv.generate_pairing_code(Some("127.0.0.1"));
+    let plain = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let r = plain
+        .post(format!("http://{addr}/api/pair"))
+        .body(serde_json::json!({ "code": code.code, "name": "x" }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 426);
+    let r = plain.get(format!("http://{addr}/")).send().await.unwrap();
+    assert_eq!(r.status().as_u16(), 301);
+    assert_eq!(
+        r.headers()["location"].to_str().unwrap(),
+        format!("https://{addr}/")
+    );
+    assert!(receiver.list_paired_devices().is_empty());
+
+    // Yanlış parmak izi verilirse eşleştirme yapılmaz (kod da harcanmaz).
+    let wrong = "00".repeat(32);
+    let e = sender
+        .pair_with_remote(&format!("https://{addr}"), &code.code, None, Some(&wrong))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("parmak iziyle aynı değil"), "{e}");
+    assert!(receiver.list_paired_devices().is_empty());
+
+    // QR adresiyle (kod + parmak izi içinde) eşleşme; eski http:// adresi https'e döner.
+    let peer = sender
+        .pair_with_remote(&code.qr_uri, "", Some("Dizüstü"), None)
+        .await
+        .unwrap();
+    assert_eq!(peer.fingerprint, srv.fingerprint);
+    assert_eq!(peer.base_url, format!("https://{addr}"));
+    let out = sender
+        .send_to_peer(
+            &peer.id,
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.mode, "magnet");
+
+    // Aynı adreste başka sertifikalı bir sunucu (ör. araya giren cihaz) → gönderim reddedilir.
+    srv.stop();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let impostor = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
+    if let Ok(fake) = impostor.start_remote_server("127.0.0.1", addr.port()).await {
+        code = fake.generate_pairing_code(None);
+        let _ = code;
+        let e = sender
+            .send_to_peer(&peer.id, "https://ornek.com/a.bin")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("ulaşılamadı"), "{e}");
+        fake.stop();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

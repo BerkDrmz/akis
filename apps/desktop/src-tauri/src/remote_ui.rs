@@ -123,8 +123,9 @@ pub async fn remote_pair_peer(
     rt: State<'_, RemoteRuntime>,
     base_url: String,
     code: String,
+    fingerprint: Option<String>,
 ) -> Result<RemoteStatus, String> {
-    m.pair_with_remote(&base_url, &code, None)
+    m.pair_with_remote(&base_url, &code, None, fingerprint.as_deref())
         .await
         .map_err(err)?;
     Ok(build_status(&m, &rt))

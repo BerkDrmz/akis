@@ -1,4 +1,8 @@
+import CryptoKit
 import Foundation
+#if canImport(Security)
+import Security
+#endif
 
 /// Akış masaüstü HTTP/WebSocket API (`/api/v1/*`, `/api/pair`, `/api/file`, `/api/forget-self`)
 /// ile konuşan Swift 6 uyumlu uzaktan istemci (§13 #33, N01, N03).
@@ -41,12 +45,64 @@ public struct AkisUploadReceipt: Sendable, Codable, Equatable {
     public let sha256: String
 }
 
+/// N01: Masaüstünün kendinden imzalı TLS sertifikasını eşleştirme QR'ındaki SHA-256 parmak
+/// izine sabitler. Sistem güven zinciri kullanılmaz; yalnızca bu sertifika kabul edilir.
+public final class AkisPinningDelegate: NSObject, URLSessionDelegate, Sendable {
+    /// Küçük harf, ayraçsız 64 onaltılık karakter.
+    public let fingerprint: String
+
+    public init?(fingerprint: String) {
+        guard let fp = Self.normalize(fingerprint) else { return nil }
+        self.fingerprint = fp
+    }
+
+    /// `AB:CD:…`, boşluklu ya da düz onaltılık parmak izini karşılaştırılabilir biçime getirir.
+    public static func normalize(_ raw: String) -> String? {
+        let allowed = Set("0123456789abcdef: ")
+        let lower = raw.lowercased()
+        guard lower.allSatisfy({ allowed.contains($0) }) else { return nil }
+        let hex = lower.filter { $0 != ":" && $0 != " " }
+        return hex.count == 64 ? hex : nil
+    }
+
+    public static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        #if canImport(Security)
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first
+        else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        let der = SecCertificateCopyData(leaf) as Data
+        if Self.sha256Hex(der) == fingerprint {
+            return (.useCredential, URLCredential(trust: trust))
+        }
+        #endif
+        return (.cancelAuthenticationChallenge, nil)
+    }
+}
+
 /// Akış masaüstü düğümüyle iletişim kuran istemci; testlerde özel `URLSession` enjekte edilebilir.
 public final class AkisRemoteClient: Sendable {
     private let session: URLSession
 
     public init(session: URLSession = .shared) {
         self.session = session
+    }
+
+    /// Bağlantıyı eşleşmiş cihazın sertifikasına sabitleyen istemci (taşıma her zaman TLS).
+    public static func pinned(to fingerprint: String) -> AkisRemoteClient? {
+        guard let delegate = AkisPinningDelegate(fingerprint: fingerprint) else { return nil }
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        return AkisRemoteClient(session: session)
     }
 
     private func authorizedRequest(peer: AkisRemotePeer, path: String, method: String) throws -> URLRequest {
@@ -61,20 +117,24 @@ public final class AkisRemoteClient: Sendable {
         return req
     }
 
-    /// 6 haneli kodla masaüstü eşleştirmesi yapar (`POST /api/pair`).
+    /// 6 haneli kodla masaüstü eşleştirmesi yapar (`POST /api/pair`). QR'da parmak izi varsa
+    /// bağlantı o sertifikaya sabitlenir ve eşleşmede saklanır; sonraki istekler için
+    /// `AkisRemoteClient.pinned(to: peer.fingerprint)` kullanılır.
     public func pair(
         payload: AkisPairPayload,
         deviceName: String,
-        scheme: String = "http"
+        scheme: String = "https"
     ) async throws -> AkisRemotePeer {
         let baseURL = "\(scheme)://\(payload.host):\(payload.port)"
         guard let url = URL(string: "\(baseURL)/api/pair") else {
             throw AkisRemoteError.invalidURL
         }
+        let pinnedFp = payload.fingerprint.flatMap(AkisPinningDelegate.normalize)
+        let session = pinnedFp.flatMap { Self.pinned(to: $0)?.session } ?? self.session
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: String] = ["code": payload.code, "device_name": deviceName]
+        let body: [String: String] = ["code": payload.code, "name": deviceName]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, resp) = try await session.data(for: req)
@@ -86,16 +146,17 @@ public final class AkisRemoteClient: Sendable {
         }
         struct PairResp: Decodable {
             let token: String
+            let device_name: String?
             let server_name: String?
-            let fingerprint: String?
         }
         let decoded = try JSONDecoder().decode(PairResp.self, from: data)
         return AkisRemotePeer(
             id: "\(payload.host):\(payload.port)",
-            name: decoded.server_name ?? payload.host,
+            name: decoded.device_name ?? decoded.server_name ?? payload.host,
             baseURL: baseURL,
             token: decoded.token,
-            fingerprint: decoded.fingerprint ?? payload.fingerprint ?? ""
+            // Sunucunun beyanı değil, bağlantının sabitlendiği parmak izi.
+            fingerprint: pinnedFp ?? ""
         )
     }
 

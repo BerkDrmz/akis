@@ -31,8 +31,9 @@ export function RemoteDialog({
   const [deviceName, setDeviceName] = useState("Akış");
 
   // Cihaza Gönder (N03)
-  const [peerUrl, setPeerUrl] = useState("http://192.168.1.10:8463");
+  const [peerUrl, setPeerUrl] = useState("");
   const [peerCode, setPeerCode] = useState("");
+  const [peerFp, setPeerFp] = useState("");
   const [selectedPeer, setSelectedPeer] = useState("");
   const [sendTarget, setSendTarget] = useState(initialTarget ?? "");
   const [busy, setBusy] = useState(false);
@@ -277,7 +278,7 @@ export function RemoteDialog({
                 <input
                   value={peerUrl}
                   onChange={(e) => setPeerUrl(e.target.value)}
-                  placeholder="http://192.168.1.10:8463"
+                  placeholder={t("https://192.168.1.10:8463 ya da akis://pair?… adresi", "https://192.168.1.10:8463 or akis://pair?… link")}
                   className={cn(field, "col-span-2")}
                 />
                 <input
@@ -286,20 +287,40 @@ export function RemoteDialog({
                   placeholder={t("6 haneli kod", "6-digit code")}
                   className={field}
                 />
+                <input
+                  value={peerFp}
+                  onChange={(e) => setPeerFp(e.target.value)}
+                  placeholder={t("Karşı ekrandaki parmak izi (önerilir)", "Fingerprint shown on the other screen (recommended)")}
+                  spellCheck={false}
+                  className={cn(field, "col-span-3 font-mono text-[11px]")}
+                />
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                {t(
+                  "Bağlantı şifreli ve karşı cihazın sertifikasına sabitlenir. Parmak izini girmezseniz ilk görülen sertifika kabul edilir; eşleştikten sonra aşağıdaki parmak izini karşı ekranla karşılaştırın.",
+                  "The connection is encrypted and pinned to the other device's certificate. Without a fingerprint the first certificate seen is accepted; compare the fingerprint below with the other screen after pairing.",
+                )}
+              </p>
               <div className="flex justify-end">
                 <Button
                   size="sm"
-                  disabled={busy || !peerUrl.trim() || !peerCode.trim()}
+                  disabled={busy || !peerUrl.trim() || (!peerCode.trim() && !peerUrl.trim().startsWith("akis://"))}
                   onClick={async () => {
                     setBusy(true);
                     setError(null);
                     try {
-                      const next = await engine.remotePairPeer(peerUrl.trim(), peerCode.trim());
+                      const next = await engine.remotePairPeer(peerUrl.trim(), peerCode.trim(), peerFp.trim() || null);
                       setSt(next);
                       setPeerCode("");
-                      if (next.peers.length > 0) setSelectedPeer(next.peers[next.peers.length - 1].id);
-                      setNotice(t("Hedef cihazla eşleştirildi.", "Paired with target device."));
+                      setPeerFp("");
+                      const last = next.peers[next.peers.length - 1];
+                      if (last) setSelectedPeer(last.id);
+                      setNotice(
+                        t(
+                          `Eşleştirildi. Karşı cihazın sertifikası: ${last?.fingerprint ?? "?"}`,
+                          `Paired. The other device's certificate: ${last?.fingerprint ?? "?"}`,
+                        ),
+                      );
                     } catch (e) {
                       setError(errorText(e));
                     } finally {

@@ -40,7 +40,13 @@ const MAX_HTTP_BODY: usize = 6 * 1024 * 1024; // 4 MiB chunk + başlık/JSON pay
 const REMOTE_CONFIG_KEY: &str = "remote_config";
 const REMOTE_DEVICES_KEY: &str = "remote_paired_devices";
 const REMOTE_PEERS_KEY: &str = "remote_outbound_peers";
+/// Eski sürümlerin sertifikaya bağlı olmayan rastgele "parmak izi"; artık kullanılmıyor.
 const REMOTE_FINGERPRINT_KEY: &str = "remote_tls_fingerprint";
+const REMOTE_TLS_CERT_KEY: &str = "remote_tls_cert";
+const REMOTE_TLS_KEY_SECRET: &str = "remote_tls_key";
+
+/// Sunucu tarafındaki TLS akışı (tüm uçlar yalnızca TLS üstünden).
+type RemoteIo = tokio_rustls::server::TlsStream<TcpStream>;
 const REMOTE_PEER_SECRET_PREFIX: &str = "remote_peer:";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +233,48 @@ impl RemoteServerHandle {
     }
 }
 
+/// `https://ip:port` (eski `http://` da `https://` olur) ya da QR `akis://pair?...` →
+/// (temel adres, QR'daki kod, QR'daki parmak izi).
+fn parse_pair_target(raw: &str) -> Result<(String, Option<String>, Option<String>), ManagerError> {
+    let bad = || ManagerError::Refused("Geçersiz hedef cihaz adresi.".into());
+    let u = Url::parse(raw.trim()).map_err(|_| bad())?;
+    let (host, port, code, fp) = match u.scheme() {
+        "akis" if u.host_str() == Some("pair") => {
+            let q: HashMap<String, String> = u.query_pairs().into_owned().collect();
+            let host = q.get("host").cloned().ok_or_else(bad)?;
+            let port = q
+                .get("port")
+                .and_then(|p| p.parse::<u16>().ok())
+                .unwrap_or(DEFAULT_REMOTE_PORT);
+            (host, port, q.get("code").cloned(), q.get("fp").cloned())
+        }
+        "https" | "http" => (
+            u.host_str().ok_or_else(bad)?.to_string(),
+            u.port().unwrap_or(DEFAULT_REMOTE_PORT),
+            None,
+            None,
+        ),
+        _ => return Err(bad()),
+    };
+    let host = host.trim_matches(['[', ']']);
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    Ok((format!("https://{host}:{port}"), code, fp))
+}
+
+/// Küçük harf onaltılık SHA-256 → `AB:CD:…`.
+fn colon_fingerprint(hex_lower: &str) -> String {
+    hex_lower
+        .as_bytes()
+        .chunks(2)
+        .map(|c| String::from_utf8_lossy(c).to_ascii_uppercase())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -393,23 +441,45 @@ impl Manager {
         Ok(cfg)
     }
 
-    /// N01: Kalıcı sertifika / cihaz kimliği SHA-256 parmak izi (64 hex karakter, iki noktalı gösterim).
-    pub fn remote_fingerprint(&self) -> String {
-        if let Ok(Some(fp)) = self.store.setting::<String>(REMOTE_FINGERPRINT_KEY)
-            && !fp.is_empty()
+    /// N01: Sunucu sertifikası ve özel anahtarı; yoksa (ya da anahtar deposunda anahtar yoksa)
+    /// yenisi üretilir. Sertifika ayarlarda, özel anahtar anahtar deposunda durur.
+    fn remote_tls_material(&self) -> Result<(Vec<u8>, Vec<u8>), ManagerError> {
+        let sec = self.secrets.read().unwrap().clone();
+        let cert = self
+            .store
+            .setting::<String>(REMOTE_TLS_CERT_KEY)
+            .ok()
+            .flatten()
+            .and_then(|h| hex::decode(h).ok());
+        let key = sec
+            .get(REMOTE_TLS_KEY_SECRET)
+            .ok()
+            .flatten()
+            .and_then(|h| hex::decode(h).ok());
+        if let (Some(cert), Some(key)) = (cert, key)
+            && super::remote_cert::server_config(&cert, &key).is_ok()
         {
-            return fp;
+            return Ok((cert, key));
         }
-        let raw = random_hex(32);
-        let hash = sha256_hex(raw.as_bytes());
-        let formatted = hash
-            .as_bytes()
-            .chunks(2)
-            .map(|c| std::str::from_utf8(c).unwrap_or("00").to_ascii_uppercase())
-            .collect::<Vec<_>>()
-            .join(":");
-        let _ = self.store.set_setting(REMOTE_FINGERPRINT_KEY, &formatted);
-        formatted
+        let (cert, key) = super::remote_cert::self_signed_p256(&format!(
+            "Akış {}",
+            self.remote_config().device_name
+        ))
+        .map_err(ManagerError::Refused)?;
+        sec.set(REMOTE_TLS_KEY_SECRET, &hex::encode(&key))
+            .map_err(|e| ManagerError::Refused(format!("TLS anahtarı saklanamadı: {e}")))?;
+        self.store
+            .set_setting(REMOTE_TLS_CERT_KEY, &hex::encode(&cert))?;
+        let _ = self.store.set_setting(REMOTE_FINGERPRINT_KEY, &"");
+        Ok((cert, key))
+    }
+
+    /// N01: Sunucu TLS sertifikasının SHA-256 parmak izi (`AB:CD:…`). Telefon ve diğer Akış
+    /// cihazları bağlantıyı buna sabitler.
+    pub fn remote_fingerprint(&self) -> String {
+        self.remote_tls_material()
+            .map(|(cert, _)| super::remote_cert::display_fingerprint(&cert))
+            .unwrap_or_default()
     }
 
     pub fn list_paired_devices(&self) -> Vec<PairedDeviceView> {
@@ -515,7 +585,11 @@ impl Manager {
         let addr = listener
             .local_addr()
             .map_err(|e| ManagerError::Refused(e.to_string()))?;
-        let fingerprint = self.remote_fingerprint();
+        let (cert, key) = self.remote_tls_material()?;
+        let fingerprint = super::remote_cert::display_fingerprint(&cert);
+        let acceptor = tokio_rustls::TlsAcceptor::from(
+            super::remote_cert::server_config(&cert, &key).map_err(ManagerError::Refused)?,
+        );
         let pairing: Arc<Mutex<Option<ActivePairing>>> = Arc::new(Mutex::new(None));
         let discovery = Arc::new(Mutex::new(DiscoveryState {
             service_type: DNSSD_SERVICE_TYPE.into(),
@@ -545,8 +619,29 @@ impl Manager {
                         let p = pairing_c.clone();
                         let fp = fp_c.clone();
                         let tr = transfers.clone();
+                        let acceptor = acceptor.clone();
                         tokio::spawn(async move {
-                            let _ = handle_remote_conn(m, stream, p, fp, tr).await;
+                            // TLS el sıkışması 0x16 ile başlar; düz HTTP'ye yalnızca yönlendirme.
+                            let mut first = [0u8; 1];
+                            let peek = tokio::time::timeout(
+                                Duration::from_secs(15),
+                                stream.peek(&mut first),
+                            )
+                            .await;
+                            if !matches!(peek, Ok(Ok(1))) {
+                                return;
+                            }
+                            if first[0] != 0x16 {
+                                refuse_plain_http(stream).await;
+                                return;
+                            }
+                            let Ok(Ok(tls)) =
+                                tokio::time::timeout(Duration::from_secs(15), acceptor.accept(stream))
+                                    .await
+                            else {
+                                return;
+                            };
+                            let _ = handle_remote_conn(m, tls, p, fp, tr).await;
                         });
                     }
                 }
@@ -563,17 +658,48 @@ impl Manager {
     }
 
     /// N03 / CLI `pair-with`: Başka bir Akış cihazıyla 6 haneli kod kullanarak eşleşir.
+    /// `base_url` `https://ip:port` ya da QR'daki `akis://pair?host=…&port=…&code=…&fp=…`.
+    /// Sunucunun sertifikası görülür; parmak izi verildiyse (QR) karşılaştırılır, verilmediyse
+    /// ilk görülen sabitlenir ve kullanıcının ekranlarda karşılaştırması için döner.
     pub async fn pair_with_remote(
         &self,
         base_url: &str,
         code: &str,
         my_name: Option<&str>,
+        expected_fingerprint: Option<&str>,
     ) -> Result<RemotePeer, ManagerError> {
-        let base = base_url.trim().trim_end_matches('/').to_string();
-        let parsed = Url::parse(&base)
-            .map_err(|_| ManagerError::Refused("Geçersiz hedef sunucu adresi.".into()))?;
-        let allow_http = parsed.scheme() == "http";
-        let client = self.network().client_with(allow_http, &[], None)?;
+        let (base, qr_code, qr_fp) = parse_pair_target(base_url)?;
+        let code = if code.trim().is_empty() {
+            qr_code.unwrap_or_default()
+        } else {
+            code.trim().to_string()
+        };
+        let expected = expected_fingerprint
+            .map(str::to_string)
+            .or(qr_fp)
+            .filter(|s| !s.trim().is_empty())
+            .map(|f| {
+                crate::rules::normalize_fingerprint(&f).ok_or_else(|| {
+                    ManagerError::Refused("Parmak izi 64 onaltılık karakter olmalı.".into())
+                })
+            })
+            .transpose()?;
+        let seen = crate::net::certificate(&self.network(), &format!("{base}/"))
+            .await
+            .map_err(|e| ManagerError::Refused(format!("Hedef cihaza bağlanılamadı: {e}")))?;
+        if let Some(exp) = &expected
+            && *exp != seen.sha256
+        {
+            return Err(ManagerError::Refused(
+                "Karşı cihazın sertifikası eşleştirme ekranındaki parmak iziyle aynı değil; \
+                 araya başka bir cihaz girmiş olabilir. Eşleştirme yapılmadı."
+                    .into(),
+            ));
+        }
+        let pinned = seen.sha256.clone();
+        let client = self
+            .network()
+            .client_with(false, std::slice::from_ref(&pinned), None)?;
         let device_name = my_name
             .filter(|s| !s.trim().is_empty())
             .map(String::from)
@@ -608,11 +734,8 @@ impl Manager {
             .and_then(|v| v.as_str())
             .unwrap_or(&base)
             .to_string();
-        let fingerprint = val
-            .get("fingerprint")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        // Sunucunun beyan ettiği değil, TLS'te gerçekten görülen sertifika.
+        let fingerprint = colon_fingerprint(&pinned);
         let peer_id = val
             .get("device_id")
             .and_then(|v| v.as_str())
@@ -657,18 +780,29 @@ impl Manager {
                 ManagerError::Refused("Cihaz jetonu bulunamadı; yeniden eşleştirin.".into())
             })?;
 
-        let parsed = Url::parse(&peer.base_url)
-            .map_err(|_| ManagerError::Refused("Geçersiz hedef cihaz adresi.".into()))?;
-        let client = self
-            .network()
-            .client_with(parsed.scheme() == "http", &[], None)?;
+        let (base, _, _) = parse_pair_target(&peer.base_url)?;
+        let pinned = crate::rules::normalize_fingerprint(&peer.fingerprint).ok_or_else(|| {
+            ManagerError::Refused(
+                "Bu cihaz eski, şifresiz sürümle eşleştirilmiş; güvenli bağlantı için yeniden eşleştirin."
+                    .into(),
+            )
+        })?;
+        let client = self.network().client_with(false, &[pinned], None)?;
+        let peer = RemotePeer {
+            base_url: base,
+            ..peer
+        };
 
         // Alıcı yeteneklerini sorgula (`/api/about`).
         let about: RemoteAbout = client
             .get(format!("{}/api/about", peer.base_url))
             .send()
             .await
-            .map_err(|e| ManagerError::Refused(format!("Hedef cihaza ulaşılamadı: {e}")))?
+            .map_err(|e| {
+                ManagerError::Refused(format!(
+                    "Hedef cihaza ulaşılamadı: {e}. Cihazın sertifikası değiştiyse (ör. yeniden kurulduysa) yeniden eşleştirin."
+                ))
+            })?
             .text()
             .await
             .ok()
@@ -853,9 +987,53 @@ pub async fn send_file_chunked(
     })
 }
 
+/// Şifresiz bağlantı: tarayıcı aynı porttaki `https://` adresine yönlendirilir, API
+/// istemcisine 426 döner. İstek gövdesi okunmaz, hiçbir uç çalışmaz.
+async fn refuse_plain_http(mut stream: TcpStream) {
+    let mut buf = vec![0u8; 8192];
+    let mut n = 0;
+    while n < buf.len() {
+        match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf[n..])).await {
+            Ok(Ok(0)) | Err(_) | Ok(Err(_)) => break,
+            Ok(Ok(k)) => n += k,
+        }
+        if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let host = head
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case("host")
+                .then(|| v.trim().to_string())
+        })
+        .filter(|h| {
+            !h.is_empty()
+                && h.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']'))
+        });
+    let resp = match host {
+        Some(h) if head.starts_with("GET / ") || head.starts_with("GET /index.html ") => format!(
+            "HTTP/1.1 301 Moved Permanently\r\nLocation: https://{h}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ),
+        _ => {
+            let body = r#"{"error":"https required","detail":"Akış uzaktan kontrolü yalnızca https:// ile çalışır; uygulamayı güncelleyip yeniden eşleştirin."}"#;
+            format!(
+                "HTTP/1.1 426 Upgrade Required\r\nUpgrade: TLS/1.2, HTTP/1.1\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        }
+    };
+    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
 async fn handle_remote_conn(
     mgr: Arc<Manager>,
-    mut stream: TcpStream,
+    mut stream: RemoteIo,
     pairing: Arc<Mutex<Option<ActivePairing>>>,
     fingerprint: String,
     transfers: Arc<Mutex<HashMap<String, PartialTransfer>>>,
@@ -1293,7 +1471,7 @@ async fn handle_remote_conn(
 }
 
 async fn read_http_req(
-    stream: &mut TcpStream,
+    stream: &mut RemoteIo,
 ) -> Result<(String, String, HashMap<String, String>, Vec<u8>), ()> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 8192];
@@ -1352,7 +1530,7 @@ async fn read_http_req(
     Ok((method, path, headers, body))
 }
 
-async fn write_json(stream: &mut TcpStream, status: u16, val: &Value) {
+async fn write_json(stream: &mut RemoteIo, status: u16, val: &Value) {
     let body = serde_json::to_vec(val).unwrap_or_else(|_| b"{}".to_vec());
     let reason = match status {
         200 => "OK",
@@ -1372,7 +1550,7 @@ async fn write_json(stream: &mut TcpStream, status: u16, val: &Value) {
     let _ = stream.write_all(&body).await;
 }
 
-async fn write_html(stream: &mut TcpStream, status: u16, html: &str) {
+async fn write_html(stream: &mut RemoteIo, status: u16, html: &str) {
     let head = format!(
         "HTTP/1.1 {status} OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         html.len()

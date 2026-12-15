@@ -40,6 +40,7 @@ pub mod protocol_cache;
 pub mod protocols;
 mod queues;
 pub mod remote;
+mod remote_cert;
 pub mod stats;
 pub mod streams;
 pub mod sync;
