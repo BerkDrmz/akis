@@ -63,4 +63,8 @@
     <string name="channel_progress">Süren indirmeler</string>
     <string name="running_count">%1$d indirme sürüyor</string>
     <string name="waiting_count">%1$d sırada</string>
+    <string name="status_paused_percent">%%%1$d\'de duraklatıldı</string>
+    <string name="status_failed_percent">%%%1$d\'de kesildi (devam eder)</string>
+    <string name="file_missing">Dosya artık yerinde değil</string>
+    <string name="no_app_to_open">Bu dosyayı açacak uygulama yok</string>
 </resources>

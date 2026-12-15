@@ -27,8 +27,9 @@ import java.io.FileOutputStream
  *
  * Durum `files/akis-state.json` dosyasına her değişiklikte (ilerleme sayaçları hariç) atomik
  * olarak yazılır; ekran döndürülse ya da uygulama kapatılıp açılsa da liste ve kuyruklar kalır.
- * İndirmeler ekranın değil sürecin ömrüne bağlıdır. Arka plan hizmeti ve kaldığı yerden devam
- * henüz yok: süreç sistem tarafından kapatılırsa yarıda kalan indirme sonraki açılışta baştan başlar.
+ * İndirmeler ekranın değil sürecin ömrüne bağlıdır; bir şey inerken [DownloadService] süreci ön
+ * planda tutar. Yarım dosya [DownloadTargets]'ta kalır ve `Range` + `If-Range` ile kaldığı yerden
+ * sürer (duraklatma, hata, uygulamanın kapanması); sunucu desteklemiyorsa baştan iner.
  */
 class AkisRepository private constructor(context: Context) {
     private val app = context.applicationContext
@@ -43,6 +44,7 @@ class AkisRepository private constructor(context: Context) {
     /** 401 sonrası girilen oturum bilgisi; yalnızca bellekte, diske yazılmaz. */
     private val authHeaders = HashMap<Long, String>()
     private val http = OkHttpClient()
+    val targets = DownloadTargets(app)
 
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -53,6 +55,15 @@ class AkisRepository private constructor(context: Context) {
     val authNeeded: SharedFlow<Long> = _authNeeded.asSharedFlow()
 
     init {
+        // İlerleme sayaçları diske her an yazılmaz; yarım dosyaların gerçek boyu okunur.
+        _state.value = _state.value.copy(downloads = _state.value.downloads.map { d ->
+            if (d.status == DownloadStatus.DONE || (d.contentUri == null && d.localPath == null)) {
+                d
+            } else {
+                val size = targets.size(d)
+                if (size >= 0 && size != d.downloadedBytes) d.copy(downloadedBytes = size) else d
+            }
+        })
         // Bir önceki oturumda çalışan kuyruklar kaldığı yerden sürer; zamanlamalar yeniden kurulur.
         mutate { it }
         for (q in _state.value.queues) {
@@ -94,7 +105,7 @@ class AkisRepository private constructor(context: Context) {
             s.copy(downloads = s.downloads.map {
                 if (it.id == id && it.status != DownloadStatus.RUNNING && it.status != DownloadStatus.DONE) {
                     ok = true
-                    it.copy(status = DownloadStatus.RUNNING, errorMessage = null, downloadedBytes = 0L)
+                    it.copy(status = DownloadStatus.RUNNING, errorMessage = null)
                 } else {
                     it
                 }
@@ -125,7 +136,7 @@ class AkisRepository private constructor(context: Context) {
             s.copy(downloads = s.downloads.filterNot { it.id in ids })
         }
         for (d in removed) {
-            if (d.status != DownloadStatus.DONE) partialFile(d)?.delete()
+            if (d.status != DownloadStatus.DONE) targets.delete(d)
         }
         return removed
     }
@@ -135,10 +146,17 @@ class AkisRepository private constructor(context: Context) {
         mutate { s ->
             val have = s.downloads.map { it.id }.toSet()
             val back = items.filter { it.id !in have }.map {
-                if (it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED) {
-                    it.copy(status = DownloadStatus.PAUSED, downloadedBytes = 0L, speedBps = 0L)
-                } else {
-                    it
+                when {
+                    it.status == DownloadStatus.DONE -> it
+                    // Yarım dosyası kaldırılırken silindi; yeniden başlatılınca yeni hedef açılır.
+                    else -> it.copy(
+                        status = if (it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED) DownloadStatus.PAUSED else it.status,
+                        downloadedBytes = 0L,
+                        speedBps = 0L,
+                        localPath = null,
+                        contentUri = null,
+                        validator = null,
+                    )
                 }
             }
             s.copy(downloads = (back + s.downloads).sortedByDescending { it.createdAtMillis })
@@ -172,7 +190,7 @@ class AkisRepository private constructor(context: Context) {
                 queues = s.queues.map { if (it.id == queueId) it.copy(running = false) else it },
                 downloads = s.downloads.map {
                     if (it.queueId == queueId && it.status == DownloadStatus.RUNNING) {
-                        it.copy(status = DownloadStatus.QUEUED, downloadedBytes = 0L, speedBps = 0L)
+                        it.copy(status = DownloadStatus.QUEUED, speedBps = 0L)
                     } else {
                         it
                     }
@@ -233,7 +251,7 @@ class AkisRepository private constructor(context: Context) {
             if (toLaunch.isNotEmpty()) {
                 val set = toLaunch.toSet()
                 s = s.copy(downloads = s.downloads.map {
-                    if (it.id in set) it.copy(status = DownloadStatus.RUNNING, errorMessage = null, downloadedBytes = 0L) else it
+                    if (it.id in set) it.copy(status = DownloadStatus.RUNNING, errorMessage = null) else it
                 })
             }
             s = QueueEngine.stopFinishedQueues(s)
@@ -264,11 +282,6 @@ class AkisRepository private constructor(context: Context) {
 
     private fun item(id: Long): DownloadItem? = _state.value.downloads.firstOrNull { it.id == id }
 
-    private fun downloadDir(): File = app.getExternalFilesDir(null) ?: app.filesDir
-
-    /** Yalnızca bu öğenin yazdığı dosya; aynı addaki başka bir indirmenin dosyasına dokunulmaz. */
-    private fun partialFile(d: DownloadItem): File? = d.localPath?.let(::File)
-
     private fun cancelJob(id: Long) {
         val j = synchronized(lock) { jobs.remove(id) }
         j?.cancel()
@@ -282,7 +295,7 @@ class AkisRepository private constructor(context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                start.copy(status = DownloadStatus.FAILED, errorMessage = e.message ?: e.javaClass.simpleName)
+                (item(id) ?: start).copy(status = DownloadStatus.FAILED, errorMessage = e.message ?: e.javaClass.simpleName)
             }
             ensureActive()
             val me = coroutineContext[Job]
@@ -301,72 +314,111 @@ class AkisRepository private constructor(context: Context) {
         DownloadService.start(app)
     }
 
-    private suspend fun transfer(item: DownloadItem): DownloadItem {
-        val req = Request.Builder().url(item.url)
-        synchronized(lock) { authHeaders[item.id] }?.let { req.header("Authorization", it) }
-        http.newCall(req.build()).execute().use { resp ->
-            if (resp.code == 401) return item.copy(status = DownloadStatus.AUTH_REQUIRED, errorMessage = "HTTP 401")
-            if (!resp.isSuccessful) return item.copy(status = DownloadStatus.FAILED, errorMessage = "HTTP ${resp.code}")
-            val body = resp.body ?: return item.copy(status = DownloadStatus.FAILED, errorMessage = "boş yanıt")
-            val total = body.contentLength().takeIf { it > 0 }
-            val dest = uniqueFile(item)
-            var copied = 0L
-            var lastTick = System.nanoTime()
-            var lastBytes = 0L
-            try {
-                body.byteStream().use { inp ->
-                    dest.outputStream().use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            kotlin.coroutines.coroutineContext.ensureActive()
-                            val n = inp.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            copied += n
-                            val now = System.nanoTime()
-                            if (now - lastTick >= 500_000_000L) {
-                                val bps = (copied - lastBytes) * 1_000_000_000L / (now - lastTick)
-                                lastTick = now
-                                lastBytes = copied
-                                val c = copied
-                                mutate(persist = false) { s ->
-                                    s.copy(downloads = s.downloads.map {
-                                        if (it.id == item.id) it.copy(downloadedBytes = c, totalBytes = total, speedBps = bps, localPath = dest.absolutePath) else it
-                                    })
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                dest.delete()
-                throw e
-            }
-            synchronized(lock) { authHeaders.remove(item.id) }
-            return item.copy(
-                status = DownloadStatus.DONE,
-                downloadedBytes = copied,
-                totalBytes = total ?: copied,
-                localPath = dest.absolutePath,
-                errorMessage = null,
-            )
+    /** Öğeyi durumda günceller (diske yazarak) ve güncel hâlini döndürür. */
+    private fun update(id: Long, persist: Boolean = true, f: (DownloadItem) -> DownloadItem): DownloadItem? {
+        var out: DownloadItem? = null
+        mutate(persist) { s ->
+            s.copy(downloads = s.downloads.map { if (it.id == id) f(it).also { n -> out = n } else it })
         }
+        return out
     }
 
-    /** Aynı adda başka bir indirmenin dosyası varsa `ad (2).uzantı` biçiminde yeni ad seçer. */
-    private fun uniqueFile(item: DownloadItem): File {
-        val dir = downloadDir()
-        item.localPath?.let { File(it) }?.takeIf { it.parentFile == dir }?.let { return it }
-        val taken = _state.value.downloads.filter { it.id != item.id }.mapNotNull { it.localPath }.toSet()
-        val base = item.name.substringBeforeLast('.', item.name)
-        val ext = item.name.substringAfterLast('.', "").let { if (it.isEmpty() || it == item.name) "" else ".$it" }
-        var f = File(dir, item.name)
-        var n = 2
-        while ((f.exists() || f.absolutePath in taken) && n < 10_000) {
-            f = File(dir, "$base ($n)$ext")
-            n++
+    private suspend fun transfer(start: DownloadItem): DownloadItem {
+        val taken = _state.value.downloads.filter { it.id != start.id }.mapNotNull { it.localPath }.toSet()
+        val prepared = targets.ensure(start, taken)
+        var item = if (prepared != start) {
+            update(start.id) { it.copy(contentUri = prepared.contentUri, localPath = prepared.localPath, validator = prepared.validator, downloadedBytes = prepared.downloadedBytes) }
+                ?: return prepared
+        } else {
+            start
         }
-        return f
+        var offset = targets.size(item).coerceAtLeast(0L)
+        // Sunucu Range isteğini ofsetle uyuşmayan biçimde yanıtlarsa bir kez de baştan denenir.
+        for (attempt in 0..1) {
+            val req = Request.Builder().url(item.url)
+            synchronized(lock) { authHeaders[item.id] }?.let { req.header("Authorization", it) }
+            if (offset > 0) {
+                req.header("Range", "bytes=$offset-")
+                item.validator?.let { req.header("If-Range", it) }
+            }
+            val result: DownloadItem? = http.newCall(req.build()).execute().use { resp ->
+                if (resp.code == 401) {
+                    return item.copy(status = DownloadStatus.AUTH_REQUIRED, errorMessage = "HTTP 401", downloadedBytes = offset)
+                }
+                if (!resp.isSuccessful && resp.code != 416) {
+                    return item.copy(status = DownloadStatus.FAILED, errorMessage = "HTTP ${resp.code}", downloadedBytes = offset)
+                }
+                val body = resp.body
+                val outcome = Resume.outcome(offset, resp.code, resp.header("Content-Range"), body?.contentLength() ?: -1L)
+                when (outcome) {
+                    RangeOutcome.AlreadyComplete -> complete(item, offset)
+                    RangeOutcome.RetryWithoutRange -> {
+                        if (attempt > 0 || offset == 0L) {
+                            return item.copy(status = DownloadStatus.FAILED, errorMessage = "HTTP ${resp.code}", downloadedBytes = offset)
+                        }
+                        null
+                    }
+                    is RangeOutcome.Append, is RangeOutcome.Restart -> {
+                        val append = outcome is RangeOutcome.Append
+                        val total = if (outcome is RangeOutcome.Append) outcome.total else (outcome as RangeOutcome.Restart).total
+                        if (!append) offset = 0L
+                        val validator = Resume.validator(resp.header("ETag"), resp.header("Last-Modified"))
+                        if (!append || validator != null) {
+                            item = update(item.id) { it.copy(validator = validator ?: it.validator, totalBytes = total, downloadedBytes = offset) } ?: item
+                        }
+                        val stream = body?.byteStream() ?: return item.copy(status = DownloadStatus.FAILED, errorMessage = "boş yanıt")
+                        write(item, stream, append, offset, total)
+                    }
+                }
+            }
+            if (result != null) return result
+            // Range olmadan baştan.
+            offset = 0L
+        }
+        return item.copy(status = DownloadStatus.FAILED, errorMessage = "Range")
+    }
+
+    /** Gövdeyi hedefe yazar; iptal ya da hata olursa yarım dosya devam için kalır. */
+    private suspend fun write(item: DownloadItem, input: java.io.InputStream, append: Boolean, offset: Long, total: Long?): DownloadItem {
+        var written = offset
+        var lastTick = System.nanoTime()
+        var lastBytes = written
+        input.use { inp ->
+            targets.open(item, append).use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    written += n
+                    val now = System.nanoTime()
+                    if (now - lastTick >= 500_000_000L) {
+                        val bps = (written - lastBytes) * 1_000_000_000L / (now - lastTick)
+                        lastTick = now
+                        lastBytes = written
+                        val w = written
+                        update(item.id, persist = false) { it.copy(downloadedBytes = w, totalBytes = total, speedBps = bps) }
+                    }
+                }
+            }
+        }
+        if (total != null && written < total) {
+            // Bağlantı erken kapandı: yarım dosya kalır, yeniden başlatınca devam eder.
+            return item.copy(status = DownloadStatus.FAILED, errorMessage = "eksik: $written / $total", downloadedBytes = written)
+        }
+        return complete(item, written)
+    }
+
+    private fun complete(item: DownloadItem, size: Long): DownloadItem {
+        synchronized(lock) { authHeaders.remove(item.id) }
+        val done = targets.finish(item)
+        return done.copy(
+            status = DownloadStatus.DONE,
+            downloadedBytes = size,
+            totalBytes = size,
+            errorMessage = null,
+        )
     }
 
     companion object {

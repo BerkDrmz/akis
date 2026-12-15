@@ -1,6 +1,7 @@
 package app.akis.android.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.text.format.DateFormat
@@ -32,7 +33,6 @@ import app.akis.android.core.*
 import kotlinx.coroutines.launch
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
-import java.io.File
 import java.util.Date
 
 private enum class BottomTab { DOWNLOADS, BROWSER, QUEUES, SETTINGS }
@@ -208,6 +208,22 @@ fun AkisApp(
                                                     selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                                 } else if (item.status == DownloadStatus.AUTH_REQUIRED) {
                                                     authPromptFor = item
+                                                } else if (item.status == DownloadStatus.DONE) {
+                                                    val uri = repo.targets.shareUri(item)
+                                                    val opened = uri != null && runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW)
+                                                                .setDataAndType(uri, repo.targets.mimeType(item))
+                                                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                        )
+                                                    }.isSuccess
+                                                    if (!opened) {
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar(
+                                                                context.getString(if (uri == null) R.string.file_missing else R.string.no_app_to_open),
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             },
                                             onLongClick = { selectedIds = selectedIds + item.id },
@@ -268,8 +284,11 @@ fun AkisApp(
                                                 IconButton(onClick = {
                                                     scope.launch {
                                                         val srv = pairedServers.first()
-                                                        val res = if (item.status == DownloadStatus.DONE && item.localPath != null) {
-                                                            remoteClient.sendFileChunked(srv, File(item.localPath))
+                                                        val size = repo.targets.size(item)
+                                                        val res = if (item.status == DownloadStatus.DONE && size >= 0) {
+                                                            remoteClient.sendFileChunked(srv, item.name, size) {
+                                                                repo.targets.openInput(item) ?: throw java.io.FileNotFoundException(item.name)
+                                                            }
                                                         } else {
                                                             remoteClient.sendUrlOrMagnet(srv, item.url)
                                                         }
@@ -428,6 +447,12 @@ fun AkisApp(
     }
 }
 
+private fun partialPercent(item: DownloadItem): Int? {
+    val total = item.totalBytes ?: return null
+    if (total <= 0 || item.downloadedBytes <= 0 || item.downloadedBytes >= total) return null
+    return (item.downloadedBytes * 100 / total).toInt()
+}
+
 @Composable
 private fun statusLabel(item: DownloadItem): String = when (item.status) {
     DownloadStatus.QUEUED -> stringResource(R.string.status_queued)
@@ -439,8 +464,10 @@ private fun statusLabel(item: DownloadItem): String = when (item.status) {
             stringResource(R.string.status_running)
         }
     }
-    DownloadStatus.PAUSED -> stringResource(R.string.status_paused)
+    DownloadStatus.PAUSED -> partialPercent(item)?.let { stringResource(R.string.status_paused_percent, it) }
+        ?: stringResource(R.string.status_paused)
     DownloadStatus.DONE -> stringResource(R.string.status_done)
-    DownloadStatus.FAILED -> stringResource(R.string.status_failed)
+    DownloadStatus.FAILED -> partialPercent(item)?.let { stringResource(R.string.status_failed_percent, it) }
+        ?: stringResource(R.string.status_failed)
     DownloadStatus.AUTH_REQUIRED -> stringResource(R.string.status_auth)
 }

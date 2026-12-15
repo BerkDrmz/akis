@@ -19,7 +19,12 @@ data class DownloadItem(
     val speedBps: Long = 0L,
     val queueId: Long = 1L,
     val isPrivate: Boolean = false,
+    /** Android 8–9: uygulama klasöründeki dosya. */
     val localPath: String? = null,
+    /** Android 10+: İndirilenler/Akış içindeki MediaStore kaydı (yarımken bekleyen). */
+    val contentUri: String? = null,
+    /** Kaldığı yerden devam için `If-Range` doğrulayıcısı (güçlü ETag ya da Last-Modified). */
+    val validator: String? = null,
     val errorMessage: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
 )

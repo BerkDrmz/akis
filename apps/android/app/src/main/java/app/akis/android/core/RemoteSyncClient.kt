@@ -13,7 +13,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
-import java.io.RandomAccessFile
 import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
@@ -64,17 +63,28 @@ class RemoteSyncClient(
             )
         }
 
-        fun sha256Hex(file: File): String {
+        fun sha256Hex(file: File): String = file.inputStream().use(::sha256Hex)
+
+        fun sha256Hex(inp: java.io.InputStream): String {
             val md = MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { inp ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val n = inp.read(buf)
-                    if (n <= 0) break
-                    md.update(buf, 0, n)
-                }
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = inp.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
             }
             return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /** Arabelleği doldurana dek ya da dosya sonuna dek okur (akışlar kısa okuyabilir). */
+        internal fun readFully(inp: java.io.InputStream, buf: ByteArray): Int {
+            var n = 0
+            while (n < buf.size) {
+                val k = inp.read(buf, n, buf.size - n)
+                if (k < 0) break
+                n += k
+            }
+            return n
         }
     }
 
@@ -146,10 +156,18 @@ class RemoteSyncClient(
     }
 
     /** N03: 4 MiB'lık parçalarla kaldığı ofsetten devam eden + SHA-256 doğrulamalı dosya gönderimi. */
-    suspend fun sendFileChunked(server: PairedServer, file: File): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun sendFileChunked(server: PairedServer, file: File): Result<String> =
+        sendFileChunked(server, file.name, file.length()) { file.inputStream() }
+
+    /** Aynısı, akıştan (Android 10+ İndirilenler'deki MediaStore dosyası için). */
+    suspend fun sendFileChunked(
+        server: PairedServer,
+        fileName: String,
+        total: Long,
+        open: () -> java.io.InputStream,
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val total = file.length()
-            val sha = sha256Hex(file)
+            val sha = open().use(::sha256Hex)
             val txId = "tx-${sha.take(16)}"
 
             // Alıcıda yarım kalmış aktarım varsa ofseti sor (`GET /api/file/{id}`).
@@ -169,17 +187,22 @@ class RemoteSyncClient(
             }
 
             var finalResult = ""
-            RandomAccessFile(file, "r").use { raf ->
-                raf.seek(offset)
+            open().use { inp ->
+                var skipped = 0L
+                while (skipped < offset) {
+                    val k = inp.skip(offset - skipped)
+                    if (k <= 0) error("skip")
+                    skipped += k
+                }
                 val buf = ByteArray(CHUNK_BYTES)
                 while (offset < total || (total == 0L && offset == 0L)) {
-                    val n = raf.read(buf).coerceAtLeast(0)
+                    val n = readFully(inp, buf)
                     val chunk = if (n == buf.size) buf else buf.copyOf(n)
                     val req = Request.Builder()
                         .url("${server.baseUrl}/api/file")
                         .header("Authorization", "Bearer ${server.token}")
                         .header("X-Transfer-Id", txId)
-                        .header("X-File-Name", file.name)
+                        .header("X-File-Name", fileName)
                         .header("X-Total-Size", total.toString())
                         .header("X-Chunk-Offset", offset.toString())
                         .header("X-File-Sha256", sha)

@@ -63,4 +63,8 @@
     <string name="channel_progress">Active downloads</string>
     <string name="running_count">%1$d downloads in progress</string>
     <string name="waiting_count">%1$d waiting</string>
+    <string name="status_paused_percent">Paused at %1$d%%</string>
+    <string name="status_failed_percent">Failed at %1$d%% (resumes)</string>
+    <string name="file_missing">The file is no longer there</string>
+    <string name="no_app_to_open">No app can open this file</string>
 </resources>

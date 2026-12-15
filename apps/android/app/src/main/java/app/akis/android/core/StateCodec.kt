@@ -38,6 +38,8 @@ object StateCodec {
                     put("queueId", d.queueId)
                     put("isPrivate", d.isPrivate)
                     d.localPath?.let { put("localPath", it) }
+                    d.contentUri?.let { put("contentUri", it) }
+                    d.validator?.let { put("validator", it) }
                     d.errorMessage?.let { put("errorMessage", it) }
                     put("createdAtMillis", d.createdAtMillis)
                 })
@@ -83,6 +85,8 @@ object StateCodec {
                     queueId = o.optLong("queueId", QueueEngine.MAIN_QUEUE_ID),
                     isPrivate = o.optBoolean("isPrivate", false),
                     localPath = o.optStringOrNull("localPath"),
+                    contentUri = o.optStringOrNull("contentUri")?.takeIf { it.startsWith("content://") },
+                    validator = o.optStringOrNull("validator"),
                     errorMessage = o.optStringOrNull("errorMessage"),
                     createdAtMillis = o.optLong("createdAtMillis", 0L),
                 )
