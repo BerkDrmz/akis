@@ -9,6 +9,13 @@ Jetpack Compose + Material 3 tabanlı Android istemcisi.
 
 ## Derleme ve test
 
+Depoda Gradle sarmalayıcısı yok; Gradle 8.11.1 ve Android SDK 35 gerekir (JDK 17+). Araçlar depo dışında bir
+klasördeyse ortam değişkenleriyle gösterilir:
+
+```bash
+export ANDROID_HOME=<sdk klasörü> GRADLE_USER_HOME=<gradle önbelleği>
+```
+
 ```bash
 cd apps/android
 gradle testDirectDebugUnitTest testPlayStoreDebugUnitTest

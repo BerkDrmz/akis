@@ -10,6 +10,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -86,7 +87,7 @@ fun BrowserScreen(
                 modifier = Modifier.weight(1f),
                 trailingIcon = {
                     IconButton(onClick = { navigateTo(addressInput) }) {
-                        Icon(Icons.Default.ArrowForward, contentDescription = "Git")
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Git")
                     }
                 },
             )

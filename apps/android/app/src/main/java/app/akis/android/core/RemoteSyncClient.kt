@@ -212,12 +212,13 @@ class NsdDiscoveryController(context: Context) {
 
     fun startDiscovery(onFound: (DiscoveredDevice) -> Unit) {
         stopRunnable?.let { handler.removeCallbacks(it) }
-        if (listener != null || nsd == null) return
+        val manager = nsd ?: return
+        if (listener != null) return
         val dl = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {}
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 @Suppress("DEPRECATION")
-                nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
                     override fun onServiceResolved(info: NsdServiceInfo) {
                         val host = info.host?.hostAddress ?: return
@@ -231,7 +232,7 @@ class NsdDiscoveryController(context: Context) {
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) { stopNow() }
         }
         listener = dl
-        runCatching { nsd.discoverServices(RemoteSyncClient.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, dl) }
+        runCatching { manager.discoverServices(RemoteSyncClient.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, dl) }
     }
 
     /** Gönderme penceresi kapanınca 60 sn sonra keşfi durdur (N03). */
