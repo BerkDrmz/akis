@@ -348,12 +348,12 @@ pub(crate) fn open(a: &Args) -> Arc<Manager> {
         .out
         .clone()
         .or_else(|| std::env::var_os("AKIS_DOWNLOADS").map(PathBuf::from))
+        .or_else(portable_downloads)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     let m = Manager::new(Arc::new(store), dir).unwrap_or_else(|e| {
         eprintln!("hata: {e}");
         std::process::exit(1)
     });
-        .or_else(portable_downloads)
     m.allow_insecure_http.store(a.allow_http, Ordering::Relaxed);
     m
 }
