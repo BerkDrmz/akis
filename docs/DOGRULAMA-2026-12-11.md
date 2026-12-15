@@ -59,7 +59,7 @@ K01–K08'in asıl eksiği kapandı: torrent artık gerçekten iniyor ve paylaş
 1. ~~**`akis serve --aria2` her zaman `0.0.0.0`'a bağlanıyor**, `--listen 127.0.0.1` verilse bile (`extra.rs:773` → `start_aria2_rpc(.., true, ..)`, `aria2.rs:333`).~~ Düzeltildi.
 2. ~~**Antivirüs sonucu hattı durdurmuyor:** `Infected` sonrası taşıma ve bildirim sürüyor (`pipeline.rs` ~706). `quarantine_infected` hiç okunmuyor. ClamAV'ın hata kodu 2 ("not found") virüs sayılıyor.~~ Düzeltildi.
 3. ~~**Webhook düz HTTP denetimi önekle yapılıyor:** `starts_with("http://127.0.0.1")`, `http://127.0.0.1.ornek.com` adresine Bearer belirteci açık gidebilir (koddan çıkarıldı).~~ Düzeltildi.
-4. ~~**Eşleştirmedeki "parmak izi" TLS sertifikası değil**, rastgele bir dizi; taşıma düz HTTP (`remote.rs:397`).~~ Düzeltildi (2026-12-16): sunucu yalnızca TLS (kendinden imzalı ECDSA P-256), parmak izi gerçek sertifika özeti, istemciler sertifikaya sabitliyor; düz HTTP'de hiçbir uç çalışmıyor (`tests/m6_remote.rs`). Android istemcisi ayrıca güncelleniyor.
+4. ~~**Eşleştirmedeki "parmak izi" TLS sertifikası değil**, rastgele bir dizi; taşıma düz HTTP (`remote.rs:397`).~~ Düzeltildi (2026-12-16): sunucu yalnızca TLS (kendinden imzalı ECDSA P-256), parmak izi gerçek sertifika özeti, istemciler sertifikaya sabitliyor; düz HTTP'de hiçbir uç çalışmıyor (`tests/m6_remote.rs`). Android istemcisi de aynı parmak izine sabitliyor (`CertPinning.kt`, `CertPinningTest`; emülatörde gerçek sunucuyla denendi).
 5. **CLI geçici veritabanıyla da gerçek Anahtar Zinciri'ni kullanıyor** (`Manager::new`, `manager/mod.rs:483`); `api on`, `aria2 on`, `pair-with` uygulamanın gerçek kayıtlarına yazar.
 
 ## 3. Doğruluk hataları

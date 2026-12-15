@@ -48,12 +48,14 @@ class CoreLogicTest {
     @Test
     fun q03_pairingUriParserAndSha256() {
         val parsed = RemoteSyncClient.parsePairingUri(
-            "akis://pair?host=192.168.1.25&port=8463&code=482910&fp=AA:BB:CC",
+            "akis://pair?host=192.168.1.25&port=8463&code=482910&fp=" + "AB:".repeat(31) + "AB",
         )
         assertNotNull(parsed)
-        assertEquals("http://192.168.1.25:8463", parsed!!.baseUrl)
+        assertEquals("https://192.168.1.25:8463", parsed!!.baseUrl)
         assertEquals("482910", parsed.code)
-        assertEquals("AA:BB:CC", parsed.fingerprint)
+        assertEquals("ab".repeat(32), parsed.fingerprint)
+        // Bozuk parmak izi kabul edilmez.
+        assertEquals(null, RemoteSyncClient.parsePairingUri("akis://pair?host=h&code=482910&fp=AA:BB")!!.fingerprint)
 
         val tmp = File.createTempFile("akis-sha", ".bin")
         try {

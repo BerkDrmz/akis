@@ -67,4 +67,6 @@
     <string name="status_failed_percent">Failed at %1$d%% (resumes)</string>
     <string name="file_missing">The file is no longer there</string>
     <string name="no_app_to_open">No app can open this file</string>
+    <string name="pair_fingerprint">Certificate fingerprint</string>
+    <string name="pair_fingerprint_hint">Filled in from the QR link; the connection is only trusted with this fingerprint</string>
 </resources>

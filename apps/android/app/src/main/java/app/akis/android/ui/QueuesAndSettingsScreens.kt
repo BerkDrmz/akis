@@ -211,8 +211,9 @@ fun SettingsAndPairingScreen(
     val discovery = remember { NsdDiscoveryController(context) }
 
     var discovered by remember { mutableStateOf<List<DiscoveredDevice>>(emptyList()) }
-    var serverUrl by remember { mutableStateOf("http://192.168.1.10:8463") }
+    var serverUrl by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
+    var fingerprint by remember { mutableStateOf("") }
     var qrUriInput by remember { mutableStateOf("") }
     var adBlockOn by remember { mutableStateOf(adBlock.enabled) }
     var homeInput by remember(homepage) { mutableStateOf(homepage) }
@@ -257,7 +258,7 @@ fun SettingsAndPairingScreen(
 
                 if (discovered.isNotEmpty()) {
                     for (d in discovered) {
-                        OutlinedButton(onClick = { serverUrl = "http://${d.host}:${d.port}" }) {
+                        OutlinedButton(onClick = { serverUrl = RemoteSyncClient.httpsBase(d.host, d.port) }) {
                             Text("${d.serviceName} (${d.host}:${d.port})")
                         }
                     }
@@ -270,6 +271,7 @@ fun SettingsAndPairingScreen(
                         RemoteSyncClient.parsePairingUri(it)?.let { parsed ->
                             serverUrl = parsed.baseUrl
                             pairingCode = parsed.code
+                            parsed.fingerprint?.let { fp -> fingerprint = CertPinning.display(fp) }
                         }
                     },
                     label = { Text("QR URI yapıştır (akis://pair?...)") },
@@ -287,22 +289,33 @@ fun SettingsAndPairingScreen(
                     label = { Text("6 haneli eşleştirme kodu") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // N01: Bağlantı bu parmak izine sabitlenir; QR yapıştırılınca kendiliğinden dolar.
+                OutlinedTextField(
+                    value = fingerprint,
+                    onValueChange = { fingerprint = it },
+                    label = { Text(stringResource(R.string.pair_fingerprint)) },
+                    supportingText = { Text(stringResource(R.string.pair_fingerprint_hint)) },
+                    isError = fingerprint.isNotBlank() && CertPinning.normalize(fingerprint) == null,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Button(
                     onClick = {
                         scope.launch {
-                            val parsedFp = RemoteSyncClient.parsePairingUri(qrUriInput)?.fingerprint
-                            val res = remoteClient.pair(serverUrl, pairingCode, "Android Telefon", parsedFp)
+                            val res = remoteClient.pair(serverUrl, pairingCode, "Android Telefon", fingerprint)
                             res.onSuccess { srv ->
                                 onPaired(srv)
                                 pairingCode = ""
                                 qrUriInput = ""
+                                fingerprint = ""
                                 onNotify("${srv.name} ile eşleştirildi")
                             }.onFailure { err ->
                                 onNotify("Eşleştirme başarısız: ${err.message}")
                             }
                         }
                     },
-                    enabled = serverUrl.isNotBlank() && pairingCode.length == 6,
+                    enabled = RemoteSyncClient.normalizeBaseUrl(serverUrl) != null && pairingCode.length == 6 &&
+                        CertPinning.normalize(fingerprint) != null,
                 ) { Text("Eşleştir") }
 
                 for (srv in pairedServers) {

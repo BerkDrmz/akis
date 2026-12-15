@@ -22,6 +22,10 @@ import java.util.concurrent.TimeUnit
  * Q03 / N03: Telefon ↔ bilgisayar açık protokol istemcisi (`/api/about`, `/api/pair`,
  * `/api/forget-self`, `/api/downloads`, `/api/add`, 4 MiB parçalı + kaldığı yerden devam eden
  * + SHA-256 doğrulamalı `/api/file`).
+ *
+ * N01: Sunucu yalnızca `https://` konuşur (düz HTTP'ye 426 döner). Her istek, eşleştirme QR'ındaki
+ * parmak izine sabitli istemciyle gider ([CertPinning]); parmak izi olmayan eşleşme kullanılmaz,
+ * yeniden eşleştirme istenir.
  */
 class RemoteSyncClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
@@ -32,8 +36,24 @@ class RemoteSyncClient(
     data class ParsedQr(
         val baseUrl: String,
         val code: String,
+        /** Normalleştirilmiş (küçük harf, 64 onaltılık) parmak izi; QR'da yoksa ya da bozuksa null. */
         val fingerprint: String?,
     )
+
+    /** Eşleşmede parmak izi yok ya da adres `https://` değil: kullanıcı yeniden eşleştirmeli. */
+    class RepairNeededException : IllegalStateException("Yeniden eşleştirin (eski eşleşmede sertifika parmak izi yok)")
+
+    private val pinned = java.util.concurrent.ConcurrentHashMap<String, OkHttpClient>()
+
+    private fun clientFor(fingerprint: String?): OkHttpClient {
+        val fp = CertPinning.normalize(fingerprint) ?: throw RepairNeededException()
+        return pinned.getOrPut(fp) { CertPinning.client(http, fp) }
+    }
+
+    private fun clientFor(server: PairedServer): OkHttpClient {
+        if (!server.baseUrl.startsWith("https://")) throw RepairNeededException()
+        return clientFor(server.fingerprint)
+    }
 
     companion object {
         const val CHUNK_BYTES: Int = 4 * 1024 * 1024 // 4 MiB (N03)
@@ -57,10 +77,32 @@ class RemoteSyncClient(
             val port = params["port"]?.toIntOrNull() ?: 8463
             val code = params["code"]?.takeIf { it.length == 6 } ?: return null
             return ParsedQr(
-                baseUrl = "http://$host:$port",
+                baseUrl = httpsBase(host, port),
                 code = code,
-                fingerprint = params["fp"],
+                fingerprint = CertPinning.normalize(params["fp"]),
             )
+        }
+
+        fun httpsBase(host: String, port: Int): String =
+            if (host.contains(':') && !host.startsWith("[")) "https://[$host]:$port" else "https://$host:$port"
+
+        /**
+         * Elle yazılan adres: şema yoksa `https://` eklenir, eski `http://` `https://` olur, port
+         * yoksa 8463. Geçersizse null.
+         */
+        fun normalizeBaseUrl(raw: String): String? {
+            val t = raw.trim().trimEnd('/')
+            if (t.isEmpty()) return null
+            val withScheme = when {
+                t.startsWith("https://", ignoreCase = true) -> t
+                t.startsWith("http://", ignoreCase = true) -> "https://" + t.substring(7)
+                t.contains("://") -> return null
+                else -> "https://$t"
+            }
+            val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null
+            val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+            if (!uri.path.isNullOrEmpty() || uri.query != null) return null
+            return httpsBase(host.removePrefix("[").removeSuffix("]"), if (uri.port > 0) uri.port else 8463)
         }
 
         fun sha256Hex(file: File): String = file.inputStream().use(::sha256Hex)
@@ -88,14 +130,19 @@ class RemoteSyncClient(
         }
     }
 
+    /**
+     * 6 haneli kodla eşleştirir. Parmak izi QR'dan gelir ve zorunludur; saklanan parmak izi
+     * sunucunun yanıtındaki değil, bağlantının sabitlendiği bu değerdir.
+     */
     suspend fun pair(
         baseUrl: String,
         code: String,
         deviceName: String,
-        expectedFingerprint: String? = null,
+        fingerprint: String?,
     ): Result<PairedServer> = withContext(Dispatchers.IO) {
         runCatching {
-            val clean = baseUrl.trim().trimEnd('/')
+            val fp = CertPinning.normalize(fingerprint) ?: error("Sertifika parmak izi gerekli (QR bağlantısındaki fp)")
+            val clean = normalizeBaseUrl(baseUrl) ?: error("Geçersiz adres")
             val payload = JSONObject()
                 .put("code", code.trim())
                 .put("name", deviceName.ifBlank { "Android" })
@@ -104,19 +151,15 @@ class RemoteSyncClient(
                 .url("$clean/api/pair")
                 .post(payload.toRequestBody(JSON_MEDIA))
                 .build()
-            http.newCall(req).execute().use { resp ->
+            clientFor(fp).newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
                 val j = JSONObject(body)
-                val fp = j.optString("fingerprint", "")
-                if (!expectedFingerprint.isNullOrBlank() && !fp.equals(expectedFingerprint, ignoreCase = true)) {
-                    error("Sertifika parmak izi uyuşmuyor")
-                }
                 PairedServer(
                     id = j.getString("device_id"),
                     name = j.optString("device_name", clean),
                     baseUrl = clean,
-                    fingerprint = fp,
+                    fingerprint = CertPinning.display(fp),
                     token = j.getString("token"),
                 )
             }
@@ -130,7 +173,7 @@ class RemoteSyncClient(
                 .header("Authorization", "Bearer ${server.token}")
                 .post("{}".toRequestBody(JSON_MEDIA))
                 .build()
-            http.newCall(req).execute().close()
+            clientFor(server).newCall(req).execute().close()
         }
     }
 
@@ -147,7 +190,7 @@ class RemoteSyncClient(
                 .header("Authorization", "Bearer ${server.token}")
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
-            http.newCall(req).execute().use { resp ->
+            clientFor(server).newCall(req).execute().use { resp ->
                 val txt = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error("HTTP ${resp.code}: $txt")
                 txt
@@ -167,6 +210,7 @@ class RemoteSyncClient(
         open: () -> java.io.InputStream,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            val c = clientFor(server)
             val sha = open().use(::sha256Hex)
             val txId = "tx-${sha.take(16)}"
 
@@ -178,7 +222,7 @@ class RemoteSyncClient(
                 .get()
                 .build()
             runCatching {
-                http.newCall(resumeReq).execute().use { r ->
+                c.newCall(resumeReq).execute().use { r ->
                     if (r.isSuccessful) {
                         val j = JSONObject(r.body?.string().orEmpty())
                         offset = j.optLong("received_bytes", 0L).coerceIn(0L, total)
@@ -208,7 +252,7 @@ class RemoteSyncClient(
                         .header("X-File-Sha256", sha)
                         .post(chunk.toRequestBody(OCTET_MEDIA))
                         .build()
-                    http.newCall(req).execute().use { resp ->
+                    c.newCall(req).execute().use { resp ->
                         val txt = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful) error("HTTP ${resp.code}: $txt")
                         finalResult = txt

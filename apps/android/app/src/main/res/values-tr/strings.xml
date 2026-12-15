@@ -67,4 +67,6 @@
     <string name="status_failed_percent">%%%1$d\'de kesildi (devam eder)</string>
     <string name="file_missing">Dosya artık yerinde değil</string>
     <string name="no_app_to_open">Bu dosyayı açacak uygulama yok</string>
+    <string name="pair_fingerprint">Sertifika parmak izi</string>
+    <string name="pair_fingerprint_hint">QR bağlantısından dolar; bağlantıya yalnızca bu parmak iziyle güvenilir</string>
 </resources>
