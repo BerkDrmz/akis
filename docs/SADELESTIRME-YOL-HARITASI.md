@@ -1,0 +1,128 @@
+# Arayüzü sadeleştirme yol haritası
+
+Taslak, 2026-12-16. Uçtan uca denemede Akış ekranda, yeni bir kullanıcının gözüyle kullanıldı: ilk açılış, ekleme, kuyruk, zamanlama, hız sınırı ve hatalar. Aşağıdaki gözlemlerin hepsi o denemeden; adımlar ve sayılar ekranda sayıldı.
+
+## Amaç
+
+Akış'ı ilk kez açan biri, yardım okumadan şu işleri yapabilmeli:
+
+- bir dosyayı indirmek,
+- yarım kalanı sürdürmek,
+- "gece indirsin" demek,
+- "indirirken internetim yavaşlamasın" demek,
+- inen dosyayı bulmak.
+
+**İlkeler**
+
+1. **Hiçbir özellik silinmez.** Gelişmiş özellikler yerinde kalır, yalnızca öne çıkmaz.
+2. **Sık yapılan iş en çok 3 tıkta biter.** Seyrek yapılan iş en çok bir pencere derinde olur.
+3. **Teknik terim ilk ekranda yer almaz.** "HTTP/1.0", "8 bağlantı", "KB/sn", "yt-dlp" gibi şeyler ancak kullanıcı "Ayrıntılar"ı açınca görünür.
+4. **Ayarlar görevle anlatılır.** "Bant genişliği sınırlayıcı" yerine "İndirirken internetim yavaşlamasın" denir.
+
+## Bugünkü durum: gözlemler
+
+| Yer | Gözlem | Yeni kullanıcıya etkisi |
+|---|---|---|
+| Üst araç çubuğu | Ekle'nin yanında 9 yazısız simge var: bağlantı toplayıcı, torrent/RSS, bırakma kutusu, bağlantılar, ayarlar, ağ, yardım… Denemede doğru simgeyi bulmak için iki kez yanlış simgeye basıldı. | Hangi simgenin ne işe yaradığı bilinmiyor. |
+| Ayarlar menüsü (dişli) | 19 öğe: Genel ayarlar, Hesaplar, Otomasyon/aria2/MCP, Video araçları, Uzaktan kontrol, Kural motoru, İstatistikler, Komut paleti, Tarayıcı, Bağlantılar, Ağ ve proxy, Hız sınırlayıcı, Şifreli eşitleme, WASM eklentileri, Sunucu haritası (3D), Kategoriler, Sütunlar, Zamanlayıcı, Bırakma hedefi. Pencere ekranın alt yarısındayken menü ekrana sığmıyor. | Aranan ayar bulunamıyor. |
+| Ayarların dağınıklığı | Ayarlar en az 5 ayrı pencerede: Genel, Bağlantılar ve site kuralları, Ağ ve proxy, Hız sınırlayıcı, kuyruk düzenleme. | "Şu ayar nerede?" sorusu çok sık sorulur. |
+| İlk açılış penceresi | Dil seçiminin hemen altında yt-dlp, FFmpeg, gallery-dl ve JavaScript çalışma zamanı soruluyor; bilgisayardaki bir program yolu da gösteriliyor. | Daha ilk ekranda teknik bir karar istendiği için kullanıcı korkuyor. |
+| Kenar çubuğu | 3 süzgeç, 2 kuyruk ve 12 kategori var (Disk kalıpları, 3D ve CAD, Yapay zekâ modelleri, Torrent…); boş olanlar da hep görünüyor. | Uzun bir liste; asıl indirmeler göze girmiyor. |
+| İlerleme penceresi | HTTP sürümü, sunucu gecikmesi, bağlantı haritası ve bağlantı tablosu ilk bakışta görünüyor. Kuyruk başlayınca her indirme için ayrı pencere açılıyor; denemede 3 pencere üst üste bindi. | Ekran doluyor; önemli bilgiler (kalan süre, Duraklat) kayboluyor. |
+| "İndirme tamamlandı" penceresi | Sağ altta kalıyor, bitenler birikiyor ("6 indirme tamamlandı"). Tıklanınca klavye odağını alıyor: ⌘K gibi kısayollar ana pencereye gitmiyor. | Kapanmayan pencere, çalışmayan kısayol. |
+| Pencere boyutu | Kuyruk düzenleme ve toplu ekleme pencereleri yarım ekran yüksekliğine sığmıyor; Kaydet ve Ekle düğmeleri ekran dışında kalıyor, kaydırma yok. | Küçük ekranda işi bitiremiyor. |
+| Zamanlama | Saat, kuyruğun düzenleme penceresinde gizli. "Sonra" ile kuyruğa eklerken saat sorulmuyor. Saat kutusuna "2205" yazınca 05:00 oluyor; saat ve dakika ayrı ayrı girilmeli. | "Gece indirsin" 8 adım sürüyor. |
+| Hız sınırı | Ayarlar menüsü → 12. öğe → onay kutusu → KB/sn cinsinden sayı → Kaydet. Sınır altında hız göstergesi 1,7 MB/sn ile "—" arasında gidip geliyor, kalan süre olduğundan kısa görünüyor. | Birim yabancı ve gösterge yanıltıcı; "sınır çalışmıyor" sanılıyor. |
+| Hata iletileri | Toplu eklemede HTTP kapalıyken pencere uyarmadan "4 indirme ekle" diyor; ardından aynı uzun ileti üst şeritte 4 kez yan yana basılıyor. | Hata anlaşılmıyor. |
+| İyi olanlar | Dosya bilgisi penceresi (ad, boyut, klasör, kategori, Sonra/Başlat), "Aynı bağlantı listede var" sorusu (açık seçenekli), "Baştan indir" düğmesi, ⌘K komut paleti ("hız" yazınca hız sınırlayıcıyı buluyor), kılavuzdaki tek tıkla ayar açan bağlantılar (`akis:general` vb.). | Bunlar korunmalı, örnek alınmalı. |
+
+## "Ne yapmak istiyorsun?" tarifleri
+
+Bugünkü adımlar ekranda izlendi. "Hedef" sütunu, yol haritası bittikten sonraki hâli gösteriyor.
+
+| Ne yapmak istiyorsun? | Bugün | Hedef |
+|---|---|---|
+| Bir dosya indirmek | Bağlantıyı üstteki kutuya yapıştır → Enter → açılan pencerede **Başlat**. (3 adım) | Aynı. |
+| Birden çok dosya indirmek | Bağlantıları boşlukla ayırıp yapıştır → **Ekle** → pencerede **N indirme ekle**. (3) | Aynı. Toplu pencere, eklenemeyecek bağlantıları eklemeden önce göstersin. |
+| Gece indirsin, sabah hazır olsun | **Ne zaman** → "Sonra: Ana kuyruk" → **Ekle** → **Sonra** → kenar çubuğunda Ana kuyruğun kalemi → **Başlat**'ı işaretle → saati ve dakikayı ayrı ayrı gir → pencereyi büyüt → **Kaydet**. (8+) | Dosya bilgisi penceresinde **Ne zaman: Şimdi / Bu gece / Saat seç…** (2) |
+| İndirirken internetim yavaşlamasın | Ayarlar menüsü (dişli) → **Hız sınırlayıcı ve veri kotası** → **Genel hız sınırlayıcıyı etkinleştir** → KB/sn yaz → **Kaydet ve uygula**. (5) | Alt şeritteki hız düğmesi → **Sınırsız / 1 MB/sn / 5 MB/sn / Özel…** (2) |
+| Yalnızca bu indirmeyi yavaşlatmak | İlerleme penceresi → **Hız sınırı** sekmesi → KB/sn yaz → **Uygula**. (4) Sınır, f8f39d8 ile pencere açıkken de uygulanıyor. | Aynı yer, MB/sn seçenekleriyle. (2) |
+| Duraklatıp sonra sürdürmek | Listede satırı seç → **Durdur**, sonra **Sürdür**; ya da ilerleme penceresinde **Duraklat**. (2) | Aynı. |
+| "Dosya sunucuda değişmiş" hatası | İlerleme penceresinde **Baştan indir**. (1) | Aynı. |
+| Aynı anda kaç dosya insin | Ana kuyruğun kalemi → **Aynı anda** → **Kaydet**. (3) | Kuyruk başlığında küçük sayı seçici. (2) |
+| Hepsi bitince bilgisayar kapansın | Ana kuyruğun kalemi → **Kuyruk bitince** → seç → **Kaydet**. (3) | Kuyruk ▶ düğmesinin menüsünde **Bitince kapat**. (2) |
+| Şifresiz (http://) bir siteden indirmek | Araç çubuğunda yazısız **Bağlantılar** simgesi → **Şifresiz HTTP ve FTP bağlantılarına izin ver**. (2, ama simgeyi bulmak zor) | Hata iletisinde **Bu siteye izin ver** düğmesi. (1) |
+| Dili değiştirmek | Akış menüsü → **Ayarlar…** → **Dil**. (3) | Aynı. |
+| Bitenleri listeden temizlemek | **Bitenleri kaldır**. Dosyalar diskte kalır. (1) | Aynı. |
+| İnen dosyayı bulmak | "İndirme tamamlandı" penceresinde **Klasörde göster**; ya da satıra sağ tık. (1–2) | Aynı. |
+
+## Yol haritası
+
+Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Süreler kaba tahmin.
+
+### Aşama 0: Yeni kullanıcıyı ilk gün yakan hatalar (1–2 gün)
+
+- [ ] Sınır altında hız ve kalan süre göstergesini düzelt: gösterge son birkaç saniyenin ortalaması olsun; "—" ile gidip gelmesin. Menü çubuğundaki hız da aynı ortalamayı kullansın.
+- [ ] Süren indirmeye sonradan verilen sınırda hızın hedefin yaklaşık 1,8 katında kaldığını incele: 200 KB/sn'de 358 KB/sn ölçüldü; baştan verilen sınır doğru, 204 KB/sn.
+- [ ] Toplu ekleme penceresi, eklenemeyecek bağlantıları (HTTP kapalı vb.) eklemeden önce satırda göstersin. Hata şeridi aynı iletiyi tekrarlamasın: "4 bağlantı eklenemedi: Şifresiz HTTP kapalı. [İzin ver]".
+- [ ] Uzun pencereler (kuyruk düzenleme, toplu ekleme, ayarlar menüsü) küçük pencerede kaydırılabilsin; Kaydet ve Ekle düğmeleri hep görünsün.
+- [ ] "İndirme tamamlandı" penceresi klavye odağını almasın; birikmesin: birkaç saniye sonra kendiliğinden kapansın, liste Bildirim merkezine gitsin.
+- [ ] Dosya bilgisi penceresi açılınca ilk odak "Bir daha gösterme"de değil, Başlat'ta olsun.
+- [ ] Kılavuzla PARITY E04 çelişiyor: kılavuz "uyuyan bilgisayarı uyandırmaz" diyor, E04 uyandırmanın var olduğunu söylüyor. Hangisi doğruysa öbürü düzeltilsin.
+
+### Aşama 1: Hızlı kazanımlar (2–3 gün)
+
+- [ ] **Araç çubuğu:** Görünür kalanlar Ekle, Duraklat/Sürdür, Kuyruğu başlat ve Ayarlar olsun; dördünün de yazısı olsun. Bağlantı toplayıcı, torrent/RSS, bırakma kutusu ve ağ simgeleri Ayarlar ya da "Araçlar" menüsüne taşınsın.
+- [ ] **İlk açılış:** Yalnızca dil, indirme klasörü ve "Tarayıcı uzantısını kur" sorulsun. Video araçları ilk video indirilirken önerilsin.
+- [ ] **İlerleme penceresi:** Varsayılan sade görünüm: dosya adı, ilerleme çubuğu, kalan süre, hız, Duraklat ve İptal. Bağlantı tablosu, HTTP sürümü ve sunucu bilgisi katlanmış bir **Ayrıntılar** bölümünde dursun.
+- [ ] **Kuyruktaki indirmeler:** Kuyruk başlayınca her indirme için pencere açılmasın; ilerleme ana listede görünsün. Tek indirmede pencere açılması bir ayar olarak kalsın.
+- [ ] **Birimler:** Kullanıcıya gösterilen ve sorulan hızlar MB/sn olsun; KB/sn yalnızca gelişmiş alanlarda kalsın.
+
+### Aşama 2: Ayarlar tek pencerede (3–5 gün)
+
+- [ ] Ayarlar menüsündeki 19 öğe ve ayrı pencereler, tek bir **Ayarlar** penceresinde birleşsin. Bölümler:
+  - **Genel:** dil, görünüm, başlangıç.
+  - **İndirmeler:** klasör, kategoriler, aynı anda kaç dosya, aynı bağlantı yeniden eklenince ne olacağı.
+  - **Hız ve zamanlama:** hız sınırı, saat pencereleri, kota, zamanlayıcı.
+  - **Tarayıcı ve video:** uzantı, yt-dlp ve diğer araçlar.
+  - **Ağ ve güvenlik:** proxy, şifresiz HTTP, sertifikalar, site kuralları.
+  - **Gelişmiş:** otomasyon/aria2/MCP, uzaktan kontrol, WASM, kural motoru, şifreli eşitleme, sunucu haritası, istatistikler.
+- [ ] Ayarlar penceresinin üstünde bir arama kutusu olsun; "hız" yazınca ilgili satır vurgulansın. ⌘K'daki eşleştirme yeniden kullanılır.
+- [ ] Dişli menüsü kısalsın: Ayarlar…, Kategoriler…, Sütunlar…, Bırakma kutusu.
+
+### Aşama 3: Görevden başlayan kısayollar (3–4 gün)
+
+- [ ] Dosya bilgisi ve toplu ekleme pencerelerinde **Ne zaman: Şimdi / Bu gece (02:00) / Saat seç…** seçeneği olsun; arkasında yine kuyruk zamanlaması çalışır.
+- [ ] Alt şeritte hız düğmesi olsun: Sınırsız / 1 MB/sn / 5 MB/sn / Özel…; etkin bir sınır varsa düğme renklensin.
+- [ ] Kuyruğun ▶ düğmesinin menüsünde "Bitince: hiçbir şey / uygulamadan çık / bilgisayarı uyut / kapat" seçilebilsin.
+- [ ] Kenar çubuğunda boş kategoriler katlansın ("Diğer kategoriler (9)").
+- [ ] Hata iletilerinde çözüm düğmesi olsun: HTTP reddinde "Bu siteye izin ver", 404'te "Yeni bağlantı yapıştır".
+
+### Aşama 4: "Ne yapmak istiyorsun?" yardımı (2 gün)
+
+- [ ] Yukarıdaki tarif tablosu, kılavuzun başına ayrı bir bölüm olarak eklensin (`help/kilavuz.md`, `help/en/kilavuz.md`).
+- [ ] Her tarifin sonunda "Bunu aç" bağlantısı olsun; `akis:` bağlantıları zaten var, tarif o ayarı ya da pencereyi doğrudan açar.
+- [ ] ⌘K komut paleti tarifleri de bulsun: "gece" yazınca "Gece indirsin" tarifi, "yavaş" yazınca hız sınırı çıksın.
+- [ ] Yardım menüsünün en üstünde **Ne yapmak istiyorsun?** yer alsın.
+
+### Aşama 5: Sade ve gelişmiş kip (2–3 gün)
+
+- [ ] Genel ayarlarda **Gelişmiş özellikleri göster** seçeneği olsun; varsayılanı kapalı. Kapalıyken torrent/RSS, otomasyon, uzaktan kontrol, WASM, kural motoru, şifreli eşitleme, sunucu haritası ve istatistikler menülerde görünmez; açık kayıtları ve kuralları çalışmaya devam eder.
+- [ ] Bir özellik kullanıldığında (ör. torrent dosyası bırakıldığında) ilgili bölüm kendiliğinden görünür olsun.
+
+### Başarı ölçütü
+
+Her aşamanın sonunda aynı uçtan uca deneme tekrarlanır ve şu işler ölçülür:
+
+- yukarıdaki 13 tarifin adım sayısı,
+- ilk açılıştan ilk indirmeye kadar geçen tık sayısı,
+- yarım ekran pencerede her düğmeye ulaşılıp ulaşılamadığı.
+
+Hedef: tariflerin hepsi en çok 3 adım; sık işlerde ayar penceresi açmak gerekmez.
+
+## Karar bekleyenler
+
+1. Yeni kurulumda varsayılan sade kip mi olsun, yoksa ilk açılışta mı sorulsun?
+2. Hangi özellikler "Gelişmiş" sayılsın? Önerilen liste Aşama 5'te.
+3. Kuyruktaki indirmeler için ilerleme penceresi hiç açılmasın mı, yoksa yalnızca ilk indirmede mi açılsın?
+4. "Bu gece" kaçta başlasın? Öneri: 02:00.
