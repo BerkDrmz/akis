@@ -1,2 +1,0 @@
--keepattributes Signature,InnerClasses,EnclosingMethod
--keep class app.akis.android.core.** { *; }

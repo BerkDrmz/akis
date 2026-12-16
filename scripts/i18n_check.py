@@ -8,7 +8,6 @@ Kontroller:
    yer tutucu (`{count}` vb.) uyuşmazlığı var mı?
 3. `origin: "machine"` olarak işaretli ama `reviewed: false` dizeleri raporlar (yayına yalnızca
    insan gözden geçirmesinden geçmiş dizeler girer).
-4. Android `values/strings.xml` ve `values-tr/strings.xml` anahtar eşliğini doğrular.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from __future__ import annotations
 import json
 import re
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,28 +83,10 @@ def check_desktop_locales() -> tuple[list[str], dict]:
     return errs, stats
 
 
-def check_android_strings() -> list[str]:
-    errs: list[str] = []
-    en_xml = ROOT / "apps/android/app/src/main/res/values/strings.xml"
-    tr_xml = ROOT / "apps/android/app/src/main/res/values-tr/strings.xml"
-    if not (en_xml.is_file() and tr_xml.is_file()):
-        return errs
-    en_keys = {el.attrib["name"] for el in ET.parse(en_xml).getroot().findall("string") if "name" in el.attrib}
-    tr_keys = {el.attrib["name"] for el in ET.parse(tr_xml).getroot().findall("string") if "name" in el.attrib}
-    missing_tr = sorted(en_keys - tr_keys)
-    missing_en = sorted(tr_keys - en_keys)
-    if missing_tr:
-        errs.append(f"Android values-tr eksik anahtarlar: {', '.join(missing_tr)}")
-    if missing_en:
-        errs.append(f"Android values (en) eksik anahtarlar: {', '.join(missing_en)}")
-    return errs
-
-
 def main() -> int:
     errors = check_catalog()
     d_errs, stats = check_desktop_locales()
     errors.extend(d_errs)
-    errors.extend(check_android_strings())
 
     for code, s in stats.items():
         print(
@@ -117,7 +97,7 @@ def main() -> int:
         for e in errors:
             sys.stderr.write(f"HATA: {e}\n")
         return 1
-    print("Tüm çeviri, yer tutucu, RTL ve Android anahtar denetimleri geçti.")
+    print("Tüm çeviri, yer tutucu ve RTL denetimleri geçti.")
     return 0
 
 

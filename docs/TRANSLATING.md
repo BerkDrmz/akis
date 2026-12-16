@@ -21,6 +21,5 @@ python3 -I scripts/i18n_check.py
 
 Bu komut:
 - Tüm masaüstü dillerinin `tr.json` ile anahtar ve yer tutucu eşliğini,
-- `catalog.json` içindeki RTL yön etiketlerini,
-- `apps/android/app/src/main/res/values/strings.xml` ile `values-tr/strings.xml` anahtar eşliğini
+- `catalog.json` içindeki RTL yön etiketlerini
 denetler.
