@@ -110,7 +110,7 @@ public struct AkisRootView: View {
                                         pairUriInput = ""
                                         remoteStatus = "Eşleştirildi: \(peer.name)"
                                     } catch {
-                                        remoteStatus = "Hata: \(error)"
+                                        remoteStatus = "Hata: \(error.localizedDescription)"
                                     }
                                 }
                             }
@@ -139,7 +139,7 @@ public struct AkisRootView: View {
                                             remoteRecords = try await client.listDownloads(peer: peer)
                                             remoteStatus = "\(remoteRecords.count) uzak indirme"
                                         } catch {
-                                            remoteStatus = "Hata: \(error)"
+                                            remoteStatus = "Hata: \(error.localizedDescription)"
                                         }
                                     }
                                 }

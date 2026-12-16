@@ -1046,7 +1046,7 @@ async fn cmd_pair(a: &Args) -> i32 {
         );
     } else {
         println!(
-            "Eşleştirme kodu: {}\nQR URI: {}\nParmak izi: {}\nSunucu açık (http://{}) — eşleşme bitince Ctrl-C ile çıkın.",
+            "Eşleştirme kodu: {}\nQR URI: {}\nParmak izi: {}\nSunucu açık (https://{}) — eşleşme bitince Ctrl-C ile çıkın.",
             info.code, info.qr_uri, info.fingerprint, srv.addr
         );
     }

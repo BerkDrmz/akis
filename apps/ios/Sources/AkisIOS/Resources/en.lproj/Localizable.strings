@@ -11,3 +11,6 @@
 "msg.deleted" = "Download deleted.";
 "settings.privacy" = "Privacy & Pairing";
 "settings.local_only" = "Akış sends no telemetry; desktop pairing runs only over LAN with a 6-digit one-time code.";
+"remote.error.missing_fingerprint" = "This pairing link has no certificate fingerprint. Scan the QR code shown on the desktop again.";
+"remote.error.not_pinned" = "This device has no saved certificate fingerprint. Pair it again.";
+"remote.error.hash_mismatch" = "The file did not arrive intact (SHA-256 mismatch).";

@@ -11,3 +11,6 @@
 "msg.deleted" = "İndirme silindi.";
 "settings.privacy" = "Gizlilik ve Eşleştirme";
 "settings.local_only" = "Akış telemetri göndermez; masaüstü eşleştirmesi yalnızca yerel ağda 6 haneli tek kullanımlık kodla yapılır.";
+"remote.error.missing_fingerprint" = "Bu eşleştirme bağlantısında sertifika parmak izi yok. Masaüstündeki QR kodunu yeniden okutun.";
+"remote.error.not_pinned" = "Bu cihaz için kayıtlı sertifika parmak izi yok. Yeniden eşleştirin.";
+"remote.error.hash_mismatch" = "Dosya bozuk ulaştı (SHA-256 uyuşmuyor).";
