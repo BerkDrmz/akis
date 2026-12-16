@@ -68,7 +68,9 @@ fun AkisApp(
     var draftUrl by remember { mutableStateOf("") }
     var authPromptFor by remember { mutableStateOf<DownloadItem?>(null) }
 
-    var pairedServers by remember { mutableStateOf<List<PairedServer>>(emptyList()) }
+    // Q03: Eşleşmeler kalıcı; belirteç Keystore anahtarıyla şifreli saklanır.
+    val pairing = remember { PairingStore.get(context) }
+    val pairedServers by pairing.servers.collectAsState()
     var searchEngine by remember { mutableStateOf(SearchEngine.DUCKDUCKGO) }
     var homepage by remember { mutableStateOf("https://duckduckgo.com") }
 
@@ -342,12 +344,14 @@ fun AkisApp(
                     adBlock = adBlock,
                     onSearchEngineChange = { searchEngine = it },
                     onHomepageChange = { homepage = it },
-                    onPaired = { srv -> pairedServers = pairedServers + srv },
+                    onPaired = { srv ->
+                        // Aynı bilgisayarla eski eşleşme varsa onun kaydı bilgisayardan da silinir.
+                        val replaced = pairing.add(srv)
+                        replaced.filter { it.id != srv.id }.forEach { old -> scope.launch { remoteClient.forgetSelf(old) } }
+                    },
                     onForgetServer = { srv ->
-                        scope.launch {
-                            remoteClient.forgetSelf(srv)
-                            pairedServers = pairedServers.filterNot { it.id == srv.id }
-                        }
+                        pairing.remove(srv.id)
+                        scope.launch { remoteClient.forgetSelf(srv) }
                     },
                     onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 )
