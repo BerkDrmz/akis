@@ -26,7 +26,7 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "playlist-info" => Some(cmd_playlist_info(a).await),
         "playlist-get" => Some(cmd_playlist_get(a).await),
         "gallery-get" => Some(cmd_gallery_get(a).await),
-        "update-helpers" => Some(cmd_update_helpers(a)),
+        "update-helpers" => Some(cmd_update_helpers(a).await),
         "serve" => Some(cmd_serve(a).await),
         "pair" => Some(cmd_pair(a).await),
         "devices" => Some(cmd_devices(a)),
@@ -858,26 +858,121 @@ async fn cmd_gallery_get(a: &Args) -> i32 {
     }
 }
 
-fn cmd_update_helpers(a: &Args) -> i32 {
+/// Araç adı (CLI): `yt-dlp`, `deno`/`js`, `ffmpeg`, `ffprobe`, `gallery-dl`.
+fn tool_kind(name: &str) -> Option<akis_core::manager::tools::ToolKind> {
+    use akis_core::manager::tools::ToolKind;
+    Some(match name.to_ascii_lowercase().as_str() {
+        "yt-dlp" | "ytdlp" => ToolKind::YtDlp,
+        "deno" | "js" | "js-runtime" => ToolKind::JsRuntime,
+        "ffmpeg" => ToolKind::Ffmpeg,
+        "ffprobe" => ToolKind::Ffprobe,
+        "gallery-dl" => ToolKind::GalleryDl,
+        _ => return None,
+    })
+}
+
+/// I11: araç durumu; ad verilirse resmî kaynaktan doğrulamalı kurulum/güncelleme ya da geri alma.
+async fn cmd_update_helpers(a: &Args) -> i32 {
+    use akis_core::manager::tools::{ToolKind, UpdateOutcome, official_source, rollback_binary};
     let m = open(a);
-    let list = m.inspect_tools();
-    if a.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&list).unwrap_or_default()
-        );
-    } else {
-        for t in list {
+    let names: Vec<&str> = a.positional.iter().skip(1).map(String::as_str).collect();
+    if names.is_empty() {
+        let list = m.inspect_tools();
+        if a.json {
             println!(
-                "{:<38}  {:<8}  {}  {}",
-                t.name,
-                t.source,
-                t.path.as_deref().unwrap_or("eksik"),
-                t.version.as_deref().unwrap_or("")
+                "{}",
+                serde_json::to_string_pretty(&list).unwrap_or_default()
             );
+        } else {
+            for t in list {
+                println!(
+                    "{:<38}  {:<8}  {}  {}",
+                    t.name,
+                    t.source,
+                    t.path.as_deref().unwrap_or("eksik"),
+                    t.version.as_deref().unwrap_or("")
+                );
+                if t.path.is_none()
+                    && let Some(h) = t.hint
+                {
+                    println!("{:<38}  kurmak için: {h}", "");
+                }
+            }
+        }
+        return 0;
+    }
+    if names[0] == "rollback" {
+        let Some(kind) = names.get(1).and_then(|n| tool_kind(n)) else {
+            eprintln!(
+                "kullanım: akis update-helpers rollback yt-dlp|deno|ffmpeg|ffprobe|gallery-dl"
+            );
+            return 2;
+        };
+        return match rollback_binary(kind, &m.tools_managed_dir()) {
+            Ok(p) => {
+                println!(
+                    "{} önceki sürüme döndü: {}",
+                    kind.display_name(),
+                    p.display()
+                );
+                0
+            }
+            Err(e) => {
+                eprintln!("hata: {e}");
+                1
+            }
+        };
+    }
+    let mut kinds: Vec<ToolKind> = Vec::new();
+    for n in &names {
+        let picked: Vec<ToolKind> = if *n == "all" {
+            [ToolKind::YtDlp, ToolKind::JsRuntime]
+                .into_iter()
+                .filter(|k| official_source(*k).is_some())
+                .collect()
+        } else if let Some(k) = tool_kind(n) {
+            vec![k]
+        } else {
+            eprintln!("bilinmeyen araç: {n} (yt-dlp, deno, ffmpeg, ffprobe, gallery-dl, all)");
+            return 2;
+        };
+        for k in picked {
+            if !kinds.contains(&k) {
+                kinds.push(k);
+            }
         }
     }
-    0
+    let mut code = 0;
+    for kind in kinds {
+        match m.update_tool(kind).await {
+            Ok(u) if a.json => println!("{}", serde_json::to_string(&u).unwrap_or_default()),
+            Ok(u) => {
+                let what = match u.outcome {
+                    UpdateOutcome::Installed => "kuruldu",
+                    UpdateOutcome::Updated => "güncellendi",
+                    UpdateOutcome::UpToDate => "zaten güncel",
+                };
+                println!(
+                    "{}: {what} — {} ({})",
+                    kind.display_name(),
+                    u.version.as_deref().unwrap_or("?"),
+                    u.path
+                );
+            }
+            Err(e) => {
+                if a.json {
+                    println!(
+                        "{}",
+                        serde_json::json!({ "kind": kind, "error": e.to_string() })
+                    );
+                } else {
+                    eprintln!("{}: {e}", kind.display_name());
+                }
+                code = 1;
+            }
+        }
+    }
+    code
 }
 
 fn env_or(flag: Option<&str>, key: &str) -> Option<String> {

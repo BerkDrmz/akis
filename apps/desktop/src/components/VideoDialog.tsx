@@ -91,6 +91,7 @@ export function VideoDialog({
   const [prefs, setPrefs] = useState<VideoPreferences | null>(null);
   const [tools, setTools] = useState<ToolStatus[]>([]);
   const [toolsCfg, setToolsCfg] = useState<ToolsConfig | null>(null);
+  const [updatingTool, setUpdatingTool] = useState<ToolKind | null>(null);
 
   // Video çözümleme ve indirme durumu
   const [probing, setProbing] = useState(false);
@@ -920,11 +921,56 @@ export function VideoDialog({
                       </span>
                     </div>
                     <p className="truncate text-[11px] text-muted-foreground">
-                      {tl.path ?? t("Kurulu değil — özel yol seçebilirsiniz.", "Not installed — you can pick a custom binary path.")}
+                      {tl.path ??
+                        (tl.updatable
+                          ? t("Kurulu değil — Kur'a basın ya da yol seçin.", "Not installed — press Install or pick a path.")
+                          : t("Kurulu değil — özel yol seçebilirsiniz.", "Not installed — you can pick a custom binary path."))}
                     </p>
+                    {!tl.path && tl.hint && (
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        {t("Kurmak için:", "To install:")} <code className="font-mono">{tl.hint}</code>
+                      </p>
+                    )}
                     {tl.version && <p className="truncate text-[10px] text-muted-foreground">{tl.version}</p>}
                   </div>
                   <div className="flex shrink-0 gap-1">
+                    {tl.updatable && (
+                      <Button
+                        size="sm"
+                        disabled={tl.in_use || updatingTool !== null}
+                        title={t(
+                          "Resmî sürüm sayfasından indirir, yayımlanan SHA-256 listesiyle doğrular.",
+                          "Downloads from the official release page and checks the published SHA-256 list.",
+                        )}
+                        onClick={async () => {
+                          setUpdatingTool(tl.kind);
+                          setError(null);
+                          try {
+                            const u = await engine.toolsUpdate(tl.kind);
+                            setTools(await engine.toolsInspect());
+                            const v = u.version ?? "";
+                            setNotice(
+                              u.outcome === "up_to_date"
+                                ? t(`${tl.name} zaten güncel (${v}).`, `${tl.name} is up to date (${v}).`)
+                                : u.outcome === "installed"
+                                  ? t(`${tl.name} kuruldu (${v}).`, `Installed ${tl.name} (${v}).`)
+                                  : t(`${tl.name} güncellendi (${v}).`, `Updated ${tl.name} (${v}).`),
+                            );
+                          } catch (e) {
+                            setError(errorText(e));
+                          } finally {
+                            setUpdatingTool(null);
+                          }
+                        }}
+                      >
+                        {updatingTool === tl.kind ? (
+                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        ) : (
+                          <Download className="mr-1 h-3 w-3" />
+                        )}
+                        {tl.source === "managed" ? t("Güncelle", "Update") : t("Kur", "Install")}
+                      </Button>
+                    )}
                     <Button size="sm" variant="secondary" onClick={() => void pickToolPath(tl.kind)}>
                       {t("Yol seç…", "Pick path…")}
                     </Button>
@@ -972,6 +1018,17 @@ export function VideoDialog({
                     {t("Dosya seç…", "Pick file…")}
                   </Button>
                 </div>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={toolsCfg.auto_update}
+                    onChange={(e) => void saveToolsCfg({ ...toolsCfg, auto_update: e.target.checked })}
+                  />
+                  {t(
+                    "Akış'ın kurduğu araçları günde bir kez kendiliğinden güncelle",
+                    "Update tools installed by Akış automatically, once a day",
+                  )}
+                </label>
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"

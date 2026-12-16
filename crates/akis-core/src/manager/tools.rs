@@ -5,6 +5,10 @@
 //! - SHA-256 doğrulamalı güncelleme, kullanımdayken ikiliyi değiştirmeme kilidi (`ToolGuard`),
 //!   önceki sürüme geri dönme (`.prev`), ölçülü bağlantıda otomatik güncelleme atlama,
 //!   kullanıcı özel yolları ve kullanıcı `yt-dlp` yapılandırma dosyası desteklenir.
+//! - Güncelleme kaynağı (`official_source`): yt-dlp ve Deno'nun GitHub "son sürüm" dosyaları ile
+//!   aynı sürümün yayımladığı SHA-256 listesi. Liste tutmazsa hiçbir şey yazılmaz; yeni kopya bu
+//!   bilgisayarda çalışmazsa eskisine dönülür. FFmpeg ve gallery-dl'nin özet yayımlayan resmî
+//!   ikili kaynağı yok: onlar için paket yöneticisi komutu önerilir (`install_hint`).
 
 use std::collections::HashMap;
 use std::fs;
@@ -80,6 +84,12 @@ pub struct ToolStatus {
     pub version: Option<String>,
     pub can_rollback: bool,
     pub in_use: bool,
+    /// Akış bu aracı resmî kaynağından indirip güncelleyebilir (`official_source`).
+    #[serde(default)]
+    pub updatable: bool,
+    /// Resmî kaynak yoksa önerilen kurulum komutu.
+    #[serde(default)]
+    pub hint: Option<String>,
 }
 
 /// Kullanımdayken bir yardımcı aracın değiştirilmesini engelleyen süreç içi sayaç (I11).
@@ -230,6 +240,11 @@ pub fn install_verified_binary(
         ));
     }
     verify_sha256_bytes(bytes, expected_sha256)?;
+    install_bytes(kind, managed_dir, bytes)
+}
+
+/// Doğrulanmış baytları etkin ikili yapar; eskisi `.prev` olur.
+fn install_bytes(kind: ToolKind, managed_dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     fs::create_dir_all(managed_dir).map_err(|e| e.to_string())?;
     let bin_name = kind.bin_names()[0];
     let target = managed_dir.join(bin_name);
@@ -274,6 +289,8 @@ pub fn rollback_binary(kind: ToolKind, managed_dir: &Path) -> Result<PathBuf, St
     if swap.is_file() {
         let _ = fs::rename(&swap, &backup);
     }
+    // Kaynak damgası artık etkin kopyayı anlatmıyor: sonraki denetim yeniden indirir.
+    let _ = fs::remove_file(stamp_path(kind, managed_dir));
     Ok(target)
 }
 
@@ -371,6 +388,278 @@ pub fn apply_network_to_tool_cmd(
     }
 }
 
+// ============================================================================
+// Resmî kaynaktan doğrulamalı güncelleme (I11)
+// ============================================================================
+
+/// Bir aracın indirileceği yer: dosya ve aynı sürümün SHA-256 listesi.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolSource {
+    pub url: String,
+    /// `sha256sum` biçimli liste ("<özet>  <ad>") ya da tek özet (PowerShell `Get-FileHash` dahil).
+    pub sums_url: String,
+    /// Listede aranacak dosya adı.
+    pub sums_name: String,
+    /// İndirilen dosya ZIP ise içinden alınacak dosya.
+    #[serde(default)]
+    pub zip_member: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateOutcome {
+    Installed,
+    Updated,
+    UpToDate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolUpdate {
+    pub kind: ToolKind,
+    pub outcome: UpdateOutcome,
+    pub path: String,
+    pub version: Option<String>,
+    /// İndirilen dosyanın (ZIP ise arşivin) doğrulanmış SHA-256 özeti.
+    pub sha256: String,
+}
+
+/// Özet listesi ve araç için boyut sınırları.
+const SUMS_LIMIT: usize = 256 * 1024;
+const BINARY_LIMIT: usize = 512 * 1024 * 1024;
+const FETCH_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+/// Kendiliğinden güncelleme en çok günde bir denetler.
+const AUTO_UPDATE_EVERY_SECS: i64 = 24 * 60 * 60;
+const AUTO_UPDATE_KEY: &str = "helper_tools_last_auto_update";
+
+const YT_DLP_RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
+const DENO_RELEASE: &str = "https://github.com/denoland/deno/releases/latest/download/";
+
+/// Bu bilgisayar için resmî kaynak; yoksa `None`.
+pub fn official_source(kind: ToolKind) -> Option<ToolSource> {
+    official_source_for(kind, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// `official_source`'un işletim sistemi ve işlemci verilerek çağrılan hâli (testler için).
+pub fn official_source_for(kind: ToolKind, os: &str, arch: &str) -> Option<ToolSource> {
+    match kind {
+        ToolKind::YtDlp => {
+            let asset = match (os, arch) {
+                ("macos", _) => "yt-dlp_macos",
+                ("windows", "x86_64") => "yt-dlp.exe",
+                ("windows", "aarch64") => "yt-dlp_arm64.exe",
+                ("windows", "x86") => "yt-dlp_x86.exe",
+                ("linux", "x86_64") => "yt-dlp_linux",
+                ("linux", "aarch64") => "yt-dlp_linux_aarch64",
+                _ => return None,
+            };
+            Some(ToolSource {
+                url: format!("{YT_DLP_RELEASE}{asset}"),
+                sums_url: format!("{YT_DLP_RELEASE}SHA2-256SUMS"),
+                sums_name: asset.into(),
+                zip_member: None,
+            })
+        }
+        ToolKind::JsRuntime => {
+            let triple = match (os, arch) {
+                ("macos", "aarch64") => "aarch64-apple-darwin",
+                ("macos", "x86_64") => "x86_64-apple-darwin",
+                ("windows", "x86_64") => "x86_64-pc-windows-msvc",
+                ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
+                ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+                _ => return None,
+            };
+            let zip = format!("deno-{triple}.zip");
+            Some(ToolSource {
+                url: format!("{DENO_RELEASE}{zip}"),
+                sums_url: format!("{DENO_RELEASE}{zip}.sha256sum"),
+                sums_name: zip,
+                zip_member: Some(if os == "windows" { "deno.exe" } else { "deno" }.into()),
+            })
+        }
+        ToolKind::Ffmpeg | ToolKind::Ffprobe | ToolKind::GalleryDl => None,
+    }
+}
+
+/// Resmî kaynağı olmayan araçlar için önerilen kurulum komutu.
+pub fn install_hint(kind: ToolKind) -> Option<&'static str> {
+    let mac = cfg!(target_os = "macos");
+    let win = cfg!(target_os = "windows");
+    match kind {
+        ToolKind::Ffmpeg | ToolKind::Ffprobe if mac => Some("brew install ffmpeg"),
+        ToolKind::Ffmpeg | ToolKind::Ffprobe if win => Some("winget install Gyan.FFmpeg"),
+        ToolKind::Ffmpeg | ToolKind::Ffprobe => Some("sudo apt install ffmpeg"),
+        ToolKind::GalleryDl if mac => Some("brew install gallery-dl"),
+        ToolKind::GalleryDl => Some("pipx install gallery-dl"),
+        ToolKind::YtDlp | ToolKind::JsRuntime => None,
+    }
+}
+
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Özet listesinden `name`'in SHA-256'sı (küçük harf). Önce "<özet>  <ad>" satırlarında tam ad
+/// aranır; listede tek özet varsa (tek dosyalık `.sha256sum`, PowerShell biçimi) o alınır.
+pub fn parse_sums(text: &str, name: &str) -> Option<String> {
+    let mut named = false;
+    let mut all: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(first), Some(file)) = (parts.next(), parts.next())
+            && is_hex64(first)
+        {
+            if file.trim_start_matches('*') == name {
+                return Some(first.to_ascii_lowercase());
+            }
+            named = true;
+        }
+        for tok in line.split(|c: char| !c.is_ascii_hexdigit()) {
+            let tok = tok.to_ascii_lowercase();
+            if is_hex64(&tok) && !all.contains(&tok) {
+                all.push(tok);
+            }
+        }
+    }
+    // Adlı satırlar varsa ve ad yoksa tahmin edilmez.
+    (!named && all.len() == 1).then(|| all.remove(0))
+}
+
+fn le16(b: &[u8], at: usize) -> Option<usize> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize)
+}
+
+fn le32(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// Bellekteki ZIP'ten adı (son bileşeni) `member` olan dosyayı açar; CRC-32 denetlenir.
+pub fn zip_member(zip: &[u8], member: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let bad = || "ZIP arşivi okunamadı".to_string();
+    // Merkezî dizin sonu kaydı (en çok 64 KB yorumla).
+    let min = zip.len().saturating_sub(22 + 0xFFFF);
+    let eocd = (min..zip.len().saturating_sub(21))
+        .rev()
+        .find(|&i| le32(zip, i) == Some(0x0605_4b50))
+        .ok_or_else(bad)?;
+    let count = le16(zip, eocd + 10).ok_or_else(bad)?;
+    let mut at = le32(zip, eocd + 16).ok_or_else(bad)? as usize;
+    for _ in 0..count {
+        if le32(zip, at) != Some(0x0201_4b50) {
+            return Err(bad());
+        }
+        let method = le16(zip, at + 10).ok_or_else(bad)?;
+        let crc = le32(zip, at + 16).ok_or_else(bad)?;
+        let csize = le32(zip, at + 20).ok_or_else(bad)?;
+        let usize_ = le32(zip, at + 24).ok_or_else(bad)?;
+        let nlen = le16(zip, at + 28).ok_or_else(bad)?;
+        let elen = le16(zip, at + 30).ok_or_else(bad)?;
+        let clen = le16(zip, at + 32).ok_or_else(bad)?;
+        let local = le32(zip, at + 42).ok_or_else(bad)? as usize;
+        let name = zip.get(at + 46..at + 46 + nlen).ok_or_else(bad)?;
+        at += 46 + nlen + elen + clen;
+        let name = String::from_utf8_lossy(name);
+        if name.ends_with('/') || name.rsplit('/').next() != Some(member) {
+            continue;
+        }
+        if csize == u32::MAX || usize_ == u32::MAX || usize_ as usize > BINARY_LIMIT {
+            return Err("ZIP içindeki dosya çok büyük".into());
+        }
+        if le32(zip, local) != Some(0x0403_4b50) {
+            return Err(bad());
+        }
+        let start = local
+            + 30
+            + le16(zip, local + 26).ok_or_else(bad)?
+            + le16(zip, local + 28).ok_or_else(bad)?;
+        let data = zip.get(start..start + csize as usize).ok_or_else(bad)?;
+        let out = match method {
+            0 => data.to_vec(),
+            8 => {
+                let mut out = Vec::with_capacity(usize_ as usize);
+                flate2::read::DeflateDecoder::new(data)
+                    .take(usize_ as u64 + 1)
+                    .read_to_end(&mut out)
+                    .map_err(|_| bad())?;
+                out
+            }
+            _ => return Err("ZIP sıkıştırma yöntemi desteklenmiyor".into()),
+        };
+        if out.len() != usize_ as usize || crc32fast::hash(&out) != crc {
+            return Err("ZIP içindeki dosya bozuk (CRC tutmuyor)".into());
+        }
+        return Ok(out);
+    }
+    Err(format!("ZIP içinde {member} yok"))
+}
+
+/// Akış'ın kurduğu kopyanın hangi indirmeden geldiğini tutan damga: "<kaynak özeti> <ikili özeti>".
+fn stamp_path(kind: ToolKind, managed_dir: &Path) -> PathBuf {
+    managed_dir.join(format!("{}.sha256", kind.bin_names()[0]))
+}
+
+/// Etkin kopya `source_sha` indirmesinden geliyor ve sonradan değişmemişse `true`.
+fn is_current(kind: ToolKind, managed_dir: &Path, source_sha: &str) -> bool {
+    let Ok(stamp) = fs::read_to_string(stamp_path(kind, managed_dir)) else {
+        return false;
+    };
+    let mut it = stamp.split_whitespace();
+    let (Some(src), Some(bin)) = (it.next(), it.next()) else {
+        return false;
+    };
+    let Ok(bytes) = fs::read(managed_dir.join(kind.bin_names()[0])) else {
+        return false;
+    };
+    src == source_sha && hex::encode(Sha256::digest(&bytes)) == bin
+}
+
+/// Yalnızca `https`; düz `http` yalnızca bu bilgisayara (testlerdeki yerel sunucu).
+fn source_url(raw: &str) -> Result<url::Url, String> {
+    let u = url::Url::parse(raw).map_err(|_| format!("geçersiz adres: {raw}"))?;
+    let loopback = match u.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(d)) => d == "localhost",
+        None => false,
+    };
+    match u.scheme() {
+        "https" => Ok(u),
+        "http" if loopback => Ok(u),
+        _ => Err("yardımcı araçlar yalnızca https üzerinden indirilir".into()),
+    }
+}
+
+async fn fetch_limited(
+    client: &reqwest::Client,
+    url: url::Url,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    let shown = url.to_string();
+    let mut resp = tokio::time::timeout(FETCH_STALL, client.get(url).send())
+        .await
+        .map_err(|_| format!("{shown}: yanıt gelmedi"))?
+        .map_err(|e| format!("{shown}: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("{shown}: HTTP {}", resp.status().as_u16()));
+    }
+    if resp.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(format!("{shown}: dosya beklenenden büyük"));
+    }
+    let mut out = Vec::new();
+    loop {
+        let chunk = tokio::time::timeout(FETCH_STALL, resp.chunk())
+            .await
+            .map_err(|_| format!("{shown}: indirme durdu"))?
+            .map_err(|e| format!("{shown}: {e}"))?;
+        let Some(chunk) = chunk else { break };
+        if out.len() + chunk.len() > limit {
+            return Err(format!("{shown}: dosya beklenenden büyük"));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
 impl Manager {
     pub fn tools_config(&self) -> ToolsConfig {
         self.store
@@ -385,8 +674,144 @@ impl Manager {
         Ok(cfg)
     }
 
+    /// Akış'ın kurduğu araçlar veri klasöründe (`akis.db`'nin yanında) durur; bellek içi depoda
+    /// (testler) indirme klasörüne düşülür.
     pub fn tools_managed_dir(&self) -> PathBuf {
-        managed_tools_dir(&self.default_dir)
+        let base = self
+            .store
+            .path()
+            .and_then(Path::parent)
+            .map_or_else(|| self.default_dir.clone(), Path::to_path_buf);
+        managed_tools_dir(&base)
+    }
+
+    /// Aracı resmî kaynağından indirir (yoksa kurar, eskiyse günceller).
+    pub async fn update_tool(&self, kind: ToolKind) -> Result<ToolUpdate, ManagerError> {
+        let src = official_source(kind).ok_or_else(|| {
+            let hint = install_hint(kind)
+                .map(|h| format!(" Kurmak için: {h}"))
+                .unwrap_or_default();
+            ManagerError::Refused(format!(
+                "{} için Akış'ın güvenle indirebileceği resmî bir kaynak yok.{hint}",
+                kind.display_name()
+            ))
+        })?;
+        self.update_tool_from(kind, &src).await
+    }
+
+    /// `src`'den indirir: önce özet listesi, sonra dosya; özet tutmazsa hiçbir şey yazılmaz.
+    /// Yeni kopya bu bilgisayarda çalışmazsa (sürüm sorulamazsa) önceki kopyaya dönülür.
+    pub async fn update_tool_from(
+        &self,
+        kind: ToolKind,
+        src: &ToolSource,
+    ) -> Result<ToolUpdate, ManagerError> {
+        let refused = ManagerError::Refused;
+        let busy = || {
+            refused(format!(
+                "{} şu an kullanımda; işlem bitince tekrar deneyin.",
+                kind.display_name()
+            ))
+        };
+        if is_tool_in_use(kind) {
+            return Err(busy());
+        }
+        let sums_url = source_url(&src.sums_url).map_err(refused)?;
+        let file_url = source_url(&src.url).map_err(refused)?;
+        let plain = sums_url.scheme() == "http" || file_url.scheme() == "http";
+        let client = self.network().client_with(plain, &[], None)?;
+
+        let sums = fetch_limited(&client, sums_url, SUMS_LIMIT)
+            .await
+            .map_err(refused)?;
+        let expected = parse_sums(&String::from_utf8_lossy(&sums), &src.sums_name)
+            .ok_or_else(|| refused(format!("özet listesinde {} yok", src.sums_name)))?;
+        let mdir = self.tools_managed_dir();
+        let target = mdir.join(kind.bin_names()[0]);
+        if is_current(kind, &mdir, &expected) {
+            return Ok(ToolUpdate {
+                kind,
+                outcome: UpdateOutcome::UpToDate,
+                path: target.to_string_lossy().into_owned(),
+                version: probe_tool_version(kind, &target),
+                sha256: expected,
+            });
+        }
+
+        let body = fetch_limited(&client, file_url, BINARY_LIMIT)
+            .await
+            .map_err(refused)?;
+        verify_sha256_bytes(&body, &expected).map_err(refused)?;
+        let bin = match &src.zip_member {
+            Some(member) => zip_member(&body, member).map_err(refused)?,
+            None => body,
+        };
+        if is_tool_in_use(kind) {
+            return Err(busy());
+        }
+        let had_old = target.is_file();
+        let path = install_bytes(kind, &mdir, &bin).map_err(refused)?;
+        let Some(version) = probe_tool_version(kind, &path) else {
+            if had_old {
+                let _ = rollback_binary(kind, &mdir);
+                // Geri alma çalışmayan kopyayı `.prev` yaptı; ona dönülmesin.
+                let _ = fs::remove_file(mdir.join(format!("{}.prev", kind.bin_names()[0])));
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+            return Err(refused(format!(
+                "İndirilen {} bu bilgisayarda çalışmadı; önceki durum korundu.",
+                kind.display_name()
+            )));
+        };
+        let bin_sha = hex::encode(Sha256::digest(&bin));
+        let _ = fs::write(stamp_path(kind, &mdir), format!("{expected} {bin_sha}\n"));
+        Ok(ToolUpdate {
+            kind,
+            outcome: if had_old {
+                UpdateOutcome::Updated
+            } else {
+                UpdateOutcome::Installed
+            },
+            path: path.to_string_lossy().into_owned(),
+            version: Some(version),
+            sha256: expected,
+        })
+    }
+
+    /// Kendiliğinden güncelleme (ayarda açıksa; varsayılan kapalı): yalnızca Akış'ın kendi
+    /// kurduğu araçlar, günde en çok bir kez; ölçülü bağlantıda atlanabilir. Yeni araç kurmaz.
+    pub async fn auto_update_tools(&self) -> Vec<(ToolKind, Result<ToolUpdate, String>)> {
+        let cfg = self.tools_config();
+        if !cfg.auto_update || (cfg.skip_update_on_metered && self.metered_status().is_metered) {
+            return Vec::new();
+        }
+        let now = jiff::Timestamp::now().as_second();
+        let last = self
+            .store
+            .setting::<i64>(AUTO_UPDATE_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        if now - last < AUTO_UPDATE_EVERY_SECS {
+            return Vec::new();
+        }
+        let _ = self.store.set_setting(AUTO_UPDATE_KEY, &now);
+        let mdir = self.tools_managed_dir();
+        let mut out = Vec::new();
+        for kind in [ToolKind::YtDlp, ToolKind::JsRuntime] {
+            let managed = find_tool(kind, &cfg, Some(&mdir)).is_some_and(|(_, s)| s == "managed");
+            if !managed {
+                continue;
+            }
+            let r = self.update_tool(kind).await.map_err(|e| e.to_string());
+            match &r {
+                Ok(u) => log::info!("yardımcı araç {}: {:?}", kind.display_name(), u.outcome),
+                Err(e) => log::warn!("yardımcı araç {} güncellenemedi: {e}", kind.display_name()),
+            }
+            out.push((kind, r));
+        }
+        out
     }
 
     pub fn inspect_tools(&self) -> Vec<ToolStatus> {
@@ -419,6 +844,8 @@ impl Manager {
                 version,
                 can_rollback,
                 in_use: is_tool_in_use(kind),
+                updatable: official_source(kind).is_some(),
+                hint: install_hint(kind).map(String::from),
             }
         })
         .collect()

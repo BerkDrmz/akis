@@ -17,6 +17,18 @@ export interface ToolStatus {
   version: string | null;
   can_rollback: boolean;
   in_use: boolean;
+  /** Akış bu aracı resmî kaynağından indirip güncelleyebilir (yt-dlp, Deno). */
+  updatable: boolean;
+  /** Resmî kaynak yoksa önerilen kurulum komutu. */
+  hint: string | null;
+}
+
+export interface ToolUpdate {
+  kind: ToolKind;
+  outcome: "installed" | "updated" | "up_to_date";
+  path: string;
+  version: string | null;
+  sha256: string;
 }
 
 export type AudioOutputFormat =

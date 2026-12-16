@@ -11,7 +11,7 @@ use akis_core::manager::gallery::{
 };
 use akis_core::manager::grabber::{UrlTargetKind, classify_url_target};
 use akis_core::manager::streams::{LiveRecordOutcome, StreamDownloadOutcome};
-use akis_core::manager::tools::{ToolKind, ToolStatus, ToolsConfig, rollback_binary};
+use akis_core::manager::tools::{ToolKind, ToolStatus, ToolUpdate, ToolsConfig, rollback_binary};
 use akis_core::manager::video::{
     PlaylistPage, VideoDownloadRequest, VideoInfo, VideoPreferences, estimate_clip_size,
     looks_like_video_url, shorten_title_for_path,
@@ -96,6 +96,43 @@ pub async fn tools_pick_ytdlp_config(app: AppHandle) -> Option<String> {
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Aracı resmî kaynağından SHA-256 listesiyle doğrulayıp kurar ya da günceller (I11).
+#[tauri::command]
+pub async fn tools_update(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    kind: ToolKind,
+) -> Result<ToolUpdate, String> {
+    let m = m.inner().clone();
+    let en = lang::is_en(&app);
+    m.update_tool(kind)
+        .await
+        .map_err(|e| tool_update_error(&e.to_string(), kind, en))
+}
+
+/// Çekirdeğin Türkçe güncelleme hatasını İngilizce arayüz için karşılar.
+fn tool_update_error(msg: &str, kind: ToolKind, en: bool) -> String {
+    if !en {
+        return msg.to_string();
+    }
+    let name = kind.display_name();
+    if msg.contains("kullanımda") {
+        format!("{name} is in use; try again when it finishes.")
+    } else if msg.contains("SHA-256") {
+        format!("{name}: the download did not match the published SHA-256; nothing was installed.")
+    } else if msg.contains("çalışmadı") {
+        format!("The downloaded {name} did not run on this computer; the previous copy was kept.")
+    } else if msg.contains("özet listesinde") {
+        format!("{name}: the published checksum list has no file for this computer.")
+    } else if msg.contains("resmî bir kaynak yok") {
+        format!("{name} has no official source Akış can download safely.")
+    } else if msg.contains("yalnızca https") {
+        "Helper tools are only downloaded over https.".into()
+    } else {
+        format!("Could not update {name}: {msg}")
+    }
 }
 
 #[tauri::command]
@@ -333,4 +370,23 @@ pub fn gallery_stop(stoppers: State<'_, GalleryStoppers>, id: u64) -> bool {
 #[tauri::command]
 pub fn gallery_remove(m: State<'_, Mgr>, id: u64) -> Result<bool, String> {
     m.remove_gallery(id).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guncelleme_hatalari_ingilizce_arayuzde_cevrilir() {
+        let k = ToolKind::YtDlp;
+        let tr = "yt-dlp şu an kullanımda; işlem bitince tekrar deneyin.";
+        assert_eq!(tool_update_error(tr, k, false), tr);
+        assert!(tool_update_error(tr, k, true).contains("in use"));
+        let sha = "SHA-256 doğrulaması başarısız (beklenen a, gelen b).";
+        assert!(tool_update_error(sha, k, true).contains("nothing was installed"));
+        let ran = "İndirilen yt-dlp bu bilgisayarda çalışmadı; önceki durum korundu.";
+        assert!(tool_update_error(ran, k, true).contains("did not run"));
+        let net = "https://github.com/x: HTTP 503";
+        assert!(tool_update_error(net, k, true).starts_with("Could not update yt-dlp"));
+    }
 }

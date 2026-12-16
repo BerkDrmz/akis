@@ -1,0 +1,385 @@
+//! I11: yardımcı araçları resmî kaynağından özet doğrulamalı indirme ve güncelleme.
+//! Ağ yalnızca bu bilgisayardaki sınama sunucusu (127.0.0.1); internete çıkılmaz.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use akis_core::Store;
+use akis_core::manager::Manager;
+use akis_core::manager::tools::{
+    ToolKind, ToolSource, ToolUseGuard, UpdateOutcome, official_source_for, parse_sums,
+    rollback_binary, zip_member,
+};
+use sha2::{Digest as _, Sha256};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+type Routes = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+type Hits = Arc<Mutex<Vec<String>>>;
+
+/// Verilen yolları sunan küçük HTTP sunucusu; gelen istek yollarını kaydeder.
+async fn serve(routes: Routes) -> (String, Hits) {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let hits: Hits = Arc::default();
+    let seen = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else {
+                return;
+            };
+            let routes = routes.clone();
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut tmp).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf);
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                seen.lock().unwrap().push(path.clone());
+                let body = routes.lock().unwrap().get(&path).cloned();
+                let resp = match body {
+                    Some(b) => {
+                        let mut r = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            b.len()
+                        )
+                        .into_bytes();
+                        r.extend_from_slice(&b);
+                        r
+                    }
+                    None => {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    }
+                };
+                let _ = s.write_all(&resp).await;
+            });
+        }
+    });
+    (base, hits)
+}
+
+fn sha(b: &[u8]) -> String {
+    hex::encode(Sha256::digest(b))
+}
+
+/// Elle kurulan ZIP: (ad, içerik, deflate mi).
+fn zip_with(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data, deflate) in entries {
+        let (method, stored): (u16, Vec<u8>) = if *deflate {
+            let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+            e.write_all(data).unwrap();
+            (8, e.finish().unwrap())
+        } else {
+            (0, data.to_vec())
+        };
+        let crc = crc32fast::hash(data);
+        let off = out.len() as u32;
+        let common = |v: &mut Vec<u8>| {
+            v.extend_from_slice(&20u16.to_le_bytes()); // sürüm
+            v.extend_from_slice(&0u16.to_le_bytes()); // bayraklar
+            v.extend_from_slice(&method.to_le_bytes());
+            v.extend_from_slice(&[0; 4]); // zaman
+            v.extend_from_slice(&crc.to_le_bytes());
+            v.extend_from_slice(&(stored.len() as u32).to_le_bytes());
+            v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            v.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            v.extend_from_slice(&0u16.to_le_bytes()); // ek alan
+        };
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        common(&mut out);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&stored);
+
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // yapan sürüm
+        common(&mut central);
+        central.extend_from_slice(&[0; 6]); // yorum, disk, iç öznitelik
+        central.extend_from_slice(&0u32.to_le_bytes()); // dış öznitelik
+        central.extend_from_slice(&off.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_off = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd_off.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn sums_lists_in_every_published_format() {
+    let a = "1".repeat(64);
+    let b = "2".repeat(64);
+    // yt-dlp SHA2-256SUMS: birçok dosya, tam ad eşleşmeli (yt-dlp ≠ yt-dlp.exe).
+    let list = format!(
+        "{a}  yt-dlp\n{b}  yt-dlp.exe\n{}  yt-dlp_macos\n",
+        "3".repeat(64)
+    );
+    assert_eq!(parse_sums(&list, "yt-dlp.exe").as_deref(), Some(b.as_str()));
+    assert_eq!(parse_sums(&list, "yt-dlp").as_deref(), Some(a.as_str()));
+    assert_eq!(
+        parse_sums(&list, "yt-dlp_linux"),
+        None,
+        "adlı listede tahmin yok"
+    );
+    // sha256sum ikili kip yıldızı.
+    assert_eq!(
+        parse_sums(&format!("{a} *deno.zip"), "deno.zip").as_deref(),
+        Some(a.as_str())
+    );
+    // Deno Windows: PowerShell Get-FileHash, büyük harf ve CRLF.
+    let ps = format!(
+        "\r\nAlgorithm : SHA256\r\nHash      : {}\r\nPath      : C:\\a\\deno.zip\r\n\r\n",
+        b.to_uppercase().replace('2', "A")
+    );
+    assert_eq!(
+        parse_sums(&ps, "deno-x86_64-pc-windows-msvc.zip").as_deref(),
+        Some("a".repeat(64).as_str())
+    );
+    assert_eq!(parse_sums("bozuk metin", "x"), None);
+    assert_eq!(
+        parse_sums(&format!("{a}\n{b}\n"), "x"),
+        None,
+        "iki adsız özet"
+    );
+}
+
+#[test]
+fn official_sources_are_https_release_assets() {
+    let y = official_source_for(ToolKind::YtDlp, "macos", "aarch64").unwrap();
+    assert_eq!(y.sums_name, "yt-dlp_macos");
+    assert!(
+        y.url
+            .starts_with("https://github.com/yt-dlp/yt-dlp/releases/latest/download/")
+    );
+    assert!(y.sums_url.ends_with("/SHA2-256SUMS"));
+    assert_eq!(
+        official_source_for(ToolKind::YtDlp, "windows", "x86_64")
+            .unwrap()
+            .sums_name,
+        "yt-dlp.exe"
+    );
+    let d = official_source_for(ToolKind::JsRuntime, "windows", "x86_64").unwrap();
+    assert_eq!(d.zip_member.as_deref(), Some("deno.exe"));
+    assert!(
+        d.sums_url
+            .ends_with("deno-x86_64-pc-windows-msvc.zip.sha256sum")
+    );
+    let d = official_source_for(ToolKind::JsRuntime, "macos", "aarch64").unwrap();
+    assert_eq!(d.zip_member.as_deref(), Some("deno"));
+    for k in [ToolKind::Ffmpeg, ToolKind::Ffprobe, ToolKind::GalleryDl] {
+        assert!(official_source_for(k, "macos", "aarch64").is_none());
+    }
+    assert!(official_source_for(ToolKind::YtDlp, "plan9", "mips").is_none());
+}
+
+#[test]
+fn zip_member_reads_stored_and_deflated_and_checks_crc() {
+    let big = b"deno ".repeat(2000);
+    let z = zip_with(&[("README.md", b"oku", false), ("deno-x/deno", &big, true)]);
+    assert_eq!(zip_member(&z, "deno").unwrap(), big);
+    assert_eq!(zip_member(&z, "README.md").unwrap(), b"oku");
+    assert!(zip_member(&z, "node").is_err());
+    // İçerik bozulunca CRC yakalar.
+    let mut bad = zip_with(&[("deno", b"abcdef", false)]);
+    let at = bad.windows(6).position(|w| w == b"abcdef").unwrap();
+    bad[at] = b'X';
+    assert!(zip_member(&bad, "deno").unwrap_err().contains("CRC"));
+    assert!(zip_member(b"zip degil", "deno").is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn update_tool_installs_verifies_skips_current_and_restores_on_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = std::env::temp_dir().join(format!("akis-i11-upd-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let data = tmp.join("veri");
+    let dl = tmp.join("indirilenler");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(&dl).unwrap();
+    let store = Store::open(&data.join("akis.db")).unwrap();
+    let m = Manager::new(Arc::new(store), dl.clone()).unwrap();
+    let mdir = m.tools_managed_dir();
+    assert_eq!(
+        mdir,
+        data.join("araclar"),
+        "araçlar veri klasöründe, indirmelerde değil"
+    );
+
+    let routes: Routes = Arc::default();
+    let (base, hits) = serve(routes.clone()).await;
+    let set = |path: &str, body: &[u8]| {
+        routes.lock().unwrap().insert(path.into(), body.to_vec());
+    };
+    let count = |path: &str| hits.lock().unwrap().iter().filter(|p| *p == path).count();
+    let src = ToolSource {
+        url: format!("{base}/yt-dlp_macos"),
+        sums_url: format!("{base}/SHA2-256SUMS"),
+        sums_name: "yt-dlp_macos".into(),
+        zip_member: None,
+    };
+    let publish = |body: &[u8]| {
+        set("/yt-dlp_macos", body);
+        set(
+            "/SHA2-256SUMS",
+            format!("{}  yt-dlp\n{}  yt-dlp_macos\n", "0".repeat(64), sha(body)).as_bytes(),
+        );
+    };
+
+    // 1. İlk kurulum.
+    let v1 = b"#!/bin/sh\necho 2026.11.01\n";
+    publish(v1);
+    let u = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::Installed);
+    assert_eq!(u.version.as_deref(), Some("2026.11.01"));
+    assert_eq!(u.sha256, sha(v1));
+    let bin = mdir.join("yt-dlp");
+    assert_eq!(PathBuf::from(&u.path), bin);
+    assert_eq!(
+        fs::metadata(&bin).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::read_dir(&dl).unwrap().count(),
+        0,
+        "indirme klasörüne bir şey yazılmadı"
+    );
+    let status = m.inspect_tools();
+    let yt = status.iter().find(|t| t.kind == ToolKind::YtDlp).unwrap();
+    assert_eq!(yt.source, "managed");
+    assert!(yt.updatable);
+    let ff = status.iter().find(|t| t.kind == ToolKind::Ffmpeg).unwrap();
+    assert!(!ff.updatable && ff.hint.is_some());
+
+    // 2. Kaynak değişmediyse yalnızca özet listesi alınır.
+    let u = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::UpToDate);
+    assert_eq!((count("/SHA2-256SUMS"), count("/yt-dlp_macos")), (2, 1));
+
+    // 3. Elle değiştirilen kopya güncel sayılmaz; yeniden indirilip düzeltilir.
+    fs::write(&bin, b"#!/bin/sh\necho kurcalandi\n").unwrap();
+    let u = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::Updated);
+    assert_eq!(fs::read(&bin).unwrap(), v1);
+
+    // 4. Liste yeni sürümü duyuruyor ama gelen dosya başka: hiçbir şey yazılmaz.
+    publish(b"#!/bin/sh\necho 2026.11.15\n");
+    set("/yt-dlp_macos", b"#!/bin/sh\necho saldirgan\n");
+    let e = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap_err();
+    assert!(e.to_string().contains("SHA-256"), "{e}");
+    assert_eq!(fs::read(&bin).unwrap(), v1);
+
+    // 5. Yeni sürüm: güncellenir, önceki sürüme dönülebilir.
+    let v2 = b"#!/bin/sh\necho 2026.12.01\n";
+    publish(v2);
+    let u = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::Updated);
+    assert_eq!(u.version.as_deref(), Some("2026.12.01"));
+    rollback_binary(ToolKind::YtDlp, &mdir).unwrap();
+    assert_eq!(fs::read(&bin).unwrap(), v1);
+    // Geri alınca damga silinir: sonraki denetim yeni sürümü yeniden kurar.
+    let u = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::Updated);
+    assert_eq!(fs::read(&bin).unwrap(), v2);
+
+    // 6. Bu bilgisayarda çalışmayan dosya: önceki kopya geri gelir, bozuk olan saklanmaz.
+    publish(b"\x7fELF bu makinede calismaz");
+    let e = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap_err();
+    assert!(e.to_string().contains("çalışmadı"), "{e}");
+    assert_eq!(fs::read(&bin).unwrap(), v2);
+    assert!(!mdir.join("yt-dlp.prev").exists());
+
+    // 7. Araç kullanımdayken ağa bile çıkılmaz.
+    publish(v1);
+    let before = hits.lock().unwrap().len();
+    {
+        let _g = ToolUseGuard::acquire(ToolKind::YtDlp);
+        let e = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap_err();
+        assert!(e.to_string().contains("kullanımda"), "{e}");
+    }
+    assert_eq!(hits.lock().unwrap().len(), before);
+
+    // 8. Şifresiz uzak adres reddedilir (yalnızca bu bilgisayar düz http olabilir).
+    let far = ToolSource {
+        url: "http://example.invalid/yt-dlp".into(),
+        sums_url: "http://example.invalid/SUMS".into(),
+        ..src.clone()
+    };
+    let e = m.update_tool_from(ToolKind::YtDlp, &far).await.unwrap_err();
+    assert!(e.to_string().contains("https"), "{e}");
+
+    // 9. Listede ad yoksa (yanlış platform dosyası) kurulmaz.
+    set(
+        "/SHA2-256SUMS",
+        format!("{}  yt-dlp.exe\n", sha(v1)).as_bytes(),
+    );
+    assert!(m.update_tool_from(ToolKind::YtDlp, &src).await.is_err());
+
+    // 10. ZIP içinden çalışma zamanı (Deno): arşivin özeti denetlenir, içindeki dosya kurulur.
+    let deno = b"#!/bin/sh\necho deno 2.6.0\n";
+    let z = zip_with(&[("deno", deno, true)]);
+    set("/deno-aarch64-apple-darwin.zip", &z);
+    set(
+        "/deno-aarch64-apple-darwin.zip.sha256sum",
+        format!("{}  deno-aarch64-apple-darwin.zip\n", sha(&z)).as_bytes(),
+    );
+    let dsrc = ToolSource {
+        url: format!("{base}/deno-aarch64-apple-darwin.zip"),
+        sums_url: format!("{base}/deno-aarch64-apple-darwin.zip.sha256sum"),
+        sums_name: "deno-aarch64-apple-darwin.zip".into(),
+        zip_member: Some("deno".into()),
+    };
+    let u = m
+        .update_tool_from(ToolKind::JsRuntime, &dsrc)
+        .await
+        .unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::Installed);
+    assert_eq!(u.version.as_deref(), Some("deno 2.6.0"));
+    assert_eq!(fs::read(mdir.join("deno")).unwrap(), deno);
+    let u = m
+        .update_tool_from(ToolKind::JsRuntime, &dsrc)
+        .await
+        .unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::UpToDate);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn auto_update_is_off_by_default_and_never_installs_new_tools() {
+    let tmp = std::env::temp_dir().join(format!("akis-i11-auto-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let store = Store::open(&tmp.join("akis.db")).unwrap();
+    let m = Manager::new(Arc::new(store), tmp.join("dl")).unwrap();
+    assert!(
+        !m.tools_config().auto_update,
+        "kendiliğinden güncelleme isteğe bağlı"
+    );
+    assert!(m.auto_update_tools().await.is_empty());
+
+    // Açık ama Akış'ın kurduğu araç yok: hiçbir şey indirilmez (ağa çıkılmaz).
+    let mut cfg = m.tools_config();
+    cfg.auto_update = true;
+    m.set_tools_config(cfg).unwrap();
+    assert!(m.auto_update_tools().await.is_empty());
+    assert!(!m.tools_managed_dir().exists());
+    let _ = fs::remove_dir_all(&tmp);
+}

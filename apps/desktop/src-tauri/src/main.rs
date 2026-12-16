@@ -707,6 +707,13 @@ fn main() {
                 // BitTorrent motoru: etkin torrent varken eşlere bağlanır, yoksa kapanır (K01–K08).
                 m3.run_torrent_engine();
             });
+            // Akış'ın kurduğu yardımcı araçlar: ayarda açıksa açılıştan bir dakika sonra, günde en
+            // çok bir kez resmî kaynaktan denetlenir (I11).
+            let m_tools = manager.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                let _ = m_tools.auto_update_tools().await;
+            });
             // Önceki oturumun önizleme kopyaları.
             manager.clear_previews();
             let m_auto = manager.clone();
@@ -958,6 +965,7 @@ fn main() {
             video_ui::tools_pick_binary,
             video_ui::tools_pick_ytdlp_config,
             video_ui::tools_rollback,
+            video_ui::tools_update,
             video_ui::video_prefs_get,
             video_ui::video_prefs_set,
             video_ui::video_looks_like_url,

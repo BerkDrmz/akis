@@ -69,6 +69,8 @@ const USAGE: &str = "kullanım:
   akis playlist-get URL [-o KLASÖR] [--max N]   oynatma listesindeki videoları indirir (I08)
   akis gallery-get URL [-o KLASÖR] [--max N]   resim galerisini 4'erli indirir (J01–J02)
   akis update-helpers [--json]  yardımcı araç durumlarını ve yollarını denetler (I11)
+  akis update-helpers ARAÇ...|all [--json]   yt-dlp ve deno'yu resmî sürüm sayfasından SHA-256 listesiyle doğrulayıp kurar/günceller (I11)
+  akis update-helpers rollback ARAÇ   Akış'ın kurduğu aracı önceki sürümüne döndürür
   akis serve [--data D] [--downloads D] [--listen IP] [--port P] [--hosts H] [--categories on|off] [--aria2] [--aria2-port P] [--aria2-secret S]   headless sunucu (N02; AKIS_* ortam değişkenlerini de okur)
   akis pair [--listen IP] [--port P]   tek seferlik 6 haneli eşleştirme kodu ve QR URI üretir (N01)
   akis devices [--json]         eşleşmiş cihaz ve hedef sunucu listesi (N01/N03)
