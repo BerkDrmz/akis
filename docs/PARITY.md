@@ -15,6 +15,7 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §12 (142 madde). Her satır yeni (Rust + Ta
 | Gizlilik | HTTP (şifresiz), FTP, tarayıcı çerezi aktarımı, otomatik yakalama ve pano izleme **isteğe bağlı ve varsayılan kapalı**; açarken kullanıcıya ne verdiği gösterilir |
 | Kapsam | §12'nin tamamı ve §13'ün tamamı, kilometre taşı sırasıyla |
 | Diller (2026-12-16) | Yalnızca **Türkçe ve İngilizce**; diğer diller kapsam dışı (O05) |
+| Hedef (2026-12-16) | Ürün **bilgisayar için** (masaüstü). Android uygulaması (Q01–Q03, `apps/android/`) öncelik değil, üzerinde çalışılmıyor; kodu yerinde duruyor |
 | Swift sürümü | `main` dalında ve `swift-0.7.0` etiketinde; bu dalda `legacy/swift/` altında referans |
 
 ## Nezaket (§4.2)
