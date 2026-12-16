@@ -328,6 +328,13 @@ impl Network {
         n
     }
 
+    /// Aynı ayarlarla, başka bir çıkış bağdaştırıcısıyla (ör. torrent'e özel bağdaştırıcı).
+    pub fn with_interface(&self, interface: Option<String>) -> Network {
+        let mut n = self.clone();
+        n.cfg.interface = interface;
+        n
+    }
+
     /// Akış'ın tüm istekleri için istemci. Her çağrı yeni bağlantı havuzu (yeni TCP) demektir;
     /// çözümleyici paylaşılır.
     pub fn client(&self, allow_insecure_http: bool) -> Result<reqwest::Client, NetError> {

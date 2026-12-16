@@ -81,6 +81,7 @@ export function TorrentDialog({
   const [ruleDir, setRuleDir] = useState("");
 
   const [portStatus, setPortStatus] = useState<PortMapStatus | null>(null);
+  const [interfaces, setInterfaces] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +105,10 @@ export function TorrentDialog({
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    engine.interfaces().then(setInterfaces).catch(() => setInterfaces([]));
+  }, []);
 
   // Motor çalışırken ilerleme, hız ve eşler her saniye tazelenir.
   useEffect(() => {
@@ -966,7 +971,10 @@ export function TorrentDialog({
                 checked={cfg.local_peer_discovery}
                 onChange={(e) => void saveCfg({ ...cfg, local_peer_discovery: e.target.checked })}
               />
-              {t("Yerel eş keşfi (LPD — kapalıyken LAN eşleri engellenir)", "Local peer discovery (LAN peers blocked when off)")}
+              {t(
+                "Yerel eş keşfi (LPD): yerel ağdaki eşleri duy ve kabul et; kapalıyken LAN eşleri engellenir",
+                "Local peer discovery (LPD): hear and accept peers on your LAN; LAN peers are blocked when off",
+              )}
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -974,7 +982,10 @@ export function TorrentDialog({
                 checked={cfg.announce_local_network}
                 onChange={(e) => void saveCfg({ ...cfg, announce_local_network: e.target.checked })}
               />
-              {t("Yerel ağ duyurusuna izin ver", "Allow local network announce")}
+              {t(
+                "Torrentlerimi yerel ağa duyur (yerel eş keşfi ve gelen bağlantı açıkken; gizli torrentler hiç)",
+                "Announce my torrents on the LAN (with local discovery and incoming connections on; never private torrents)",
+              )}
             </label>
           </div>
 
@@ -1031,15 +1042,25 @@ export function TorrentDialog({
               />
             </label>
             <label className="grid gap-1">
-              <span className="text-muted-foreground">{t("Ağ bağdaştırıcısı", "Bind interface")}</span>
-              <input
-                type="text"
+              <span className="text-muted-foreground">{t("Ağ bağdaştırıcısı", "Network adapter")}</span>
+              <select
                 value={cfg.bind_interface ?? ""}
-                onChange={(e) => setCfg({ ...cfg, bind_interface: e.target.value || null })}
-                onBlur={() => void saveCfg(cfg)}
-                placeholder="en0 / utun3"
+                onChange={(e) => void saveCfg({ ...cfg, bind_interface: e.target.value || null })}
                 className={cn(field, "h-8 px-2 text-xs")}
-              />
+              >
+                <option value="">{t("Genel ağ ayarındaki", "Same as network settings")}</option>
+                {[...new Set([...(cfg.bind_interface ? [cfg.bind_interface] : []), ...interfaces])].map((i) => (
+                  <option key={i} value={i}>
+                    {i}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[11px] text-muted-foreground">
+                {t(
+                  "Eşler, tracker, DHT ve uTP yalnızca bu bağdaştırıcıdan; düşerse torrent trafiği başka yoldan gitmez.",
+                  "Peers, trackers, DHT and uTP use only this adapter; if it goes down, torrent traffic takes no other route.",
+                )}
+              </span>
             </label>
             <div className="grid gap-1">
               <span className="text-muted-foreground">{t("IP engel listesi (P2P / CIDR)", "IP blocklist (P2P / CIDR)")}</span>

@@ -12,6 +12,7 @@ pub mod bencode;
 pub mod bt_dht;
 pub mod bt_engine;
 pub mod bt_extra;
+pub mod bt_lpd;
 pub mod bt_portmap;
 pub mod bt_tracker;
 pub mod bt_udp;

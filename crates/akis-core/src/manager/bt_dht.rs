@@ -512,8 +512,20 @@ pub struct Dht {
 impl Dht {
     /// UDP soketini bağlar ve gelen sorguları yanıtlayan arka plan görevini başlatır.
     pub async fn bind(addr: SocketAddr, cfg: DhtConfig) -> std::io::Result<Arc<Dht>> {
-        let sock = Arc::new(UdpSocket::bind(addr).await?);
-        Self::start(sock, None, cfg)
+        Self::bind_on(addr, None, cfg).await
+    }
+
+    /// `iface` verilirse soket yalnızca o bağdaştırıcıdan gönderir ve alır.
+    pub async fn bind_on(
+        addr: SocketAddr,
+        iface: Option<&str>,
+        cfg: DhtConfig,
+    ) -> std::io::Result<Arc<Dht>> {
+        let udp = UdpSocket::bind(addr).await?;
+        if let Some(i) = iface {
+            crate::tcp::bind_udp_interface(&udp, i, addr.is_ipv6())?;
+        }
+        Self::start(Arc::new(udp), None, cfg)
     }
 
     /// Başka bir protokolün (uTP) soketini paylaşır: gönderim o soketten, gelen DHT

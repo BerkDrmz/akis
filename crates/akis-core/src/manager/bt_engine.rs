@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::TcpListener;
+use tokio::net::TcpSocket;
 use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::{AbortHandle, JoinHandle};
 
@@ -29,6 +29,7 @@ use super::bencode::{
 };
 use super::bt_dht::{DEFAULT_BOOTSTRAP, Dht, DhtConfig};
 use super::bt_extra::{PortProto, merkle_root_bep52, piece_hash_v2, resolve_webseed_urls};
+use super::bt_lpd;
 use super::bt_portmap::{
     MAP_LIFETIME_SECS, Mapping, PORTMAP_SERVER_PORT, PortMapStatus, default_gateway, map_port,
     unmap_port,
@@ -91,6 +92,10 @@ pub struct BtHooks {
     pub ssdp_target: Option<SocketAddr>,
     /// Test: TCP hiç kullanılmaz (dinleme de bağlanma da); eşler yalnızca uTP ile konuşur.
     pub tcp_disabled: bool,
+    /// Test: LPD soketi çok noktaya yayın grubu yerine buraya bağlanır...
+    pub lpd_bind: Option<SocketAddr>,
+    /// ...ve duyurular grup yerine buraya gönderilir.
+    pub lpd_target: Option<SocketAddr>,
 }
 
 /// Eş bağlantısının taşıması: TCP ya da uTP; oturum ikisini aynı biçimde kullanır.
@@ -122,6 +127,10 @@ pub struct BtEngine {
     /// uTP soketi (dinleme portunun UDP'si; DHT de bunu paylaşır) ve gelen kabul görevi.
     utp: Mutex<Option<(UtpSocket, Option<AbortHandle>)>>,
     dht: tokio::sync::Mutex<Option<Arc<Dht>>>,
+    /// Dinleyici, uTP ve DHT soketlerinin bağlı olduğu bağdaştırıcı (değişirse yeniden kurulur).
+    iface: Mutex<Option<String>>,
+    /// Yerel eş keşfi (BEP 14) döngüsü.
+    lpd: Mutex<Option<AbortHandle>>,
     /// `.torrent` ile eklenenlerin ham `info` sözlüğü (başkalarına üst veri vermek için).
     info_cache: Mutex<HashMap<[u8; 20], Arc<Vec<u8>>>>,
     idle_since: Mutex<Option<Instant>>,
@@ -1181,7 +1190,22 @@ fn hash_from_hex(h: &str) -> Option<[u8; 20]> {
 }
 
 /// Eşlere bağlanırken kullanılacak ağ: torrent SOCKS5 ayarı, yoksa genel SOCKS proxy, yoksa doğrudan.
+/// Torrent trafiğinin çıkacağı bağdaştırıcı: torrent ayarı, yoksa genel ağ ayarı.
+fn torrent_iface(net: &Network, cfg: &TorrentSettings) -> Option<String> {
+    cfg.bind_interface
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| net.config().interface.clone())
+}
+
 fn peer_network(net: &Network, cfg: &TorrentSettings) -> (Network, bool) {
+    let (n, proxied) = peer_network_proxy(net, cfg);
+    (n.with_interface(torrent_iface(net, cfg)), proxied)
+}
+
+fn peer_network_proxy(net: &Network, cfg: &TorrentSettings) -> (Network, bool) {
     if let Some(p) = cfg
         .socks5_proxy
         .as_deref()
@@ -1382,6 +1406,23 @@ impl Manager {
         for s in stale {
             self.stop_session(&s);
         }
+        // Bağdaştırıcı değişti: bütün soketler ve oturumlar yenisiyle yeniden kurulur.
+        let iface = torrent_iface(&self.network(), &cfg);
+        if *self.bt.iface.lock().unwrap() != iface {
+            let all: Vec<Arc<Session>> = self
+                .bt
+                .sessions
+                .lock()
+                .unwrap()
+                .drain()
+                .map(|(_, s)| s)
+                .collect();
+            for s in all {
+                self.stop_session(&s);
+            }
+            self.bt_shutdown_network().await;
+            *self.bt.iface.lock().unwrap() = iface;
+        }
         let throttle = self.throttle_config();
         let down_bps = if throttle.enabled {
             throttle.global_bps
@@ -1408,6 +1449,21 @@ impl Manager {
                         r.error = Some(msg);
                     });
                 }
+            }
+        }
+        // Yerel eş keşfi: açıkken (proxy yokken) tek döngü bütün torrentlere hizmet eder.
+        let lpd_wanted = cfg.local_peer_discovery && !peer_network(&self.network(), &cfg).1;
+        {
+            let mut g = self.bt.lpd.lock().unwrap();
+            match (lpd_wanted, g.as_ref()) {
+                (true, None) if !self.bt.sessions.lock().unwrap().is_empty() => {
+                    *g = Some(tokio::spawn(lpd_loop(self.clone())).abort_handle());
+                }
+                (false, Some(h)) => {
+                    h.abort();
+                    *g = None;
+                }
+                _ => {}
             }
         }
         let active = !self.bt.sessions.lock().unwrap().is_empty();
@@ -1482,6 +1538,9 @@ impl Manager {
         if let Some((_, h)) = self.bt.listener.lock().unwrap().take() {
             h.abort();
         }
+        if let Some(h) = self.bt.lpd.lock().unwrap().take() {
+            h.abort();
+        }
         if let Some(d) = self.bt.dht.lock().await.take() {
             let nodes: Vec<String> = d.good_nodes().iter().map(ToString::to_string).collect();
             if !nodes.is_empty() {
@@ -1506,9 +1565,13 @@ impl Manager {
         let ip = hooks
             .listen
             .map_or(std::net::IpAddr::from([0, 0, 0, 0]), |a| a.ip());
-        let sock = match UtpSocket::bind(SocketAddr::new(ip, port)).await {
+        let iface = self.bt.iface.lock().unwrap().clone();
+        let iface = iface.as_deref();
+        let sock = match UtpSocket::bind_on(SocketAddr::new(ip, port), iface).await {
             Ok(u) => u,
-            Err(_) => UtpSocket::bind(SocketAddr::new(ip, 0)).await.ok()?,
+            Err(_) => UtpSocket::bind_on(SocketAddr::new(ip, 0), iface)
+                .await
+                .ok()?,
         };
         let accept = incoming.then(|| {
             let mut rx = sock.listen();
@@ -1551,11 +1614,23 @@ impl Manager {
                     .collect()
             }
         };
-        let std_l = candidates
-            .iter()
-            .find_map(|a| std::net::TcpListener::bind(a).ok())?;
-        std_l.set_nonblocking(true).ok()?;
-        let l = TcpListener::from_std(std_l).ok()?;
+        // Bağdaştırıcı verilip bağlanamazsa dinlenmez (başka bağdaştırıcıdan kabul edilmez).
+        let iface = self.bt.iface.lock().unwrap().clone();
+        let l = candidates.iter().find_map(|a| {
+            let sock = if a.is_ipv4() {
+                TcpSocket::new_v4()
+            } else {
+                TcpSocket::new_v6()
+            }
+            .ok()?;
+            #[cfg(not(windows))]
+            sock.set_reuseaddr(true).ok()?;
+            if let Some(i) = &iface {
+                crate::tcp::bind_tcp_interface(&sock, i, a.is_ipv6()).ok()?;
+            }
+            sock.bind(*a).ok()?;
+            sock.listen(1024).ok()
+        })?;
         let addr = l.local_addr().ok()?;
         let me = self.clone();
         let h = tokio::spawn(async move {
@@ -1647,12 +1722,16 @@ impl Manager {
             shared.and_then(|u| Dht::bind_shared(u.udp(), u.route_other(), dcfg.clone()).ok());
         let d = match shared_dht {
             Some(d) => d,
-            None => match Dht::bind(bind, dcfg.clone()).await {
-                Ok(d) => d,
-                Err(_) => Dht::bind(SocketAddr::from(([0, 0, 0, 0], 0)), dcfg)
-                    .await
-                    .ok()?,
-            },
+            None => {
+                let iface = self.bt.iface.lock().unwrap().clone();
+                let iface = iface.as_deref();
+                match Dht::bind_on(bind, iface, dcfg.clone()).await {
+                    Ok(d) => d,
+                    Err(_) => Dht::bind_on(SocketAddr::from(([0, 0, 0, 0], 0)), iface, dcfg)
+                        .await
+                        .ok()?,
+                }
+            }
         };
         *g = Some(d.clone());
         drop(g);
@@ -1973,6 +2052,7 @@ async fn announce_one(
         }
         let opts = UdpAnnounceOptions {
             allow_private: hooks.allow_loopback,
+            interface: net.config().interface.clone(),
             ..UdpAnnounceOptions::default()
         };
         announce_udp(url, req, &opts).await
@@ -2300,6 +2380,93 @@ async fn dht_loop(s: Arc<Session>, mgr: Arc<Manager>, incoming: bool) {
         };
         tokio::time::sleep(wait).await;
     }
+}
+
+/// Aynı torrent en çok bu sıklıkla yeniden duyurulur (BEP 14 dakikada birden azını ister).
+const LPD_REANNOUNCE: Duration = Duration::from_secs(300);
+
+/// Yerel eş keşfi (BEP 14). Gelen duyuru, çerezi bizim değilse ve yerel ağ adresinden
+/// geliyorsa ilgili torrente eş ekler. "Yerel ağ duyurusu" da açıksa (ve gelen bağlantı
+/// açıkken) etkin torrentler duyurulur. Gizli torrent (BEP 27) duyurulmaz ve duyuruyla eş almaz.
+async fn lpd_loop(mgr: Arc<Manager>) {
+    let hooks = mgr.bt.hooks();
+    let iface = mgr.bt.iface.lock().unwrap().clone();
+    let (bind, join) = match hooks.lpd_bind {
+        Some(a) => (a, false),
+        None => (SocketAddr::from(([0, 0, 0, 0], bt_lpd::LPD_PORT)), true),
+    };
+    let target = hooks.lpd_target.unwrap_or_else(bt_lpd::lpd_addr);
+    let Ok(sock) = bt_lpd::open_socket(bind, join, iface.as_deref()) else {
+        return;
+    };
+    let cookie: String = random_bytes::<6>()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mut sent: HashMap<[u8; 20], Instant> = HashMap::new();
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    let mut buf = vec![0u8; bt_lpd::MAX_PACKET + 1];
+    loop {
+        tokio::select! {
+            r = sock.recv_from(&mut buf) => {
+                let Ok((n, from)) = r else { continue };
+                let Some(a) = bt_lpd::parse_announce(&buf[..n]) else { continue };
+                if a.cookie.as_deref() == Some(cookie.as_str()) {
+                    continue;
+                }
+                let ip = from.ip();
+                let lan = match ip {
+                    std::net::IpAddr::V4(v) => v.is_private() || v.is_link_local(),
+                    std::net::IpAddr::V6(_) => false,
+                } || (hooks.allow_loopback && ip.is_loopback());
+                if !lan {
+                    continue;
+                }
+                let peer = SocketAddr::new(ip, a.port);
+                let sessions: Vec<Arc<Session>> =
+                    mgr.bt.sessions.lock().unwrap().values().cloned().collect();
+                for s in sessions {
+                    if a.info_hashes.contains(&s.info_hash) && lpd_eligible(&s) {
+                        s.add_peers([peer]);
+                    }
+                }
+            }
+            _ = tick.tick() => {
+                let cfg = mgr.torrent_settings();
+                if !(cfg.announce_local_network && cfg.incoming_enabled) {
+                    continue;
+                }
+                let now = Instant::now();
+                sent.retain(|_, t| now.duration_since(*t) < LPD_REANNOUNCE);
+                // Porta göre gruplanır (hepsi aynı dinleyiciyi kullanır ama emin olalım).
+                let mut due: HashMap<u16, Vec<[u8; 20]>> = HashMap::new();
+                let sessions: Vec<Arc<Session>> =
+                    mgr.bt.sessions.lock().unwrap().values().cloned().collect();
+                for s in sessions {
+                    if lpd_eligible(&s) && s.port != 0 && !sent.contains_key(&s.info_hash) {
+                        due.entry(s.port).or_default().push(s.info_hash);
+                    }
+                }
+                for (port, hashes) in due {
+                    for chunk in hashes.chunks(bt_lpd::MAX_HASHES_PER_PACKET) {
+                        let pkt = bt_lpd::encode_announce(port, chunk, &cookie);
+                        if sock.send_to(&pkt, target).await.is_ok() {
+                            for h in chunk {
+                                sent.insert(*h, now);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn lpd_eligible(s: &Session) -> bool {
+    !s.stopped()
+        && !s.proxied
+        && s.cfg.read().unwrap().local_peer_discovery
+        && !s.st.lock().unwrap().private
 }
 
 /// Yönlendiricide TCP (eşler) ve UDP (DHT) portunu açık tutar; ömrün yarısında yeniler.

@@ -236,7 +236,16 @@ pub struct UtpSocket {
 
 impl UtpSocket {
     pub async fn bind(addr: SocketAddr) -> io::Result<UtpSocket> {
-        let sock = Arc::new(UdpSocket::bind(addr).await?);
+        Self::bind_on(addr, None).await
+    }
+
+    /// `iface` verilirse soket yalnızca o bağdaştırıcıdan gönderir ve alır.
+    pub async fn bind_on(addr: SocketAddr, iface: Option<&str>) -> io::Result<UtpSocket> {
+        let udp = UdpSocket::bind(addr).await?;
+        if let Some(i) = iface {
+            crate::tcp::bind_udp_interface(&udp, i, addr.is_ipv6())?;
+        }
+        let sock = Arc::new(udp);
         let mux = Arc::new(Mux {
             sock: sock.clone(),
             epoch: Instant::now(),

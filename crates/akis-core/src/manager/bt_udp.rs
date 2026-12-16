@@ -37,6 +37,8 @@ pub struct UdpAnnounceOptions {
     pub base_timeout: Duration,
     /// Toplam deneme sayısı (connect ve announce zaman aşımları birlikte sayılır).
     pub max_attempts: u32,
+    /// Soket yalnızca bu bağdaştırıcıdan çıkar (bağlanamazsa duyuru yapılmaz).
+    pub interface: Option<String>,
 }
 
 impl Default for UdpAnnounceOptions {
@@ -45,6 +47,7 @@ impl Default for UdpAnnounceOptions {
             allow_private: false,
             base_timeout: Duration::from_secs(15),
             max_attempts: 3,
+            interface: None,
         }
     }
 }
@@ -58,7 +61,7 @@ pub async fn announce_udp(
 ) -> Result<AnnounceResponse, String> {
     let (host, port) = parse_udp_url(url)?;
     let addrs = resolve(&host, port, opts.allow_private).await?;
-    let sock = open_socket(&addrs).await?;
+    let sock = open_socket(&addrs, opts.interface.as_deref()).await?;
     let v6 = sock
         .peer_addr()
         .map(|a| a.is_ipv6())
@@ -159,7 +162,7 @@ async fn resolve(host: &str, port: u16, allow_private: bool) -> Result<Vec<Socke
 
 /// İlk açılabilen adres için bağlanmış soket döndürür: çekirdek yalnızca o adresten gelen
 /// paketleri teslim eder.
-async fn open_socket(addrs: &[SocketAddr]) -> Result<UdpSocket, String> {
+async fn open_socket(addrs: &[SocketAddr], iface: Option<&str>) -> Result<UdpSocket, String> {
     let mut last = String::new();
     for addr in addrs {
         let local: SocketAddr = match addr.ip() {
@@ -173,6 +176,11 @@ async fn open_socket(addrs: &[SocketAddr]) -> Result<UdpSocket, String> {
                 continue;
             }
         };
+        if let Some(i) = iface
+            && let Err(e) = crate::tcp::bind_udp_interface(&sock, i, addr.is_ipv6())
+        {
+            return Err(format!("{i} bağdaştırıcısına bağlanılamadı: {e}"));
+        }
         match sock.connect(addr).await {
             Ok(()) => return Ok(sock),
             Err(e) => last = e.to_string(),
@@ -350,6 +358,7 @@ mod tests {
             allow_private: true,
             base_timeout: Duration::from_millis(100),
             max_attempts: 3,
+            interface: None,
         }
     }
 

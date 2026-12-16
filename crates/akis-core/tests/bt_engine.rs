@@ -1,7 +1,8 @@
 //! BitTorrent motoru uçtan uca (yalnızca 127.0.0.1): bağımsız yazılmış sahte paylaşıcıdan indirme,
 //! bozuk veri gönderen eş, dosya seçimi, yerel HTTP tracker üzerinden iki Akış arasında magnet
 //! (üst veri BEP 9) ile indirme ve paylaşma, yerel adres koruması, WebSeed (BEP 19), port açma (NAT-PMP / PCP),
-//! yalnızca uTP (BEP 29) ile iki Akış arasında aktarım ve DHT'nin uTP portunu paylaşması.
+//! yalnızca uTP (BEP 29) ile iki Akış arasında aktarım ve DHT'nin uTP portunu paylaşması,
+//! torrent'e özel ağ bağdaştırıcısı, yerel eş keşfi (LPD, BEP 14).
 
 use std::collections::HashMap;
 use std::fs;
@@ -720,6 +721,155 @@ async fn two_akis_instances_share_over_utp_only() {
         "{}",
         String::from_utf8_lossy(&reply)
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// İki Akış: A kaynak, B indirir; B'nin torrent ayarında bağdaştırıcı `iface`.
+async fn adapter_case(name: &str, iface: &str) -> (TorrentRecord, TorrentRecord, bool, PathBuf) {
+    let root = tmp(name);
+    let (src, _) = make_source(&root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(32 * 1024), false, None).unwrap();
+    let a = manager(&root.join("kaynak"), local_hooks(true), true);
+    let ra = a
+        .add_torrent_bytes(
+            &bytes,
+            TorrentAddOptions {
+                save_dir: Some(root.join("kaynak")),
+                use_existing_files: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    a.run_torrent_engine();
+    let t0 = Instant::now();
+    let la = loop {
+        if let Some(x) = a.torrent_listen_addr() {
+            break x;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let dl = root.join("b");
+    fs::create_dir_all(&dl).unwrap();
+    let b = manager(&dl, local_hooks(true), false);
+    let mut cfg = b.torrent_settings();
+    cfg.bind_interface = Some(iface.into());
+    b.set_torrent_settings(cfg).unwrap();
+    let rb = b
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    b.run_torrent_engine();
+    add_peer_when_running(&b, rb.id, la).await;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(4) && rec(&b, rb.id).state != TorrentState::Done {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(rec(&b, rb.id).total_size, meta.total_size);
+    let listening = b.torrent_listen_addr().is_some();
+    (rec(&a, ra.id), rec(&b, rb.id), listening, root)
+}
+
+/// Torrent'e özel bağdaştırıcı: var olan bağdaştırıcıdan (geri döngü) indirme sürer;
+/// olmayan bir bağdaştırıcı seçiliyse hiçbir şey başka yoldan akmaz.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn torrent_adapter_rule_binds_or_blocks() {
+    let lo = if cfg!(target_os = "macos") {
+        "lo0"
+    } else {
+        "lo"
+    };
+    let (_, b, listening, root) = adapter_case("bagdas-var", lo).await;
+    assert_eq!(
+        b.state,
+        TorrentState::Done,
+        "{lo} üstünden indirilmeli: {:?}",
+        b.error
+    );
+    assert!(listening, "dinleyici {lo} bağdaştırıcısında açılmalı");
+    let _ = fs::remove_dir_all(&root);
+
+    let (a, b, listening, root) = adapter_case("bagdas-yok", "akisyok0").await;
+    assert!(!listening, "olmayan bağdaştırıcıda dinlenmemeli");
+    assert_eq!(
+        b.downloaded_bytes, 0,
+        "olmayan bağdaştırıcıyla veri gelmemeli"
+    );
+    assert_eq!(a.uploaded_bytes, 0);
+    assert!(
+        b.peers.iter().all(|p| p.transport.is_empty()),
+        "bağlı eş olmamalı"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Yerel eş keşfi (BEP 14): tracker ve DHT yokken iki Akış birbirini yalnızca LPD
+/// duyurusuyla bulur. Duyuru kapalıyken (yalnızca dinlerken) kimse kimseyi bulmaz.
+/// Gerçekte duyuru 239.192.152.143:6771'e gider; testte iki geri döngü portu çaprazlanır.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_peer_discovery_finds_lan_peer_only_when_announcing() {
+    let root = tmp("lpd");
+    let (src, files) = make_source(&root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(32 * 1024), false, None).unwrap();
+    let free = || {
+        std::net::UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+    };
+    let (pa, pb) = (free(), free());
+    let lpd = |bind, target| BtHooks {
+        lpd_bind: Some(bind),
+        lpd_target: Some(target),
+        ..local_hooks(true)
+    };
+    let setup = |m: &Manager, announce: bool| {
+        let mut cfg = m.torrent_settings();
+        cfg.local_peer_discovery = true;
+        cfg.announce_local_network = announce;
+        m.set_torrent_settings(cfg).unwrap();
+    };
+
+    let a = manager(&root.join("kaynak"), lpd(pa, pb), true);
+    setup(&a, false);
+    let ra = a
+        .add_torrent_bytes(
+            &bytes,
+            TorrentAddOptions {
+                save_dir: Some(root.join("kaynak")),
+                use_existing_files: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    a.run_torrent_engine();
+    let dl = root.join("b");
+    fs::create_dir_all(&dl).unwrap();
+    let b = manager(&dl, lpd(pb, pa), false);
+    setup(&b, false);
+    let rb = b
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    b.run_torrent_engine();
+
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let r = rec(&b, rb.id);
+    assert_eq!(r.downloaded_bytes, 0, "duyuru kapalıyken eş bulunmamalı");
+    assert!(r.peers.is_empty(), "{:?}", r.peers.len());
+
+    // A duyurmaya başlar: B onu duyar, bağlanır ve indirir.
+    setup(&a, true);
+    let done = wait_for(&b, rb.id, 30, "LPD ile bulunan eşten indirme", |t| {
+        t.state == TorrentState::Done
+    })
+    .await;
+    assert_eq!(done.downloaded_bytes, meta.total_size);
+    for f in &done.files {
+        let got = fs::read(done.file_disk_path(f)).unwrap();
+        let want = &files.iter().find(|(n, _)| *n == f.rel_path).unwrap().1;
+        assert!(got == **want, "{} içeriği aynı", f.rel_path);
+    }
+    assert!(rec(&a, ra.id).uploaded_bytes >= meta.total_size);
     let _ = fs::remove_dir_all(&root);
 }
 
