@@ -16,6 +16,7 @@ pub mod bt_portmap;
 pub mod bt_tracker;
 pub mod bt_udp;
 pub mod bt_upnp;
+pub mod bt_utp;
 pub mod bt_wire;
 pub mod cloud;
 pub mod cnl;

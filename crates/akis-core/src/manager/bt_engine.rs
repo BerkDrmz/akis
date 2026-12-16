@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
 use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::{AbortHandle, JoinHandle};
 
@@ -35,6 +35,7 @@ use super::bt_portmap::{
 };
 use super::bt_tracker::{AnnounceEvent, AnnounceRequest, AnnounceResponse, announce_http};
 use super::bt_udp::{UdpAnnounceOptions, announce_udp};
+use super::bt_utp::UtpSocket;
 use super::bt_wire::{
     BLOCK_LEN, EXT_HANDSHAKE, ExtHandshake, Handshake, MAX_REQUEST_LEN, METADATA_PIECE, Message,
     MetadataMsg, OUR_UT_METADATA, OUR_UT_PEX, bitfield_from_bools, bitfield_get, bitfield_valid,
@@ -88,7 +89,14 @@ pub struct BtHooks {
     pub nat_gateway: Option<SocketAddr>,
     /// UPnP SSDP araması için hedef (verilirse çok noktaya yayın yerine buraya).
     pub ssdp_target: Option<SocketAddr>,
+    /// Test: TCP hiç kullanılmaz (dinleme de bağlanma da); eşler yalnızca uTP ile konuşur.
+    pub tcp_disabled: bool,
 }
+
+/// Eş bağlantısının taşıması: TCP ya da uTP; oturum ikisini aynı biçimde kullanır.
+trait PeerIo: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> PeerIo for T {}
+type PeerStream = Box<dyn PeerIo>;
 
 /// Port açma (NAT-PMP / PCP) görevi ve durumu.
 #[derive(Default)]
@@ -107,6 +115,8 @@ pub struct BtEngine {
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
     hooks: RwLock<BtHooks>,
     listener: Mutex<Option<(SocketAddr, AbortHandle)>>,
+    /// uTP soketi (dinleme portunun UDP'si; DHT de bunu paylaşır) ve gelen kabul görevi.
+    utp: Mutex<Option<(UtpSocket, Option<AbortHandle>)>>,
     dht: tokio::sync::Mutex<Option<Arc<Dht>>>,
     /// `.torrent` ile eklenenlerin ham `info` sözlüğü (başkalarına üst veri vermek için).
     info_cache: Mutex<HashMap<[u8; 20], Arc<Vec<u8>>>>,
@@ -1016,6 +1026,8 @@ pub(super) struct Session {
     net: Network,
     proxied: bool,
     port: u16,
+    /// Giden uTP bağlantıları (kapalıysa, proxy varsa ya da bağlanamadıysa yok).
+    utp: Option<UtpSocket>,
     upload: TokenBucket,
     download: TokenBucket,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -1202,6 +1214,16 @@ impl Manager {
 
     pub fn torrent_listen_addr(&self) -> Option<SocketAddr> {
         self.bt.listen_addr()
+    }
+
+    /// uTP'nin (ve onu paylaşan DHT'nin) dinlediği UDP adresi.
+    pub fn torrent_utp_addr(&self) -> Option<SocketAddr> {
+        self.bt
+            .utp
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|(u, _)| u.local_addr().ok())
     }
 
     /// Eşi elle ekler (ör. "Eş ekle"); yerel / engelli adresler reddedilir.
@@ -1458,6 +1480,48 @@ impl Manager {
             }
             d.shutdown();
         }
+        if let Some((_, h)) = self.bt.utp.lock().unwrap().take()
+            && let Some(h) = h
+        {
+            h.abort();
+        }
+    }
+
+    /// uTP soketini dinleme portunun UDP'sine bağlar (olmazsa rastgele portta yalnızca giden).
+    /// `incoming` ise gelen uTP bağlantıları TCP'dekiyle aynı denetimlerden geçerek kabul edilir.
+    async fn ensure_utp(self: &Arc<Self>, port: u16, incoming: bool) -> Option<UtpSocket> {
+        if let Some((u, _)) = self.bt.utp.lock().unwrap().as_ref() {
+            return Some(u.clone());
+        }
+        let hooks = self.bt.hooks();
+        let ip = hooks
+            .listen
+            .map_or(std::net::IpAddr::from([0, 0, 0, 0]), |a| a.ip());
+        let sock = match UtpSocket::bind(SocketAddr::new(ip, port)).await {
+            Ok(u) => u,
+            Err(_) => UtpSocket::bind(SocketAddr::new(ip, 0)).await.ok()?,
+        };
+        let accept = incoming.then(|| {
+            let mut rx = sock.listen();
+            let me = self.clone();
+            tokio::spawn(async move {
+                while let Some((stream, peer)) = rx.recv().await {
+                    let me = me.clone();
+                    tokio::spawn(async move { me.bt_incoming(Box::new(stream), peer).await });
+                }
+            })
+            .abort_handle()
+        });
+        let mut g = self.bt.utp.lock().unwrap();
+        if let Some((u, _)) = g.as_ref() {
+            // Aynı anda başka oturum bağladı: onunkini kullan.
+            if let Some(h) = accept {
+                h.abort();
+            }
+            return Some(u.clone());
+        }
+        *g = Some((sock.clone(), accept));
+        Some(sock)
     }
 
     fn ensure_listener(self: &Arc<Self>, cfg: &TorrentSettings) -> Option<SocketAddr> {
@@ -1465,6 +1529,9 @@ impl Manager {
             return Some(*a);
         }
         let hooks = self.bt.hooks();
+        if hooks.tcp_disabled {
+            return hooks.listen;
+        }
         let candidates: Vec<SocketAddr> = match hooks.listen {
             Some(a) => vec![a],
             None => {
@@ -1489,14 +1556,15 @@ impl Manager {
                     continue;
                 };
                 let me = me.clone();
-                tokio::spawn(async move { me.bt_incoming(s, peer).await });
+                let _ = s.set_nodelay(true);
+                tokio::spawn(async move { me.bt_incoming(Box::new(s), peer).await });
             }
         });
         *self.bt.listener.lock().unwrap() = Some((addr, h.abort_handle()));
         Some(addr)
     }
 
-    async fn bt_incoming(self: Arc<Self>, mut s: TcpStream, peer: SocketAddr) {
+    async fn bt_incoming(self: Arc<Self>, mut s: PeerStream, peer: SocketAddr) {
         let mut raw = [0u8; 68];
         if tokio::time::timeout(HANDSHAKE_TIMEOUT, s.read_exact(&mut raw))
             .await
@@ -1549,14 +1617,28 @@ impl Manager {
             blocklist,
             query_timeout: Duration::from_secs(2),
         };
+        // uTP açıksa DHT onun soketini paylaşır (aynı UDP portu; eşler ikisini de orada bulur).
+        let shared = self
+            .bt
+            .utp
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(u, _)| u.clone())
+            .filter(|u| hooks.dht_bind.is_none() && u.local_addr().is_ok_and(|a| a.port() == port));
         let bind = hooks
             .dht_bind
             .unwrap_or(SocketAddr::from(([0, 0, 0, 0], port)));
-        let d = match Dht::bind(bind, dcfg.clone()).await {
-            Ok(d) => d,
-            Err(_) => Dht::bind(SocketAddr::from(([0, 0, 0, 0], 0)), dcfg)
-                .await
-                .ok()?,
+        let shared_dht =
+            shared.and_then(|u| Dht::bind_shared(u.udp(), u.route_other(), dcfg.clone()).ok());
+        let d = match shared_dht {
+            Some(d) => d,
+            None => match Dht::bind(bind, dcfg.clone()).await {
+                Ok(d) => d,
+                Err(_) => Dht::bind(SocketAddr::from(([0, 0, 0, 0], 0)), dcfg)
+                    .await
+                    .ok()?,
+            },
         };
         *g = Some(d.clone());
         drop(g);
@@ -1591,6 +1673,17 @@ impl Manager {
                 .map_or(cfg.listen_port, |a| a.port())
         } else {
             cfg.listen_port
+        };
+        // uTP UDP'dir, proxy'den geçmez: proxy varken (DHT gibi) kapalı.
+        let utp = if cfg.utp_enabled && !proxied {
+            self.ensure_utp(port, incoming).await
+        } else {
+            None
+        };
+        // TCP dinleyicisi yokken (port bilinmiyor) duyurulacak port uTP'ninki.
+        let port = match (&utp, port) {
+            (Some(u), 0) => u.local_addr().map_or(0, |a| a.port()),
+            _ => port,
         };
         let mut st = State::new();
         st.sequential = rec.sequential;
@@ -1663,6 +1756,7 @@ impl Manager {
             net,
             proxied,
             port,
+            utp,
             upload: TokenBucket::new(up_bps),
             download: TokenBucket::new(down_bps),
             tasks: Mutex::new(Vec::new()),
@@ -1940,41 +2034,96 @@ async fn connector_loop(s: Arc<Session>, mgr: Arc<Manager>) {
     }
 }
 
-async fn connect_peer(s: Arc<Session>, mgr: Arc<Manager>, a: SocketAddr) {
-    let res = async {
-        let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, async {
-            if s.proxied {
-                s.net
-                    .connect_tcp(&a.ip().to_string(), a.port())
-                    .await
-                    .map(|(t, _)| t)
-            } else {
-                s.net.socket_to(a).await
-            }
-        })
-        .await
-        .map_err(|_| "bağlantı zaman aşımı".to_string())?
-        .map_err(|e| e.to_string())?;
-        let _ = stream.set_nodelay(true);
-        let ours = Handshake::new(s.info_hash, s.peer_id).encode();
-        let mut raw = [0u8; 68];
-        tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
-            stream.write_all(&ours).await?;
-            stream.read_exact(&mut raw).await
-        })
-        .await
-        .map_err(|_| "el sıkışma zaman aşımı".to_string())?
-        .map_err(|e| e.to_string())?;
-        let hs = Handshake::decode(&raw)?;
-        if hs.info_hash != s.info_hash {
-            return Err("eş başka torrent".to_string());
-        }
-        if hs.peer_id == s.peer_id {
-            return Err("kendimiz".to_string());
-        }
-        Ok((stream, hs))
+/// BitTorrent el sıkışması: kendi el sıkışmamızı gönderir, karşınınkini okuyup denetler.
+async fn handshake_out<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    s: &Session,
+) -> Result<Handshake, String> {
+    let ours = Handshake::new(s.info_hash, s.peer_id).encode();
+    let mut raw = [0u8; 68];
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+        stream.write_all(&ours).await?;
+        stream.read_exact(&mut raw).await
+    })
+    .await
+    .map_err(|_| "el sıkışma zaman aşımı".to_string())?
+    .map_err(|e| e.to_string())?;
+    let hs = Handshake::decode(&raw)?;
+    if hs.info_hash != s.info_hash {
+        return Err("eş başka torrent".to_string());
     }
-    .await;
+    if hs.peer_id == s.peer_id {
+        return Err("kendimiz".to_string());
+    }
+    Ok(hs)
+}
+
+async fn connect_tcp(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshake), String> {
+    if s.hooks.tcp_disabled {
+        return Err("TCP kapalı".into());
+    }
+    let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, async {
+        if s.proxied {
+            s.net
+                .connect_tcp(&a.ip().to_string(), a.port())
+                .await
+                .map(|(t, _)| t)
+        } else {
+            s.net.socket_to(a).await
+        }
+    })
+    .await
+    .map_err(|_| "bağlantı zaman aşımı".to_string())?
+    .map_err(|e| e.to_string())?;
+    let _ = stream.set_nodelay(true);
+    let hs = handshake_out(&mut stream, s).await?;
+    Ok((Box::new(stream), hs))
+}
+
+async fn connect_utp(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshake), String> {
+    // Ayar sürerken kapatılırsa yeni giden uTP bağlantısı açılmaz.
+    let Some(u) = s.utp.as_ref().filter(|_| s.cfg.read().unwrap().utp_enabled) else {
+        return Err("uTP kapalı".into());
+    };
+    let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, u.connect(a))
+        .await
+        .map_err(|_| "uTP bağlantı zaman aşımı".to_string())?
+        .map_err(|e| e.to_string())?;
+    let hs = handshake_out(&mut stream, s).await?;
+    Ok((Box::new(stream), hs))
+}
+
+/// TCP ve uTP aynı anda denenir; önce el sıkışan kullanılır, öteki bırakılır (uTP'de FIN gider).
+async fn connect_any(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshake), String> {
+    let tcp = connect_tcp(s, a);
+    let utp = connect_utp(s, a);
+    tokio::pin!(tcp, utp);
+    let mut tcp_err = None;
+    let mut utp_err = None;
+    loop {
+        tokio::select! {
+            r = &mut tcp, if tcp_err.is_none() => match r {
+                Ok(x) => return Ok(x),
+                Err(e) => tcp_err = Some(e),
+            },
+            r = &mut utp, if utp_err.is_none() => match r {
+                Ok(x) => return Ok(x),
+                Err(e) => utp_err = Some(e),
+            },
+        }
+        if let (Some(t), Some(u)) = (&tcp_err, &utp_err) {
+            // "kendimiz" hangi taşımadan gelirse gelsin eşi yasaklatır.
+            return Err(if u == "kendimiz" || s.hooks.tcp_disabled {
+                u.clone()
+            } else {
+                t.clone()
+            });
+        }
+    }
+}
+
+async fn connect_peer(s: Arc<Session>, mgr: Arc<Manager>, a: SocketAddr) {
+    let res = connect_any(&s, a).await;
     match res {
         Ok((stream, hs)) => {
             {
@@ -2715,7 +2864,7 @@ impl Peer {
 async fn run_peer(
     s: Arc<Session>,
     mgr: Arc<Manager>,
-    stream: TcpStream,
+    stream: PeerStream,
     addr: SocketAddr,
     hs: Handshake,
 ) {
@@ -2734,12 +2883,12 @@ async fn run_peer(
 async fn peer_session(
     s: &Arc<Session>,
     mgr: &Arc<Manager>,
-    stream: TcpStream,
+    stream: PeerStream,
     addr: SocketAddr,
     hs: Handshake,
     key: u64,
 ) -> Result<(), String> {
-    let (rd, mut wr) = stream.into_split();
+    let (rd, mut wr) = tokio::io::split(stream);
     let (tx, mut rx) = mpsc::channel::<Message>(256);
     let max_bf = s.meta().map_or(256 * 1024, |m| m.count().div_ceil(8));
     let reader = tokio::spawn(async move {

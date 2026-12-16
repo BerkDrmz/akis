@@ -17,7 +17,7 @@ use futures_util::stream::FuturesUnordered;
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::net::UdpSocket;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::manager::bencode::{
@@ -512,6 +512,26 @@ pub struct Dht {
 impl Dht {
     /// UDP soketini bağlar ve gelen sorguları yanıtlayan arka plan görevini başlatır.
     pub async fn bind(addr: SocketAddr, cfg: DhtConfig) -> std::io::Result<Arc<Dht>> {
+        let sock = Arc::new(UdpSocket::bind(addr).await?);
+        Self::start(sock, None, cfg)
+    }
+
+    /// Başka bir protokolün (uTP) soketini paylaşır: gönderim o soketten, gelen DHT
+    /// paketleri `inbound` kanalından. Böylece DHT ile uTP aynı UDP portunda çalışır.
+    pub fn bind_shared(
+        sock: Arc<UdpSocket>,
+        inbound: mpsc::Receiver<(Vec<u8>, SocketAddr)>,
+        cfg: DhtConfig,
+    ) -> std::io::Result<Arc<Dht>> {
+        Self::start(sock, Some(inbound), cfg)
+    }
+
+    fn start(
+        sock: Arc<UdpSocket>,
+        inbound: Option<mpsc::Receiver<(Vec<u8>, SocketAddr)>>,
+        cfg: DhtConfig,
+    ) -> std::io::Result<Arc<Dht>> {
+        let addr = sock.local_addr()?;
         if !addr.is_ipv4() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -529,8 +549,7 @@ impl Dht {
         rng.fill(&mut prev_secret).map_err(rand_err)?;
         rng.fill(&mut tid).map_err(rand_err)?;
 
-        let sock = Arc::new(UdpSocket::bind(addr).await?);
-        let local = sock.local_addr()?;
+        let local = addr;
         let dht = Arc::new(Dht {
             id,
             local,
@@ -550,7 +569,10 @@ impl Dht {
                 rate: HashMap::new(),
             }),
         });
-        let handle = tokio::spawn(recv_loop(sock, Arc::downgrade(&dht)));
+        let handle = match inbound {
+            None => tokio::spawn(recv_loop(sock, Arc::downgrade(&dht))),
+            Some(rx) => tokio::spawn(shared_recv_loop(rx, sock, Arc::downgrade(&dht))),
+        };
         *lock(&dht.task) = Some(handle);
         Ok(dht)
     }
@@ -1002,6 +1024,30 @@ async fn recv_loop(sock: Arc<UdpSocket>, weak: Weak<Dht>) {
             continue;
         };
         let reply = dht.handle_packet(&buf[..n], src);
+        drop(dht);
+        if let Some(reply) = reply {
+            let _ = sock.send_to(&reply, SocketAddr::V4(src)).await;
+        }
+    }
+}
+
+/// Paylaşılan soketin DHT payı: paketler kanaldan gelir, yanıtlar aynı soketten gider.
+async fn shared_recv_loop(
+    mut rx: mpsc::Receiver<(Vec<u8>, SocketAddr)>,
+    sock: Arc<UdpSocket>,
+    weak: Weak<Dht>,
+) {
+    while let Some((data, src)) = rx.recv().await {
+        let Some(dht) = weak.upgrade() else {
+            break;
+        };
+        if dht.stopped.load(Ordering::Acquire) {
+            break;
+        }
+        let SocketAddr::V4(src) = src else {
+            continue;
+        };
+        let reply = dht.handle_packet(&data, src);
         drop(dht);
         if let Some(reply) = reply {
             let _ = sock.send_to(&reply, SocketAddr::V4(src)).await;

@@ -947,7 +947,7 @@ export function TorrentDialog({
                 checked={cfg.utp_enabled}
                 onChange={(e) => void saveCfg({ ...cfg, utp_enabled: e.target.checked })}
               />
-              {t("uTP (henüz yok; yalnızca TCP)", "uTP (not yet; TCP only)")}
+              {t("uTP (UDP üstünden, ağı tıkamadan; proxy varken kapalı)", "uTP (over UDP, yields to other traffic; off while a proxy is set)")}
             </label>
             <label className="flex items-center gap-2">
               <input

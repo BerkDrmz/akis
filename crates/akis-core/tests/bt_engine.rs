@@ -1,6 +1,7 @@
 //! BitTorrent motoru uçtan uca (yalnızca 127.0.0.1): bağımsız yazılmış sahte paylaşıcıdan indirme,
 //! bozuk veri gönderen eş, dosya seçimi, yerel HTTP tracker üzerinden iki Akış arasında magnet
-//! (üst veri BEP 9) ile indirme ve paylaşma, yerel adres koruması, WebSeed (BEP 19), port açma (NAT-PMP / PCP).
+//! (üst veri BEP 9) ile indirme ve paylaşma, yerel adres koruması, WebSeed (BEP 19), port açma (NAT-PMP / PCP),
+//! yalnızca uTP (BEP 29) ile iki Akış arasında aktarım ve DHT'nin uTP portunu paylaşması.
 
 use std::collections::HashMap;
 use std::fs;
@@ -632,6 +633,93 @@ async fn two_akis_instances_share_via_tracker_and_magnet_metadata() {
         "{g:?}"
     );
     drop(g);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// TCP tamamen kapalıyken iki Akış yalnızca uTP ile konuşur: magnet üst verisi ve bütün
+/// parçalar uTP'den gelir. DHT, uTP ile aynı UDP portunda yanıt verir.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_akis_instances_share_over_utp_only() {
+    let root = tmp("utp");
+    let (src, files) = make_source(&root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(32 * 1024), false, None).unwrap();
+    let utp_hooks = || BtHooks {
+        tcp_disabled: true,
+        dht_bootstrap: Some(Vec::new()),
+        ..local_hooks(true)
+    };
+
+    let a = manager(&root.join("kaynak"), utp_hooks(), true);
+    let mut cfg = a.torrent_settings();
+    cfg.dht_enabled = true;
+    a.set_torrent_settings(cfg).unwrap();
+    let ra = a
+        .add_torrent_bytes(
+            &bytes,
+            TorrentAddOptions {
+                save_dir: Some(root.join("kaynak")),
+                use_existing_files: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(ra.state, TorrentState::Seeding);
+    a.run_torrent_engine();
+    let t0 = Instant::now();
+    let utp_a = loop {
+        if let Some(x) = a.torrent_utp_addr() {
+            break x;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "uTP soketi açılmadı"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        a.torrent_listen_addr().is_none(),
+        "TCP dinleyicisi açılmamalı"
+    );
+
+    let dl = root.join("b");
+    fs::create_dir_all(&dl).unwrap();
+    let b = manager(&dl, utp_hooks(), false);
+    let magnet = format!("magnet:?xt=urn:btih:{}&dn=paket", meta.info_hash);
+    let rb = b.add_magnet(&magnet, TorrentAddOptions::default()).unwrap();
+    b.run_torrent_engine();
+    add_peer_when_running(&b, rb.id, utp_a).await;
+    let done = wait_for(&b, rb.id, 40, "uTP üstünden magnet indirmesi", |t| {
+        t.state == TorrentState::Done
+    })
+    .await;
+    assert_eq!(done.downloaded_bytes, meta.total_size);
+    for f in &done.files {
+        let got = fs::read(done.file_disk_path(f)).unwrap();
+        let want = &files.iter().find(|(n, _)| *n == f.rel_path).unwrap().1;
+        assert!(got == **want, "{} içeriği aynı", f.rel_path);
+    }
+    assert!(b.torrent_listen_addr().is_none());
+
+    // DHT aynı UDP portunu paylaşır: uTP portuna gelen KRPC ping yanıtlanır.
+    let ping = b"d1:ad2:id20:abcdefghij0123456789e1:q4:ping1:t2:aa1:y1:qe";
+    let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut reply = None;
+    for _ in 0..40 {
+        udp.send_to(ping, utp_a).await.unwrap();
+        let mut buf = [0u8; 512];
+        if let Ok(Ok((n, _))) =
+            tokio::time::timeout(Duration::from_millis(250), udp.recv_from(&mut buf)).await
+        {
+            reply = Some(buf[..n].to_vec());
+            break;
+        }
+    }
+    let reply = reply.expect("DHT uTP portunda yanıt vermedi");
+    assert!(
+        reply.windows(6).any(|w| w == b"1:y1:r"),
+        "{}",
+        String::from_utf8_lossy(&reply)
+    );
     let _ = fs::remove_dir_all(&root);
 }
 
