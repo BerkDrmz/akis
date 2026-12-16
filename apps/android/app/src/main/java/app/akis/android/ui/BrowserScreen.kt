@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,7 +43,11 @@ fun BrowserScreen(
     homepage: String,
     onDownloadRequested: (url: String, title: String, incognito: Boolean) -> Unit,
 ) {
-    var tabs by remember { mutableStateOf(listOf(BrowserTab(1L, homepage, "Ana sayfa", incognito = false))) }
+    // Sekme başlıkları sayfa yüklenince sayfanın kendi başlığıyla değişir; bunlar yalnızca ilk ad.
+    val homeTitle = stringResource(R.string.homepage)
+    val newTabTitle = stringResource(R.string.browser_new_tab)
+    val privateTabTitle = stringResource(R.string.browser_private_tab)
+    var tabs by remember { mutableStateOf(listOf(BrowserTab(1L, homepage, homeTitle, incognito = false))) }
     var activeTabId by remember { mutableStateOf(1L) }
     val currentTab = tabs.find { it.id == activeTabId } ?: tabs.first()
 
@@ -76,18 +81,18 @@ fun BrowserScreen(
             IconButton(onClick = { showCertSheet = true }) {
                 Icon(
                     if (currentTab.url.startsWith("https://", true)) Icons.Default.Lock else Icons.Default.LockOpen,
-                    contentDescription = "Bağlantı ve sertifika ayrıntıları",
+                    contentDescription = stringResource(R.string.browser_cert_details),
                 )
             }
             OutlinedTextField(
                 value = addressInput,
                 onValueChange = { addressInput = it },
                 singleLine = true,
-                placeholder = { Text(if (currentTab.incognito) "Gizli sekme…" else "Adres veya arama…") },
+                placeholder = { Text(stringResource(if (currentTab.incognito) R.string.browser_private_hint else R.string.browser_address_hint)) },
                 modifier = Modifier.weight(1f),
                 trailingIcon = {
                     IconButton(onClick = { navigateTo(addressInput) }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Git")
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = stringResource(R.string.browser_go))
                     }
                 },
             )
@@ -95,7 +100,7 @@ fun BrowserScreen(
                 BadgedBox(badge = { Badge { Text("${tabs.size}") } }) {
                     Icon(
                         if (currentTab.incognito) Icons.Default.VisibilityOff else Icons.Default.Tab,
-                        contentDescription = "Sekmeler",
+                        contentDescription = stringResource(R.string.browser_tabs),
                     )
                 }
             }
@@ -114,7 +119,7 @@ fun BrowserScreen(
                         style = MaterialTheme.typography.labelLarge,
                     )
                     FilledTonalButton(onClick = { showMediaSheet = true }) {
-                        Text("Seç ve indir")
+                        Text(stringResource(R.string.browser_pick_download))
                     }
                 }
             }
@@ -188,18 +193,18 @@ fun BrowserScreen(
         val df = DateFormat.getDateInstance(DateFormat.MEDIUM)
         ModalBottomSheet(onDismissRequest = { showCertSheet = false }) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Bağlantı ve Sertifika", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.browser_cert_title), style = MaterialTheme.typography.titleMedium)
                 val c = currentCert
                 if (c == null) {
-                    Text("Henüz sayfa yüklenmedi.")
+                    Text(stringResource(R.string.browser_not_loaded))
                 } else {
-                    Text("Sunucu: ${c.host}")
-                    Text("Şifreleme: ${if (c.isHttps) "HTTPS (TLS)" else "Şifresiz HTTP"}")
-                    c.issuedTo?.let { Text("Verilen: $it") }
-                    c.issuedBy?.let { Text("Sertifika makamı: $it") }
-                    c.validUntilMillis?.let { Text("Geçerlilik sonu: ${df.format(Date(it))}") }
+                    Text(stringResource(R.string.browser_cert_host, c.host))
+                    Text(stringResource(if (c.isHttps) R.string.browser_cert_https else R.string.browser_cert_http))
+                    c.issuedTo?.let { Text(stringResource(R.string.browser_cert_issued_to, it)) }
+                    c.issuedBy?.let { Text(stringResource(R.string.browser_cert_issuer, it)) }
+                    c.validUntilMillis?.let { Text(stringResource(R.string.browser_cert_valid_until, df.format(Date(it)))) }
                 }
-                Text("Engellenen reklam/izleyici: ${adBlock.blockedCount()} (${adBlock.ruleCount()} kural)")
+                Text(pluralStringResource(R.plurals.browser_blocked, adBlock.ruleCount(), adBlock.blockedCount(), adBlock.ruleCount()))
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -209,7 +214,7 @@ fun BrowserScreen(
     if (showMediaSheet) {
         ModalBottomSheet(onDismissRequest = { showMediaSheet = false }) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Bu sayfadaki medya akışları", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.browser_media_title), style = MaterialTheme.typography.titleMedium)
                 for (m in currentTab.detectedMedia) {
                     ListItem(
                         headlineContent = { Text(m.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -221,7 +226,7 @@ fun BrowserScreen(
                                 Button(onClick = {
                                     showMediaSheet = false
                                     onDownloadRequested(m.url, m.title, currentTab.incognito)
-                                }) { Text("İndir") }
+                                }) { Text(stringResource(R.string.browser_download)) }
                             }
                         },
                     )
@@ -238,33 +243,33 @@ fun BrowserScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         val id = (tabs.maxOfOrNull { it.id } ?: 0L) + 1L
-                        tabs = tabs + BrowserTab(id, homepage, "Yeni sekme", incognito = false)
+                        tabs = tabs + BrowserTab(id, homepage, newTabTitle, incognito = false)
                         activeTabId = id
                         showTabsSheet = false
-                    }, modifier = Modifier.weight(1f)) { Text("Yeni sekme") }
+                    }, modifier = Modifier.weight(1f)) { Text(newTabTitle) }
                     OutlinedButton(onClick = {
                         val id = (tabs.maxOfOrNull { it.id } ?: 0L) + 1L
-                        tabs = tabs + BrowserTab(id, homepage, "Gizli sekme", incognito = true)
+                        tabs = tabs + BrowserTab(id, homepage, privateTabTitle, incognito = true)
                         activeTabId = id
                         showTabsSheet = false
-                    }, modifier = Modifier.weight(1f)) { Text("Gizli sekme") }
+                    }, modifier = Modifier.weight(1f)) { Text(privateTabTitle) }
                 }
                 for (tab in tabs) {
                     ListItem(
                         headlineContent = { Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text(if (tab.incognito) "Gizli · ${tab.url}" else tab.url, maxLines = 1) },
+                        supportingContent = { Text(if (tab.incognito) stringResource(R.string.browser_private_entry, tab.url) else tab.url, maxLines = 1) },
                         trailingContent = {
                             Row {
                                 TextButton(onClick = {
                                     activeTabId = tab.id
                                     webViewRef?.loadUrl(tab.url)
                                     showTabsSheet = false
-                                }) { Text("Aç") }
+                                }) { Text(stringResource(R.string.browser_open)) }
                                 if (tabs.size > 1) {
                                     IconButton(onClick = {
                                         tabs = tabs.filterNot { it.id == tab.id }
                                         if (activeTabId == tab.id) activeTabId = tabs.first().id
-                                    }) { Icon(Icons.Default.Close, contentDescription = "Sekmeyi kapat") }
+                                    }) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.browser_close_tab)) }
                                 }
                             }
                         },
@@ -276,7 +281,7 @@ fun BrowserScreen(
                     webViewRef?.clearHistory()
                     webViewRef?.clearCache(true)
                     showTabsSheet = false
-                }) { Text("Geçmişi ve çerezleri temizle") }
+                }) { Text(stringResource(R.string.browser_clear_data)) }
                 Spacer(Modifier.height(16.dp))
             }
         }

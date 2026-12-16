@@ -93,4 +93,30 @@
     <string name="homepage_save">Save home page</string>
     <string name="homepage_saved">Home page saved</string>
     <string name="search_engine">Search engine</string>
+    <string name="browser_new_tab">New tab</string>
+    <string name="browser_private_tab">Private tab</string>
+    <string name="browser_cert_details">Connection and certificate details</string>
+    <string name="browser_address_hint">Address or search…</string>
+    <string name="browser_private_hint">Private tab…</string>
+    <string name="browser_go">Go</string>
+    <string name="browser_tabs">Tabs</string>
+    <string name="browser_pick_download">Choose and download</string>
+    <string name="browser_cert_title">Connection and certificate</string>
+    <string name="browser_not_loaded">No page has loaded yet.</string>
+    <string name="browser_cert_host">Server: %1$s</string>
+    <string name="browser_cert_https">Encryption: HTTPS (TLS)</string>
+    <string name="browser_cert_http">Encryption: none (plain HTTP)</string>
+    <string name="browser_cert_issued_to">Issued to: %1$s</string>
+    <string name="browser_cert_issuer">Issued by: %1$s</string>
+    <string name="browser_cert_valid_until">Valid until: %1$s</string>
+    <plurals name="browser_blocked">
+        <item quantity="one">Blocked ads and trackers: %1$d (%2$d rule)</item>
+        <item quantity="other">Blocked ads and trackers: %1$d (%2$d rules)</item>
+    </plurals>
+    <string name="browser_media_title">Media streams on this page</string>
+    <string name="browser_download">Download</string>
+    <string name="browser_private_entry">Private · %1$s</string>
+    <string name="browser_open">Open</string>
+    <string name="browser_close_tab">Close tab</string>
+    <string name="browser_clear_data">Clear history and cookies</string>
 </resources>

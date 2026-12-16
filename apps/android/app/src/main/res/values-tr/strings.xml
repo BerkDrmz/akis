@@ -93,4 +93,30 @@
     <string name="homepage_save">Ana sayfayı kaydet</string>
     <string name="homepage_saved">Ana sayfa kaydedildi</string>
     <string name="search_engine">Arama motoru</string>
+    <string name="browser_new_tab">Yeni sekme</string>
+    <string name="browser_private_tab">Gizli sekme</string>
+    <string name="browser_cert_details">Bağlantı ve sertifika ayrıntıları</string>
+    <string name="browser_address_hint">Adres veya arama…</string>
+    <string name="browser_private_hint">Gizli sekme…</string>
+    <string name="browser_go">Git</string>
+    <string name="browser_tabs">Sekmeler</string>
+    <string name="browser_pick_download">Seç ve indir</string>
+    <string name="browser_cert_title">Bağlantı ve sertifika</string>
+    <string name="browser_not_loaded">Henüz bir sayfa yüklenmedi.</string>
+    <string name="browser_cert_host">Sunucu: %1$s</string>
+    <string name="browser_cert_https">Şifreleme: HTTPS (TLS)</string>
+    <string name="browser_cert_http">Şifreleme: yok (şifresiz HTTP)</string>
+    <string name="browser_cert_issued_to">Kime verildi: %1$s</string>
+    <string name="browser_cert_issuer">Sertifikayı veren: %1$s</string>
+    <string name="browser_cert_valid_until">Geçerlilik sonu: %1$s</string>
+    <plurals name="browser_blocked">
+        <item quantity="one">Engellenen reklam ve izleyici: %1$d (%2$d kural)</item>
+        <item quantity="other">Engellenen reklam ve izleyici: %1$d (%2$d kural)</item>
+    </plurals>
+    <string name="browser_media_title">Bu sayfadaki medya akışları</string>
+    <string name="browser_download">İndir</string>
+    <string name="browser_private_entry">Gizli · %1$s</string>
+    <string name="browser_open">Aç</string>
+    <string name="browser_close_tab">Sekmeyi kapat</string>
+    <string name="browser_clear_data">Geçmişi ve çerezleri temizle</string>
 </resources>
