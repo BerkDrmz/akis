@@ -736,19 +736,9 @@ impl Manager {
         id: DownloadId,
     ) -> Result<crate::geo::ServerLocation, ManagerError> {
         let rec = self.store.get(id)?;
-        let mut opts = self.options(&rec);
-        let init_bps = throttle::effective_limit_bps(
-            &self.throttle_config(),
-            id,
-            rec.queue_id,
-            throttle::current_local_hour(),
-        );
-        let bucket = Arc::new(throttle::TokenBucket::new(init_bps));
-        self.limiters
-            .lock()
-            .unwrap()
-            .insert(id, (rec.queue_id, bucket.clone()));
-        opts.limiter = Some(bucket);
+        // Yalnızca ağ ayarı gerekir. Sınırlayıcı tablosuna dokunulmaz: süren indirmenin kovası
+        // değişirse sonraki hız sınırı değişiklikleri ona ulaşmaz.
+        let opts = self.options(&rec);
         let mut loc = crate::geo::locate(&opts.network, &opts.url)
             .await
             .map_err(ManagerError::Refused)?;
