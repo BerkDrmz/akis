@@ -458,7 +458,8 @@ impl Manager {
             .and_then(|l| categories::normalize(l).ok())
             .unwrap_or_else(categories::defaults);
         let owns = owner.is_some() || store.path().is_none();
-        let store_is_file = store.path().is_some();
+        let secret_scope =
+            crate::secrets::scope_for(store.path(), std::env::var("AKIS_SECRETS").ok().as_deref());
         if owns {
             // Önceki oturumdan kalan kuyruk başlatmaları kendiliğinden sürmez; geri alma süresi
             // geçmiş silmeler tamamlanır.
@@ -495,12 +496,9 @@ impl Manager {
             awake: Mutex::default(),
             scheduler: AtomicBool::new(false),
             pac_keeper: AtomicBool::new(false),
-            // Bellekteki veritabanı (testler) gerçek anahtar deposuna dokunmaz.
-            secrets: RwLock::new(if store_is_file {
-                Arc::new(crate::secrets::SystemKeyring)
-            } else {
-                Arc::new(crate::secrets::MemoryStore::default())
-            }),
+            // Sır deposu veritabanına bağlı: uygulamanın veritabanı "Akış" anahtar kaydını,
+            // başka veritabanı kendi kaydını, bellekteki veritabanı (testler) belleği kullanır.
+            secrets: RwLock::new(secret_scope.open()),
             limiters: Mutex::default(),
             quota_meter: Arc::default(),
             bt: bt_engine::BtEngine::default(),

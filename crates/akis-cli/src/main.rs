@@ -103,7 +103,10 @@ bağlantı ayarı (get, set, rules add):
   --ftp-active (FTP'de pasif kip kapalı: veri bağlantısını sunucu açar; yalnızca get/set)
 ortak: --allow-http  --json  --db YOL (varsayılan: uygulamanın veritabanı; AKIS_DB de olur)
   -o yoksa indirme klasörü AKIS_DOWNLOADS, taşınabilir kipte akis-data/İndirilenler,
-  o da yoksa çalışma klasörüdür";
+  o da yoksa çalışma klasörüdür
+  parolalar: uygulamanın veritabanında anahtar deposunda Akış adıyla; başka veritabanında o
+  veritabanına özel kayıtta. Denemede AKIS_SECRETS=memory ya da file (düz metin) anahtar
+  deposuna hiç gitmez. Hangisi kullanılıyor: akis secrets";
 
 /// Taşınabilir kipte (P04) masaüstüyle aynı varsayılan indirme klasörü: `akis-data/İndirilenler`.
 fn portable_downloads() -> Option<PathBuf> {
@@ -1131,6 +1134,25 @@ async fn main() {
                     }
                 }
             }
+        }
+        Some("secrets") => {
+            let db =
+                a.db.clone()
+                    .or_else(akis_core::default_db_path)
+                    .unwrap_or_else(|| die("veritabanı konumu bulunamadı; --db verin"));
+            let scope = akis_core::secrets::scope_for(
+                Some(&db),
+                std::env::var("AKIS_SECRETS").ok().as_deref(),
+            );
+            if a.json {
+                print_json(&serde_json::json!({
+                    "database": db,
+                    "store": scope.label(),
+                }));
+            } else {
+                println!("veritabanı: {}\nparolalar: {}", db.display(), scope.label());
+            }
+            0
         }
         Some("where") => {
             let target = a

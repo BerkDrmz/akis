@@ -26,12 +26,38 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, account: &str) -> Result<(), String>;
 }
 
-/// İşletim sisteminin anahtar deposu.
+/// İşletim sisteminin anahtar deposu, uygulamanın kendi hizmet adıyla (`Akış`).
 pub struct SystemKeyring;
 
 impl SecretStore for SystemKeyring {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
-        let e = keyring::Entry::new(SERVICE, account).map_err(|e| e.to_string())?;
+        ScopedKeyring::new(SERVICE).get(account)
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        ScopedKeyring::new(SERVICE).set(account, secret)
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        ScopedKeyring::new(SERVICE).delete(account)
+    }
+}
+
+/// İşletim sisteminin anahtar deposu, verilen hizmet adıyla. Uygulamanınkinden başka bir
+/// veritabanı (`--db`, `AKIS_DB`) kendi hizmet adını kullanır; uygulamanın kayıtlarına dokunmaz.
+pub struct ScopedKeyring {
+    service: String,
+}
+
+impl ScopedKeyring {
+    pub fn new(service: impl Into<String>) -> Self {
+        Self {
+            service: service.into(),
+        }
+    }
+}
+
+impl SecretStore for ScopedKeyring {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        let e = keyring::Entry::new(&self.service, account).map_err(|e| e.to_string())?;
         match e.get_password() {
             Ok(s) => Ok(Some(s)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -40,13 +66,13 @@ impl SecretStore for SystemKeyring {
     }
 
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
-        keyring::Entry::new(SERVICE, account)
+        keyring::Entry::new(&self.service, account)
             .and_then(|e| e.set_password(secret))
             .map_err(|e| e.to_string())
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        let e = keyring::Entry::new(SERVICE, account).map_err(|e| e.to_string())?;
+        let e = keyring::Entry::new(&self.service, account).map_err(|e| e.to_string())?;
         match e.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
@@ -70,6 +96,148 @@ impl SecretStore for MemoryStore {
         self.0.lock().unwrap().remove(account);
         Ok(())
     }
+}
+
+/// Yalnızca deneme için: veritabanının yanındaki `<db>.secrets.json` (`0600`, düz metin).
+/// `AKIS_SECRETS=file` ile ve uygulamanın kendi veritabanı dışında seçilir; ayrı süreçlerde
+/// çalışan CLI komutları (ör. `api on` ardından `serve`) Anahtar Zinciri'ne gitmeden aynı
+/// sırları görür.
+pub struct PlainFileStore {
+    path: PathBuf,
+    lock: Mutex<()>,
+}
+
+impl PlainFileStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            lock: Mutex::new(()),
+        }
+    }
+
+    fn load(&self) -> Result<HashMap<String, String>, String> {
+        match fs::read(&self.path) {
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("sır dosyası bozuk: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn save(&self, map: &HashMap<String, String>) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(map).map_err(|e| e.to_string())?;
+        let tmp = self.path.with_extension("json.tmp");
+        write_0600(&tmp, &bytes).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+    }
+}
+
+impl SecretStore for PlainFileStore {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        let _g = self.lock.lock().unwrap();
+        Ok(self.load()?.get(account).cloned())
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        let _g = self.lock.lock().unwrap();
+        let mut m = self.load()?;
+        m.insert(account.into(), secret.into());
+        self.save(&m)
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        let _g = self.lock.lock().unwrap();
+        let mut m = self.load()?;
+        if m.remove(account).is_some() {
+            self.save(&m)?;
+        }
+        Ok(())
+    }
+}
+
+/// Bir veritabanı için hangi sır deposunun kullanılacağı.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretScope {
+    /// Uygulamanın kendi veritabanı: anahtar deposunda `Akış`.
+    App,
+    /// Başka bir veritabanı: anahtar deposunda o veritabanına özel hizmet adı.
+    Scoped(String),
+    /// `AKIS_SECRETS=memory` ya da bellekteki veritabanı: süreç bitince silinir.
+    Memory,
+    /// `AKIS_SECRETS=file`: veritabanının yanında düz metin dosya (yalnızca deneme).
+    File(PathBuf),
+}
+
+impl SecretScope {
+    /// Kullanıcıya gösterilecek kısa açıklama.
+    pub fn label(&self) -> String {
+        match self {
+            Self::App => format!("anahtar deposu, \"{SERVICE}\""),
+            Self::Scoped(s) => format!("anahtar deposu, \"{s}\" (bu veritabanına özel)"),
+            Self::Memory => "bellek (süreç bitince silinir)".into(),
+            Self::File(p) => format!("{} (düz metin, yalnızca deneme)", p.display()),
+        }
+    }
+
+    pub fn open(&self) -> std::sync::Arc<dyn SecretStore> {
+        match self {
+            Self::App => std::sync::Arc::new(SystemKeyring),
+            Self::Scoped(s) => std::sync::Arc::new(ScopedKeyring::new(s.clone())),
+            Self::Memory => std::sync::Arc::new(MemoryStore::default()),
+            Self::File(p) => std::sync::Arc::new(PlainFileStore::new(p.clone())),
+        }
+    }
+}
+
+/// Uygulamanın platformdaki veritabanı yolu (`AKIS_DB` ve taşınabilir kip yok sayılarak).
+fn app_db_path() -> Option<PathBuf> {
+    let base = if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    }?;
+    Some(base.join(crate::state::APP_ID).join("akis.db"))
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| {
+        p.canonicalize().unwrap_or_else(|_| {
+            // Henüz oluşmamış dosya: klasörünü çöz, adı ekle.
+            match (p.parent(), p.file_name()) {
+                (Some(d), Some(n)) => d
+                    .canonicalize()
+                    .map(|d| d.join(n))
+                    .unwrap_or_else(|_| p.to_path_buf()),
+                _ => p.to_path_buf(),
+            }
+        })
+    };
+    canon(a) == canon(b)
+}
+
+/// Veritabanına göre sır deposu. `secrets_env` `AKIS_SECRETS` değeridir; uygulamanın kendi
+/// veritabanında yok sayılır (uygulamanın parolaları her zaman anahtar deposunda kalır).
+pub fn scope_for(db: Option<&Path>, secrets_env: Option<&str>) -> SecretScope {
+    let Some(db) = db else {
+        return SecretScope::Memory;
+    };
+    if app_db_path().is_some_and(|app| same_file(db, &app)) {
+        return SecretScope::App;
+    }
+    match secrets_env.map(str::trim) {
+        Some("memory") => return SecretScope::Memory,
+        Some("file") => {
+            let mut name = db.file_name().unwrap_or_default().to_os_string();
+            name.push(".secrets.json");
+            return SecretScope::File(db.with_file_name(name));
+        }
+        _ => {}
+    }
+    use sha2::{Digest as _, Sha256};
+    let canon = db.canonicalize().unwrap_or_else(|_| db.to_path_buf());
+    let h = Sha256::digest(canon.to_string_lossy().as_bytes());
+    SecretScope::Scoped(format!("{SERVICE} · {}", hex::encode(&h[..4])))
 }
 
 /// Taşınabilir kip için şifreli kasa dosyası (`<akis-data>/kasa.enc`, `0600`, H03).
@@ -240,6 +408,55 @@ mod tests {
             basic_auth("Aladdin", "open sesame"),
             "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="
         );
+    }
+
+    #[test]
+    fn scope_depends_on_database() {
+        let dir = std::env::temp_dir().join(format!("akis-scope-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("a.db");
+        assert_eq!(scope_for(None, None), SecretScope::Memory);
+        let SecretScope::Scoped(s) = scope_for(Some(&db), None) else {
+            panic!("başka veritabanı kendi hizmet adını almalı")
+        };
+        assert!(s.starts_with("Akış · ") && s != SERVICE);
+        // Aynı veritabanı aynı adı, başka veritabanı başka adı alır.
+        assert_eq!(scope_for(Some(&db), None), SecretScope::Scoped(s.clone()));
+        assert_ne!(
+            scope_for(Some(&dir.join("b.db")), None),
+            SecretScope::Scoped(s)
+        );
+        assert_eq!(scope_for(Some(&db), Some("memory")), SecretScope::Memory);
+        assert_eq!(
+            scope_for(Some(&db), Some("file")),
+            SecretScope::File(dir.join("a.db.secrets.json"))
+        );
+        // Uygulamanın kendi veritabanında AKIS_SECRETS yok sayılır.
+        if let Some(app) = app_db_path() {
+            assert_eq!(scope_for(Some(&app), Some("file")), SecretScope::App);
+        }
+
+        let f = PlainFileStore::new(dir.join("a.db.secrets.json"));
+        f.set("k", "v").unwrap();
+        assert_eq!(
+            PlainFileStore::new(dir.join("a.db.secrets.json"))
+                .get("k")
+                .unwrap()
+                .as_deref(),
+            Some("v")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(dir.join("a.db.secrets.json"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        f.delete("k").unwrap();
+        assert_eq!(f.get("k").unwrap(), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
