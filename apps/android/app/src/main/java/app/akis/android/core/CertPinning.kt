@@ -28,6 +28,9 @@ object CertPinning {
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    /** Sunucunun sertifikası QR'daki parmak iziyle tutmuyor; arayüz bunu ayrı bir metinle gösterir. */
+    class PinMismatchException : CertificateException("Sertifika parmak izi eşleşmedi")
+
     /** Yalnızca yaprak sertifikası verilen parmak izine eşitse kabul eder. */
     class PinnedTrustManager(fingerprint: String) : X509TrustManager {
         private val expected: String = normalize(fingerprint)
@@ -36,7 +39,7 @@ object CertPinning {
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             val leaf = chain?.firstOrNull() ?: throw CertificateException("Sertifika yok")
             if (sha256Hex(leaf.encoded) != expected) {
-                throw CertificateException("Sertifika parmak izi eşleşmedi")
+                throw PinMismatchException()
             }
         }
 

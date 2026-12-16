@@ -295,8 +295,8 @@ fun AkisApp(
                                                             remoteClient.sendUrlOrMagnet(srv, item.url)
                                                         }
                                                         snackbarHostState.showSnackbar(
-                                                            if (res.isSuccess) "${srv.name} cihazına gönderildi"
-                                                            else "Gönderilemedi: ${res.exceptionOrNull()?.message}",
+                                                            if (res.isSuccess) context.getString(R.string.send_done, srv.name)
+                                                            else context.getString(R.string.send_failed, remoteErrorText(context, res.exceptionOrNull())),
                                                         )
                                                     }
                                                 }) {

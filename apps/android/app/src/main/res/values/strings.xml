@@ -69,4 +69,28 @@
     <string name="no_app_to_open">No app can open this file</string>
     <string name="pair_fingerprint">Certificate fingerprint</string>
     <string name="pair_fingerprint_hint">Filled in from the QR link; the connection is only trusted with this fingerprint</string>
+    <string name="settings_flavor_store">Distribution: store build (restricted video sources blocked; file transfer from the computer is on)</string>
+    <string name="settings_flavor_direct">Distribution: direct build (all sources on)</string>
+    <string name="pair_discovery_id">Local network discovery ID (this session only): %1$s (_akis._tcp)</string>
+    <string name="pair_qr_uri">Paste the QR link (akis://pair?…)</string>
+    <string name="pair_address">Computer address</string>
+    <string name="pair_code">6-digit pairing code</string>
+    <string name="pair_button">Pair</string>
+    <string name="pair_device_name">Android phone</string>
+    <string name="pair_done">Paired with %1$s</string>
+    <string name="pair_failed">Pairing failed: %1$s</string>
+    <string name="send_done">Sent to %1$s</string>
+    <string name="send_failed">Couldn\'t send: %1$s</string>
+    <string name="remote_err_pin_mismatch">The computer\'s certificate doesn\'t match the fingerprint</string>
+    <string name="remote_err_repair">Pair with this computer again</string>
+    <string name="remote_err_unreachable">Can\'t reach the computer</string>
+    <string name="browser_settings">In-app browser</string>
+    <plurals name="adblock_with_rules">
+        <item quantity="one">Ad and tracker blocker (%d rule)</item>
+        <item quantity="other">Ad and tracker blocker (%d rules)</item>
+    </plurals>
+    <string name="homepage">Home page</string>
+    <string name="homepage_save">Save home page</string>
+    <string name="homepage_saved">Home page saved</string>
+    <string name="search_engine">Search engine</string>
 </resources>

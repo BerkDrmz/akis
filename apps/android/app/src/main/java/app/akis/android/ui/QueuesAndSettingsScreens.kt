@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.akis.android.BuildConfig
@@ -193,6 +194,26 @@ fun QueuesScreen(
 }
 
 /** Q01 + Q02 + Q03: Ayarlar, Tarayıcı Politikaları ve Bilgisayarla Eşleştirme / Cihaza Gönder (N03). */
+/**
+ * Bilgisayara bağlanırken çıkan hatanın kullanıcıya gösterilecek metni. Bilinen nedenler
+ * (parmak izi uyuşmazlığı, yeniden eşleştirme gereği, bilgisayara ulaşılamaması) dile göre
+ * yazılır; diğerlerinde hatanın kendi iletisi gösterilir.
+ */
+fun remoteErrorText(context: android.content.Context, err: Throwable?): String {
+    var e = err
+    while (e != null) {
+        when (e) {
+            is CertPinning.PinMismatchException -> return context.getString(R.string.remote_err_pin_mismatch)
+            is RemoteSyncClient.RepairNeededException -> return context.getString(R.string.remote_err_repair)
+            is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException,
+            is java.net.NoRouteToHostException -> return context.getString(R.string.remote_err_unreachable)
+        }
+        e = e.cause
+    }
+    return err?.message ?: err?.javaClass?.simpleName.orEmpty()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsAndPairingScreen(
     remoteClient: RemoteSyncClient,
@@ -238,9 +259,9 @@ fun SettingsAndPairingScreen(
                 Text("Akış Android ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (BuildConfig.IS_STORE_FLAVOR) {
-                        "Dağıtım: Mağaza sürümü (kısıtlı video kaynakları engelli; bilgisayardan dosya aktarımı açık)"
+                        stringResource(R.string.settings_flavor_store)
                     } else {
-                        "Dağıtım: Doğrudan sürüm (tüm kaynaklar açık)"
+                        stringResource(R.string.settings_flavor_direct)
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -252,7 +273,7 @@ fun SettingsAndPairingScreen(
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.pair_computer), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "LAN keşif kimliği (bu oturuma özel): ${discovery.ephemeralId} (_akis._tcp)",
+                    stringResource(R.string.pair_discovery_id, discovery.ephemeralId),
                     style = MaterialTheme.typography.bodySmall,
                 )
 
@@ -274,19 +295,19 @@ fun SettingsAndPairingScreen(
                             parsed.fingerprint?.let { fp -> fingerprint = CertPinning.display(fp) }
                         }
                     },
-                    label = { Text("QR URI yapıştır (akis://pair?...)") },
+                    label = { Text(stringResource(R.string.pair_qr_uri)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    label = { Text("Bilgisayar adresi") },
+                    label = { Text(stringResource(R.string.pair_address)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = pairingCode,
                     onValueChange = { pairingCode = it },
-                    label = { Text("6 haneli eşleştirme kodu") },
+                    label = { Text(stringResource(R.string.pair_code)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 // N01: Bağlantı bu parmak izine sabitlenir; QR yapıştırılınca kendiliğinden dolar.
@@ -302,21 +323,21 @@ fun SettingsAndPairingScreen(
                 Button(
                     onClick = {
                         scope.launch {
-                            val res = remoteClient.pair(serverUrl, pairingCode, "Android Telefon", fingerprint)
+                            val res = remoteClient.pair(serverUrl, pairingCode, context.getString(R.string.pair_device_name), fingerprint)
                             res.onSuccess { srv ->
                                 onPaired(srv)
                                 pairingCode = ""
                                 qrUriInput = ""
                                 fingerprint = ""
-                                onNotify("${srv.name} ile eşleştirildi")
+                                onNotify(context.getString(R.string.pair_done, srv.name))
                             }.onFailure { err ->
-                                onNotify("Eşleştirme başarısız: ${err.message}")
+                                onNotify(context.getString(R.string.pair_failed, remoteErrorText(context, err)))
                             }
                         }
                     },
                     enabled = RemoteSyncClient.normalizeBaseUrl(serverUrl) != null && pairingCode.length == 6 &&
                         CertPinning.normalize(fingerprint) != null,
-                ) { Text("Eşleştir") }
+                ) { Text(stringResource(R.string.pair_button)) }
 
                 for (srv in pairedServers) {
                     HorizontalDivider()
@@ -340,28 +361,29 @@ fun SettingsAndPairingScreen(
         // Q02: Tarayıcı ayarları (arama motoru, ana sayfa, reklam engelleyici)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Uygulama içi tarayıcı (Q02)", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.browser_settings), style = MaterialTheme.typography.titleMedium)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(checked = adBlockOn, onCheckedChange = {
                         adBlockOn = it
                         adBlock.enabled = it
                     })
                     Spacer(Modifier.width(8.dp))
-                    Text("Reklam ve izleyici engelleyici (${adBlock.ruleCount()} kural)")
+                    Text(pluralStringResource(R.plurals.adblock_with_rules, adBlock.ruleCount(), adBlock.ruleCount()))
                 }
                 OutlinedTextField(
                     value = homeInput,
                     onValueChange = { homeInput = it },
-                    label = { Text("Ana sayfa") },
+                    label = { Text(stringResource(R.string.homepage)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(onClick = {
                     onHomepageChange(homeInput.trim())
-                    onNotify("Ana sayfa kaydedildi")
-                }) { Text("Ana sayfayı kaydet") }
+                    onNotify(context.getString(R.string.homepage_saved))
+                }) { Text(stringResource(R.string.homepage_save)) }
 
-                Text("Arama motoru", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.search_engine), style = MaterialTheme.typography.labelLarge)
+                // Dar ekranda sığmayan seçenekler alt satıra geçer.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (engine in SearchEngine.entries) {
                         FilterChip(
                             selected = searchEngine == engine,

@@ -69,4 +69,28 @@
     <string name="no_app_to_open">Bu dosyayı açacak uygulama yok</string>
     <string name="pair_fingerprint">Sertifika parmak izi</string>
     <string name="pair_fingerprint_hint">QR bağlantısından dolar; bağlantıya yalnızca bu parmak iziyle güvenilir</string>
+    <string name="settings_flavor_store">Dağıtım: mağaza sürümü (kısıtlı video kaynakları engelli; bilgisayardan dosya aktarımı açık)</string>
+    <string name="settings_flavor_direct">Dağıtım: doğrudan sürüm (tüm kaynaklar açık)</string>
+    <string name="pair_discovery_id">Yerel ağ keşif kimliği (yalnızca bu oturum): %1$s (_akis._tcp)</string>
+    <string name="pair_qr_uri">QR bağlantısını yapıştır (akis://pair?…)</string>
+    <string name="pair_address">Bilgisayar adresi</string>
+    <string name="pair_code">6 haneli eşleştirme kodu</string>
+    <string name="pair_button">Eşleştir</string>
+    <string name="pair_device_name">Android telefon</string>
+    <string name="pair_done">%1$s ile eşleştirildi</string>
+    <string name="pair_failed">Eşleştirme başarısız: %1$s</string>
+    <string name="send_done">%1$s cihazına gönderildi</string>
+    <string name="send_failed">Gönderilemedi: %1$s</string>
+    <string name="remote_err_pin_mismatch">Bilgisayarın sertifikası parmak iziyle eşleşmiyor</string>
+    <string name="remote_err_repair">Bu bilgisayarla yeniden eşleştirin</string>
+    <string name="remote_err_unreachable">Bilgisayara ulaşılamıyor</string>
+    <string name="browser_settings">Uygulama içi tarayıcı</string>
+    <plurals name="adblock_with_rules">
+        <item quantity="one">Reklam ve izleyici engelleyici (%d kural)</item>
+        <item quantity="other">Reklam ve izleyici engelleyici (%d kural)</item>
+    </plurals>
+    <string name="homepage">Ana sayfa</string>
+    <string name="homepage_save">Ana sayfayı kaydet</string>
+    <string name="homepage_saved">Ana sayfa kaydedildi</string>
+    <string name="search_engine">Arama motoru</string>
 </resources>
