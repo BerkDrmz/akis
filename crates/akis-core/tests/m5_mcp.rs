@@ -84,12 +84,44 @@ fn m05_mcp_stdio_lifecycle_and_all_core_tools() {
         Some("akis-mcp")
     );
 
-    // tools/list: 16 araç ve `remove` üzerinde destructiveHint=true
+    // tools/list: 21 araç (belgelerdeki liste; araç eklenirse belgeler de güncellenmeli)
+    // ve `remove` üzerinde destructiveHint=true
     let tools = resps[1]
         .pointer("/result/tools")
         .and_then(|v| v.as_array())
         .unwrap();
-    assert!(tools.len() >= 15);
+    let mut names: Vec<&str> = tools
+        .iter()
+        .filter_map(|t| t.get("name").and_then(|v| v.as_str()))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "add_download",
+            "add_torrent",
+            "dry_run_rule",
+            "explain_failure",
+            "get_download",
+            "get_quota",
+            "get_stats",
+            "get_throttle",
+            "list_plugins",
+            "list_protocols",
+            "list_rules",
+            "move",
+            "pause",
+            "queue_list",
+            "queue_start",
+            "queue_stop",
+            "remove",
+            "resume",
+            "retry",
+            "search_downloads",
+            "set_throttle",
+        ],
+        "docs/ARCHITECTURE.md, FEATURES.md #27 ve PARITY M05'teki araç listesi"
+    );
     let rm_tool = tools
         .iter()
         .find(|t| t.get("name").and_then(|v| v.as_str()) == Some("remove"))

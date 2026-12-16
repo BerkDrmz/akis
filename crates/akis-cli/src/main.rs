@@ -496,6 +496,8 @@ async fn follow(
             m2.pause(id);
         }
     });
+    // Bitişte gösterilecek ortalama için ilk ilerleme anı ve baytı.
+    let mut first: Option<(std::time::Instant, u64)> = None;
     loop {
         match rx.recv().await {
             Ok(Event::Progress {
@@ -506,6 +508,7 @@ async fn follow(
                 connections,
                 ..
             }) if pid == id => {
+                let (t0, b0) = *first.get_or_insert((std::time::Instant::now(), downloaded));
                 if json {
                     println!(
                         "{}",
@@ -516,11 +519,21 @@ async fn follow(
                         .map(|t| format!("{:5.1}%", downloaded as f64 * 100.0 / t.max(1) as f64))
                         .unwrap_or_default();
                     let tot = total.map(|t| human(t as f64)).unwrap_or_else(|| "?".into());
-                    eprint!(
-                        "\r{pct} {} / {tot}  {}/s  {connections} bağlantı   ",
-                        human(downloaded as f64),
-                        human(bps)
-                    );
+                    // Son olay bağlantılar kapanınca gelir (anlık hız 0): ortalamayı göster.
+                    let speed = if connections == 0 && total == Some(downloaded) {
+                        let secs = t0.elapsed().as_secs_f64();
+                        if secs < 0.05 {
+                            String::new()
+                        } else {
+                            format!(
+                                "ort. {}/s",
+                                human((downloaded - b0.min(downloaded)) as f64 / secs)
+                            )
+                        }
+                    } else {
+                        format!("{}/s  {connections} bağlantı", human(bps))
+                    };
+                    eprint!("\r{pct} {} / {tot}  {speed}   ", human(downloaded as f64));
                     let _ = std::io::stderr().flush();
                 }
             }

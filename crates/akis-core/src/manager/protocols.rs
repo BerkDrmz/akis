@@ -126,12 +126,16 @@ pub fn parse_webdav_multistatus(xml: &str, base_url: &str) -> Vec<WebDavEntry> {
         let is_dir = lower_block.contains(":collection")
             || lower_block.contains("<collection")
             || href.ends_with('/');
+        // `displayname` yoksa ad adresin son parçasıdır; sunucu onu yüzde kodlu gönderir.
         let name = first_tag_text(block, "displayname").unwrap_or_else(|| {
-            href.trim_end_matches('/')
+            let last = href
+                .trim_end_matches('/')
                 .rsplit('/')
                 .next()
-                .unwrap_or(&href)
-                .to_string()
+                .unwrap_or(&href);
+            percent_encoding::percent_decode_str(last)
+                .decode_utf8_lossy()
+                .into_owned()
         });
         let size = first_tag_text(block, "getcontentlength").and_then(|s| s.parse::<u64>().ok());
         let content_type = first_tag_text(block, "getcontenttype");
@@ -275,9 +279,12 @@ fn s3_target_url_and_canonical_uri(
     let key_clean = object_key.trim_start_matches('/');
     let encoded_key = utf8_percent_encode(key_clean, AWS_PATH_ENCODE).to_string();
     let encoded_bucket = utf8_percent_encode(&cfg.bucket, AWS_ENCODE).to_string();
+    // Uç noktanın yol öneki korunur (ör. ters vekil arkasında `https://depo.ornek/s3`);
+    // sunucu isteği bu yolla görür, imza da onu kapsar.
+    let prefix = base.path().trim_end_matches('/').to_string();
 
     let (full_url, canonical_uri, host_hdr) = if cfg.path_style {
-        let uri = format!("/{encoded_bucket}/{encoded_key}");
+        let uri = format!("{prefix}/{encoded_bucket}/{encoded_key}");
         let mut u = base.clone();
         u.set_path(&uri);
         let host = match u.port() {
@@ -293,7 +300,7 @@ fn s3_target_url_and_canonical_uri(
         let mut u = base.clone();
         u.set_host(Some(&vhost))
             .map_err(|e| format!("S3 sanal sunucu adı kurulamadı: {e}"))?;
-        let uri = format!("/{encoded_key}");
+        let uri = format!("{prefix}/{encoded_key}");
         u.set_path(&uri);
         let host = match u.port() {
             Some(p) => format!("{vhost}:{p}"),

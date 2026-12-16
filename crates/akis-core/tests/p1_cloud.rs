@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use akis_core::manager::cloud::S3Profile;
-use akis_core::manager::protocols::{S3Config, presign_s3_get};
+use akis_core::manager::protocols::{S3Config, parse_webdav_multistatus, presign_s3_get};
 use akis_core::secrets::MemoryStore;
 use akis_core::{AddRequest, Event, Manager, Record, Status, Store};
 use akis_lab::{Faults, content, start, start_tls};
@@ -103,9 +103,11 @@ async fn dav_link_over_plain_http_refuses_password() {
         .unwrap_err();
     assert!(e.to_string().contains("şifresiz HTTP"), "{e}");
     // Parolasız dav:// düz HTTP gibi (şifresiz HTTP izniyle) iner.
-    let (rec, done) = add_and_wait(&m, lab.url("a.bin").replace("http://", "dav://")).await;
+    let (rec, done) =
+        add_and_wait(&m, lab.url("Rapor%202026.bin").replace("http://", "dav://")).await;
     assert!(rec.url.starts_with("http://"));
     assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    assert!(d.join("Rapor 2026.bin").exists(), "dosya adı çözülmüş");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -231,6 +233,90 @@ fn presigned_url_matches_aws_documented_example() {
             "X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
         ),
         "{u}"
+    );
+}
+
+/// Uç noktanın yol öneki (ters vekil arkasındaki MinIO / Ceph) korunur; imza da onu kapsar.
+#[test]
+fn s3_endpoint_path_prefix_is_kept() {
+    let cfg = |endpoint: &str, path_style| S3Config {
+        endpoint: endpoint.into(),
+        region: "us-east-1".into(),
+        bucket: "kova".into(),
+        access_key: "AKIDTEST".into(),
+        secret_key: "gizli".into(),
+        session_token: None,
+        path_style,
+    };
+    let at = "20261216T120000Z";
+    let p = presign_s3_get(&cfg("https://depo.ornek/s3/", true), "a b.bin", 60, at).unwrap();
+    assert!(
+        p.starts_with("https://depo.ornek/s3/kova/a%20b.bin?"),
+        "{p}"
+    );
+    let v = presign_s3_get(&cfg("https://s3.ornek/onek", false), "a b.bin", 60, at).unwrap();
+    assert!(
+        v.starts_with("https://kova.s3.ornek/onek/a%20b.bin?"),
+        "{v}"
+    );
+    // Önek imzaya girer: öneksiz adresin imzası farklıdır.
+    let plain = presign_s3_get(&cfg("https://depo.ornek", true), "a b.bin", 60, at).unwrap();
+    let sig = |u: &str| u.rsplit_once("X-Amz-Signature=").unwrap().1.to_string();
+    assert_ne!(sig(&p), sig(&plain));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn s3_endpoint_with_path_prefix_downloads() {
+    let body = content(50_000);
+    let lab = start(body.clone(), Faults::default()).await;
+    let d = dir("s3-onek");
+    let m = manager(&d);
+    m.allow_insecure_http.store(true, Ordering::Relaxed);
+    m.set_s3_profile(
+        S3Profile {
+            endpoint: format!("http://{}/depo/", lab.addr),
+            region: "eu-central-1".into(),
+            access_key: "AKIDTEST".into(),
+            path_style: true,
+        },
+        Some("gizli"),
+    )
+    .unwrap();
+    let (_, done) = add_and_wait(&m, "s3://kova/yedek/arşiv.bin".into()).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    assert_eq!(std::fs::read(d.join("arşiv.bin")).unwrap(), body);
+    for r in lab.requests.lock().unwrap().iter() {
+        assert!(
+            r.path.starts_with("/depo/kova/yedek/ar%C5%9Fiv.bin?"),
+            "{}",
+            r.path
+        );
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// WebDAV listesinde `displayname` yoksa ad adresten gelir; yüzde kodu çözülür.
+#[test]
+fn webdav_names_are_decoded() {
+    let xml = r#"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/dosyalar/Rapor%202026%20%C3%B6zet.pdf</d:href>
+    <d:propstat><d:prop><d:getcontentlength>12</d:getcontentlength></d:prop></d:propstat></d:response>
+  <d:response><d:href>/dosyalar/Yeni%20Kl%C3%A2s%C3%B6r/</d:href>
+    <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+  <d:response><d:href>/dosyalar/b.txt</d:href>
+    <d:propstat><d:prop><d:displayname>Görünen Ad.txt</d:displayname></d:prop></d:propstat></d:response>
+</d:multistatus>"#;
+    let e = parse_webdav_multistatus(xml, "https://dav.ornek/dosyalar/");
+    let names: Vec<&str> = e.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Rapor 2026 özet.pdf", "Yeni Klâsör", "Görünen Ad.txt"]
+    );
+    assert!(e[1].is_dir);
+    assert_eq!(
+        e[0].url,
+        "https://dav.ornek/dosyalar/Rapor%202026%20%C3%B6zet.pdf"
     );
 }
 

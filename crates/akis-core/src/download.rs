@@ -2337,6 +2337,10 @@ async fn single_stream(
     part.set_len(0)?;
     let mut offset = 0u64;
     let started = Instant::now();
+    // Hız son ~0,5 sn'lik pencereden; ilk pencere dolana dek en az 0,5 sn'ye bölünür
+    // (ilk parça 1 ms'de gelince "2 GB/s" görünmesin).
+    let mut window = (started, 0u64);
+    let mut bps = 0.0;
     let mut stream = resp.bytes_stream();
     loop {
         let next = tokio::time::timeout(Duration::from_secs(60), stream.next());
@@ -2366,7 +2370,13 @@ async fn single_stream(
                 return Err(DownloadError::Paused);
             }
         }
-        let bps = offset as f64 / started.elapsed().as_secs_f64().max(1e-3);
+        let dt = window.0.elapsed().as_secs_f64();
+        if dt >= 0.5 {
+            bps = (offset - window.1) as f64 / dt;
+            window = (Instant::now(), offset);
+        } else if window.1 == 0 {
+            bps = offset as f64 / started.elapsed().as_secs_f64().max(0.5);
+        }
         report(Progress {
             downloaded: offset,
             total: probe.size,
