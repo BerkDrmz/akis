@@ -722,6 +722,17 @@ pub async fn run(
         (Some(size), true) => match load_resume(&state_path, &probe, size, opts.ignore_mtime) {
             Resume::Changed => return Err(DownloadError::Changed),
             Resume::Same(done) => done,
+            Resume::Verify(done) => {
+                let part_path = opts
+                    .dir
+                    .join(format!("{file_name}{}", storage::PART_SUFFIX));
+                if !same_bytes_on_server(&http, &probe.url, &opts.headers, &part_path, &done)
+                    .await?
+                {
+                    return Err(DownloadError::Changed);
+                }
+                done
+            }
             Resume::Fresh => Vec::new(),
         },
         _ => Vec::new(),
@@ -1077,8 +1088,64 @@ enum Resume {
     /// Devam bilgisi yok: baştan.
     Fresh,
     Same(Vec<(u64, u64)>),
+    /// Sunucu ne ETag ne Last-Modified gönderiyor, boyut aynı: eldeki baytlar sunucudakiyle
+    /// karşılaştırılarak karar verilir (`same_bytes_on_server`).
+    Verify(Vec<(u64, u64)>),
     /// Önceki çalışmanın dosyasıyla sunucudaki dosya farklı.
     Changed,
+}
+
+/// Doğrulayıcısız sunucuda sürdürmeden önce karşılaştırılan örneğin boyutu (baştan ve sondan).
+const VERIFY_SAMPLE: u64 = 16 * 1024;
+
+/// Karşılaştırılacak aralıklar: inmiş kısmın başı ve sonu (değişen dosya çoğu zaman sondan
+/// farklılaşır; baş da eklenir). Aralıklar `[a, b)`.
+fn verify_samples(done: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut ranges: Vec<(u64, u64)> = done.iter().copied().filter(|(a, b)| a < b).collect();
+    ranges.sort_unstable();
+    let (Some(&first), Some(&last)) = (ranges.first(), ranges.iter().max_by_key(|(_, b)| *b))
+    else {
+        return Vec::new();
+    };
+    let head = (first.0, first.1.min(first.0 + VERIFY_SAMPLE));
+    let tail = (last.1.saturating_sub(VERIFY_SAMPLE).max(last.0), last.1);
+    if head == tail {
+        vec![head]
+    } else {
+        vec![head, tail]
+    }
+}
+
+/// Eldeki yarım dosyanın örnek baytları sunucudakiyle aynı mı? Okunamayan yarım dosya "farklı"
+/// sayılır; sunucuya ulaşılamazsa hata döner (dosya değişti denmez).
+async fn same_bytes_on_server(
+    http: &reqwest::Client,
+    url: &reqwest::Url,
+    headers: &[(String, String)],
+    part: &Path,
+    done: &[(u64, u64)],
+) -> Result<bool, DownloadError> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let samples = verify_samples(done);
+    if samples.is_empty() {
+        return Ok(false);
+    }
+    let Ok(mut file) = std::fs::File::open(part) else {
+        return Ok(false);
+    };
+    for (a, b) in samples {
+        let mut local = vec![0u8; (b - a) as usize];
+        if file.seek(SeekFrom::Start(a)).is_err() || file.read_exact(&mut local).is_err() {
+            return Ok(false);
+        }
+        let remote = get_range(http, url, headers, None, (a, b))
+            .await
+            .map_err(|e| DownloadError::Network(Code::Server, format!("devam denetimi: {e}")))?;
+        if remote != local {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn load_resume(path: &Path, probe: &Probe, size: u64, ignore_mtime: bool) -> Resume {
@@ -1095,6 +1162,14 @@ fn load_resume(path: &Path, probe: &Probe, size: u64, ignore_mtime: bool) -> Res
         && match (&s.etag, &probe.etag) {
             (Some(a), Some(b)) => a == b && !a.starts_with("W/"),
             (None, None) => {
+                if !ignore_mtime && s.last_modified.is_none() && probe.last_modified.is_none() {
+                    // Hiç doğrulayıcı yok: baytlara bakılarak karar verilir.
+                    return if s.size == size {
+                        Resume::Verify(s.done)
+                    } else {
+                        Resume::Changed
+                    };
+                }
                 ignore_mtime
                     || (s.last_modified.is_some() && s.last_modified == probe.last_modified)
             }
