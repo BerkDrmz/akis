@@ -79,6 +79,20 @@ fun BrowserScreen(
     var activeTabId by rememberSaveable { mutableLongStateOf(1L) }
     val currentTab = tabs.find { it.id == activeTabId } ?: tabs.first()
 
+    // Gizli sekmeler ayrı WebView profilinde; WebView desteklemiyorsa hiç açılmaz.
+    val privateSupported = remember { PrivateBrowsing.isSupported().also { if (it) PrivateBrowsing.cleanLeftoversOnce() } }
+    LaunchedEffect(privateSupported) {
+        if (!privateSupported && tabs.any { it.incognito }) {
+            tabs = tabs.filterNot { it.incognito }.ifEmpty { listOf(BrowserTab(1L, homepage, homeTitle, incognito = false)) }
+            if (tabs.none { it.id == activeTabId }) activeTabId = tabs.first().id
+        }
+    }
+    // Son gizli sekme kapanınca (gizli WebView o ana kadar yok edilmiştir) profil verisi silinir.
+    val hasPrivateTabs = tabs.any { it.incognito }
+    LaunchedEffect(hasPrivateTabs) {
+        if (!hasPrivateTabs && privateSupported) PrivateBrowsing.wipe()
+    }
+
     /** WebView'ın geri çağrıları her an etkin olan sekmeyi okur (ilk bileşimdeki değeri değil). */
     fun activeTab(): BrowserTab = tabs.find { it.id == activeTabId } ?: tabs.first()
 
@@ -167,70 +181,78 @@ fun BrowserScreen(
             }
         }
 
-        // WebView
-        AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            factory = { ctx ->
-                @SuppressLint("SetJavaScriptEnabled")
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = !currentTab.incognito
-                    if (currentTab.incognito) {
-                        CookieManager.getInstance().setAcceptCookie(false)
-                    }
-                    setDownloadListener { dlUrl, _, _, _, _ ->
-                        onDownloadRequested(dlUrl, title ?: "", activeTab().incognito)
-                    }
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): WebResourceResponse? {
-                            val reqUrl = request?.url?.toString() ?: return null
-                            if (adBlock.shouldBlock(reqUrl)) {
-                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                            }
-                            val media = MediaSniffer.inspectRequest(
-                                rawUrl = reqUrl,
-                                contentType = request.requestHeaders["Accept"] ?: "",
-                                pageTitle = activeTab().title,
-                            )
-                            if (media != null) {
-                                view?.post {
-                                    val id = activeTabId
-                                    tabs = tabs.map { t ->
-                                        if (t.id == id && t.detectedMedia.none { it.url == media.url }) {
-                                            t.copy(detectedMedia = t.detectedMedia + media)
-                                        } else t
+        // WebView: normal ve gizli sekmeler ayrı WebView'da (gizlisi ayrı profilde). Kip değişince
+        // eski WebView yok edilir, yenisi etkin sekmenin adresini yükler.
+        val privateMode = currentTab.incognito
+        key(privateMode) {
+            AndroidView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                onRelease = { web ->
+                    if (webViewRef === web) webViewRef = null
+                    web.destroy()
+                },
+                factory = { ctx ->
+                    @SuppressLint("SetJavaScriptEnabled")
+                    WebView(ctx).apply {
+                        // Profil, WebView'da başka hiçbir şey yapılmadan önce seçilmeli.
+                        if (privateMode) PrivateBrowsing.attach(this)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        setDownloadListener { dlUrl, _, _, _, _ ->
+                            onDownloadRequested(dlUrl, title ?: "", activeTab().incognito)
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): WebResourceResponse? {
+                                val reqUrl = request?.url?.toString() ?: return null
+                                if (adBlock.shouldBlock(reqUrl)) {
+                                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                }
+                                val media = MediaSniffer.inspectRequest(
+                                    rawUrl = reqUrl,
+                                    contentType = request.requestHeaders["Accept"] ?: "",
+                                    pageTitle = activeTab().title,
+                                )
+                                if (media != null) {
+                                    view?.post {
+                                        val id = activeTabId
+                                        tabs = tabs.map { t ->
+                                            if (t.id == id && t.detectedMedia.none { it.url == media.url }) {
+                                                t.copy(detectedMedia = t.detectedMedia + media)
+                                            } else t
+                                        }
                                     }
                                 }
+                                return super.shouldInterceptRequest(view, request)
                             }
-                            return super.shouldInterceptRequest(view, request)
-                        }
 
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            val cert: SslCertificate? = view?.certificate
-                            val u = url ?: activeTab().url
-                            currentCert = CertInfo(
-                                host = runCatching { java.net.URI(u).host ?: u }.getOrDefault(u),
-                                isHttps = u.startsWith("https://", true),
-                                issuedTo = cert?.issuedTo?.cName,
-                                issuedBy = cert?.issuedBy?.oName ?: cert?.issuedBy?.cName,
-                                validFromMillis = cert?.validNotBeforeDate?.time,
-                                validUntilMillis = cert?.validNotAfterDate?.time,
-                            )
-                            val id = activeTabId
-                            tabs = tabs.map {
-                                if (it.id == id) it.copy(url = u, title = view?.title ?: u) else it
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                val cert: SslCertificate? = view?.certificate
+                                // Yarıda kesilen yükleme boş adres bildirir; sekmenin adresi silinmesin.
+                                val u = url?.takeIf { it.isNotBlank() && it != "about:blank" } ?: activeTab().url
+                                currentCert = CertInfo(
+                                    host = runCatching { java.net.URI(u).host ?: u }.getOrDefault(u),
+                                    isHttps = u.startsWith("https://", true),
+                                    issuedTo = cert?.issuedTo?.cName,
+                                    issuedBy = cert?.issuedBy?.oName ?: cert?.issuedBy?.cName,
+                                    validFromMillis = cert?.validNotBeforeDate?.time,
+                                    validUntilMillis = cert?.validNotAfterDate?.time,
+                                )
+                                val id = activeTabId
+                                tabs = tabs.map {
+                                    if (it.id == id) it.copy(url = u, title = view?.title ?: u) else it
+                                }
                             }
                         }
+                        loadUrl(activeTab().url)
+                        shownTabId = activeTabId
+                        webViewRef = this
                     }
-                    loadUrl(activeTab().url)
-                    shownTabId = activeTabId
-                    webViewRef = this
-                }
-            },
-        )
+                },
+            )
+        }
     }
 
     // Q02: Kilit simgesinden bağlantı & sertifika ayrıntıları
@@ -297,7 +319,10 @@ fun BrowserScreen(
                         tabs = tabs + BrowserTab(id, homepage, privateTabTitle, incognito = true)
                         activeTabId = id
                         showTabsSheet = false
-                    }, modifier = Modifier.weight(1f)) { Text(privateTabTitle) }
+                    }, enabled = privateSupported, modifier = Modifier.weight(1f)) { Text(privateTabTitle) }
+                }
+                if (!privateSupported) {
+                    Text(stringResource(R.string.browser_private_unsupported), style = MaterialTheme.typography.bodySmall)
                 }
                 for (tab in tabs) {
                     ListItem(
@@ -306,9 +331,7 @@ fun BrowserScreen(
                         trailingContent = {
                             Row {
                                 TextButton(onClick = {
-                                    activeTabId = tab.id
-                                    webViewRef?.loadUrl(tab.url)
-                                    shownTabId = tab.id
+                                    if (activeTabId == tab.id) webViewRef?.loadUrl(tab.url) else activeTabId = tab.id
                                     showTabsSheet = false
                                 }) { Text(stringResource(R.string.browser_open)) }
                                 if (tabs.size > 1) {
@@ -324,6 +347,7 @@ fun BrowserScreen(
                 TextButton(onClick = {
                     CookieManager.getInstance().removeAllCookies(null)
                     WebStorage.getInstance().deleteAllData()
+                    if (privateSupported) PrivateBrowsing.wipe()
                     webViewRef?.clearHistory()
                     webViewRef?.clearCache(true)
                     showTabsSheet = false

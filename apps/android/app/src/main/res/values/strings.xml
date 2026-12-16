@@ -119,4 +119,5 @@
     <string name="browser_open">Open</string>
     <string name="browser_close_tab">Close tab</string>
     <string name="browser_clear_data">Clear history and cookies</string>
+    <string name="browser_private_unsupported">Private tabs need a newer Android System WebView on this device.</string>
 </resources>
