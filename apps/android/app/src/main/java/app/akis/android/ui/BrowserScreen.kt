@@ -14,6 +14,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -35,6 +37,28 @@ import java.util.Date
  * - Çoklu sekme + gizli sekme (çerez/geçmiş/önbellek saklamadan)
  * - Reklam/izleyici engelleyici, arama motoru, ana sayfa, geçmiş/çerez temizleme
  */
+/**
+ * Sekmeleri kayıtlı duruma (Bundle) yazılabilen düz listeye çevirir: her sekme için kimlik, adres,
+ * başlık, gizli mi. Bulunan medya yazılmaz; sayfa yeniden yüklenince yeniden bulunur.
+ */
+internal fun tabsToSaveable(tabs: List<BrowserTab>): List<Any> =
+    tabs.flatMap { listOf(it.id, it.url, it.title, it.incognito) }
+
+/** [tabsToSaveable]'ın tersi; bozuk bir parça sekmeyi atlatır, liste boş kalırsa null döner. */
+internal fun tabsFromSaveable(flat: List<Any?>): List<BrowserTab>? =
+    flat.chunked(4).mapNotNull { p ->
+        val id = p.getOrNull(0) as? Long ?: return@mapNotNull null
+        val url = p.getOrNull(1) as? String ?: return@mapNotNull null
+        val title = p.getOrNull(2) as? String ?: return@mapNotNull null
+        val incognito = p.getOrNull(3) as? Boolean ?: return@mapNotNull null
+        BrowserTab(id, url, title, incognito)
+    }.ifEmpty { null }
+
+private val TabsSaver = listSaver<List<BrowserTab>, Any>(
+    save = { tabsToSaveable(it) },
+    restore = { tabsFromSaveable(it) },
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(
@@ -47,9 +71,19 @@ fun BrowserScreen(
     val homeTitle = stringResource(R.string.homepage)
     val newTabTitle = stringResource(R.string.browser_new_tab)
     val privateTabTitle = stringResource(R.string.browser_private_tab)
-    var tabs by remember { mutableStateOf(listOf(BrowserTab(1L, homepage, homeTitle, incognito = false))) }
-    var activeTabId by remember { mutableStateOf(1L) }
+    // Sekmeler ekran dönünce, dil değişince, alt çubukta başka sekmeye geçince ve süreç arka planda
+    // kapatılınca da kalır (kayıtlı durum; AkisApp her alt sekmenin kayıtlı durumunu ayrı tutar).
+    var tabs by rememberSaveable(stateSaver = TabsSaver) {
+        mutableStateOf(listOf(BrowserTab(1L, homepage, homeTitle, incognito = false)))
+    }
+    var activeTabId by rememberSaveable { mutableLongStateOf(1L) }
     val currentTab = tabs.find { it.id == activeTabId } ?: tabs.first()
+
+    /** WebView'ın geri çağrıları her an etkin olan sekmeyi okur (ilk bileşimdeki değeri değil). */
+    fun activeTab(): BrowserTab = tabs.find { it.id == activeTabId } ?: tabs.first()
+
+    // WebView'da şu an hangi sekmenin sayfası var; etkin sekme değişince onun adresi yüklenir.
+    var shownTabId by remember { mutableStateOf<Long?>(null) }
 
     var addressInput by remember(activeTabId, currentTab.url) { mutableStateOf(currentTab.url) }
     var currentCert by remember { mutableStateOf<CertInfo?>(null) }
@@ -69,6 +103,14 @@ fun BrowserScreen(
         }
         tabs = tabs.map { if (it.id == currentTab.id) it.copy(url = dest, detectedMedia = emptyList()) else it }
         webViewRef?.loadUrl(dest)
+    }
+
+    LaunchedEffect(activeTabId, webViewRef) {
+        val web = webViewRef ?: return@LaunchedEffect
+        if (shownTabId != activeTabId) {
+            web.loadUrl(currentTab.url)
+            shownTabId = activeTabId
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -137,7 +179,7 @@ fun BrowserScreen(
                         CookieManager.getInstance().setAcceptCookie(false)
                     }
                     setDownloadListener { dlUrl, _, _, _, _ ->
-                        onDownloadRequested(dlUrl, title ?: "", currentTab.incognito)
+                        onDownloadRequested(dlUrl, title ?: "", activeTab().incognito)
                     }
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(
@@ -151,12 +193,13 @@ fun BrowserScreen(
                             val media = MediaSniffer.inspectRequest(
                                 rawUrl = reqUrl,
                                 contentType = request.requestHeaders["Accept"] ?: "",
-                                pageTitle = currentTab.title,
+                                pageTitle = activeTab().title,
                             )
                             if (media != null) {
                                 view?.post {
+                                    val id = activeTabId
                                     tabs = tabs.map { t ->
-                                        if (t.id == currentTab.id && t.detectedMedia.none { it.url == media.url }) {
+                                        if (t.id == id && t.detectedMedia.none { it.url == media.url }) {
                                             t.copy(detectedMedia = t.detectedMedia + media)
                                         } else t
                                     }
@@ -167,7 +210,7 @@ fun BrowserScreen(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             val cert: SslCertificate? = view?.certificate
-                            val u = url ?: currentTab.url
+                            val u = url ?: activeTab().url
                             currentCert = CertInfo(
                                 host = runCatching { java.net.URI(u).host ?: u }.getOrDefault(u),
                                 isHttps = u.startsWith("https://", true),
@@ -176,12 +219,14 @@ fun BrowserScreen(
                                 validFromMillis = cert?.validNotBeforeDate?.time,
                                 validUntilMillis = cert?.validNotAfterDate?.time,
                             )
+                            val id = activeTabId
                             tabs = tabs.map {
-                                if (it.id == currentTab.id) it.copy(url = u, title = view?.title ?: u) else it
+                                if (it.id == id) it.copy(url = u, title = view?.title ?: u) else it
                             }
                         }
                     }
-                    loadUrl(currentTab.url)
+                    loadUrl(activeTab().url)
+                    shownTabId = activeTabId
                     webViewRef = this
                 }
             },
@@ -263,6 +308,7 @@ fun BrowserScreen(
                                 TextButton(onClick = {
                                     activeTabId = tab.id
                                     webViewRef?.loadUrl(tab.url)
+                                    shownTabId = tab.id
                                     showTabsSheet = false
                                 }) { Text(stringResource(R.string.browser_open)) }
                                 if (tabs.size > 1) {
