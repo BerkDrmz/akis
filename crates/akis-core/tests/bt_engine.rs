@@ -1446,3 +1446,137 @@ async fn pad_files_are_never_written_and_are_served_as_zeros() {
     assert!(again.pieces_have.iter().all(|h| *h));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// İnternetteki gerçek eşlerle deneme; yalnızca elle ve ortam değişkenleriyle çalışır:
+/// `AKIS_REAL_TORRENT` (.torrent yolu ya da magnet), `AKIS_REAL_DIR` (kayıt klasörü), `AKIS_REAL_MODE`
+/// (`utp`: TCP tamamen kapalı; `both`: ikisi yarışır), `AKIS_REAL_SECS` (varsayılan 60).
+/// 50 MB inince ya da süre dolunca torrent dosyalarıyla silinir. Eş adresleri yazılmaz.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "internete çıkar; elle çalıştırılır"]
+async fn real_peers_smoke() {
+    let (Ok(torrent), Ok(dir)) = (
+        std::env::var("AKIS_REAL_TORRENT"),
+        std::env::var("AKIS_REAL_DIR"),
+    ) else {
+        eprintln!("AKIS_REAL_TORRENT ve AKIS_REAL_DIR verilmedi; atlandı");
+        return;
+    };
+    let utp_only = std::env::var("AKIS_REAL_MODE").as_deref() == Ok("utp");
+    let secs: u64 = std::env::var("AKIS_REAL_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60);
+    let dir = PathBuf::from(dir);
+    let store = Arc::new(Store::in_memory().unwrap());
+    let m = Manager::new(store, dir.clone()).unwrap();
+    m.set_bt_hooks(BtHooks {
+        tcp_disabled: utp_only,
+        ..Default::default()
+    });
+    m.set_torrent_settings(TorrentSettings {
+        public_trackers: Vec::new(),
+        // DHT uTP ile aynı UDP soketini kullanır; tracker erişilemezse eşleri o bulur.
+        dht_enabled: true,
+        incoming_enabled: false,
+        upnp_enabled: false,
+        utp_enabled: true,
+        seed_after_finish: false,
+        global_upload_limit_kib: Some(16),
+        ..Default::default()
+    })
+    .unwrap();
+    let opts = TorrentAddOptions {
+        save_dir: Some(dir.clone()),
+        ..Default::default()
+    };
+    // `magnet:` verilirse üst veri de eşlerden gelir (WebSeed adresleri .torrent'te kalır).
+    let r = if torrent.starts_with("magnet:") {
+        m.add_magnet(&torrent, opts).unwrap()
+    } else {
+        m.add_torrent_bytes(&fs::read(&torrent).unwrap(), opts)
+            .unwrap()
+    };
+    m.run_torrent_engine();
+    let t0 = Instant::now();
+    let mut best = (0usize, 0usize);
+    let mut clients = std::collections::BTreeSet::new();
+    let mut last_print = Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let t = rec(&m, r.id);
+        let utp = t.peers.iter().filter(|p| p.transport == "uTP").count();
+        let tcp = t.peers.iter().filter(|p| p.transport == "TCP").count();
+        if utp + tcp > best.0 + best.1 {
+            best = (utp, tcp);
+        }
+        for p in t.peers.iter().filter(|p| !p.transport.is_empty()) {
+            clients.insert(format!(
+                "{} ({})",
+                p.client.split_whitespace().next().unwrap_or("?"),
+                p.transport
+            ));
+        }
+        let done = t.downloaded_bytes >= 50 * 1_000_000 || t0.elapsed().as_secs() >= secs;
+        if last_print.elapsed() >= Duration::from_secs(5) || done {
+            last_print = Instant::now();
+            let down: u64 = t.peers.iter().map(|p| p.down_bps).sum();
+            eprintln!(
+                "GERCEK {:>3}s  {:>6.1} MB  {:>7.1} KB/s  bağlı uTP {utp} TCP {tcp}  hata {:?}",
+                t0.elapsed().as_secs(),
+                t.downloaded_bytes as f64 / 1e6,
+                down as f64 / 1024.0,
+                t.error
+            );
+        }
+        if done {
+            for tr in &t.trackers {
+                eprintln!(
+                    "GERCEK tracker: {} · tohum {:?} · eş {} · hata {:?}",
+                    tr.status, tr.seeders, tr.peers, tr.last_error
+                );
+            }
+            if utp_only && t.downloaded_bytes == 0 {
+                utp_probe(&t).await;
+            }
+            eprintln!("GERCEK en çok eş: uTP {} TCP {}", best.0, best.1);
+            eprintln!("GERCEK istemciler: {clients:?}");
+            if utp_only {
+                assert!(
+                    t.downloaded_bytes > 0,
+                    "uTP ile gerçek eşlerden veri gelmedi"
+                );
+            }
+            break;
+        }
+    }
+    m.delete_torrent(r.id, true).unwrap();
+}
+
+/// Teşhis: tracker'ın verdiği eşlere motor dışında doğrudan uTP ile bağlanır; sonuç türlerini sayar.
+async fn utp_probe(t: &TorrentRecord) {
+    use akis_core::manager::bt_utp::UtpSocket;
+    let addrs: Vec<SocketAddr> = t
+        .peers
+        .iter()
+        .filter_map(|p| format!("{}:{}", p.ip, p.port).parse().ok())
+        .filter(|a: &SocketAddr| a.is_ipv4())
+        .take(30)
+        .collect();
+    let sock = UtpSocket::bind("0.0.0.0:0".parse().unwrap()).await.unwrap();
+    let mut tasks = Vec::new();
+    for a in addrs {
+        let sock = sock.clone();
+        tasks.push(tokio::spawn(async move {
+            match tokio::time::timeout(Duration::from_secs(8), sock.connect(a)).await {
+                Err(_) => "zaman aşımı".to_string(),
+                Ok(Err(e)) => format!("hata: {e}"),
+                Ok(Ok(_)) => "bağlandı".to_string(),
+            }
+        }));
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for t in tasks {
+        *counts.entry(t.await.unwrap()).or_default() += 1;
+    }
+    eprintln!("GERCEK doğrudan uTP denemesi: {counts:?}");
+}

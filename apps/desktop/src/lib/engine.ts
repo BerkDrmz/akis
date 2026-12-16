@@ -462,6 +462,8 @@ export interface TorrentPeer {
   down_bps: number;
   up_bps: number;
   progress: number;
+  /** "TCP", "uTP", WebSeed için "HTTP"; bağlanılmamış eşte boş. */
+  transport?: string;
 }
 
 export interface TorrentRecord {

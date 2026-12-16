@@ -98,6 +98,10 @@ trait PeerIo: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> PeerIo for T {}
 type PeerStream = Box<dyn PeerIo>;
 
+/// Eş listesinde gösterilen taşıma adı.
+const TCP: &str = "TCP";
+const UTP: &str = "uTP";
+
 /// Port açma (NAT-PMP / PCP) görevi ve durumu.
 #[derive(Default)]
 struct NatSlot {
@@ -317,6 +321,8 @@ struct PeerView {
     web: Option<String>,
     web_total: u64,
     web_sample: u64,
+    /// `TCP` ya da `uTP` (WebSeed'de boş).
+    transport: &'static str,
 }
 
 struct State {
@@ -1128,6 +1134,7 @@ fn peer_list(st: &State) -> Vec<TorrentPeer> {
                     down_bps: p.down_bps,
                     up_bps: 0,
                     progress: 1.0,
+                    transport: "HTTP".into(),
                 });
             }
             let a = p.addr?;
@@ -1142,6 +1149,7 @@ fn peer_list(st: &State) -> Vec<TorrentPeer> {
                 down_bps: p.down_bps,
                 up_bps: p.up_bps,
                 progress: (p.have as f32 / n as f32).min(1.0),
+                transport: p.transport.into(),
             })
         })
         .collect();
@@ -1330,6 +1338,7 @@ impl Manager {
                                     down_bps: 0,
                                     up_bps: 0,
                                     progress: 0.0,
+                                    transport: String::new(),
                                 });
                             }
                         }
@@ -1507,7 +1516,7 @@ impl Manager {
             tokio::spawn(async move {
                 while let Some((stream, peer)) = rx.recv().await {
                     let me = me.clone();
-                    tokio::spawn(async move { me.bt_incoming(Box::new(stream), peer).await });
+                    tokio::spawn(async move { me.bt_incoming(Box::new(stream), peer, UTP).await });
                 }
             })
             .abort_handle()
@@ -1557,14 +1566,19 @@ impl Manager {
                 };
                 let me = me.clone();
                 let _ = s.set_nodelay(true);
-                tokio::spawn(async move { me.bt_incoming(Box::new(s), peer).await });
+                tokio::spawn(async move { me.bt_incoming(Box::new(s), peer, TCP).await });
             }
         });
         *self.bt.listener.lock().unwrap() = Some((addr, h.abort_handle()));
         Some(addr)
     }
 
-    async fn bt_incoming(self: Arc<Self>, mut s: PeerStream, peer: SocketAddr) {
+    async fn bt_incoming(
+        self: Arc<Self>,
+        mut s: PeerStream,
+        peer: SocketAddr,
+        transport: &'static str,
+    ) {
         let mut raw = [0u8; 68];
         if tokio::time::timeout(HANDSHAKE_TIMEOUT, s.read_exact(&mut raw))
             .await
@@ -1601,7 +1615,7 @@ impl Manager {
             sess.book.lock().unwrap().closed(peer);
             return;
         }
-        run_peer(sess, self, s, peer, hs).await;
+        run_peer(sess, self, s, peer, hs, transport).await;
     }
 
     async fn ensure_dht(self: &Arc<Self>, port: u16) -> Option<Arc<Dht>> {
@@ -2034,6 +2048,9 @@ async fn connector_loop(s: Arc<Session>, mgr: Arc<Manager>) {
     }
 }
 
+/// El sıkışmış eş akışı ve taşıması.
+type Connected = (PeerStream, Handshake, &'static str);
+
 /// BitTorrent el sıkışması: kendi el sıkışmamızı gönderir, karşınınkini okuyup denetler.
 async fn handshake_out<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
@@ -2058,7 +2075,7 @@ async fn handshake_out<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(hs)
 }
 
-async fn connect_tcp(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshake), String> {
+async fn connect_tcp(s: &Session, a: SocketAddr) -> Result<Connected, String> {
     if s.hooks.tcp_disabled {
         return Err("TCP kapalı".into());
     }
@@ -2077,10 +2094,10 @@ async fn connect_tcp(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshak
     .map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     let hs = handshake_out(&mut stream, s).await?;
-    Ok((Box::new(stream), hs))
+    Ok((Box::new(stream), hs, TCP))
 }
 
-async fn connect_utp(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshake), String> {
+async fn connect_utp(s: &Session, a: SocketAddr) -> Result<Connected, String> {
     // Ayar sürerken kapatılırsa yeni giden uTP bağlantısı açılmaz.
     let Some(u) = s.utp.as_ref().filter(|_| s.cfg.read().unwrap().utp_enabled) else {
         return Err("uTP kapalı".into());
@@ -2090,11 +2107,11 @@ async fn connect_utp(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshak
         .map_err(|_| "uTP bağlantı zaman aşımı".to_string())?
         .map_err(|e| e.to_string())?;
     let hs = handshake_out(&mut stream, s).await?;
-    Ok((Box::new(stream), hs))
+    Ok((Box::new(stream), hs, UTP))
 }
 
 /// TCP ve uTP aynı anda denenir; önce el sıkışan kullanılır, öteki bırakılır (uTP'de FIN gider).
-async fn connect_any(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshake), String> {
+async fn connect_any(s: &Session, a: SocketAddr) -> Result<Connected, String> {
     let tcp = connect_tcp(s, a);
     let utp = connect_utp(s, a);
     tokio::pin!(tcp, utp);
@@ -2125,7 +2142,7 @@ async fn connect_any(s: &Session, a: SocketAddr) -> Result<(PeerStream, Handshak
 async fn connect_peer(s: Arc<Session>, mgr: Arc<Manager>, a: SocketAddr) {
     let res = connect_any(&s, a).await;
     match res {
-        Ok((stream, hs)) => {
+        Ok((stream, hs, transport)) => {
             {
                 let mut book = s.book.lock().unwrap();
                 book.connecting = book.connecting.saturating_sub(1);
@@ -2137,7 +2154,7 @@ async fn connect_peer(s: Arc<Session>, mgr: Arc<Manager>, a: SocketAddr) {
                     k.fails = 0;
                 }
             }
-            run_peer(s, mgr, stream, a, hs).await;
+            run_peer(s, mgr, stream, a, hs, transport).await;
         }
         Err(e) => {
             let mut book = s.book.lock().unwrap();
@@ -2867,13 +2884,14 @@ async fn run_peer(
     stream: PeerStream,
     addr: SocketAddr,
     hs: Handshake,
+    transport: &'static str,
 ) {
     let key = {
         let mut b = s.book.lock().unwrap();
         b.next_key += 1;
         b.next_key
     };
-    let result = peer_session(&s, &mgr, stream, addr, hs, key).await;
+    let result = peer_session(&s, &mgr, stream, addr, hs, key, transport).await;
     if let Err(e) = &result {
         log::debug!("torrent #{} eş {addr}: {e}", s.id);
     }
@@ -2887,6 +2905,7 @@ async fn peer_session(
     addr: SocketAddr,
     hs: Handshake,
     key: u64,
+    transport: &'static str,
 ) -> Result<(), String> {
     let (rd, mut wr) = tokio::io::split(stream);
     let (tx, mut rx) = mpsc::channel::<Message>(256);
@@ -2936,6 +2955,7 @@ async fn peer_session(
         PeerView {
             addr: Some(addr),
             client: p.client.clone(),
+            transport,
             ..Default::default()
         },
     );

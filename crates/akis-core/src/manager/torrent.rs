@@ -140,6 +140,9 @@ pub struct TorrentPeer {
     pub down_bps: u64,
     pub up_bps: u64,
     pub progress: f32,
+    /// `TCP`, `uTP`, WebSeed için `HTTP`; tracker'dan gelip bağlanılmamış eşte boş.
+    #[serde(default)]
+    pub transport: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

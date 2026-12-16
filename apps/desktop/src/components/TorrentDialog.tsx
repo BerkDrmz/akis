@@ -616,7 +616,10 @@ export function TorrentDialog({
                         active.peers.map((p) => (
                           <div key={`${p.ip}:${p.port}`} className="flex items-center justify-between py-1.5 font-mono">
                             <span>{p.port ? `${p.ip}:${p.port}` : p.ip}</span>
-                            <span className="text-muted-foreground">{p.client}</span>
+                            <span className="text-muted-foreground">
+                              {p.client}
+                              {p.transport ? <span className="ml-1.5 text-[10px] uppercase tracking-wide opacity-70">{p.transport}</span> : null}
+                            </span>
                             <span className="tabular-nums text-muted-foreground">
                               ↓ {formatBytes(p.down_bps)}/s · ↑ {formatBytes(p.up_bps)}/s
                             </span>
