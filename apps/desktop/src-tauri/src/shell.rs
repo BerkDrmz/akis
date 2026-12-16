@@ -131,6 +131,41 @@ pub fn watch_minimize(app: &AppHandle) {
     unsafe { mac_minimize::install(app, ptr) };
 }
 
+/// Normal açılışta (`/startup` değil) ana pencere ilk 5 sn içinde simge durumuna düşer ama bunu
+/// ne kullanıcı ne Akış yaptıysa (`miniaturize:` çağrılmadı: sarı düğme, ⌘M, çift tıklama ve
+/// koddaki küçültme hep oradan geçer) pencere geri getirilir ve günlüğe yazılır. Yeni derlenen
+/// paketin ilk açılışında pencere bir kez Dock'ta açılmıştı; neden bulunamadı (uçtan uca 8).
+#[cfg(target_os = "macos")]
+pub fn guard_launch_minimize(app: &AppHandle) {
+    let start = mac_minimize::calls();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if mac_minimize::calls() != start {
+                return;
+            }
+            let Some(w) = app.get_webview_window("main") else {
+                return;
+            };
+            if w.is_minimized().unwrap_or(false) {
+                log::warn!(
+                    target: "akis",
+                    "ana pencere açılışta kendiliğinden simge durumuna düştü; geri getirildi"
+                );
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+                return;
+            }
+        }
+    });
+}
+
+/// Diğer sistemlerde kullanıcının küçültmesi ayırt edilemiyor; dokunulmaz.
+#[cfg(not(target_os = "macos"))]
+pub fn guard_launch_minimize(_app: &AppHandle) {}
+
 #[cfg(target_os = "macos")]
 mod mac_minimize {
     use std::ffi::c_void;
@@ -148,13 +183,23 @@ mod mac_minimize {
     /// edilen pencere yeniden kurulunca yeni adres yazılır.
     static MAIN: AtomicUsize = AtomicUsize::new(0);
     static ORIGINAL: OnceLock<Imp> = OnceLock::new();
+    /// Ana pencerenin `miniaturize:` çağrı sayısı (`guard_launch_minimize`).
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn calls() -> usize {
+        CALLS.load(Ordering::SeqCst)
+    }
 
     unsafe extern "C-unwind" fn miniaturize(
         this: *mut AnyObject,
         cmd: Sel,
         sender: *mut AnyObject,
     ) {
-        if MAIN.load(Ordering::SeqCst) == this as usize
+        let main = MAIN.load(Ordering::SeqCst) == this as usize;
+        if main {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+        }
+        if main
             && let Some(app) = APP.get()
             && super::wants_tray(app)
         {
@@ -173,6 +218,13 @@ mod mac_minimize {
     /// # Safety
     /// `window` canlı bir `NSWindow` olmalı; ana iş parçacığında çağrılmalı.
     pub unsafe fn install(app: &AppHandle, window: *mut c_void) {
+        // macOS ana pencerenin durumunu (simge durumu dahil) kaydedip sonraki açılışta geri
+        // yüklemesin: konum ve boyutu Akış kendisi saklar (`winstate`).
+        // SAFETY: işaretçi canlı bir `NSWindow`; `setRestorable:` BOOL alır.
+        unsafe {
+            let w = &*(window as *const AnyObject);
+            let _: () = objc2::msg_send![w, setRestorable: false];
+        }
         if ORIGINAL.get().is_some() {
             // Yöntem zaten değiştirildi (aynı sınıf): yalnızca yeni ana pencere.
             MAIN.store(window as usize, Ordering::SeqCst);

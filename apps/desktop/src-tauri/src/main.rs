@@ -532,7 +532,13 @@ fn run_command(app: &AppHandle, cmd: switches::Command, first_launch: bool) {
         // Çalışan örnek olduğu gibi kalır. İlk açılışta pencere gösterilmez: menü çubuğunda
         // sürme açıksa gizli kalır (P01), değilse Dock'ta simge durumunda bekler.
         if first_launch && let Some(w) = window {
-            if m.preferences().close_to_tray {
+            let tray = m.preferences().close_to_tray;
+            log::info!(
+                target: "akis",
+                "/startup ile açılış: pencere {}",
+                if tray { "gizli (menü çubuğunda)" } else { "Dock'ta simge durumunda" }
+            );
+            if tray {
                 // Gizli kalır; "Dock simgesini gizle" açıksa Dock'ta da görünmez.
                 shell::hide_main(app);
             } else {
@@ -730,6 +736,7 @@ fn main() {
             // `/exit`te hiç görünmesin diye burada açılır.
             if !cmd.startup && !cmd.exit {
                 shell::show_main(app.handle());
+                shell::guard_launch_minimize(app.handle());
                 drop_target::maybe_reopen(app.handle());
             }
             perf::mark("setup");
