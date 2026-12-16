@@ -163,12 +163,171 @@ struct ActivePairing {
     expires_at: i64,
 }
 
+/// Yarım kalmış gelen dosya. `.akis-incoming/<kimlik>.json` olarak `.part` dosyasının yanında
+/// durur; alıcı yeniden başlasa da gönderen kaldığı yerden sürer.
+#[derive(Clone, Serialize, Deserialize)]
 struct PartialTransfer {
     filename: String,
     total_size: u64,
     expected_sha256: String,
-    part_path: PathBuf,
+    /// Aktarımı başlatan eşleşmiş cihaz; başka cihaz bu dosyaya yazamaz.
+    device_id: String,
     received: u64,
+    #[serde(skip)]
+    part_path: PathBuf,
+}
+
+/// Bu kadar süredir dokunulmamış yarım gelen dosyalar sunucu açılırken silinir.
+const INCOMING_STALE_SECS: u64 = 7 * 24 * 3600;
+
+fn transfer_meta_path(dir: &Path, tx_id: &str) -> PathBuf {
+    dir.join(format!("{tx_id}.json"))
+}
+
+/// Diskteki yarım aktarım; alınan bayt `.part` dosyasının boyunu aşmaz.
+fn load_transfer(dir: &Path, tx_id: &str) -> Option<PartialTransfer> {
+    let raw = fs::read(transfer_meta_path(dir, tx_id)).ok()?;
+    let mut t: PartialTransfer = serde_json::from_slice(&raw).ok()?;
+    t.part_path = dir.join(format!("{tx_id}.part"));
+    let on_disk = fs::metadata(&t.part_path).map(|m| m.len()).unwrap_or(0);
+    t.received = t.received.min(on_disk).min(t.total_size);
+    Some(t)
+}
+
+fn save_transfer(dir: &Path, tx_id: &str, t: &PartialTransfer) -> Result<(), String> {
+    let path = transfer_meta_path(dir, tx_id);
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_vec(t).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// Uzun süredir sürdürülmeyen yarım gelen dosyaları siler.
+fn prune_incoming(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let now = SystemTime::now();
+    for e in rd.flatten() {
+        let p = e.path();
+        let ours = matches!(
+            p.extension().and_then(|x| x.to_str()),
+            Some("part" | "json" | "tmp")
+        );
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|d| d.as_secs() > INCOMING_STALE_SECS);
+        if ours && old {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+
+/// Gelen parçanın sonucu.
+enum ChunkOutcome {
+    Partial(u64),
+    Complete(PartialTransfer),
+}
+
+struct ChunkHeader<'a> {
+    tx_id: &'a str,
+    device_id: &'a str,
+    filename: &'a str,
+    total_size: u64,
+    offset: u64,
+    expected_sha256: &'a str,
+}
+
+/// Parçayı yerine yazar. Parça boşluk bırakamaz (`offset` alınan bayttan büyük olamaz) ve
+/// dosya boyunu aşamaz; başka bir dosyanın ya da cihazın aktarımına yazılamaz. Hata:
+/// `(HTTP kodu, JSON)`; 409 yanıtı göndericinin süreceği `received_bytes` değerini taşır.
+fn accept_chunk(
+    dir: &Path,
+    cache: &mut HashMap<String, PartialTransfer>,
+    h: &ChunkHeader<'_>,
+    body: &[u8],
+) -> Result<ChunkOutcome, (u16, Value)> {
+    let end = h.offset.checked_add(body.len() as u64);
+    if end.is_none_or(|e| e > h.total_size) {
+        return Err((
+            400,
+            json!({ "error": "chunk exceeds file size", "total_size": h.total_size }),
+        ));
+    }
+    let end = end.unwrap_or_default();
+    let existing = cache
+        .remove(h.tx_id)
+        .or_else(|| load_transfer(dir, h.tx_id));
+    let same = |t: &PartialTransfer| {
+        t.device_id == h.device_id
+            && t.total_size == h.total_size
+            && t.filename == h.filename
+            && t.expected_sha256 == h.expected_sha256
+    };
+    let (mut tr, fresh) = match existing {
+        Some(t) if same(&t) => (t, false),
+        Some(t) if h.offset > 0 => {
+            cache.insert(h.tx_id.to_string(), t);
+            return Err((
+                409,
+                json!({ "error": "transfer mismatch", "received_bytes": 0 }),
+            ));
+        }
+        _ if h.offset > 0 => {
+            return Err((
+                409,
+                json!({ "error": "unknown transfer", "received_bytes": 0 }),
+            ));
+        }
+        _ => (
+            PartialTransfer {
+                filename: h.filename.to_string(),
+                total_size: h.total_size,
+                expected_sha256: h.expected_sha256.to_string(),
+                device_id: h.device_id.to_string(),
+                received: 0,
+                part_path: dir.join(format!("{}.part", h.tx_id)),
+            },
+            true,
+        ),
+    };
+    if h.offset > tr.received {
+        let received = tr.received;
+        cache.insert(h.tx_id.to_string(), tr);
+        return Err((
+            409,
+            json!({ "error": "gap in transfer", "received_bytes": received }),
+        ));
+    }
+    let write = (|| -> Result<(), String> {
+        let mut f = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(fresh)
+            .open(&tr.part_path)
+            .map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::Start(h.offset))
+            .map_err(|e| e.to_string())?;
+        f.write_all(body).map_err(|e| e.to_string())?;
+        f.flush().map_err(|e| e.to_string())
+    })();
+    if let Err(e) = write {
+        if !fresh {
+            cache.insert(h.tx_id.to_string(), tr);
+        }
+        return Err((500, json!({ "error": e })));
+    }
+    tr.received = tr.received.max(end);
+    if tr.received >= tr.total_size {
+        let _ = fs::remove_file(transfer_meta_path(dir, h.tx_id));
+        return Ok(ChunkOutcome::Complete(tr));
+    }
+    save_transfer(dir, h.tx_id, &tr).map_err(|e| (500, json!({ "error": e })))?;
+    let received = tr.received;
+    cache.insert(h.tx_id.to_string(), tr);
+    Ok(ChunkOutcome::Partial(received))
 }
 
 #[derive(Clone)]
@@ -597,6 +756,7 @@ impl Manager {
             active: false,
             active_until: 0,
         }));
+        prune_incoming(&self.default_dir.join(".akis-incoming"));
         let transfers: Arc<Mutex<HashMap<String, PartialTransfer>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
@@ -942,6 +1102,7 @@ pub async fn send_file_chunked(
 
     let mut buf = vec![0u8; SEND_CHUNK_BYTES];
     let mut last_path: Option<String> = None;
+    let mut resyncs = 0;
     loop {
         let n = f
             .read(&mut buf)
@@ -963,6 +1124,19 @@ pub async fn send_file_chunked(
             .map_err(|e| ManagerError::Refused(format!("Parça gönderimi başarısız: {e}")))?;
         let st = resp.status();
         let txt = resp.text().await.unwrap_or_default();
+        // Alıcı başka bir yerde duruyorsa (ör. yeniden başladı) bildirdiği bayttan sür.
+        if st.as_u16() == 409
+            && resyncs < 3
+            && let Ok(v) = serde_json::from_str::<Value>(&txt)
+            && let Some(at) = v.get("received_bytes").and_then(|x| x.as_u64())
+            && at <= total_size
+        {
+            resyncs += 1;
+            offset = at;
+            f.seek(SeekFrom::Start(offset))
+                .map_err(|e| ManagerError::Refused(e.to_string()))?;
+            continue;
+        }
         if !st.is_success() {
             return Err(ManagerError::Refused(format!(
                 "Dosya aktarımı reddedildi ({st}): {txt}"
@@ -1274,12 +1448,19 @@ async fn handle_remote_conn(
     if method == "GET"
         && let Some(tx_id) = path.strip_prefix("/api/file/")
     {
-        let received = transfers
-            .lock()
-            .unwrap()
-            .get(tx_id)
-            .map(|t| t.received)
-            .unwrap_or(0);
+        let incoming_dir = mgr.default_dir.join(".akis-incoming");
+        let received = {
+            let mut map = transfers.lock().unwrap();
+            if !map.contains_key(tx_id)
+                && let Some(t) = load_transfer(&incoming_dir, tx_id)
+            {
+                map.insert(tx_id.to_string(), t);
+            }
+            map.get(tx_id)
+                .filter(|t| t.device_id == device.id)
+                .map(|t| t.received)
+                .unwrap_or(0)
+        };
         write_json(
             &mut stream,
             200,
@@ -1324,95 +1505,77 @@ async fn handle_remote_conn(
             write_json(&mut stream, 500, &json!({ "error": e.to_string() })).await;
             return Ok(());
         }
-        let part_path = incoming_dir.join(format!("{tx_id}.part"));
-
-        let write_res = (|| -> Result<u64, String> {
-            let mut f = OpenOptions::new()
-                .create(true)
-                .read(true)
-                .write(true)
-                .truncate(false)
-                .open(&part_path)
-                .map_err(|e| e.to_string())?;
-            f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-            f.write_all(&body).map_err(|e| e.to_string())?;
-            f.flush().map_err(|e| e.to_string())?;
-            Ok(offset + body.len() as u64)
-        })();
-
-        let received = match write_res {
-            Ok(r) => r,
-            Err(e) => {
-                write_json(&mut stream, 500, &json!({ "error": e })).await;
+        let outcome = {
+            let mut map = transfers.lock().unwrap();
+            accept_chunk(
+                &incoming_dir,
+                &mut map,
+                &ChunkHeader {
+                    tx_id: &tx_id,
+                    device_id: &device.id,
+                    filename: &filename,
+                    total_size,
+                    offset,
+                    expected_sha256: &expected_sha,
+                },
+                &body,
+            )
+        };
+        let received = match outcome {
+            Err((code, v)) => {
+                write_json(&mut stream, code, &v).await;
                 return Ok(());
             }
-        };
-
-        {
-            let mut map = transfers.lock().unwrap();
-            let entry = map.entry(tx_id.clone()).or_insert_with(|| PartialTransfer {
-                filename: filename.clone(),
-                total_size,
-                expected_sha256: expected_sha.clone(),
-                part_path: part_path.clone(),
-                received: 0,
-            });
-            entry.received = entry.received.max(received);
-        }
-
-        if received >= total_size {
-            let entry = transfers.lock().unwrap().remove(&tx_id);
-            let Some(tr) = entry else {
-                write_json(&mut stream, 500, &json!({ "error": "transfer state lost" })).await;
-                return Ok(());
-            };
-            // Tam dosya SHA-256 doğrulaması.
-            if !tr.expected_sha256.is_empty() {
-                let mut h = Sha256::new();
-                if let Ok(mut f) = fs::File::open(&tr.part_path) {
-                    let mut b = vec![0u8; 64 * 1024];
-                    while let Ok(n) = f.read(&mut b) {
-                        if n == 0 {
-                            break;
+            Ok(ChunkOutcome::Partial(r)) => r,
+            Ok(ChunkOutcome::Complete(tr)) => {
+                // Tam dosya SHA-256 doğrulaması.
+                if !tr.expected_sha256.is_empty() {
+                    let mut h = Sha256::new();
+                    if let Ok(mut f) = fs::File::open(&tr.part_path) {
+                        let mut b = vec![0u8; 64 * 1024];
+                        while let Ok(n) = f.read(&mut b) {
+                            if n == 0 {
+                                break;
+                            }
+                            h.update(&b[..n]);
                         }
-                        h.update(&b[..n]);
                     }
-                }
-                let actual = hex::encode(h.finalize());
-                if !constant_time_eq(&actual, &tr.expected_sha256) {
-                    let _ = fs::remove_file(&tr.part_path);
-                    write_json(
+                    let actual = hex::encode(h.finalize());
+                    if !constant_time_eq(&actual, &tr.expected_sha256) {
+                        let _ = fs::remove_file(&tr.part_path);
+                        write_json(
                         &mut stream,
                         422,
                         &json!({ "error": "sha256 mismatch", "expected": tr.expected_sha256, "actual": actual }),
                     )
                     .await;
-                    return Ok(());
+                        return Ok(());
+                    }
                 }
-            }
-            let _ = fs::create_dir_all(&mgr.default_dir);
-            let final_path = unique_dest(&mgr.default_dir, &tr.filename);
-            if let Err(e) = fs::rename(&tr.part_path, &final_path) {
-                let _ = fs::copy(&tr.part_path, &final_path);
-                let _ = fs::remove_file(&tr.part_path);
-                if !final_path.is_file() {
-                    write_json(&mut stream, 500, &json!({ "error": e.to_string() })).await;
-                    return Ok(());
+                let _ = fs::create_dir_all(&mgr.default_dir);
+                let final_path = unique_dest(&mgr.default_dir, &tr.filename);
+                if let Err(e) = fs::rename(&tr.part_path, &final_path) {
+                    let _ = fs::copy(&tr.part_path, &final_path);
+                    let _ = fs::remove_file(&tr.part_path);
+                    if !final_path.is_file() {
+                        write_json(&mut stream, 500, &json!({ "error": e.to_string() })).await;
+                        return Ok(());
+                    }
                 }
+                write_json(
+                    &mut stream,
+                    200,
+                    &json!({
+                        "complete": true,
+                        "transfer_id": tx_id,
+                        "path": final_path.to_string_lossy(),
+                        "bytes": tr.total_size,
+                    }),
+                )
+                .await;
+                return Ok(());
             }
-            write_json(
-                &mut stream,
-                200,
-                &json!({
-                    "complete": true,
-                    "transfer_id": tx_id,
-                    "path": final_path.to_string_lossy(),
-                    "bytes": tr.total_size,
-                }),
-            )
-            .await;
-            return Ok(());
-        }
+        };
 
         write_json(
             &mut stream,

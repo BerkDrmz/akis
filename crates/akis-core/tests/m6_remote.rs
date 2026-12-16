@@ -270,3 +270,147 @@ async fn n01_remote_transport_is_tls_and_pairing_pins_the_certificate() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// N03: yarım gelen dosya alıcı yeniden başlayınca kaybolmaz; parça boşluk bırakamaz, dosya
+/// boyunu aşamaz ve başka bir cihazın aktarımına yazılamaz; eski yarım dosyalar temizlenir.
+#[tokio::test]
+async fn n03_incoming_transfer_survives_receiver_restart_and_rejects_bad_chunks() {
+    let dir = std::env::temp_dir().join(format!("akis-m6-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".akis-incoming")).unwrap();
+    // Sekiz gün önce bırakılmış yarım dosya: sunucu açılırken silinmeli.
+    let stale = dir.join(".akis-incoming/tx-eski.part");
+    std::fs::write(&stale, b"eski").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&stale)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 86400))
+        .unwrap();
+
+    let receiver = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
+    let srv = receiver.start_remote_server("127.0.0.1", 0).await.unwrap();
+    assert!(!stale.exists(), "eski yarım dosya silinmeli");
+
+    let http = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let pair = |base: String, code: String, name: &'static str| {
+        let http = http.clone();
+        async move {
+            let v: serde_json::Value = http
+                .post(format!("{base}/api/pair"))
+                .body(serde_json::json!({ "code": code, "name": name }).to_string())
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .map(|t| serde_json::from_str(&t).unwrap())
+                .unwrap();
+            v["token"].as_str().unwrap().to_string()
+        }
+    };
+    let base = format!("https://{}", srv.addr);
+    let tok_a = pair(base.clone(), srv.generate_pairing_code(None).code, "A").await;
+    let tok_b = pair(base.clone(), srv.generate_pairing_code(None).code, "B").await;
+
+    let data: Vec<u8> = (0..(2 * SEND_CHUNK_BYTES + 100))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let sha = hex::encode(Sha256::digest(&data));
+    let tx = format!("tx-{}", &sha[..16]);
+    let total = data.len() as u64;
+    let post = |base: String, tok: String, off: usize, len: usize| {
+        let http = http.clone();
+        // Dosya sonunu aşan kısım sıfırla doldurulur (boyu aşan parça denemesi için).
+        let mut body = data[off.min(data.len())..(off + len).min(data.len())].to_vec();
+        body.resize(len, 0);
+        let (tx, sha) = (tx.clone(), sha.clone());
+        async move {
+            let r = http
+                .post(format!("{base}/api/file"))
+                .header("Authorization", format!("Bearer {tok}"))
+                .header("X-Transfer-Id", tx)
+                .header("X-File-Name", "buyuk.bin")
+                .header("X-Total-Size", total.to_string())
+                .header("X-Chunk-Offset", off.to_string())
+                .header("X-File-Sha256", sha)
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            let code = r.status().as_u16();
+            (
+                code,
+                serde_json::from_str::<serde_json::Value>(&r.text().await.unwrap_or_default())
+                    .unwrap_or_default(),
+            )
+        }
+    };
+    let received = |base: String, tok: String| {
+        let http = http.clone();
+        let tx = tx.clone();
+        async move {
+            let v: serde_json::Value = http
+                .get(format!("{base}/api/file/{tx}"))
+                .header("Authorization", format!("Bearer {tok}"))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .map(|t| serde_json::from_str(&t).unwrap())
+                .unwrap();
+            v["received_bytes"].as_u64().unwrap()
+        }
+    };
+
+    // A ilk parçayı gönderir; boşluk bırakan ve boyu aşan parça reddedilir.
+    let (code, _) = post(base.clone(), tok_a.clone(), 0, SEND_CHUNK_BYTES).await;
+    assert_eq!(code, 202);
+    let (code, v) = post(base.clone(), tok_a.clone(), 2 * SEND_CHUNK_BYTES, 100).await;
+    assert_eq!(code, 409);
+    assert_eq!(v["received_bytes"].as_u64(), Some(SEND_CHUNK_BYTES as u64));
+    let (code, _) = post(base.clone(), tok_a.clone(), 2 * SEND_CHUNK_BYTES + 50, 100).await;
+    assert_eq!(code, 400, "dosya boyunu aşan parça");
+
+    // Alıcı yeniden başlar: devam bilgisi diskten okunur.
+    srv.stop();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let srv = receiver.start_remote_server("127.0.0.1", 0).await.unwrap();
+    let base = format!("https://{}", srv.addr);
+    assert_eq!(
+        received(base.clone(), tok_a.clone()).await,
+        SEND_CHUNK_BYTES as u64
+    );
+
+    // B aynı aktarımı göremez ve ortasına yazamaz.
+    assert_eq!(received(base.clone(), tok_b.clone()).await, 0);
+    let (code, _) = post(base.clone(), tok_b.clone(), SEND_CHUNK_BYTES, 10).await;
+    assert_eq!(code, 409);
+
+    // A kaldığı yerden bitirir; dosya bayt bayt aynı, yarım dosyalar temizlenmiş.
+    let (code, _) = post(
+        base.clone(),
+        tok_a.clone(),
+        SEND_CHUNK_BYTES,
+        SEND_CHUNK_BYTES,
+    )
+    .await;
+    assert_eq!(code, 202);
+    let (code, v) = post(base.clone(), tok_a.clone(), 2 * SEND_CHUNK_BYTES, 100).await;
+    assert_eq!(code, 200, "{v}");
+    let path = v["path"].as_str().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), data);
+    let left: Vec<_> = std::fs::read_dir(dir.join(".akis-incoming"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    srv.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
