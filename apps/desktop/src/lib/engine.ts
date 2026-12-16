@@ -305,6 +305,8 @@ export interface Preferences {
   server_time: boolean;
   /** Arayüz dili; "system": sistem dili Türkçeyse Türkçe, değilse İngilizce. */
   language: Language;
+  /** Şifresiz HTTP/FTP'ye izin (varsayılan kapalı). */
+  allow_insecure_http: boolean;
 }
 
 /** Güncelleme durumu (P06). */
@@ -849,9 +851,15 @@ export interface Inspection {
   resolved_by?: string | null;
 }
 export interface InspectError {
+  /** Arayüz dilinde açıklama. */
   message: string;
   login_required: boolean;
   user: string | null;
+  /** Bilgi alınamasa da adresten tahmin edilen klasör ve kategori. */
+  dir?: string | null;
+  category?: string | null;
+  /** Eklenip başlarken yeniden denenince geçebilir mi (ret kararlarında hayır). */
+  retryable?: boolean;
 }
 /** ZIP önizleme (A06): arşivdeki bir girdi. */
 export interface ZipEntry {

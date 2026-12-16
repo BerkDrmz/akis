@@ -2,6 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Uygulama Türkçe ve İngilizce (O05). Bildirilmezse macOS, menülere kendi eklediği öğeleri
+	     ("Minimize All", "Move & Resize" gibi) Türkçe sistemde de İngilizce gösterir. -->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>tr</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>tr</string>
+		<string>en</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Akış, torrent ayarlarında "Yönlendiricide port aç" açıksa yönlendiricinizi yerel ağda bulup port açmasını ister (UPnP).</string>
 </dict>

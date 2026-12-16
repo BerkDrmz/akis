@@ -188,6 +188,9 @@ pub struct Preferences {
     pub check_updates: bool,
     /// Arayüz dili; `system`: sistem dili Türkçeyse Türkçe, değilse İngilizce.
     pub language: Language,
+    /// Şifresiz HTTP (ve şifresiz FTP) bağlantılarına izin. Gizlilik: varsayılan kapalı; açıkken
+    /// aradaki herkes indirilen dosyayı görebilir ve değiştirebilir.
+    pub allow_insecure_http: bool,
 }
 
 /// Arayüz dili. Yalnızca Türkçe ve İngilizce.
@@ -274,6 +277,7 @@ impl Default for Preferences {
             mark_origin: true,
             server_time: false,
             language: Language::System,
+            allow_insecure_http: false,
         }
     }
 }
@@ -482,7 +486,7 @@ impl Manager {
             private_headers: Mutex::default(),
             zip_cancel: AtomicBool::new(false),
             events,
-            allow_insecure_http: AtomicBool::new(false),
+            allow_insecure_http: AtomicBool::new(prefs.allow_insecure_http),
             _owner: owner,
             network: RwLock::new(network),
             rules: RwLock::new(rules),
@@ -589,7 +593,14 @@ impl Manager {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty() && s.len() <= 64);
         self.store.set_setting(PREFS_KEY, &p)?;
-        *self.prefs.write().unwrap() = p;
+        let mut cur = self.prefs.write().unwrap();
+        // İzin yalnızca tercih değişince yazılır: CLI (`--allow-http`) ve testlerin açtığı izin,
+        // başka bir tercih kaydedilince ezilmez.
+        if cur.allow_insecure_http != p.allow_insecure_http {
+            self.allow_insecure_http
+                .store(p.allow_insecure_http, Ordering::Relaxed);
+        }
+        *cur = p;
         Ok(())
     }
 
@@ -775,7 +786,7 @@ impl Manager {
             "https" => Ok(url.into()),
             "http" if self.allow_insecure_http.load(Ordering::Relaxed) => Ok(url.into()),
             "http" => Err(ManagerError::Refused(
-                "Şifresiz HTTP varsayılan olarak kapalı; ayarlardan açılabilir.".into(),
+                "Şifresiz HTTP varsayılan olarak kapalı; Ayarlar > Bağlantılar ve site kuralları'ndan açılabilir.".into(),
             )),
             // ftp:// önce şifreli oturum dener; şifresiz sürmek ayrıca izne bağlı (ftp.rs).
             s if crate::ftp::is_ftp(s) && url.host_str().is_some_and(|h| !h.is_empty()) => {

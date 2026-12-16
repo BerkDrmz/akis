@@ -6,7 +6,7 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 
 | Alan | Varsayılan | Açılınca |
 |---|---|---|
-| Şifresiz HTTP, HTTPS → HTTP yönlendirme | Kapalı | Kayıtta "şifresiz" rozeti |
+| Şifresiz HTTP, HTTPS → HTTP yönlendirme | Kapalı | Ayarlar > Bağlantılar ve site kuralları'ndan, ne anlama geldiği yazılı bir anahtarla açılır (`Preferences::allow_insecure_http`); CLI'da `--allow-http`. Kayıtta "şifresiz" rozeti |
 | FTP (şifresiz) | Kapalı | Aynı |
 | Tarayıcı çerezi aktarımı | Kapalı | Eklenti `cookies` iznini o anda, gerekçesiyle ister |
 | Tarayıcıdan otomatik yakalama | Kapalı (sağ tık ile gönderme açık) | İzin verilen sitelerde, en küçük boyut ve tür kurallarıyla |

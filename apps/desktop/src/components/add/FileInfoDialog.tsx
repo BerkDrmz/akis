@@ -9,7 +9,7 @@ import { t } from "@/lib/i18n";
 import { categoryName, queueName } from "@/lib/names";
 import { DiskMeter, FileGlyph, FolderField, nameFromUrl, Note, Pill, Row, typeLabel } from "./parts";
 
-type Stage = { kind: "loading" } | { kind: "login"; user: string; error: string | null } | { kind: "failed"; error: string } | { kind: "ready"; ins: Inspection };
+type Stage = { kind: "loading" } | { kind: "login"; user: string; error: string | null } | { kind: "failed"; error: string; retryable: boolean } | { kind: "ready"; ins: Inspection };
 
 export interface FileInfoProps {
   url: string;
@@ -59,7 +59,13 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
       setTarget(ins.target);
     } catch (e) {
       if (isInspectError(e) && e.login_required) setStage({ kind: "login", user: e.user ?? "", error: null });
-      else setStage({ kind: "failed", error: errorText(e) });
+      else {
+        const ie = isInspectError(e) ? e : null;
+        setStage({ kind: "failed", error: errorText(e), retryable: ie?.retryable ?? true });
+        // Bilgi alınamasa da klasör ve kategori adresten tahmin edilir; pencere boş kalmaz.
+        if (ie?.dir) setDir((d) => d || ie.dir || "");
+        if (ie?.category) setCategory((c) => c || ie.category || "");
+      }
     }
   }
 
@@ -240,7 +246,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
         {stage.kind === "failed" && (
           <div className="grid gap-3">
             <Note tone="error">{t("Dosya bilgisi alınamadı:", "Couldn't get file info:")} {stage.error}</Note>
-            <p className="text-xs text-muted-foreground">{t("Yine de ekleyebilirsin; indirme başlarken yeniden denenir.", "You can still add it; it will be retried when the download starts.")}</p>
+            {stage.retryable && <p className="text-xs text-muted-foreground">{t("Yine de ekleyebilirsin; indirme başlarken yeniden denenir.", "You can still add it; it will be retried when the download starts.")}</p>}
           </div>
         )}
 
@@ -326,7 +332,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
           </label>
           {error && <span role="alert" className="w-full text-xs text-destructive">{error}</span>}
           <div className="flex items-center rounded-lg border border-border bg-background">
-            <Button type="button" variant="ghost" size="sm" className="rounded-r-none" disabled={stage.kind === "loading" || busy || !!target?.problem} onClick={() => submit(true)} title={t("Seçilen kuyruğa ekle, şimdi başlatma", "Add to the selected queue, don't start now")}>
+            <Button type="button" variant="ghost" size="sm" className="rounded-r-none" disabled={stage.kind === "loading" || (stage.kind === "failed" && !stage.retryable) || busy || !!target?.problem} onClick={() => submit(true)} title={t("Seçilen kuyruğa ekle, şimdi başlatma", "Add to the selected queue, don't start now")}>
               <Clock3 aria-hidden /> {t("Sonra", "Later")}
             </Button>
             <label htmlFor={ids.later} className="sr-only">{t("Kuyruk", "Queue")}</label>
@@ -336,7 +342,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
               ))}
             </select>
           </div>
-          <Button ref={startRef} type="button" size="sm" className="px-4" disabled={stage.kind === "loading" || busy || !!target?.problem} onClick={() => submit(false)} title={t("Hemen başlat (⌘↵)", "Start now (⌘↵)")}>
+          <Button ref={startRef} type="button" size="sm" className="px-4" disabled={stage.kind === "loading" || (stage.kind === "failed" && !stage.retryable) || busy || !!target?.problem} onClick={() => submit(false)} title={t("Hemen başlat (⌘↵)", "Start now (⌘↵)")}>
             {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />} {t("Başlat", "Start")}
           </Button>
         </footer>

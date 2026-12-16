@@ -30,36 +30,106 @@ use crate::{EVENT, Mgr, err};
 /// Bilgi sorgusu hatası: giriş isteniyorsa arayüz kullanıcı adı/parola alanlarını açar.
 #[derive(Debug, Serialize)]
 pub struct InspectError {
+    /// Arayüz dilinde, kullanıcıya gösterilecek açıklama.
     message: String,
     login_required: bool,
     user: Option<String>,
+    /// Bilgi alınamasa da adresten tahmin edilen klasör ve kategori (pencere boş kalmasın).
+    dir: Option<PathBuf>,
+    category: Option<String>,
+    /// Eklenip başlarken yeniden denenince geçebilir mi? Ret kararlarında (şifresiz HTTP gibi) hayır.
+    retryable: bool,
+    #[serde(skip)]
+    source: Source,
 }
 
 #[tauri::command]
 pub async fn inspect_link(
+    app: AppHandle,
     m: State<'_, Mgr>,
     url: String,
     name: Option<String>,
     settings: Option<DownloadSettings>,
 ) -> Result<Inspection, InspectError> {
-    m.inspect(
-        &url,
-        settings.unwrap_or_default(),
-        name.filter(|n| !n.trim().is_empty()),
-    )
-    .await
-    .map_err(InspectError::from)
+    let name = name.filter(|n| !n.trim().is_empty());
+    match m
+        .inspect(&url, settings.unwrap_or_default(), name.clone())
+        .await
+    {
+        Ok(ins) => Ok(ins),
+        Err(e) => {
+            let en = lang::is_en(&app);
+            let mut out = InspectError::from(e);
+            if !out.login_required {
+                out.message = inspect_message(&out.message, &out.source, &url, en);
+            }
+            let parsed = tauri::Url::parse(url.trim()).ok();
+            let cats = m.categories();
+            let cat = akis_core::categories::classify(&cats, name.as_deref(), parsed.as_ref());
+            let prefs = m.preferences();
+            out.dir = Some(
+                cat.filter(|_| prefs.category_folders)
+                    .and_then(|c| c.dir.clone())
+                    .unwrap_or_else(|| m.default_download_dir()),
+            );
+            out.category = cat.map(|c| c.id.clone());
+            Err(out)
+        }
+    }
+}
+
+/// Çekirdeğin Türkçe hata metni yerine, biliniyorsa açıklayıcının (§13 madde 10) arayüz
+/// dilindeki başlık ve açıklaması.
+fn inspect_message(raw: &str, source: &Source, url: &str, en: bool) -> String {
+    match source {
+        Source::Code(code) => {
+            let x = akis_core::explain::explain_in(*code, en);
+            format!("{}. {}", x.title, x.why)
+        }
+        Source::Insecure
+            if url
+                .trim_start()
+                .get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("http://")) =>
+        {
+            t(
+                en,
+                "Şifresiz HTTP bağlantıları kapalı. Ayarlar > Bağlantılar ve site kuralları'ndan açabilirsin.",
+                "Unencrypted HTTP links are turned off. You can allow them in Settings > Connections & site rules.",
+            )
+            .to_string()
+        }
+        _ => raw.to_string(),
+    }
+}
+
+/// Hata iletisinin çevrilebilmesi için nereden geldiği (serileştirilmez).
+#[derive(Debug, Default)]
+enum Source {
+    Code(akis_core::explain::Code),
+    Insecure,
+    #[default]
+    Other,
 }
 
 impl From<ManagerError> for InspectError {
     fn from(e: ManagerError) -> Self {
+        let source = match &e {
+            ManagerError::Download(d) => Source::Code(d.code()),
+            ManagerError::Refused(_) => Source::Insecure,
+            _ => Source::Other,
+        };
         InspectError {
             message: e.to_string(),
             login_required: matches!(e, ManagerError::LoginRequired(_)),
+            retryable: !matches!(e, ManagerError::Refused(_)),
             user: match e {
                 ManagerError::LoginRequired(u) => u,
                 _ => None,
             },
+            dir: None,
+            category: None,
+            source,
         }
     }
 }
@@ -299,11 +369,7 @@ pub async fn import_list(app: AppHandle) -> Result<Option<ImportedList>, String>
     let picked = app
         .dialog()
         .file()
-        .set_title(t(
-            en,
-            "İndirme listesini içe aktar",
-            "Import download list",
-        ))
+        .set_title(t(en, "İndirme listesini içe aktar", "Import download list"))
         .add_filter(
             t(en, "İndirme listesi", "Download list"),
             &["ef2", "txt", "lst", "csv"],
@@ -444,7 +510,10 @@ pub async fn grab_links(
 
 /// G06: Bağlantı listesini eşzamanlı HEAD yoklamalarıyla denetler.
 #[tauri::command]
-pub async fn check_grab_links(m: State<'_, Mgr>, urls: Vec<String>) -> Result<Vec<GrabCheck>, String> {
+pub async fn check_grab_links(
+    m: State<'_, Mgr>,
+    urls: Vec<String>,
+) -> Result<Vec<GrabCheck>, String> {
     let map = m.check_grab_links(urls.clone()).await;
     Ok(urls
         .into_iter()

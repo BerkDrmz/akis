@@ -26,7 +26,7 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
   const [hosts, setHosts] = useState<HostProfile[]>([]);
   const [editing, setEditing] = useState<{ index: number; site: string; draft: ConnectionDraft; certs: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const ids = { conns: useId(), more: useId(), mtime: useId(), site: useId(), dup: useId() };
+  const ids = { conns: useId(), more: useId(), mtime: useId(), http: useId(), site: useId(), dup: useId() };
 
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
@@ -111,6 +111,18 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
             <span>
               {t("Sürdürürken yalnızca değişiklik tarihi farklıysa dosyayı aynı say", "When resuming, treat the file as the same if only the modified date differs")}
               <span className="block text-xs text-muted-foreground">{t("Boyut ve ETag yine denetlenir. Sunucu dosyaya dokunup içeriği değiştirmediğinde işe yarar.", "Size and ETag are still checked. Useful when the server touches the file without changing its content.")}</span>
+            </span>
+          </label>
+          <label htmlFor={ids.http} className="flex items-start gap-2 text-sm">
+            <input id={ids.http} type="checkbox" className="mt-1" checked={prefs.allow_insecure_http} onChange={(e) => savePrefs({ ...prefs, allow_insecure_http: e.target.checked })} />
+            <span>
+              {t("Şifresiz HTTP ve FTP bağlantılarına izin ver", "Allow unencrypted HTTP and FTP links")}
+              <span className={prefs.allow_insecure_http ? "block text-xs text-amber-600 dark:text-amber-400" : "block text-xs text-muted-foreground"}>
+                {t(
+                  "Kapalıyken Akış yalnızca şifreli bağlantıyla indirir. Açıkken aynı ağdaki biri ya da aradaki bir sağlayıcı neyi indirdiğini görebilir ve dosyayı değiştirebilir; yalnızca güvendiğin siteler için aç.",
+                  "When off, Akış only downloads over encrypted connections. When on, someone on the same network or along the way can see what you download and alter the file; turn it on only for sites you trust.",
+                )}
+              </span>
             </span>
           </label>
           <div className="flex items-center gap-3">

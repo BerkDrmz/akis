@@ -362,7 +362,10 @@ pub(crate) fn open(a: &Args) -> Arc<Manager> {
         eprintln!("hata: {e}");
         std::process::exit(1)
     });
-    m.allow_insecure_http.store(a.allow_http, Ordering::Relaxed);
+    // Bayrak yalnızca açar; kayıtlı tercih (Ayarlar > Bağlantılar) açıksa o da geçerli.
+    if a.allow_http {
+        m.allow_insecure_http.store(true, Ordering::Relaxed);
+    }
     m
 }
 

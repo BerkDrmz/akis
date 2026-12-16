@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronUp, EyeOff, Pause, Play, RefreshCw, Save, ShieldAlert, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, EyeOff, Pause, Play, RefreshCw, RotateCcw, Save, ShieldAlert, X } from "lucide-react";
 import { FileGlyph } from "@/components/add/parts";
 import { SegmentMap } from "@/components/SegmentMap";
 import { ServerPlace } from "@/components/ServerPlace";
@@ -178,6 +178,9 @@ export function Progress() {
   const pct = total && total > 0 ? Math.min(100, (record.downloaded / total) * 100) : null;
   const eta = running && total && bps > 0 ? formatEta((total - record.downloaded) / bps) : "—";
   const expl = explanationOf(record.error_code);
+  // Açıklayıcının ilk önerisi "baştan indir"se (ör. dosya sunucuda değişmiş) yeniden denemek aynı
+  // hataya düşer; ana penceredeki hata kartıyla aynı eylem sunulur.
+  const restartFirst = failed && expl?.fixes[0]?.kind === "restart";
   const conns = detail?.conns ?? [];
 
   const statusPill = (() => {
@@ -651,7 +654,13 @@ export function Progress() {
                   {t("Duraklat", "Pause")}
                 </Button>
               )}
-              {canResume(item) && (
+              {restartFirst && (
+                <Button size="sm" onClick={() => act(engine.restart(id))}>
+                  <RotateCcw className="size-3.5" aria-hidden />
+                  {t("Baştan indir", "Download from scratch")}
+                </Button>
+              )}
+              {canResume(item) && !restartFirst && (
                 <Button size="sm" onClick={() => act(engine.resume(id))}>
                   {failed ? <RefreshCw className="size-3.5" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
                   {failed ? t("Yeniden dene", "Try again") : t("Sürdür", "Resume")}
