@@ -1,5 +1,10 @@
 package app.akis.android.ui
 
+import android.content.pm.PackageManager
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +23,9 @@ import androidx.compose.ui.unit.dp
 import app.akis.android.BuildConfig
 import app.akis.android.R
 import app.akis.android.core.*
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 
 /** Q01: Kuyruklar: başlat / durdur, aynı anda indirme sayısı, günlük başlama saati, ekle / sil. */
@@ -239,6 +247,41 @@ fun SettingsAndPairingScreen(
     var adBlockOn by remember { mutableStateOf(adBlock.enabled) }
     var homeInput by remember(homepage) { mutableStateOf(homepage) }
 
+    /** QR bağlantısı Akış eşleştirme bağlantısıysa alanları doldurur. */
+    fun applyPairingQr(text: String): Boolean {
+        val parsed = RemoteSyncClient.parsePairingUri(text) ?: return false
+        serverUrl = parsed.baseUrl
+        pairingCode = parsed.code
+        parsed.fingerprint?.let { fp -> fingerprint = CertPinning.display(fp) }
+        return true
+    }
+
+    // Q03: QR kamerayla okunur (ZXing). Kamera izni yalnızca taramaya basılınca istenir; okunan
+    // bilgiler alanlara dolar, eşleştirmeyi kullanıcı parmak izine bakıp kendisi başlatır.
+    val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents
+        when {
+            text == null && result.originalIntent?.hasExtra(Intents.Scan.MISSING_CAMERA_PERMISSION) == true ->
+                onNotify(context.getString(R.string.pair_scan_no_permission))
+            text == null -> Unit
+            applyPairingQr(text) -> {
+                qrUriInput = text
+                onNotify(context.getString(R.string.pair_scan_done))
+            }
+            else -> onNotify(context.getString(R.string.pair_scan_not_akis))
+        }
+    }
+    fun scanOptions() = ScanOptions()
+        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+        .setPrompt(context.getString(R.string.pair_scan_prompt))
+        .setBeepEnabled(false)
+        .setOrientationLocked(false)
+    // İzni tarayıcıdan önce biz isteriz; reddedilirse kitaplığın yanıltıcı "kamera sorunu" uyarısı çıkmaz.
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanLauncher.launch(scanOptions()) else onNotify(context.getString(R.string.pair_scan_no_permission))
+    }
+
     // N03: Yalnızca gönderme/eşleştirme ekranı açıkken LAN keşfi başlat; kapanınca 60 sn sonra durdur.
     DisposableEffect(Unit) {
         discovery.startDiscovery { dev ->
@@ -285,15 +328,22 @@ fun SettingsAndPairingScreen(
                     }
                 }
 
+                if (hasCamera) {
+                    FilledTonalButton(onClick = {
+                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (granted) scanLauncher.launch(scanOptions()) else cameraPermission.launch(Manifest.permission.CAMERA)
+                    }) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.pair_scan))
+                    }
+                }
                 OutlinedTextField(
                     value = qrUriInput,
                     onValueChange = {
                         qrUriInput = it
-                        RemoteSyncClient.parsePairingUri(it)?.let { parsed ->
-                            serverUrl = parsed.baseUrl
-                            pairingCode = parsed.code
-                            parsed.fingerprint?.let { fp -> fingerprint = CertPinning.display(fp) }
-                        }
+                        applyPairingQr(it)
                     },
                     label = { Text(stringResource(R.string.pair_qr_uri)) },
                     modifier = Modifier.fillMaxWidth(),

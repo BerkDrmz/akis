@@ -74,6 +74,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Q02: Gizli sekmeler ayrı WebView profilinde (çerez ve site verisi normal sekmeden ayrı).
     implementation("androidx.webkit:webkit:1.12.1")
+    // Q03: Eşleştirme QR'ını kamerayla okuma (açık kaynak, Play hizmetleri gerekmez).
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     testImplementation("junit:junit:4.13.2")
     // Android'in org.json'u birim testlerde sahte; gerçek uygulaması.

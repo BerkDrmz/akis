@@ -120,4 +120,9 @@
     <string name="browser_close_tab">Sekmeyi kapat</string>
     <string name="browser_clear_data">Geçmişi ve çerezleri temizle</string>
     <string name="browser_private_unsupported">Gizli sekme için bu cihazda daha yeni bir Android System WebView gerekiyor.</string>
+    <string name="pair_scan">QR kodunu tara</string>
+    <string name="pair_scan_prompt">Kamerayı bilgisayarda Akış\'ın gösterdiği QR koduna tutun</string>
+    <string name="pair_scan_done">QR kodu okundu. Bilgileri kontrol edip Eşleştir\'e dokunun.</string>
+    <string name="pair_scan_not_akis">Bu QR kodu bir Akış eşleştirme kodu değil</string>
+    <string name="pair_scan_no_permission">Taramak için kamera izni gerekiyor; bağlantıyı yapıştırabilirsiniz</string>
 </resources>

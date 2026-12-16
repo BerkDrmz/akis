@@ -120,4 +120,9 @@
     <string name="browser_close_tab">Close tab</string>
     <string name="browser_clear_data">Clear history and cookies</string>
     <string name="browser_private_unsupported">Private tabs need a newer Android System WebView on this device.</string>
+    <string name="pair_scan">Scan QR code</string>
+    <string name="pair_scan_prompt">Point the camera at the QR code Akış shows on your computer</string>
+    <string name="pair_scan_done">QR code read. Check the details, then tap Pair.</string>
+    <string name="pair_scan_not_akis">This QR code isn\'t an Akış pairing code</string>
+    <string name="pair_scan_no_permission">Scanning needs camera access; you can paste the link instead</string>
 </resources>
