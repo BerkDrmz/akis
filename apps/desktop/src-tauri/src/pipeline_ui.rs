@@ -58,20 +58,9 @@ pub fn on_finished(app: &AppHandle, record: Record) {
         return;
     };
     let m = mgr_state.inner().clone();
-    // §13 #18: Tamamlanan dosyayı içerik özeti dizinine ekle.
-    if let Some(ref p) = record.path {
-        let nm = record
-            .name
-            .as_deref()
-            .or_else(|| p.file_name().and_then(|s| s.to_str()))
-            .unwrap_or("dosya");
-        let _ = m.index_and_find_content_duplicates(record.id, &record.url, nm, p);
-    }
-    if m.pipeline_rules().iter().all(|r| !r.enabled) {
-        return;
-    }
+    // §13 #18 içerik dizini + işlem hattı: `akis serve` ile aynı çekirdek yolu.
     tauri::async_runtime::spawn(async move {
-        let _ = m.run_pipeline_for_record(&record, false, None).await;
+        m.after_finished(record).await;
     });
 }
 

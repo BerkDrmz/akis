@@ -125,6 +125,11 @@ async fn p1_content_hash_dedupe_and_sidecar_checksum_signature_discovery() {
     assert_eq!(rep.signature_status, SignatureStatus::FoundUnverified);
     assert!(rep.signature_url.as_deref().unwrap().ends_with(".minisig"));
 
+    // Diskte farklı adla duran aynı dosya (çakışmada `ad (1).uz`): özet listesinde bağlantıdaki
+    // ad aranır.
+    let renamed = mgr.discover_sidecar_integrity(&dl_url, &f2).await.unwrap();
+    assert_eq!(renamed.checksum_matched, Some(true));
+
     // Bozulmuş dosya → uyuşmazlık tespit edilmeli!
     let tampered = tmp.join("app-1.0.tar.gz");
     std::fs::write(&tampered, b"CORRUPTED-BYTES").unwrap();
@@ -133,6 +138,112 @@ async fn p1_content_hash_dedupe_and_sidecar_checksum_signature_discovery() {
         .await
         .unwrap();
     assert_eq!(bad.checksum_matched, Some(false));
+
+    srv.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// `run_finish_hooks` (ekransız `akis serve`): masaüstü olmadan da biten indirmede işlem hattı
+/// kuralları çalışır. Kural `.bin` dosyalarını `Tasindi/` klasörüne taşır; `.dat` dokunulmaz.
+#[tokio::test]
+async fn finish_hooks_run_pipeline_rules_without_the_desktop() {
+    use akis_core::manager::pipeline::{PipelineAction, PipelineCondition, PipelineRule};
+    use akis_core::{AddRequest, Event, Status};
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp = std::env::temp_dir().join(format!("akis-p1-hooks-{stamp}"));
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let body: &'static [u8] = b"AKIS-FINISH-HOOK-BODY-0123456789";
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).starts_with("HEAD ");
+                let mut resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                if !head {
+                    resp.extend_from_slice(body);
+                }
+                let _ = sock.write_all(&resp).await;
+            });
+        }
+    });
+
+    let mgr = Manager::new(Arc::new(Store::in_memory().unwrap()), tmp.clone()).unwrap();
+    mgr.allow_insecure_http.store(true, Ordering::Relaxed);
+    mgr.set_pipeline_rules(vec![PipelineRule {
+        id: "tasi".into(),
+        name: "bin taşı".into(),
+        enabled: true,
+        condition: PipelineCondition {
+            extensions: vec!["bin".into()],
+            ..Default::default()
+        },
+        actions: vec![PipelineAction::RenameMove {
+            dest_dir: "{dir}/Tasindi".into(),
+            name_template: None,
+        }],
+    }])
+    .unwrap();
+    mgr.run_finish_hooks();
+    mgr.run_finish_hooks(); // ikinci çağrı ikinci dinleyici açmaz (kural iki kez koşmaz)
+
+    let mut rx = mgr.subscribe();
+    let mut ids = Vec::new();
+    for url in [
+        format!("http://{addr}/a/data.bin"),
+        format!("http://{addr}/b/not.dat"),
+    ] {
+        let rec = mgr
+            .add(AddRequest {
+                url,
+                ..Default::default()
+            })
+            .unwrap();
+        ids.push(rec.id);
+    }
+    let mut done = std::collections::HashSet::new();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while done.len() < ids.len() {
+            if let Ok(Event::Updated { record }) = rx.recv().await {
+                assert_ne!(record.status, Status::Failed, "{:?}", record.error);
+                if record.status == Status::Done {
+                    done.insert(record.id);
+                }
+            }
+        }
+    })
+    .await
+    .expect("indirmeler bitmedi");
+
+    // Kancalar arka planda koşar.
+    let moved = tmp.join("Tasindi").join("data.bin");
+    for _ in 0..100 {
+        if moved.is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(moved.is_file(), "işlem hattı ekransız çalışmadı");
+    assert!(!tmp.join("data.bin").exists());
+    assert!(
+        tmp.join("not.dat").is_file(),
+        "kurala uymayan dosya taşındı"
+    );
+    assert!(!tmp.join("Tasindi").join("data (1).bin").exists());
 
     srv.abort();
     let _ = std::fs::remove_dir_all(&tmp);

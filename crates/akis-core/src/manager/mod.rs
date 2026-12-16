@@ -410,6 +410,8 @@ pub struct Manager {
     scheduler: AtomicBool,
     /// Uzak PAC yükleyicisi bir kez başlar (`run_pac_keeper`).
     pac_keeper: AtomicBool,
+    /// Biten indirmelerin ardından çalışan işler bir kez bağlanır (`run_finish_hooks`).
+    finish_hooks: AtomicBool,
     /// Site parolaları (A01); testlerde bellekteki depo.
     secrets: RwLock<Arc<dyn crate::secrets::SecretStore>>,
     /// C11 canlı hız sınırlayıcı havuzu (anlık hız değişimi için).
@@ -496,6 +498,7 @@ impl Manager {
             awake: Mutex::default(),
             scheduler: AtomicBool::new(false),
             pac_keeper: AtomicBool::new(false),
+            finish_hooks: AtomicBool::new(false),
             // Sır deposu veritabanına bağlı: uygulamanın veritabanı "Akış" anahtar kaydını,
             // başka veritabanı kendi kaydını, bellekteki veritabanı (testler) belleği kullanır.
             secrets: RwLock::new(secret_scope.open()),

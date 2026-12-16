@@ -58,6 +58,8 @@ const USAGE: &str = "kullanım:
   akis add URL [--private] [--queue] [--category K] [--name AD] [-o KLASÖR]   indirme ekler (M02)
   akis status [--json]          indirme listesi ve özet (list eşanlamlısı)
   akis pause [ID|all] | start ID | remove ID | delete ID   hızlı kontrol komutları (M02)
+  akis verify ID [--json]       biten dosyayı sunucudaki .sha256 / SHA256SUMS ile karşılaştırır,
+                                imza dosyasını ve aynı içerikli indirmeleri gösterir (#18, #19)
   akis api on|off|status|serve [--port P]   yerel otomasyon API'si (M03)
   akis aria2 on|off|status|serve [--port P] [--lan]   aria2 JSON-RPC sunucusu (M04)
   akis mcp                      stdio üzerinden MCP sunucusu çalıştırır (M05)
@@ -539,6 +541,35 @@ async fn follow(
     }
 }
 
+/// Biten indirmenin ardından içerik dizini (#18) ve işlem hattı (masaüstüyle aynı çekirdek yolu).
+/// Aynı içerikli başka dosya varsa söyler.
+async fn finished_hooks(m: &Arc<Manager>, id: DownloadId, json: bool) {
+    let Some(rec) = m
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|r| r.id == id && r.status == Status::Done)
+    else {
+        return;
+    };
+    let dups = m.after_finished(rec).await;
+    if json || dups.is_empty() {
+        return;
+    }
+    for d in dups {
+        let kind = if d.same_url {
+            "aynı bağlantı"
+        } else {
+            "başka bağlantı"
+        };
+        eprintln!(
+            "aynı içerik zaten var: ID {} {} ({kind})",
+            d.other_id,
+            d.other_path.display()
+        );
+    }
+}
+
 fn report(r: &Record, json: bool) -> i32 {
     if json {
         println!("{}", serde_json::json!({"event": "result", "record": r}));
@@ -637,7 +668,11 @@ async fn main() {
                     0
                 }
                 Ok(r) if r.status == Status::Done => report(&r, a.json),
-                Ok(r) => follow(&m, rx, r.id, a.json).await,
+                Ok(r) => {
+                    let code = follow(&m, rx, r.id, a.json).await;
+                    finished_hooks(&m, r.id, a.json).await;
+                    code
+                }
                 Err(ManagerError::Duplicate(r)) => {
                     eprintln!(
                         "bu bağlantı listede zaten var (ID {}, {}). Seçin: --dup number (yeni kopya), \
@@ -680,6 +715,9 @@ async fn main() {
                                     ) =>
                             {
                                 code = code.max(report(&record, a.json));
+                                if record.status == Status::Done {
+                                    finished_hooks(&m, record.id, a.json).await;
+                                }
                             }
                             Ok(Event::QueueDone {
                                 id,

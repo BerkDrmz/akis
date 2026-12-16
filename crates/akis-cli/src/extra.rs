@@ -30,6 +30,7 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "serve" => Some(cmd_serve(a).await),
         "pair" => Some(cmd_pair(a).await),
         "devices" => Some(cmd_devices(a)),
+        "verify" => Some(cmd_verify(a).await),
         "pair-with" => Some(cmd_pair_with(a).await),
         "send" => Some(cmd_send(a).await),
         "unpair" => Some(cmd_unpair(a)),
@@ -984,6 +985,8 @@ async fn cmd_serve(a: &Args) -> i32 {
         m_sched.run_scheduler();
         m_sched.run_pac_keeper();
         m_sched.run_torrent_engine();
+        // İçerik dizini (#18) ve işlem hattı kuralları ekransız da çalışsın.
+        m_sched.run_finish_hooks();
     });
 
     if a.json {
@@ -1053,6 +1056,105 @@ async fn cmd_pair(a: &Args) -> i32 {
     let _ = tokio::signal::ctrl_c().await;
     srv.stop();
     0
+}
+
+/// #18 + #19: biten dosyanın özetini sunucudaki yan dosyayla (`.sha256`, `SHA256SUMS`)
+/// karşılaştırır, imza dosyası var mı bakar ve aynı içerikli başka indirmeleri listeler.
+async fn cmd_verify(a: &Args) -> i32 {
+    use akis_core::manager::integrity::SignatureStatus;
+    let id: DownloadId = a
+        .positional
+        .get(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| die("kullanım: akis verify ID"));
+    let m = open(a);
+    apply_overrides(&m, a);
+    let Some(rec) = m
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|r| r.id == id)
+    else {
+        eprintln!("hata: #{id} bulunamadı");
+        return 1;
+    };
+    let Some(path) = rec.path.clone().filter(|p| p.is_file()) else {
+        eprintln!("hata: #{id} için diskte dosya yok (indirme bitmemiş ya da dosya taşınmış)");
+        return 1;
+    };
+    let name = rec
+        .name
+        .clone()
+        .or_else(|| path.file_name().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "dosya".into());
+    let report = match m.discover_sidecar_integrity(&rec.url, &path).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let dups = match m.index_and_find_content_duplicates(rec.id, &rec.url, &name, &path) {
+        Ok((_, d)) => d,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let code = if report.checksum_matched == Some(false) {
+        1
+    } else {
+        0
+    };
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id": id,
+                "path": path,
+                "sidecar": report,
+                "duplicates": dups,
+            }))
+            .unwrap_or_default()
+        );
+        return code;
+    }
+    println!("#{id} {}", path.display());
+    println!("  SHA-256: {}", report.actual_sha256);
+    match (
+        report.checksum_matched,
+        report.checksum_source_url.as_deref(),
+    ) {
+        (Some(true), Some(src)) => println!("  Yan dosya: eşleşti ({src})"),
+        (Some(false), src) => println!(
+            "  Yan dosya: UYUŞMUYOR ({}), beklenen {}",
+            src.unwrap_or("?"),
+            report.expected_sha256.as_deref().unwrap_or("?")
+        ),
+        _ => println!("  Yan dosya: sunucuda bu dosyanın özeti bulunamadı"),
+    }
+    match (report.signature_status, report.signature_url.as_deref()) {
+        (SignatureStatus::NotFound, _) => println!("  İmza: bulunamadı"),
+        (_, Some(u)) => println!("  İmza dosyası var, Akış doğrulamıyor: {u}"),
+        _ => {}
+    }
+    if dups.is_empty() {
+        println!("  Aynı içerik: başka dosya yok");
+    } else {
+        for d in &dups {
+            let kind = if d.same_url {
+                "aynı bağlantı"
+            } else {
+                "başka bağlantı"
+            };
+            println!(
+                "  Aynı içerik: #{} {} ({kind})",
+                d.other_id,
+                d.other_path.display()
+            );
+        }
+    }
+    code
 }
 
 fn cmd_devices(a: &Args) -> i32 {

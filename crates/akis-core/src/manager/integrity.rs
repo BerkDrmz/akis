@@ -7,9 +7,11 @@
 //!   ve indirilen dosyayla karşılaştırır.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -17,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
-use super::{DownloadId, Manager, ManagerError};
+use super::{DownloadId, Event, Manager, ManagerError};
+use crate::{Record, Status};
 
 const CONTENT_HASH_INDEX_KEY: &str = "content_hash_index";
 const MAX_SIDECAR_BYTES: usize = 512 * 1024;
@@ -263,12 +266,35 @@ impl Manager {
         file_path: &Path,
     ) -> Result<SidecarDiscoveryReport, ManagerError> {
         let actual_sha = compute_file_sha256(file_path).map_err(ManagerError::Refused)?;
-        let fname = file_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("dosya");
-        let allow_http = self.allow_insecure_http.load(Ordering::Relaxed);
-        let client = self.network().client_with(allow_http, &[], None)?;
+        // Özet listesinde sunucudaki ad geçer; diskteki ad çakışmadan ötürü `ad (1).uz`
+        // olmuş ya da kullanıcı yeniden adlandırmış olabilir. Önce bağlantıdaki ad denenir.
+        let mut names: Vec<String> = Vec::new();
+        if let Some(seg) = Url::parse(download_url.trim())
+            .ok()
+            .and_then(|u| u.path_segments()?.next_back().map(str::to_owned))
+            .filter(|s| !s.is_empty())
+        {
+            names.push(
+                percent_encoding::percent_decode_str(&seg)
+                    .decode_utf8_lossy()
+                    .into_owned(),
+            );
+        }
+        if let Some(local) = file_path.file_name().and_then(|s| s.to_str())
+            && !names.iter().any(|n| n == local)
+        {
+            names.push(local.to_owned());
+        }
+        // İndirmeyle aynı ağ ayarları: site kuralının proxy'si ve onaylanmış sertifikası
+        // (kendinden imzalı sunucuda yan dosya da aynı sertifikayla gelir).
+        let opts = self.options_for(
+            download_url,
+            self.default_dir.clone(),
+            &crate::DownloadSettings::default(),
+        );
+        let client =
+            opts.network
+                .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)?;
         let (checksum_cands, sig_cands) = sidecar_candidates(download_url);
 
         let mut checksum_source: Option<String> = None;
@@ -289,7 +315,10 @@ impl Manager {
                 continue;
             }
             let text = String::from_utf8_lossy(&bytes);
-            if let Some(found) = parse_checksum_manifest(&text, fname, allow_bare) {
+            if let Some(found) = names
+                .iter()
+                .find_map(|n| parse_checksum_manifest(&text, n, allow_bare))
+            {
                 checksum_source = Some(cand_url);
                 expected_sha = Some(found);
                 break;
@@ -336,5 +365,75 @@ impl Manager {
             signature_status,
             detail,
         })
+    }
+}
+
+impl Manager {
+    /// Biten bir indirmenin ardından her ön yüzde (masaüstü, `akis serve`, `akis get`) aynı
+    /// çalışan işler: dosyayı içerik özeti dizinine ekler (#18) ve etkin işlem hattı kuralı
+    /// varsa onu çalıştırır. Aynı içerikli başka dosyaları döner.
+    pub async fn after_finished(self: &Arc<Self>, record: Record) -> Vec<ContentDuplicate> {
+        let mut dups = Vec::new();
+        if let Some(path) = record.path.clone().filter(|p| p.is_file()) {
+            let me = self.clone();
+            let (id, url) = (record.id, record.url.clone());
+            let name = record
+                .name
+                .clone()
+                .or_else(|| path.file_name().map(|s| s.to_string_lossy().into_owned()))
+                .unwrap_or_else(|| "dosya".into());
+            // Büyük dosyanın özeti çalışma iş parçacığını bekletmesin.
+            if let Ok(Ok((_, found))) = tokio::task::spawn_blocking(move || {
+                me.index_and_find_content_duplicates(id, &url, &name, &path)
+            })
+            .await
+            {
+                dups = found;
+            }
+        }
+        if self.pipeline_rules().iter().any(|r| r.enabled) {
+            let _ = self.run_pipeline_for_record(&record, false, None).await;
+        }
+        dups
+    }
+
+    /// Ekransız kullanım (`akis serve`) için: indirme sürerken bitip `Done` olan her kayıtta
+    /// `after_finished` çalışır. Masaüstü bunu kendi olay döngüsünden çağırdığı için başlatmaz.
+    pub fn run_finish_hooks(self: &Arc<Self>) {
+        if self.finish_hooks.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mut rx = self.subscribe();
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut running: HashSet<DownloadId> = HashSet::new();
+            loop {
+                let ev = match rx.recv().await {
+                    Ok(ev) => ev,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                };
+                match ev {
+                    Event::Updated { record } if record.status == Status::Running => {
+                        running.insert(record.id);
+                    }
+                    Event::Updated { record } => {
+                        // Yalnızca bu süreçte koşup biten indirme: açılışta zaten "tamam" olan
+                        // ya da yeniden adlandırılan kayıt işlem hattını yeniden tetiklemez.
+                        if !running.remove(&record.id) || record.status != Status::Done {
+                            continue;
+                        }
+                        let Some(m) = me.upgrade() else { return };
+                        tokio::spawn(async move {
+                            m.after_finished(record).await;
+                        });
+                    }
+                    Event::Removed { id } => {
+                        running.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+        });
     }
 }
