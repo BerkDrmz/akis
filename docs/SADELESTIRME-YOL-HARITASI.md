@@ -64,7 +64,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 - [ ] Sınır altında hız ve kalan süre göstergesini düzelt: gösterge son birkaç saniyenin ortalaması olsun; "—" ile gidip gelmesin. Menü çubuğundaki hız da aynı ortalamayı kullansın.
 - [ ] Süren indirmeye sonradan verilen sınırda hızın hedefin yaklaşık 1,8 katında kaldığını incele: 200 KB/sn'de 358 KB/sn ölçüldü; baştan verilen sınır doğru, 204 KB/sn.
-- [ ] Toplu ekleme penceresi, eklenemeyecek bağlantıları (HTTP kapalı vb.) eklemeden önce satırda göstersin. Hata şeridi aynı iletiyi tekrarlamasın: "4 bağlantı eklenemedi: Şifresiz HTTP kapalı. [İzin ver]".
+- [x] Toplu ekleme penceresi şifresiz (http://) bağlantıları eklemeden önce "şifresiz" etiketiyle gösteriyor, eklemeye katmıyor ve "Şifresiz bağlantılara izin ver" düğmesi sunuyor. Hata şeridi aynı nedenle düşenleri tek satırda topluyor ("4 bağlantı: …").
 - [x] Uzun pencereler küçük pencerede kendi içinde kayar; kuyruk düzenleme, hız sınırlayıcı ve toplu ekleme pencerelerinin düğme satırı altta sabit kalır (yarım ekranda denendi). Başka pencerelerin düğme satırına `data-dialog-footer` eklemek yeter. Ayarlar (dişli) menüsünün taşması ayrı iş: menü bileşeni, pencere değil.
 - [ ] "İndirme tamamlandı" penceresi klavye odağını almasın; birikmesin: birkaç saniye sonra kendiliğinden kapansın, liste Bildirim merkezine gitsin.
 - [ ] Dosya bilgisi penceresi açılınca ilk odak "Bir daha gösterme"de değil, Başlat'ta olsun.

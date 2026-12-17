@@ -576,7 +576,13 @@ export default function App() {
     if (s.skipped.length) parts.push(t(`${s.skipped.length} tanesi listede zaten vardı`, `${s.skipped.length} already in the list`));
     if (s.failed.length) parts.push(t(`${s.failed.length} tanesi eklenemedi`, `${s.failed.length} could not be added`));
     setInfo(parts.join(" · "));
-    if (s.failed.length) setError(s.failed.slice(0, 3).map((f) => `${f.link}: ${f.reason}`).join("\n"));
+    if (s.failed.length) {
+      // Aynı nedenle düşenler tek satırda toplanır; uzun ileti her bağlantı için yinelenmez.
+      const byReason = new Map<string, string[]>();
+      for (const f of s.failed) byReason.set(f.reason, [...(byReason.get(f.reason) ?? []), f.link]);
+      const lines = [...byReason].map(([reason, links]) => (links.length === 1 ? `${links[0]}: ${reason}` : t(`${links.length} bağlantı: ${reason}`, `${links.length} links: ${reason}`)));
+      setError(lines.slice(0, 3).join("\n"));
+    }
   }
 
   /** Pencereye bırakılan bağlantılar ve liste dosyaları (A10). */

@@ -28,7 +28,10 @@ export interface AddDialogProps {
 
 const MAX_ROWS = 300;
 
-function LinkRows({ urls, unsupported, checked, onToggle }: { urls: string[]; unsupported: Unsupported[]; checked: Set<string>; onToggle: (u: string | null) => void }) {
+/** Şifresiz HTTP bağlantısı mı? Çekirdek bunları izin verilmedikçe reddeder (Ayarlar > Bağlantılar). */
+const isPlainHttp = (u: string) => /^http:\/\//i.test(u);
+
+function LinkRows({ urls, unsupported, checked, onToggle, httpOff }: { urls: string[]; unsupported: Unsupported[]; checked: Set<string>; onToggle: (u: string | null) => void; /** Şifresiz HTTP kapalı: bu satırlar işaretlenir. */ httpOff?: boolean }) {
   if (urls.length + unsupported.length === 0) return null;
   const all = urls.every((u) => checked.has(u));
   return (
@@ -46,7 +49,8 @@ function LinkRows({ urls, unsupported, checked, onToggle }: { urls: string[]; un
               <label className="flex cursor-default items-center gap-2.5 px-3 py-1 hover:bg-accent/50" title={u}>
                 <input type="checkbox" checked={checked.has(u)} onChange={() => onToggle(u)} />
                 <span className="min-w-0 truncate text-13">{name}</span>
-                <span className="ml-auto shrink-0 text-11 text-muted-foreground">{host}</span>
+                {httpOff && isPlainHttp(u) && <span className="ml-auto shrink-0 rounded-full bg-amber-500/10 px-1.5 text-11 text-amber-700 dark:text-amber-300">{t("şifresiz", "insecure")}</span>}
+                <span className={cn("shrink-0 text-11 text-muted-foreground", !(httpOff && isPlainHttp(u)) && "ml-auto")}>{host}</span>
               </label>
             </li>
           );
@@ -84,6 +88,8 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
   const [auth, setAuth] = useState<{ open: boolean; user: string; pass: string; saved: string | null }>({ open: false, user: "", pass: "", saved: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Şifresiz HTTP izni; bilinene dek null. */
+  const [httpOk, setHttpOk] = useState<boolean | null>(null);
   const ids = { text: useId(), tpl: useId(), from: useId(), to: useId(), width: useId(), dir: useId(), when: useId(), dup: useId(), user: useId(), pass: useId() };
   const area = useRef<HTMLTextAreaElement>(null);
   const seen = useRef<string[]>([]);
@@ -95,6 +101,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
       if (r.dirs[0]) setDir((d) => d || r.dirs[0]);
     });
     engine.defaultDir().then((d) => setDir((cur) => cur || d));
+    engine.getPreferences().then((p) => setHttpOk(p.allow_insecure_http)).catch(() => setHttpOk(null));
     if (!initialText && !initialList) {
       // Pencere kullanıcı isteğiyle açıldı: panodaki bağlantılar önerilir (A01).
       engine.clipboardLinks().then((x) => {
@@ -138,7 +145,22 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
     return (list?.entries ?? []).filter((e) => listChecked.has(e.url));
   }, [tab, found, checked, expanded, list, listChecked]);
 
+  // Şifresiz HTTP kapalıyken bu bağlantılar eklenmez; eklemeden önce söylenir, ekleme dışı bırakılır.
+  const httpOff = httpOk === false;
+  const blocked = httpOff ? entries.filter((e) => isPlainHttp(e.url)) : [];
+  const addable = blocked.length ? entries.filter((e) => !isPlainHttp(e.url)) : entries;
+
   const single = tab === "links" && entries.length === 1 && fileInfo;
+
+  async function allowHttp() {
+    try {
+      const p = await engine.getPreferences();
+      await engine.setPreferences({ ...p, allow_insecure_http: true });
+      setHttpOk(true);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
 
   function toggle(set: Set<string>, all: string[], u: string | null) {
     if (u === null) return all.every((x) => set.has(x)) ? new Set<string>() : new Set(all);
@@ -174,13 +196,13 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!entries.length) return;
+    if (!addable.length) return;
     if (single) return onSingle(entries[0].url, when);
     setBusy(true);
     setError(null);
     try {
-      const s = await engine.addMany(entries, { dir: dir || null, queue_id: when === "now" ? null : Number(when), start: when === "now", keep_duplicates: keepDup });
-      if (tab === "links" && entries.length <= 3) for (const x of entries) await engine.rememberRecent(x.url, null);
+      const s = await engine.addMany(addable, { dir: dir || null, queue_id: when === "now" ? null : Number(when), start: when === "now", keep_duplicates: keepDup });
+      if (tab === "links" && addable.length <= 3) for (const x of addable) await engine.rememberRecent(x.url, null);
       onDone(s);
     } catch (err) {
       setError(errorText(err));
@@ -189,7 +211,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
   }
 
   const userQueues = queues.filter((q) => q.kind !== "sync");
-  const count = entries.length;
+  const count = addable.length;
   const preview = expanded.urls.length > 4 ? [...expanded.urls.slice(0, 3), "…", expanded.urls[expanded.urls.length - 1]] : expanded.urls;
 
   return (
@@ -248,7 +270,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                       </ul>
                     </div>
                   )}
-                  {(found.links.length > 1 || found.unsupported.length > 0) && <LinkRows urls={found.links} unsupported={found.unsupported} checked={checked} onToggle={(u) => setChecked((c) => toggle(c, found.links, u))} />}
+                  {(found.links.length > 1 || found.unsupported.length > 0) && <LinkRows urls={found.links} unsupported={found.unsupported} checked={checked} httpOff={httpOff} onToggle={(u) => setChecked((c) => toggle(c, found.links, u))} />}
                 </>
               )}
 
@@ -312,7 +334,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                     </button>
                   ) : (
                     <>
-                      <LinkRows urls={list.entries.map((e) => e.url)} unsupported={list.unsupported} checked={listChecked} onToggle={(u) => setListChecked((c) => toggle(c, list.entries.map((e) => e.url), u))} />
+                      <LinkRows urls={list.entries.map((e) => e.url)} unsupported={list.unsupported} checked={listChecked} httpOff={httpOff} onToggle={(u) => setListChecked((c) => toggle(c, list.entries.map((e) => e.url), u))} />
                       <button type="button" onClick={importFile} className="w-fit text-xs text-muted-foreground hover:text-foreground">{t("Başka dosya seç", "Choose another file")}</button>
                     </>
                   )}
@@ -347,6 +369,18 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
             </div>
           )}
 
+          {blocked.length > 0 && (
+            <div className="flex items-center gap-3 rounded-lg bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-700 dark:text-amber-300" role="status">
+              <span className="min-w-0">
+                {blocked.length === entries.length
+                  ? t(`${blocked.length === 1 ? "Bu bağlantı" : `${blocked.length} bağlantının hepsi`} şifresiz (http://). Şifresiz bağlantılar kapalı olduğu için eklenemez.`, `${blocked.length === 1 ? "This link is" : `All ${blocked.length} links are`} insecure (http://). Insecure links are off, so they can't be added.`)
+                  : t(`${blocked.length} bağlantı şifresiz (http://); şifresiz bağlantılar kapalı olduğu için eklenmeyecek.`, `${blocked.length} insecure (http://) ${plural(blocked.length, "", "link", "links")} won't be added because insecure links are off.`)}
+              </span>
+              <Button type="button" size="sm" variant="secondary" className="ml-auto shrink-0" onClick={allowHttp} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsin.", "You can turn it off again in Settings > Connections & site rules.")}>
+                {t("Şifresiz bağlantılara izin ver", "Allow insecure links")}
+              </Button>
+            </div>
+          )}
           {error && <Note tone="error">{error}</Note>}
         </div>
 
