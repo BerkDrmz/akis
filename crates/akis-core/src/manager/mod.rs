@@ -372,7 +372,8 @@ type LimiterMap = HashMap<DownloadId, (Option<QueueId>, Arc<throttle::TokenBucke
 
 pub struct Manager {
     store: Arc<Store>,
-    default_dir: PathBuf,
+    /// Genel indirme klasörü; masaüstü ilk açılışta değiştirebilir (`set_default_dir`).
+    default_dir: RwLock<PathBuf>,
     active: Mutex<HashMap<DownloadId, Arc<AtomicBool>>>,
     /// Sürenlerin "durdur ve sakla" bayrağı (C02).
     #[allow(clippy::type_complexity)]
@@ -432,6 +433,22 @@ impl Manager {
     /// Veritabanının sahibi olunabildiyse yarım kalmış "running" kayıtları duraklatılmışa çevirir.
     /// Aynı veritabanını kullanan başka bir Akış süreci (uygulama veya CLI) çalışıyorsa onun
     /// indirmelerine dokunulmaz.
+    /// Genel indirme klasörü (kategori klasörü ya da açık klasör verilmeyen indirmeler).
+    pub fn default_dir(&self) -> PathBuf {
+        self.default_dir
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Genel indirme klasörünü değiştirir; yalnızca bundan sonra eklenen indirmeleri etkiler.
+    pub fn set_default_dir(&self, dir: PathBuf) {
+        *self
+            .default_dir
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = dir;
+    }
+
     pub fn new(store: Arc<Store>, default_dir: PathBuf) -> Result<Arc<Self>, StoreError> {
         let owner = match store.path() {
             Some(db) => {
@@ -479,7 +496,7 @@ impl Manager {
         }
         let me = Arc::new(Self {
             store,
-            default_dir,
+            default_dir: RwLock::new(default_dir),
             active: Mutex::default(),
             keeps: Mutex::default(),
             live: Mutex::default(),
@@ -855,14 +872,14 @@ impl Manager {
                 cat.filter(|_| prefs.category_folders)
                     .and_then(|c| c.dir.clone())
             })
-            .unwrap_or_else(|| self.default_dir.clone());
+            .unwrap_or_else(|| self.default_dir());
         // F02: "Son seçilen klasör kategorinin klasörü olsun" açıksa, kullanıcının açıkça seçtiği
         // klasörü o kategorinin yeni klasörü olarak kaydet.
         if prefs.category_folders
             && prefs.remember_category_folder
             && let (Some(chosen), Some(matched)) = (&req.dir, cat)
             && matched.dir.as_ref() != Some(chosen)
-            && (chosen != &self.default_dir || matched.dir.is_some())
+            && (chosen != &self.default_dir() || matched.dir.is_some())
         {
             let mut updated = cats.clone();
             if let Some(slot) = updated.iter_mut().find(|c| c.id == matched.id) {

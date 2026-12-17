@@ -460,6 +460,21 @@ export function VideoDialog({
 
         {tab === "video" && (
           <div className="grid gap-3">
+            {/* Sadeleştirme: araçlar ilk açılışta sorulmuyor; yt-dlp eksikse burada önerilir. */}
+            {tools.some((tl) => tl.kind === "yt_dlp" && !tl.path) && (
+              <div role="status" className="flex items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+                <Wrench className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+                <p className="min-w-0 flex-1">
+                  {t(
+                    "Video sitelerinden indirmek için yt-dlp gerekiyor; bu bilgisayarda bulunamadı. Siz istemeden kurulmaz.",
+                    "Downloading from video sites needs yt-dlp, which wasn't found on this computer. It's never installed without your consent.",
+                  )}
+                </p>
+                <Button size="sm" variant="secondary" className="shrink-0" onClick={() => setTab("tools")}>
+                  {t("Yardımcı Araçlar…", "Helper Tools…")}
+                </Button>
+              </div>
+            )}
             <div className="flex gap-2">
               <input
                 type="url"

@@ -394,7 +394,7 @@ impl Manager {
                 )
             })?;
         let url_owned = url.trim().to_string();
-        let work_dir = self.default_dir.clone();
+        let work_dir = self.default_dir();
 
         tokio::task::spawn_blocking(
             move || -> Result<(Option<String>, Vec<GalleryImage>), String> {
@@ -465,8 +465,8 @@ impl Manager {
             .map(String::from)
             .unwrap_or_else(|| format!("{site} galerisi"));
         let dir = req.dir.clone().unwrap_or_else(|| {
-            let folder = shorten_title_for_path(&title, &self.default_dir, "");
-            self.default_dir
+            let folder = shorten_title_for_path(&title, &self.default_dir(), "");
+            self.default_dir()
                 .join(if folder.is_empty() { "galeri" } else { &folder })
         });
         let next_id = list.iter().map(|g| g.id).max().unwrap_or(0) + 1;

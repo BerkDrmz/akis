@@ -289,7 +289,7 @@ impl Manager {
         // (kendinden imzalı sunucuda yan dosya da aynı sertifikayla gelir).
         let opts = self.options_for(
             download_url,
-            self.default_dir.clone(),
+            self.default_dir(),
             &crate::DownloadSettings::default(),
         );
         let client =

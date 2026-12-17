@@ -699,7 +699,7 @@ impl Manager {
         }
 
         let url_owned = url.trim().to_string();
-        let default_dir = self.default_dir.clone();
+        let default_dir = self.default_dir();
         let cookie_hdr = cookie_header.map(String::from);
         let cookie_br = cookie_browser.map(String::from);
         let cookie_pr = cookie_profile.map(String::from);
@@ -789,7 +789,7 @@ impl Manager {
         let size = page_size.clamp(1, PLAYLIST_PAGE_SIZE);
         let end = start + size - 1;
         let url_owned = url.trim().to_string();
-        let work_dir = self.default_dir.clone();
+        let work_dir = self.default_dir();
 
         tokio::task::spawn_blocking(move || -> Result<PlaylistPage, String> {
             let _guard = ToolUseGuard::acquire(ToolKind::YtDlp);
@@ -885,7 +885,7 @@ impl Manager {
         let (ytdlp, _) = find_tool(ToolKind::YtDlp, &tools_cfg, Some(&mdir))
             .ok_or_else(|| ManagerError::Refused("yt-dlp bulunamadı.".into()))?;
         let ffmpeg = find_tool(ToolKind::Ffmpeg, &tools_cfg, Some(&mdir)).map(|(p, _)| p);
-        let dir = req.dir.clone().unwrap_or_else(|| self.default_dir.clone());
+        let dir = req.dir.clone().unwrap_or_else(|| self.default_dir());
         let _ = fs::create_dir_all(&dir);
 
         let ext = match req.audio_only {
@@ -995,7 +995,7 @@ impl Manager {
         let mdir = self.tools_managed_dir();
         let (ytdlp, _) = find_tool(ToolKind::YtDlp, &tools_cfg, Some(&mdir))
             .ok_or_else(|| ManagerError::Refused("yt-dlp bulunamadı.".into()))?;
-        let out_dir = dir.unwrap_or_else(|| self.default_dir.clone());
+        let out_dir = dir.unwrap_or_else(|| self.default_dir());
         let _ = fs::create_dir_all(&out_dir);
         let url_owned = url.trim().to_string();
         let lang_arg = if langs.is_empty() {

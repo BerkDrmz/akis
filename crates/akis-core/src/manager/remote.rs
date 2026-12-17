@@ -756,7 +756,7 @@ impl Manager {
             active: false,
             active_until: 0,
         }));
-        prune_incoming(&self.default_dir.join(".akis-incoming"));
+        prune_incoming(&self.default_dir().join(".akis-incoming"));
         let transfers: Arc<Mutex<HashMap<String, PartialTransfer>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
@@ -1448,7 +1448,7 @@ async fn handle_remote_conn(
     if method == "GET"
         && let Some(tx_id) = path.strip_prefix("/api/file/")
     {
-        let incoming_dir = mgr.default_dir.join(".akis-incoming");
+        let incoming_dir = mgr.default_dir().join(".akis-incoming");
         let received = {
             let mut map = transfers.lock().unwrap();
             if !map.contains_key(tx_id)
@@ -1500,7 +1500,7 @@ async fn handle_remote_conn(
             .map(|s| s.trim().to_ascii_lowercase())
             .unwrap_or_default();
 
-        let incoming_dir = mgr.default_dir.join(".akis-incoming");
+        let incoming_dir = mgr.default_dir().join(".akis-incoming");
         if let Err(e) = fs::create_dir_all(&incoming_dir) {
             write_json(&mut stream, 500, &json!({ "error": e.to_string() })).await;
             return Ok(());
@@ -1552,8 +1552,8 @@ async fn handle_remote_conn(
                         return Ok(());
                     }
                 }
-                let _ = fs::create_dir_all(&mgr.default_dir);
-                let final_path = unique_dest(&mgr.default_dir, &tr.filename);
+                let _ = fs::create_dir_all(&mgr.default_dir());
+                let final_path = unique_dest(&mgr.default_dir(), &tr.filename);
                 if let Err(e) = fs::rename(&tr.part_path, &final_path) {
                     let _ = fs::copy(&tr.part_path, &final_path);
                     let _ = fs::remove_file(&tr.part_path);

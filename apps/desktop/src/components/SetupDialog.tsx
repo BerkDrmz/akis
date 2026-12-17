@@ -1,20 +1,13 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { ArrowDownToLine, Clapperboard, Globe, Languages } from "lucide-react";
+import { ArrowDownToLine, FolderOpen, Globe, Languages } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { LanguagePicker } from "@/components/LanguagePicker";
 import { BrowserLogo } from "@/components/BrowserLogo";
-import { engine, type Language, type SetupInfo, type SetupTool } from "@/lib/engine";
+import { engine, type Language, type SetupInfo } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 
 const mac = navigator.platform.includes("Mac");
-
-const PURPOSE: Record<SetupTool["id"], string> = {
-  "yt-dlp": t("Video sitelerinden indirme", "Downloading from video sites"),
-  ffmpeg: t("Ayrı gelen ses ve görüntüyü birleştirme, dönüştürme", "Merging separate audio and video, converting"),
-  "gallery-dl": t("Görsel galerilerini indirme", "Downloading image galleries"),
-  js: t("Bazı sitelerde yt-dlp'nin ihtiyaç duyduğu", "Needed by yt-dlp on some sites"),
-};
 
 function Section({ icon, title, hint, children }: { icon: ReactNode; title: string; hint?: ReactNode; children?: ReactNode }) {
   return (
@@ -54,15 +47,15 @@ const toggled = (s: Set<string>, id: string, on: boolean) => {
 };
 
 /**
- * İlk açılış penceresi (P10): dil, video yardımcı araçları (her biri ayrı izinle), tarayıcılar.
- * "Başla" seçimleri kaydeder; kapatmak yalnızca görüldü sayar, hiçbir izin vermez.
+ * İlk açılış penceresi (P10, sadeleştirme): yalnızca dil, indirme klasörü ve tarayıcı uzantısı.
+ * Video yardımcı araçları burada sorulmaz; video penceresi yt-dlp eksikse önerir.
+ * "Başla" seçimleri kaydeder ve seçilen tarayıcılara köprüyü kurar; kapatmak yalnızca görüldü
+ * sayar, hiçbir tarayıcıya yazmaz.
  */
 export function SetupDialog({ onClose }: { onClose: () => void }) {
   const [info, setInfo] = useState<SetupInfo | null>(null);
-  const [tools, setTools] = useState<Set<string>>(new Set());
   const [browsers, setBrowsers] = useState<Set<string>>(new Set());
-  const [installNow, setInstallNow] = useState(false);
-  const [clip, setClip] = useState<boolean | null>(null);
+  const [dir, setDir] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [language, setLanguage] = useState<Language | null>(null);
@@ -70,14 +63,22 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     engine.setupInfo().then((i) => {
       setInfo(i);
-      setTools(new Set(i.tools.filter((x) => x.allowed).map((x) => x.id)));
       setBrowsers(new Set(i.browsers.filter((b) => b.remind).map((b) => b.id)));
     }, (e) => setError(String(e)));
-    engine.getPreferences().then((p) => {
-      setClip(p.watch_clipboard);
-      setLanguage(p.language);
-    }, () => {});
+    engine.getPreferences().then((p) => setLanguage(p.language), () => {});
+    engine.defaultDir().then(setDir, () => {});
   }, []);
+
+  // Klasör seçilince hemen kaydedilir ve uygulanır (kategori klasörü olanlar etkilenmez).
+  const chooseDir = async () => {
+    setError(null);
+    try {
+      const picked = await engine.pickFolder(dir);
+      if (picked) setDir(await engine.setDownloadDir(picked));
+    } catch (e) {
+      setError(String(e));
+    }
+  };
 
   // Seçilince kaydedilir; pencere yeni dille yeniden yüklenir, bu pencere yine açılır.
   const chooseLanguage = async (l: "tr" | "en") => {
@@ -95,15 +96,9 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
     setSaving(true);
     setError(null);
     try {
-      await engine.setupFinish([...tools], [...browsers]);
-      if (installNow && browsers.size > 0) {
-        for (const id of browsers) {
-          await engine.browserInstall(id).catch(() => {});
-        }
-      }
-      if (clip !== null) {
-        const p = await engine.getPreferences();
-        if (p.watch_clipboard !== clip) await engine.setPreferences({ ...p, watch_clipboard: clip });
+      await engine.setupFinish(null, [...browsers]);
+      for (const id of browsers) {
+        await engine.browserInstall(id).catch(() => {});
       }
       onClose();
     } catch (e) {
@@ -127,34 +122,25 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
         </Section>
 
         <Section
-          icon={<Clapperboard />}
-          title={t("Video yardımcı araçları", "Video helper tools")}
-          hint={t("Video, ses ve galeri indirmelerinde yalnızca izin verdikleriniz kullanılır. Akış bunları siz istemeden çalıştırmaz veya indirmez; eksikleri sonradan Video → Yardımcı Araçlar sekmesinden yönetebilirsiniz.", "Only the tools you allow are used for video, audio and gallery downloads. Akış never runs or downloads them without permission; you can manage missing ones anytime in Video → Helper Tools.")}
+          icon={<FolderOpen />}
+          title={t("İndirme klasörü", "Download folder")}
+          hint={t("İndirilen dosyalar buraya kaydedilir; kendi klasörü olan kategoriler hariç.", "Downloads are saved here, except categories that have their own folder.")}
         >
-          {info ? (
-            info.tools.map((tool) => (
-              <Check
-                key={tool.id}
-                checked={tools.has(tool.id)}
-                disabled={!tool.path && !tools.has(tool.id)}
-                onChange={(v) => setTools((s) => toggled(s, tool.id, v))}
-                label={
-                  <>
-                    <span className="font-medium">{tool.name}</span> <span className="text-muted-foreground">· {PURPOSE[tool.id]}</span>
-                  </>
-                }
-                detail={tool.path ? <span className="font-mono" title={tool.path}>{tool.path}</span> : t("Bu bilgisayarda bulunamadı", "Not found on this computer")}
-              />
-            ))
-          ) : (
-            <p className="text-xs text-muted-foreground">{t("Aranıyor…", "Searching…")}</p>
-          )}
+          <div className="flex min-w-0 items-center gap-2">
+            {/* Uzun yol baştan kısaltılır; klasörün adı görünür kalır. */}
+            <span className="min-w-0 flex-1 truncate rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-left font-mono text-xs [direction:rtl]" title={dir ?? ""}>
+              <bdi>{dir ?? "…"}</bdi>
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => void chooseDir()} disabled={dir === null}>
+              {t("Değiştir…", "Change…")}
+            </Button>
+          </div>
         </Section>
 
         <Section
           icon={<Globe />}
-          title={t("Tarayıcılar", "Browsers")}
-          hint={t("Akış tarayıcı uzantısını kullanmak istediğiniz tarayıcıları seçin. Hiçbir tarayıcıya sizin onayınız olmadan yazılmaz.", "Select the browsers you want to integrate with the Akış extension. Nothing is written to any browser without your consent.")}
+          title={t("Tarayıcı uzantısı", "Browser extension")}
+          hint={t("Tarayıcıdaki indirmeleri Akış'a göndermek için kullandığınız tarayıcıları seçin; Başla'ya basınca bağlantı kurulur. Seçmediğiniz tarayıcıya hiçbir şey yazılmaz.", "Pick the browsers whose downloads should go to Akış; the connection is set up when you press Start. Nothing is written to browsers you don't pick.")}
         >
           {info &&
             (info.browsers.length ? (
@@ -174,31 +160,13 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
                     />
                   ))}
                 </div>
-                {browsers.size > 0 && (
-                  <Check
-                    checked={installNow}
-                    onChange={setInstallNow}
-                    label={t("Seçili tarayıcılara yerel köprü bildirimini hemen kur", "Install native host manifests for selected browsers now")}
-                    detail={t("İsterseniz sonradan Ayarlar → Tarayıcı entegrasyonu ekranından tek tıkla kurup kaldırabilirsiniz.", "You can also install or uninstall anytime from Settings → Browser integration.")}
-                  />
-                )}
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">{t("Bilinen bir tarayıcı bulunamadı.", "No known browser was found.")}</p>
             ))}
-          {clip !== null && (
-            <div className="mt-1 rounded-lg bg-muted/50 p-3">
-              <Check
-                checked={clip}
-                onChange={setClip}
-                label={t("Şimdilik: panoyu izle", "For now: watch the clipboard")}
-                detail={<span className="whitespace-normal">{t("Bir dosya bağlantısı kopyalayınca eklemeyi önerir. Pano hiçbir yere gönderilmez.", "Suggests adding a file link when you copy one. The clipboard is never sent anywhere.")}</span>}
-              />
-              <p className="mt-2 pl-6 text-xs text-muted-foreground">
-                {t("Bağlantıyı pencereye sürükleyebilir ya da ", "You can drag a link into the window or paste it into the box with ")}{mac ? "⌘L" : "Ctrl+L"}{t(" ile kutuya yapıştırabilirsiniz.", ".")}
-              </p>
-            </div>
-          )}
+          <p className="text-xs text-muted-foreground">
+            {t("Sonradan Ayarlar → Tarayıcı entegrasyonu'ndan kurup kaldırabilirsiniz. Uzantısız da olur: bağlantıyı pencereye sürükleyin ya da ", "You can add or remove it later in Settings → Browser integration. It works without one too: drag a link into the window or paste it with ")}{mac ? "⌘L" : "Ctrl+L"}{t(" ile yapıştırın.", ".")}
+          </p>
         </Section>
 
       </div>

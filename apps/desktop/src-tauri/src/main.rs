@@ -104,11 +104,13 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
 }
 
 /// Varsayılan indirme klasörü; `AKIS_DOWNLOADS` verilmişse o (testler, `AKIS_DB` gibi), taşınabilir
-/// kipte programın yanındaki veri klasörü (P04).
+/// kipte programın yanındaki veri klasörü (P04), sonra ilk açılışta seçilen klasör, en son sistemin
+/// İndirilenler klasörü.
 fn downloads_dir(app: &AppHandle) -> PathBuf {
     std::env::var_os("AKIS_DOWNLOADS")
         .map(PathBuf::from)
         .or_else(portable::downloads)
+        .or_else(setup::saved_download_dir)
         .or_else(|| app.path().download_dir().ok())
         .unwrap_or_else(std::env::temp_dir)
 }
@@ -1056,6 +1058,7 @@ fn main() {
             render::restart_for_render,
             setup::setup_info,
             setup::setup_finish,
+            setup::setup_set_download_dir,
             winstate::ui_state,
             winstate::set_ui_state
         ])

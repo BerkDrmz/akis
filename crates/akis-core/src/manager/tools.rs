@@ -681,7 +681,7 @@ impl Manager {
             .store
             .path()
             .and_then(Path::parent)
-            .map_or_else(|| self.default_dir.clone(), Path::to_path_buf);
+            .map_or_else(|| self.default_dir(), Path::to_path_buf);
         managed_tools_dir(&base)
     }
 

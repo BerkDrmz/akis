@@ -170,7 +170,7 @@ impl Manager {
         // sertifikalar. Yoksa güvenilen yerel sunucuda yoklama sertifika hatasıyla düşer.
         let opts = self.options_for(
             parsed.as_str(),
-            self.default_dir.clone(),
+            self.default_dir(),
             &crate::DownloadSettings::default(),
         );
         let client = opts

@@ -1173,6 +1173,7 @@ export const engine = {
   remove: (id: number, deletePartial: boolean) => invoke<void>("remove_download", { id, deletePartial }),
   reveal: (path: string) => invoke<void>("reveal_in_folder", { path }),
   defaultDir: () => invoke<string>("default_download_dir"),
+  setDownloadDir: (dir: string) => invoke<string>("setup_set_download_dir", { dir }),
   getNetwork: () => invoke<NetworkConfig>("get_network"),
   setNetwork: (cfg: NetworkConfig) => invoke<void>("set_network", { cfg }),
   testNetwork: (cfg: NetworkConfig) => invoke<TestReport>("test_network", { cfg }),

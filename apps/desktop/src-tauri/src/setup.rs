@@ -1,6 +1,8 @@
-//! İlk açılış penceresi (P10): dil, video yardımcı araçları, tarayıcılar.
+//! İlk açılış penceresi (P10): dil, indirme klasörü, tarayıcı uzantısı.
 //!
 //! Tek pencere; ilk açılışta bir kez gösterilir, Genel ayarlardan yeniden açılır.
+//! Sadeleştirme: video yardımcı araçları artık burada sorulmaz; video penceresi yt-dlp eksikse
+//! Yardımcı Araçlar sekmesini önerir. Araç listesi `setup_info` ile yine döner (eski kayıtlar).
 //! - Video yardımcı araçları (yt-dlp, ffmpeg, gallery-dl, JavaScript çalışma zamanı) bu
 //!   bilgisayarda aranır: `PATH` ve paket yöneticilerinin bilinen klasörleri (masaüstü
 //!   uygulamaları kabuğun `PATH`'ini almaz). Hiçbiri çalıştırılmaz ve indirilmez; kullanıcı her
@@ -29,6 +31,13 @@ struct Saved {
     tools: Vec<String>,
     /// Uzantısı hazır olunca önerilecek tarayıcılar (`BROWSERS` kimlikleri).
     browsers: Vec<String>,
+    /// Kullanıcının seçtiği genel indirme klasörü; yoksa sistemin İndirilenler klasörü.
+    download_dir: Option<PathBuf>,
+}
+
+/// İlk açılışta (ya da sonradan) seçilen genel indirme klasörü; artık yoksa `None`.
+pub(crate) fn saved_download_dir() -> Option<PathBuf> {
+    load().download_dir.filter(|d| d.is_dir())
 }
 
 /// Araç: kimlik, Türkçe ad, İngilizce ad, aranan program adları (öncelik sırasıyla).
@@ -388,6 +397,25 @@ pub fn setup_finish(
         s.browsers = known(b, &BROWSERS.iter().map(|b| b.0).collect::<Vec<_>>());
     }
     store(&s)
+}
+
+/// Genel indirme klasörünü değiştirir: kaydeder ve açık yöneticiye hemen uygular. Kategori
+/// klasörü olanlar etkilenmez. Seçilen klasörün var olması gerekir.
+#[tauri::command]
+pub fn setup_set_download_dir(
+    app: AppHandle,
+    m: tauri::State<'_, crate::Mgr>,
+    dir: PathBuf,
+) -> Result<PathBuf, String> {
+    let en = lang::is_en(&app);
+    if !dir.is_dir() {
+        return Err(lang::t(en, "Klasör bulunamadı.", "Folder not found.").to_string());
+    }
+    let mut s = load();
+    s.download_dir = Some(dir.clone());
+    store(&s)?;
+    m.set_default_dir(dir.clone());
+    Ok(dir)
 }
 
 #[cfg(test)]

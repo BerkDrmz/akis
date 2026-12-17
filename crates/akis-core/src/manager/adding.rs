@@ -231,7 +231,7 @@ impl Manager {
                 }
             }
         }
-        let mut opts = self.options_for(&effective_url, self.default_dir.clone(), &settings);
+        let mut opts = self.options_for(&effective_url, self.default_dir(), &settings);
         opts.name = name.as_deref().and_then(crate::name::sanitize);
         let info = match download::inspect(&opts).await {
             Ok(i) => i,
@@ -247,7 +247,7 @@ impl Manager {
         let dir = cat
             .filter(|_| prefs.category_folders)
             .and_then(|c| c.dir.clone())
-            .unwrap_or_else(|| self.default_dir.clone());
+            .unwrap_or_else(|| self.default_dir());
         let target = self.check_target(&dir, &info.name, info.size);
         Ok(Inspection {
             category: cat.map(|c| c.id.clone()),

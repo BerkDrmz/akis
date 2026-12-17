@@ -19,7 +19,7 @@ impl Manager {
     /// Sunucudaki ZIP arşivinin içindekiler listesi; arşiv indirilmez.
     pub async fn zip_list(&self, url: &str) -> Result<ZipListing, ManagerError> {
         let url = self.check_url(url)?;
-        let opts = self.options_for(&url, self.default_dir.clone(), &DownloadSettings::default());
+        let opts = self.options_for(&url, self.default_dir(), &DownloadSettings::default());
         zip::list(&opts).await.map_err(|e| self.zip_error(&url, e))
     }
 
@@ -33,7 +33,7 @@ impl Manager {
         progress: &(dyn Fn(usize, u64) + Sync),
     ) -> Result<Vec<Extracted>, ManagerError> {
         let url = self.check_url(url)?;
-        let dir = dir.unwrap_or_else(|| self.default_dir.clone());
+        let dir = dir.unwrap_or_else(|| self.default_dir());
         std::fs::create_dir_all(&dir).map_err(DownloadError::from)?;
         let opts = self.options_for(&url, dir.clone(), &DownloadSettings::default());
         self.zip_cancel.store(false, Ordering::SeqCst);

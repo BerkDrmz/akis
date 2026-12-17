@@ -220,7 +220,7 @@ impl Manager {
         let https = parsed.scheme() == "https";
         let opts = self.options_for(
             parsed.as_str(),
-            self.default_dir.clone(),
+            self.default_dir(),
             &DownloadSettings::default(),
         );
         let network = opts.network.clone();

@@ -1134,7 +1134,7 @@ impl Manager {
                     .as_ref()
                     .and_then(|p| p.parent())
                     .map(Path::to_path_buf)
-                    .unwrap_or_else(|| self.default_dir.clone());
+                    .unwrap_or_else(|| self.default_dir());
                 let timeout = Duration::from_secs((*timeout_secs).clamp(1, 300));
                 let join = tokio::task::spawn_blocking(move || {
                     safe_tool_command(&prog, &work_dir)

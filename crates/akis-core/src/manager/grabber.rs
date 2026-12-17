@@ -529,7 +529,7 @@ fn item_from_url(url: &Url, pkg_hint: Option<String>, pkg_kind: Option<PackageKi
 impl Manager {
     /// Varsayılan indirme klasörü (paket alt klasörü için).
     pub fn default_download_dir(&self) -> std::path::PathBuf {
-        self.default_dir.clone()
+        self.default_dir()
     }
 
     /// Verilen metin ya da sayfa adresinden bağlantıları toplayıp paketler (G01–G05).
