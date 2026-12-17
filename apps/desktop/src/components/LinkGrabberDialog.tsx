@@ -137,7 +137,7 @@ function toEditable(pkg: GrabPackage, defaultDir: string): EditablePackage {
 
 /**
  * Bağlantı Toplayıcı (G01–G08):
- * - Kaynaklar: web sayfası, "Index of" / FTP klasörleri (derinlik 0–10), Hugging Face, GitHub Release,
+ * - Kaynaklar: web sayfası, "Index of" / FTP / WebDAV klasörleri (derinlik 0–10), Hugging Face, GitHub Release,
  *   Google Drive paylaşılan klasörler, pano, yapıştırılan metin, .ef2 / metin dosyaları.
  * - Paket kutusu: ad, klasör (karışık türde kategori klasörü), yalnızca bellekte arşiv parolası, bitince aç / çöpe at.
  * - Bağlantı denetimi (404 otomatik işaretsiz), web sayfalarını gizle, büyütülebilir pencere, Başlat / Kuyruğa ekle / İptal.
@@ -435,8 +435,8 @@ export function LinkGrabberDialog({
             onChange={(e) => setInput(e.target.value)}
             rows={2}
             placeholder={t(
-              "Sayfa, Index of / FTP klasörü, Hugging Face, GitHub Release, Google Drive klasörü veya çoklu bağlantılar yapıştırın…",
-              "Paste a page URL, Index of / FTP folder, Hugging Face, GitHub Release, Google Drive folder, or multiple links…",
+              "Sayfa, Index of / FTP / WebDAV klasörü, Hugging Face, GitHub Release, Google Drive klasörü veya çoklu bağlantılar yapıştırın…",
+              "Paste a page URL, Index of / FTP / WebDAV folder, Hugging Face, GitHub Release, Google Drive folder, or multiple links…",
             )}
             className={cn(area, "min-h-[58px] flex-1 resize-y text-xs")}
             onKeyDown={(e) => {
@@ -589,8 +589,8 @@ export function LinkGrabberDialog({
             </p>
             <p className="mt-1 max-w-md text-xs">
               {t(
-                "Bir web sayfası, FTP veya Index of klasörü, Hugging Face deposu, GitHub Release, Google Drive klasörü ya da bağlantı listesi yapıştırıp Topla'ya basın.",
-                "Paste a web page, FTP or Index of folder, Hugging Face repo, GitHub Release, Google Drive folder, or link list and click Grab.",
+                "Bir web sayfası, FTP, WebDAV (davs://) veya Index of klasörü, Hugging Face deposu, GitHub Release, Google Drive klasörü ya da bağlantı listesi yapıştırıp Topla'ya basın.",
+                "Paste a web page, FTP, WebDAV (davs://) or Index of folder, Hugging Face repo, GitHub Release, Google Drive folder, or link list and click Grab.",
               )}
             </p>
           </div>

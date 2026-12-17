@@ -114,6 +114,7 @@ Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 - **Tarayıcı uzantısı**: Ayarlar → **Tarayıcı entegrasyonu** penceresinden Chrome, Firefox, Edge, Brave, Safari veya Vivaldi köprüsünü tek tıkla kurabilirsiniz. Gizli sekmeden gelen indirmelerin çerezleri diske yazılmaz.
 - **Video, ses ve galeriler**: Üst çubuktaki **Araçlar → Video, ses ve canlı yayın** (veya **⌘K**) ile HLS/DASH akışları, oynatma listeleri, canlı yayın kaydı, altyazı indirme ve resim galerilerini (`yt-dlp`, `FFmpeg`, `gallery-dl` yalnızca izin verdiğinizde) indirebilirsiniz.
 - **BitTorrent ve Magnet**: Üst çubuktaki **Araçlar → BitTorrent, Magnet ve RSS** ile `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
+- **Klasörü toplu indirme**: **Araçlar → Bağlantı toplayıcı…** (**⇧⌘G**) web sayfası, "Index of", FTP ve WebDAV (`davs://sunucu/klasör/`) klasörlerini alt klasörleriyle tarar; dosyaları boyutlarıyla klasör paketleri hâlinde listeler, seçtiklerinizi ekler. WebDAV parolası adreste verilirse anahtar deposuna alınır; şifresiz `dav://`'de parola gönderilmez.
 
 ## Hız sınırı, otomasyon ve eşitleme {#ileri}
 

@@ -577,6 +577,11 @@ impl Manager {
                     .grab_ftp_folder(&single, opts.depth.unwrap_or(3).min(10), &exts)
                     .await;
             }
+            if matches!(single.scheme(), "dav" | "davs") {
+                return self
+                    .grab_webdav_folder(trimmed, opts.depth.unwrap_or(3).min(10), &exts)
+                    .await;
+            }
         }
 
         // Çoklu metin / yapıştırma / pano (G01).
@@ -831,6 +836,122 @@ impl Manager {
         Ok(GrabResult {
             packages: group_into_packages(items, None),
             notices: Vec::new(),
+        })
+    }
+
+    /// #16: WebDAV klasörünü (`dav://`, `davs://`) `PROPFIND` (`Depth: 1`) ile derinliğe kadar
+    /// tarar; dosyalar klasör paketleri hâlinde boyutlarıyla döner. Adresteki parola, indirme
+    /// eklenirken olduğu gibi anahtar deposuna alınır; şifresiz HTTP'de parola reddedilir.
+    async fn grab_webdav_folder(
+        &self,
+        raw: &str,
+        max_depth: u8,
+        exts: &[String],
+    ) -> Result<GrabResult, ManagerError> {
+        // Düz HTTP izni ve geçerlilik `add` ile aynı kuralla; parola anahtar deposuna.
+        let http = self.check_url(raw)?;
+        let http = self.keep_ftp_password(http)?;
+        let mut start = Url::parse(&http)
+            .map_err(|_| ManagerError::Refused("Geçersiz WebDAV bağlantısı.".into()))?;
+        let allow_http = self
+            .allow_insecure_http
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let client = self.network().client_with(allow_http, &[], None)?;
+        let list = |u: Url| {
+            let auth = self.authorization(&u);
+            let client = client.clone();
+            async move {
+                tokio::time::timeout(
+                    REQ_TIMEOUT,
+                    super::protocols::webdav_list(&client, u.as_str(), auth.as_deref()),
+                )
+                .await
+                .map_err(|_| "WebDAV sunucusu 15 saniyede yanıt vermedi.".to_string())?
+            }
+        };
+        let first = list(start.clone()).await.map_err(ManagerError::Refused)?;
+        // Adres bir dosyaysa yanıtta yalnızca kendisi vardır.
+        if let [only] = first.as_slice()
+            && !only.is_dir
+        {
+            let it = webdav_item(only, None);
+            return Ok(GrabResult {
+                packages: group_into_packages(vec![it], None),
+                notices: Vec::new(),
+            });
+        }
+        if !start.path().ends_with('/') {
+            start.set_path(&format!("{}/", start.path()));
+        }
+        // Sunucu yüzde kodlarını farklı yazabilir (`%c3%bc` / `%C3%BC`, `ü`): çözülmüş yolla
+        // karşılaştırılır.
+        let path_of = |u: &Url| {
+            percent_encoding::percent_decode_str(u.path())
+                .decode_utf8_lossy()
+                .trim_end_matches('/')
+                .to_string()
+        };
+        let mut visited = HashSet::new();
+        visited.insert(start.as_str().to_string());
+        let mut queue: Vec<(Url, u8, Option<Vec<super::protocols::WebDavEntry>>)> =
+            vec![(start, 0, Some(first))];
+        let mut items = Vec::new();
+        let mut notices = Vec::new();
+        let mut pages = 0usize;
+        while let Some((cur, depth, preloaded)) = queue.pop() {
+            if pages >= MAX_CRAWL_PAGES || items.len() >= MAX_ITEMS {
+                notices.push(format!(
+                    "Tarama {MAX_CRAWL_PAGES} klasörde ya da {MAX_ITEMS} dosyada durdu; liste eksik olabilir."
+                ));
+                break;
+            }
+            pages += 1;
+            let entries = match preloaded {
+                Some(v) => v,
+                None => match list(cur.clone()).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        notices.push(format!("{cur}: {e}"));
+                        continue;
+                    }
+                },
+            };
+            let folder = cur
+                .path_segments()
+                .and_then(|mut s| s.rfind(|p| !p.is_empty()))
+                .map(|s| {
+                    percent_encoding::percent_decode_str(s)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                })
+                .unwrap_or_else(|| cur.host_str().unwrap_or("WebDAV").to_string());
+            for e in entries {
+                let Ok(u) = Url::parse(&e.url) else { continue };
+                let (p, base) = (path_of(&u), path_of(&cur));
+                // Yanıtın ilk girdisi klasörün kendisidir; başka sunucuya ya da klasörün
+                // dışına işaret eden girdi taranmaz.
+                if u.origin() != cur.origin() || !p.starts_with(&format!("{base}/")) {
+                    continue;
+                }
+                if e.is_dir {
+                    let mut d = u;
+                    if !d.path().ends_with('/') {
+                        d.set_path(&format!("{}/", d.path()));
+                    }
+                    if depth < max_depth && visited.insert(d.as_str().to_string()) {
+                        queue.push((d, depth + 1, None));
+                    }
+                } else if matches_ext(&e.name, exts) {
+                    items.push(webdav_item(&e, Some(folder.clone())));
+                    if items.len() >= MAX_ITEMS {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(GrabResult {
+            packages: group_into_packages(items, None),
+            notices,
         })
     }
 
@@ -1212,6 +1333,21 @@ struct FtpDirEntry {
     name: String,
     is_dir: bool,
     size: Option<u64>,
+}
+
+/// WebDAV girdisinden toplayıcı öğesi (adres `http(s)://`; indirme aynı oturum bilgisiyle).
+fn webdav_item(e: &super::protocols::WebDavEntry, folder: Option<String>) -> GrabItem {
+    GrabItem {
+        url: e.url.clone(),
+        name: e.name.clone(),
+        size: e.size,
+        sha256: None,
+        status: LinkStatus::Online,
+        is_html: false,
+        checked: true,
+        package_kind: folder.as_ref().map(|_| PackageKind::Folder),
+        package_hint: folder,
+    }
 }
 
 fn parse_ftp_listing(mlsd: bool, text: &str) -> Vec<FtpDirEntry> {
