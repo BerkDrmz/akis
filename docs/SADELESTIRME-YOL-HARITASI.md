@@ -96,7 +96,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 - [ ] Alt şeritte hız düğmesi olsun: Sınırsız / 1 MB/sn / 5 MB/sn / Özel…; etkin bir sınır varsa düğme renklensin.
 - [ ] Kuyruğun ▶ düğmesinin menüsünde "Bitince: hiçbir şey / uygulamadan çık / bilgisayarı uyut / kapat" seçilebilsin.
 - [ ] Kenar çubuğunda boş kategoriler katlansın ("Diğer kategoriler (9)").
-- [ ] Hata iletilerinde çözüm düğmesi olsun: HTTP reddinde "Bu siteye izin ver", 404'te "Yeni bağlantı yapıştır".
+- [x] Hata iletilerinde çözüm düğmesi olsun: HTTP reddinde "Bu siteye izin ver", 404'te "Yeni bağlantı yapıştır". (2026-12-18: hata kartında ve ekleme penceresinde "Bu siteye izin ver" yalnızca o siteye site kuralıyla izin verir, genel ayar kapalı kalır; `tests/site_http.rs`. 404'te kart zaten "Yeni bağlantı ver" sunuyordu.)
 
 ### Aşama 4: "Ne yapmak istiyorsun?" yardımı (2 gün)
 

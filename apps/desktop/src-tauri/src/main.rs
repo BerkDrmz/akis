@@ -404,6 +404,18 @@ fn trust_certificate(m: State<'_, Mgr>, host: String, sha256: String) -> Result<
     m.trust_certificate(&host, &sha256).map_err(err)
 }
 
+/// Hata kartındaki "Bu siteye izin ver": yalnızca bu sitede şifresiz HTTP (site kuralı).
+#[tauri::command]
+fn allow_http_site(m: State<'_, Mgr>, host: String) -> Result<(), String> {
+    m.allow_http_site(&host).map_err(err)
+}
+
+/// Her adres için şifresiz HTTP kullanılabilir mi (genel ayar ya da site kuralı).
+#[tauri::command]
+fn http_allowed(m: State<'_, Mgr>, urls: Vec<String>) -> Vec<bool> {
+    urls.iter().map(|u| m.allow_http_for_str(u)).collect()
+}
+
 /// Arayüz açılırken bekleyen dış komutu alır (uygulama `/d` ile başlatıldıysa).
 #[tauri::command]
 fn take_pending(p: State<'_, Pending>) -> Option<Prefill> {
@@ -822,6 +834,8 @@ fn main() {
             forget_host,
             check_certificate,
             trust_certificate,
+            allow_http_site,
+            http_allowed,
             server_location,
             take_pending,
             adding::inspect_link,

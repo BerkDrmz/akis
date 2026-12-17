@@ -566,6 +566,48 @@ impl Manager {
         Ok(())
     }
 
+    /// Şifresiz HTTP bu adreste kullanılabilir mi: genel ayar ya da sitenin kuralı.
+    pub fn allow_http_for(&self, url: &url::Url) -> bool {
+        self.allow_insecure_http.load(Ordering::Relaxed)
+            || self
+                .rules
+                .read()
+                .unwrap()
+                .iter()
+                .any(|r| r.allow_http && r.matches(url))
+    }
+
+    /// `allow_http_for`'un metin adresli biçimi; geçersiz adreste `false`.
+    pub fn allow_http_for_str(&self, raw: &str) -> bool {
+        url::Url::parse(raw.trim()).is_ok_and(|u| self.allow_http_for(&u))
+    }
+
+    /// Hata kartındaki "Bu siteye izin ver": yalnızca bu sitede şifresiz HTTP'ye izin verir
+    /// (kural yoksa açar). Genel ayar değişmez; kural penceresinden geri alınır.
+    pub fn allow_http_site(&self, host: &str) -> Result<(), ManagerError> {
+        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() {
+            return Err(ManagerError::Refused("Site adı boş.".into()));
+        }
+        let mut list = self.site_rules();
+        match list
+            .iter_mut()
+            .find(|r| r.site.trim().eq_ignore_ascii_case(&host))
+        {
+            Some(r) if r.allow_http => return Ok(()),
+            Some(r) => r.allow_http = true,
+            None => list.insert(
+                0,
+                SiteRule {
+                    site: host,
+                    allow_http: true,
+                    ..Default::default()
+                },
+            ),
+        }
+        self.set_site_rules(list)
+    }
+
     /// Kullanıcının onayladığı sertifikayı o sitenin kuralına ekler (yoksa kural açar).
     /// Yalnızca bu parmak izi kabul edilir; doğrulama genel olarak kapanmaz.
     pub fn trust_certificate(&self, host: &str, fingerprint: &str) -> Result<(), ManagerError> {
@@ -791,7 +833,7 @@ impl Manager {
                 Ok(url.into())
             }
             "https" => Ok(url.into()),
-            "http" if self.allow_insecure_http.load(Ordering::Relaxed) => Ok(url.into()),
+            "http" if self.allow_http_for(&url) => Ok(url.into()),
             "http" => Err(ManagerError::Refused(
                 "Şifresiz HTTP varsayılan olarak kapalı; Ayarlar > Bağlantılar ve site kuralları'ndan açılabilir.".into(),
             )),
@@ -1213,6 +1255,8 @@ impl Manager {
             None => base,
         };
         opts.trusted_certs = eff.trusted_certs;
+        // Site kuralı bu sitede şifresiz HTTP'ye izin veriyorsa (genel ayar kapalıyken de).
+        opts.allow_insecure_http |= eff.allow_http;
         let profile = url
             .host_str()
             .and_then(|h| self.store.host(h).ok().flatten());

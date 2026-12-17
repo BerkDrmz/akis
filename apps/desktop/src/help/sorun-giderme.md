@@ -9,7 +9,8 @@ Bir indirme durunca listede kırmızı simgeyle görünür. Seçince sağdaki pa
 1. Kartın önerdiği ilk düğmeyi deneyin; çoğu sorun orada biter.
 2. Sorun ağdaysa (site adı bulunamadı, zaman aşımı, bağlantı kesildi) **Bağlantıyı sına** her adımı ayrı dener: ad çözme, bağlantı, şifreli bağlantı, sunucunun yanıtı. Hangi adımın düştüğünü gösterir.
 3. Kartın altındaki **Ayrıntı** sunucunun ya da sistemin verdiği özgün iletiyi gösterir; yardım isterken bunu paylaşın.
-4. Akış'ın kendisi beklenmedik bir şey yaptıysa günlük dosyasına bakın. Günlükte adreslerin yalnızca sunucu adı yazılır; parola ve dosya adı yazılmaz.
+4. Adres şifresizse (`http://`) Akış onu kullanmaz. Siteye güveniyorsanız kartta **Bu siteye izin ver** yalnızca o site için izin verir ve indirmeyi yeniden dener; genel ayar kapalı kalır. Ekleme penceresinde de aynı düğme var. İzni **Ayarlar → Bağlantılar**'daki site kuralından geri alırsınız.
+5. Akış'ın kendisi beklenmedik bir şey yaptıysa günlük dosyasına bakın. Günlükte adreslerin yalnızca sunucu adı yazılır; parola ve dosya adı yazılmaz.
 
 [Bağlantıyı sına](akis:diagnose) [Günlüğü göster](akis:logs)
 

@@ -184,6 +184,8 @@ pub enum Fix {
     RevealFolder,
     /// "Neden indiremiyorum?" ağ teşhisi.
     Diagnose,
+    /// Yalnızca bu sitede şifresiz HTTP'ye izin ver (site kuralı).
+    AllowSite,
 }
 
 impl Fix {
@@ -205,6 +207,7 @@ impl Fix {
                 Fix::Relocate => "Move to another folder",
                 Fix::RevealFolder => "Show folder",
                 Fix::Diagnose => "Test connection",
+                Fix::AllowSite => "Allow this site",
             }
         } else {
             match self {
@@ -219,6 +222,7 @@ impl Fix {
                 Fix::Relocate => "Başka klasöre taşı",
                 Fix::RevealFolder => "Klasörü göster",
                 Fix::Diagnose => "Bağlantıyı sına",
+                Fix::AllowSite => "Bu siteye izin ver",
             }
         }
     }
@@ -274,11 +278,11 @@ pub fn explain_in(code: Code, en: bool) -> Explanation {
                 "Şifresiz bağlantı kullanılmadı"
             },
             if en {
-                "This address is unencrypted (http://) or redirects to an unencrypted address. Because someone on the network could alter the file, Akış does not use it by default. If the site offers an https:// link, use that instead."
+                "This address is unencrypted (http://) or redirects to an unencrypted address. Because someone on the network could alter the file, Akış does not use it by default. If the site offers an https:// link, use that instead; if you trust the site, you can allow just this site."
             } else {
-                "Bu adres şifresiz (http://) ya da şifresiz bir adrese yönlendiriyor. Araya giren biri dosyayı değiştirebileceği için Akış bunu kullanmaz. Sitenin https:// bağlantısı varsa onu verin."
+                "Bu adres şifresiz (http://) ya da şifresiz bir adrese yönlendiriyor. Araya giren biri dosyayı değiştirebileceği için Akış bunu kullanmaz. Sitenin https:// bağlantısı varsa onu verin; siteye güveniyorsanız yalnızca bu siteye izin verebilirsiniz."
             },
-            &[NewLink],
+            &[AllowSite, NewLink],
         ),
         Code::Auth => (
             if en {

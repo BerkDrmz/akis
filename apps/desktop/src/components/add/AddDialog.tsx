@@ -146,11 +146,39 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
   }, [tab, found, checked, expanded, list, listChecked]);
 
   // Şifresiz HTTP kapalıyken bu bağlantılar eklenmez; eklemeden önce söylenir, ekleme dışı bırakılır.
+  // Site kuralı izin veren adresler (genel ayar kapalıyken de) engellenmez.
   const httpOff = httpOk === false;
-  const blocked = httpOff ? entries.filter((e) => isPlainHttp(e.url)) : [];
+  const [siteAllowed, setSiteAllowed] = useState<Set<string>>(new Set());
+  const plainKey = httpOff ? entries.filter((e) => isPlainHttp(e.url)).map((e) => e.url).join("\n") : "";
+  useEffect(() => {
+    const plain = plainKey ? plainKey.split("\n") : [];
+    if (!plain.length) return setSiteAllowed(new Set());
+    let live = true;
+    engine
+      .httpAllowed(plain)
+      .then((ok) => live && setSiteAllowed(new Set(plain.filter((_, i) => ok[i]))))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [plainKey]);
+  const blocked = httpOff ? entries.filter((e) => isPlainHttp(e.url) && !siteAllowed.has(e.url)) : [];
   const addable = blocked.length ? entries.filter((e) => !isPlainHttp(e.url)) : entries;
 
   const single = tab === "links" && entries.length === 1 && fileInfo;
+
+  /** Yalnızca engellenen bağlantıların sitelerine izin (site kuralı); genel ayar kapalı kalır. */
+  async function allowSites() {
+    const hosts = [...new Set(blocked.map((e) => { try { return new URL(e.url).hostname; } catch { return ""; } }).filter(Boolean))];
+    try {
+      for (const h of hosts) await engine.allowHttpSite(h);
+      const plain = blocked.map((e) => e.url);
+      const ok = await engine.httpAllowed(plain);
+      setSiteAllowed((prev) => new Set([...prev, ...plain.filter((_, i) => ok[i])]));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
 
   async function allowHttp() {
     try {
@@ -376,9 +404,14 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                   ? t(`${blocked.length === 1 ? "Bu bağlantı" : `${blocked.length} bağlantının hepsi`} şifresiz (http://). Şifresiz bağlantılar kapalı olduğu için eklenemez.`, `${blocked.length === 1 ? "This link is" : `All ${blocked.length} links are`} insecure (http://). Insecure links are off, so they can't be added.`)
                   : t(`${blocked.length} bağlantı şifresiz (http://); şifresiz bağlantılar kapalı olduğu için eklenmeyecek.`, `${blocked.length} insecure (http://) ${plural(blocked.length, "", "link", "links")} won't be added because insecure links are off.`)}
               </span>
-              <Button type="button" size="sm" variant="secondary" className="ml-auto shrink-0" onClick={allowHttp} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsin.", "You can turn it off again in Settings > Connections & site rules.")}>
-                {t("Şifresiz bağlantılara izin ver", "Allow insecure links")}
-              </Button>
+              <span className="ml-auto flex shrink-0 gap-1.5">
+                <Button type="button" size="sm" variant="secondary" onClick={allowSites} title={t("Yalnızca bu bağlantıların sitelerine izin verilir; Ayarlar > Bağlantılar'daki site kuralından geri alabilirsin.", "Only these links' sites are allowed; undo it in the site rule under Settings > Connections.")}>
+                  {new Set(blocked.map((e) => { try { return new URL(e.url).hostname; } catch { return e.url; } })).size === 1 ? t("Bu siteye izin ver", "Allow this site") : t("Bu sitelere izin ver", "Allow these sites")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={allowHttp} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsin.", "You can turn it off again in Settings > Connections & site rules.")}>
+                  {t("Hepsine izin ver", "Allow all")}
+                </Button>
+              </span>
             </div>
           )}
           {error && <Note tone="error">{error}</Note>}

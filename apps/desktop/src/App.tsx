@@ -815,6 +815,16 @@ export default function App() {
         return act(engine.reveal(it.dir));
       case "diagnose":
         return setDiagnose({ url: it.url, id: it.id });
+      case "allow_site": {
+        // Yalnızca bu sitede şifresiz HTTP (site kuralı), sonra yeniden dene.
+        let host = "";
+        try {
+          host = new URL(it.url).hostname;
+        } catch {
+          /* geçersiz adres: çekirdek "Site adı boş" der */
+        }
+        return act(engine.allowHttpSite(host).then(() => engine.resume(it.id)));
+      }
     }
   }
 

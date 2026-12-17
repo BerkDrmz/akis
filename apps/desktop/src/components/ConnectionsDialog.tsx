@@ -6,7 +6,7 @@ import { Dialog, field } from "@/components/ui/dialog";
 import { engine, headersFromText, headersToText, type DuplicatePolicy, type HostProfile, type Preferences, type SiteRule } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 
-const blankRule = (): SiteRule => ({ site: "", user_agent: null, headers: [], connections: null, proxy: null, trusted_certs: [] });
+const blankRule = (): SiteRule => ({ site: "", user_agent: null, headers: [], connections: null, proxy: null, trusted_certs: [], allow_http: false });
 
 function describe(r: SiteRule): string {
   const parts: string[] = [];
@@ -16,6 +16,7 @@ function describe(r: SiteRule): string {
   if (r.proxy?.mode === "direct") parts.push(t("proxy'siz", "no proxy"));
   if (r.proxy?.mode === "manual") parts.push(`proxy ${r.proxy.url}`);
   if (r.trusted_certs.length) parts.push(t(`${r.trusted_certs.length} onaylı sertifika`, `${r.trusted_certs.length} trusted certificates`));
+  if (r.allow_http) parts.push(t("şifresiz HTTP'ye izin", "unencrypted HTTP allowed"));
   return parts.join(" · ") || t("ayar yok", "no settings");
 }
 
@@ -24,9 +25,9 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [rules, setRules] = useState<SiteRule[]>([]);
   const [hosts, setHosts] = useState<HostProfile[]>([]);
-  const [editing, setEditing] = useState<{ index: number; site: string; draft: ConnectionDraft; certs: string[] } | null>(null);
+  const [editing, setEditing] = useState<{ index: number; site: string; draft: ConnectionDraft; certs: string[]; allowHttp: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const ids = { conns: useId(), more: useId(), mtime: useId(), http: useId(), site: useId(), dup: useId() };
+  const ids = { conns: useId(), more: useId(), mtime: useId(), http: useId(), site: useId(), dup: useId(), siteHttp: useId() };
 
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
@@ -58,7 +59,7 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
 
   function edit(index: number) {
     const r = index < rules.length ? rules[index] : blankRule();
-    setEditing({ index, site: r.site, draft: draftFrom(r, headersToText), certs: r.trusted_certs });
+    setEditing({ index, site: r.site, draft: draftFrom(r, headersToText), certs: r.trusted_certs, allowHttp: r.allow_http ?? false });
   }
 
   async function commit() {
@@ -70,6 +71,7 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
       connections: editing.draft.connections ? Number(editing.draft.connections) : null,
       proxy: draftProxy(editing.draft),
       trusted_certs: editing.certs,
+      allow_http: editing.allowHttp,
     };
     // Yeni kural en üste: dar kural genişin üstünde olmalı.
     const next = editing.index < rules.length ? rules.map((r, i) => (i === editing.index ? rule : r)) : [rule, ...rules];
@@ -188,6 +190,15 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
               <input id={ids.site} className={field} autoFocus value={editing.site} spellCheck={false} placeholder={t("ornek.com, *.ornek.com, files*.ornek.net", "example.com, *.example.com, files*.example.net")} onChange={(e) => setEditing({ ...editing, site: e.target.value })} />
             </div>
             <ConnectionFields draft={editing.draft} inheritLabel={t("Genel ayar", "General setting")} onChange={(draft) => setEditing({ ...editing, draft })} />
+            <label htmlFor={ids.siteHttp} className="flex items-start gap-2 text-sm">
+              <input id={ids.siteHttp} type="checkbox" className="mt-1" checked={editing.allowHttp} onChange={(e) => setEditing({ ...editing, allowHttp: e.target.checked })} />
+              <span>
+                {t("Bu sitede şifresiz HTTP'ye izin ver", "Allow unencrypted HTTP for this site")}
+                <span className="block text-xs text-muted-foreground">
+                  {t("Genel ayar kapalı kalır; yalnızca bu sitenin http:// bağlantıları kullanılır.", "The general setting stays off; only this site's http:// links are used.")}
+                </span>
+              </span>
+            </label>
             {editing.certs.length > 0 && (
               <div>
                 <p className="mb-1 text-xs font-medium">{t("Onaylı sertifikalar (yalnızca bu parmak izleri ek olarak kabul edilir)", "Trusted certificates (only these fingerprints are additionally accepted)")}</p>

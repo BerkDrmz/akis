@@ -52,7 +52,7 @@ export type ErrorCode =
   | "disk_full" | "permission" | "bad_path" | "disk" | "unknown";
 
 /** `akis_core::explain::Fix`: arayüz her birini bir eyleme bağlar. */
-export type FixKind = "retry" | "new_link" | "sign_in" | "connection_settings" | "certificate" | "clock" | "network_settings" | "restart" | "relocate" | "reveal_folder" | "diagnose";
+export type FixKind = "retry" | "new_link" | "sign_in" | "connection_settings" | "certificate" | "clock" | "network_settings" | "restart" | "relocate" | "reveal_folder" | "diagnose" | "allow_site";
 
 export interface FixAction {
   kind: FixKind;
@@ -266,6 +266,8 @@ export interface SiteRule {
   connections: number | null;
   proxy: RuleProxy;
   trusted_certs: string[];
+  /** Yalnızca bu sitede şifresiz HTTP (genel ayar kapalıyken de). */
+  allow_http?: boolean;
 }
 
 export type Language = "system" | "tr" | "en";
@@ -1454,6 +1456,8 @@ export const engine = {
   checkCertificate: (url: string) => invoke<CertCheck>("check_certificate", { url }),
   serverLocation: (id: number) => invoke<ServerLocation>("server_location", { id }),
   trustCertificate: (host: string, sha256: string) => invoke<void>("trust_certificate", { host, sha256 }),
+  allowHttpSite: (host: string) => invoke<void>("allow_http_site", { host }),
+  httpAllowed: (urls: string[]) => invoke<boolean[]>("http_allowed", { urls }),
   takePending: () => invoke<Prefill | null>("take_pending"),
   inspect: (url: string, name?: string | null, settings?: DownloadSettings | null) => invoke<Inspection>("inspect_link", { url, name: name ?? null, settings: settings ?? null }),
   checkTarget: (dir: string, name: string, size: number | null) => invoke<TargetCheck>("check_target", { dir, name, size }),

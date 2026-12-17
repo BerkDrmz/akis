@@ -853,9 +853,8 @@ impl Manager {
         let http = self.keep_ftp_password(http)?;
         let mut start = Url::parse(&http)
             .map_err(|_| ManagerError::Refused("Geçersiz WebDAV bağlantısı.".into()))?;
-        let allow_http = self
-            .allow_insecure_http
-            .load(std::sync::atomic::Ordering::Relaxed);
+        // Genel ayar ya da bu sitenin kuralı (check_url ile aynı).
+        let allow_http = self.allow_http_for(&start);
         let client = self.network().client_with(allow_http, &[], None)?;
         let list = |u: Url| {
             let auth = self.authorization(&u);

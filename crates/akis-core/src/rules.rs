@@ -51,6 +51,10 @@ pub struct SiteRule {
     /// zamanki gibi doğrulanır.
     #[serde(default)]
     pub trusted_certs: Vec<String>,
+    /// Genel ayar kapalıyken bu sitede şifresiz HTTP'ye izin (hata kartındaki "Bu siteye izin
+    /// ver"). Yalnızca bu sitenin adresleri ve onlardan başlayan indirmeler.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_http: bool,
 }
 
 /// Bir indirmenin kendi bağlantı ayarları (duraklatılmışken değiştirilebilir).
@@ -115,6 +119,8 @@ pub struct Effective {
     pub connections: Option<usize>,
     pub proxy: Option<RuleProxy>,
     pub trusted_certs: Vec<String>,
+    /// Eşleşen bir kural şifresiz HTTP'ye izin veriyor.
+    pub allow_http: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -322,6 +328,7 @@ pub fn resolve(rules: &[SiteRule], url: &url::Url, own: &DownloadSettings) -> Ef
             .clone()
             .or_else(|| first(&|r| r.proxy.is_some()).and_then(|r| r.proxy.clone())),
         trusted_certs: trusted,
+        allow_http: matching.iter().any(|r| r.allow_http),
     }
 }
 

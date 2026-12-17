@@ -9,7 +9,8 @@ When a download stops, it appears in the list with a red icon. Select it, and th
 1. Try the first button the card suggests; most problems end there.
 2. If the problem is the network (site name not found, timeout, connection lost), **Test connection** tries each step separately: name lookup, connection, encrypted connection, the server's response. It shows which step fails.
 3. **Details** at the bottom of the card shows the original message from the server or the system; share it when you ask for help.
-4. If Akış itself did something unexpected, look at the log file. In the log, only the host name of addresses is written; passwords and file names are not.
+4. If the address is unencrypted (`http://`), Akış does not use it. If you trust the site, **Allow this site** on the card allows just that site and retries the download; the general setting stays off. The add window has the same button. Undo it in the site rule under **Settings → Connections**.
+5. If Akış itself did something unexpected, look at the log file. In the log, only the host name of addresses is written; passwords and file names are not.
 
 [Test connection](akis:diagnose) [Show log](akis:logs)
 

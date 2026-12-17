@@ -38,7 +38,8 @@ const USAGE: &str = "kullanım:
   akis set ID [BAĞLANTI AYARI] [--clear]   durmuş indirmenin kendi ayarları
   akis rm ID [--keep-partial]
   akis rules [show]             site kuralları (sırayla; ilk tutan kural kazanır)
-  akis rules add SİTE [BAĞLANTI AYARI]     en üste ekler; SİTE: example.com, *.example.com
+  akis rules add SİTE [BAĞLANTI AYARI] [--allow-http]   en üste ekler; SİTE: example.com, *.example.com;
+           --allow-http yalnızca bu sitede şifresiz HTTP'ye izin verir
   akis rules rm SİTE
   akis hosts [forget SUNUCU]    öğrenilen sunucu profilleri (bağlantı sınırı, geri çekilme)
   akis zip URL [SIRA…] [-o KLASÖR]   ZIP'in içindekiler (arşiv inmez); sıra numaraları
@@ -1026,6 +1027,9 @@ async fn main() {
                                     &fp[..16.min(fp.len())]
                                 ));
                             }
+                            if r.allow_http {
+                                parts.push("şifresiz HTTP'ye izin".into());
+                            }
                             println!("{:<28} {}", r.site, parts.join(" · "));
                         }
                     }
@@ -1056,6 +1060,8 @@ async fn main() {
                             connections: s.connections,
                             proxy: s.proxy,
                             trusted_certs: Vec::new(),
+                            // `rules add SİTE --allow-http`: yalnızca bu sitede şifresiz HTTP.
+                            allow_http: a.allow_http,
                         },
                     );
                     match m.set_site_rules(rules) {
