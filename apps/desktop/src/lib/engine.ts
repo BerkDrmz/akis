@@ -1272,6 +1272,8 @@ export const engine = {
   /** Kenar çubuğu, seçili görünüm, sıralama (P11); biçimi `lib/uistate.ts` belirler. */
   doneItems: () => invoke<DoneItem[]>("done_items"),
   doneClose: () => invoke<void>("done_close"),
+  doneFocusable: (on: boolean) => invoke<void>("done_focusable", { on }),
+  donePointerInside: () => invoke<boolean>("done_pointer_inside"),
   doneAct: (id: number, action: "open" | "reveal", keep: boolean) => invoke<void>("done_act", { id, action, keep }),
   /** `minutes` yoksa Akış yeniden açılana kadar. */
   doneMute: (minutes: number | null) => invoke<void>("done_mute", { minutes }),

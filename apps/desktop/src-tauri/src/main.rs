@@ -891,6 +891,8 @@ fn main() {
             theme::theme_delete,
             done::done_items,
             done::done_close,
+            done::done_focusable,
+            done::done_pointer_inside,
             done::done_act,
             done::done_mute,
             done::done_enabled,

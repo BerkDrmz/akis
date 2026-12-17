@@ -44,14 +44,52 @@ function DragBox({ ids, label, disabled }: { ids: number[]; label: string; disab
 
 /**
  * "İndirme tamamlandı" penceresi (C05): tek indirme için Aç / Birlikte aç / Klasörde göster ve
- * sürükleme kutusu; birlikte eklenenler için tek özet. Esc kapatır.
+ * sürükleme kutusu; birlikte eklenenler için tek özet. Esc kapatır; 10 sn ilgilenilmezse kendiliğinden kapanır.
  */
+/** Kimse ilgilenmezse pencere bu kadar sonra kendiliğinden kapanır; biten indirmeler listede kalır. */
+const AUTO_CLOSE_MS = 10_000;
+const POINTER_POLL_MS = 300;
+
 export function Done() {
   const [items, setItems] = useState<DoneItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
+  // Fare üstündeyken ya da pencere etkinken kendiliğinden kapanmaz.
+  const [hover, setHover] = useState(false);
+  const [active, setActive] = useState(() => document.hasFocus());
+
   const load = useCallback(() => engine.doneItems().then(setItems, (e) => setError(String(e))), []);
+  useEffect(() => {
+    const on = () => setActive(true);
+    const off = () => setActive(false);
+    window.addEventListener("focus", on);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("focus", on);
+      window.removeEventListener("blur", off);
+    };
+  }, []);
+  // Pencere klavye alamaz (focusable: false); macOS böyle pencerelere fare olayı göndermediği için
+  // imlecin yeri Akış'a sorulur. İmleç üstündeyken pencere klavye alabilir olur.
+  useEffect(() => {
+    let inside = false;
+    const timer = setInterval(() => {
+      engine.donePointerInside().then((now) => {
+        if (now === inside) return;
+        inside = now;
+        setHover(now);
+        void engine.doneFocusable(now);
+      }, () => {});
+    }, POINTER_POLL_MS);
+    return () => clearInterval(timer);
+  }, []);
+  // Yeni biten eklenince (items değişir) süre baştan başlar.
+  useEffect(() => {
+    if (!items || hover || active || menu || error) return;
+    const timer = setTimeout(() => engine.doneClose(), AUTO_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [items, hover, active, menu, error]);
   useEffect(() => {
     load();
     const off = engine.onDoneChanged(load);

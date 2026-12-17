@@ -2,7 +2,7 @@
 //!
 //! - İndirme bitince ekranın sağ altında küçük bir pencere açılır: Aç, Birlikte aç, Klasörde
 //!   göster ve dosyayı başka bir uygulamaya sürükleme kutusu. Pencere odağı çalmaz; Akış öne
-//!   gelmez.
+//!   gelmez. Fare üstünde değilken ve pencere etkin değilken 10 saniye sonra kendiliğinden kapanır.
 //! - Birlikte eklenenler (eklenme anları birbirine 2 saniyeden yakın) tek özet olarak gösterilir:
 //!   grupta süren indirme varken beklenir, son biten pencereyi açar. Pencere açıkken biten
 //!   başka indirmeler aynı pencereye eklenir.
@@ -199,7 +199,7 @@ fn show(app: &AppHandle, st: &DoneState, ids: Vec<DownloadId>) {
     }
     if let Some(w) = existing {
         let _ = app.emit_to(LABEL, CHANGED, ());
-        let _ = w.show();
+        show_quietly(&w);
         return;
     }
     if deferred {
@@ -224,16 +224,35 @@ fn show(app: &AppHandle, st: &DoneState, ids: Vec<DownloadId>) {
 fn open(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = app.emit_to(LABEL, CHANGED, ());
-        let _ = w.show();
+        show_quietly(&w);
         return;
     }
     match build(app) {
         Ok(w) => {
             place(app, &w);
-            let _ = w.show();
+            show_quietly(&w);
         }
         Err(e) => log::warn!(target: "akis", "tamamlandı penceresi açılamadı: {e}"),
     }
+}
+
+/// Pencereyi odak almadan öne getirir. `show()` macOS'ta `makeKeyAndOrderFront` çağırır: Akış
+/// öndeyken bu pencere etkin olur ve ana pencerede yazılanlar (⌘K, bağlantı kutusu) buraya gider.
+/// `orderFrontRegardless` pencereyi yalnızca gösterir; tıklanınca her zamanki gibi etkinleşir.
+fn show_quietly(w: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if let Ok(ptr) = w.ns_window() {
+        use objc2_app_kit::NSWindow;
+        let ns = ptr as usize;
+        // SAFETY: Tauri'nin verdiği işaretçi bu pencerenin canlı `NSWindow`'udur; ana iş
+        // parçacığında kullanılır.
+        let _ = w.run_on_main_thread(move || {
+            let ns: &NSWindow = unsafe { &*(ns as *const NSWindow) };
+            ns.orderFrontRegardless();
+        });
+        return;
+    }
+    let _ = w.show();
 }
 
 fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -251,6 +270,11 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
+        // Klavyeyi alamaz: başka bir Akış penceresi (ör. simge durumunda açılan ilerleme
+        // penceresi) kapanınca ya da küçülünce macOS klavyeyi en öndeki bu pencereye verirdi.
+        // İmleç üstüne gelince `done_focusable` ile açılır; ilk tıklama da düğmeye gider.
+        .focusable(false)
+        .accept_first_mouse(true)
         .visible(false);
     let b = match crate::render::browser_args() {
         Some(a) => b.additional_browser_args(a),
@@ -367,6 +391,28 @@ fn close(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.destroy();
     }
+}
+
+/// İmleç pencerenin üstündeyken klavye alabilir (Esc, Sekme); ayrılınca yine alamaz.
+#[tauri::command]
+pub fn done_focusable(app: AppHandle, on: bool) {
+    if let Some(w) = app.get_webview_window(LABEL) {
+        let _ = w.set_focusable(on);
+    }
+}
+
+/// İmleç pencerenin içinde mi? Klavye alamayan pencereye macOS fare olayı göndermez; arayüz
+/// "üstündeyken kapanma" için bunu sorar.
+#[tauri::command]
+pub fn done_pointer_inside(app: AppHandle) -> bool {
+    let Some(w) = app.get_webview_window(LABEL) else {
+        return false;
+    };
+    let (Ok(c), Ok(p), Ok(s)) = (w.cursor_position(), w.outer_position(), w.outer_size()) else {
+        return false;
+    };
+    let (x, y) = (p.x as f64, p.y as f64);
+    c.x >= x && c.y >= y && c.x < x + s.width as f64 && c.y < y + s.height as f64
 }
 
 #[tauri::command]
