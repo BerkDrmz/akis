@@ -1552,7 +1552,7 @@ async fn handle_remote_conn(
                         return Ok(());
                     }
                 }
-                let _ = fs::create_dir_all(&mgr.default_dir());
+                let _ = fs::create_dir_all(mgr.default_dir());
                 let final_path = unique_dest(&mgr.default_dir(), &tr.filename);
                 if let Err(e) = fs::rename(&tr.part_path, &final_path) {
                     let _ = fs::copy(&tr.part_path, &final_path);
