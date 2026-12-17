@@ -58,8 +58,9 @@ type TabId = "connections" | "limit" | "after";
 
 /**
  * İlerleme penceresi (C01, C04): indirme durumu, devam edilebilirlik, sunucu konumu (C03),
- * canlı bağlantı haritası çubuğu, Bağlantılar / Bitince sekmeleri (gizlenebilir), Duraklat /
- * Sürdür, İptal, simge durumunda başlatma ve tepsiye gizleme.
+ * canlı bağlantı haritası çubuğu, Duraklat / Sürdür, İptal ve tepsiye gizleme. Bağlantı tablosu,
+ * HTTP sürümü, sunucu, Hız sınırı / Bitince sekmeleri ve simge durumunda başlatma katlanan
+ * "Ayrıntılar" bölümündedir (sadeleştirme: varsayılan kapalı).
  */
 export function Progress() {
   const id = Number(new URLSearchParams(window.location.search).get("id"));
@@ -67,7 +68,7 @@ export function Progress() {
   const [detail, setDetail] = useState<LiveDetail | null>(null);
   const [bps, setBps] = useState(0);
   const [connsCount, setConnsCount] = useState(0);
-  const [settings, setSettings] = useState<ProgressSettings>({ show_on_start: true, start_minimized: false, show_tabs: true });
+  const [settings, setSettings] = useState<ProgressSettings>({ show_on_start: true, start_minimized: false, show_details: false });
   const [after, setAfter] = useState<AfterDownload>("nothing");
   const [hibernate, setHibernate] = useState(false);
   const [tab, setTab] = useState<TabId>("connections");
@@ -204,11 +205,24 @@ export function Progress() {
     engine.setProgressSettings(next).then(setSettings, () => setSettings(settings));
   };
 
-  const toggleTabs = () => {
-    const show = !settings.show_tabs;
-    setSettings((s) => ({ ...s, show_tabs: show }));
-    engine.progressSetTabs(id, show).then(setSettings, () => setSettings(settings));
+  const details = settings.show_details;
+  const toggleDetails = () => {
+    const show = !details;
+    setSettings((s) => ({ ...s, show_details: show }));
+    engine.progressSetDetails(id, show).then(setSettings, () => setSettings(settings));
   };
+
+  const detailsToggle = (
+    <button
+      type="button"
+      onClick={toggleDetails}
+      aria-expanded={details}
+      className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-11 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {details ? <ChevronUp className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
+      {t("Ayrıntılar", "Details")}
+    </button>
+  );
 
   const changeAfter = (action: AfterDownload) => {
     setAfter(action);
@@ -250,12 +264,12 @@ export function Progress() {
             <span className="truncate font-mono" title={record.url}>
               {hostOf(record.url)}
             </span>
-            {detail?.protocol && (
+            {details && detail?.protocol && (
               <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-10 text-foreground/80">
                 {protocolLabel(detail.protocol)}
               </span>
             )}
-            {detail !== null && (
+            {detail !== null && (details || !detail.resumable) && (
               <span
                 className={cn(
                   "inline-flex items-center gap-1",
@@ -280,7 +294,7 @@ export function Progress() {
       </header>
 
       {/* Özet ölçütler + Sunucu konumu (C03) */}
-      <section className="grid grid-cols-2 gap-2 border-b border-border bg-muted/20 px-4 py-2.5 sm:grid-cols-4">
+      <section className={cn("grid grid-cols-3 gap-2 border-b border-border bg-muted/20 px-4 py-2.5", details && "grid-cols-2 sm:grid-cols-4")}>
         <div className="min-w-0">
           <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("İnen", "Downloaded")}</p>
           <p className="truncate text-xs font-medium tabular-nums">
@@ -297,7 +311,7 @@ export function Progress() {
           <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("Hız", "Speed")}</p>
           <p className="truncate text-xs font-medium tabular-nums">{formatSpeed(bps)}</p>
           <p className="text-11 text-muted-foreground tabular-nums">
-            {running
+            {!details ? null : running
               ? plural(connsCount, `${connsCount} bağlantı`, `${connsCount} connection`, `${connsCount} connections`)
               : "—"}
           </p>
@@ -309,12 +323,14 @@ export function Progress() {
             {record.dir.split(/[\\/]/).filter(Boolean).pop() ?? record.dir}
           </p>
         </div>
-        <div className="min-w-0">
-          <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("Sunucu", "Server")}</p>
-          <div className="mt-0.5 text-xs">
-            <ServerPlace id={record.id} url={record.url} />
+        {details && (
+          <div className="min-w-0">
+            <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("Sunucu", "Server")}</p>
+            <div className="mt-0.5 text-xs">
+              <ServerPlace id={record.id} url={record.url} />
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* Canlı bağlantı haritası çubuğu + Bağlantı tablosu */}
@@ -340,9 +356,9 @@ export function Progress() {
           </p>
         )}
 
-        {/* Sekme çubuğu ve "Sekmeleri gizle" (C04) */}
+        {/* Sekme çubuğu ve katlanan "Ayrıntılar" (C04; sadeleştirme: varsayılan kapalı) */}
+        {details && (
         <div className="flex items-center justify-between gap-2">
-          {settings.show_tabs ? (
             <div role="tablist" aria-label={t("İlerleme ayrıntıları", "Progress details")} className="inline-flex rounded-lg bg-muted p-0.5">
               <button
                 type="button"
@@ -390,34 +406,11 @@ export function Progress() {
                 {after !== "nothing" && <span className="size-1.5 rounded-full bg-primary" aria-hidden />}
               </button>
             </div>
-          ) : (
-            <span className="text-11 text-muted-foreground">
-              {after !== "nothing"
-                ? `${t("Bitince", "When done")}: ${AFTER_OPTIONS.find((o) => o.value === after)?.label ?? ""}`
-                : ""}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={toggleTabs}
-            aria-expanded={settings.show_tabs}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-11 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {settings.show_tabs ? (
-              <>
-                <ChevronUp className="size-3.5" aria-hidden />
-                {t("Sekmeleri gizle", "Hide tabs")}
-              </>
-            ) : (
-              <>
-                <ChevronDown className="size-3.5" aria-hidden />
-                {t("Sekmeleri göster", "Show tabs")}
-              </>
-            )}
-          </button>
+          {detailsToggle}
         </div>
+        )}
 
-        {settings.show_tabs && tab === "connections" && (
+        {details && tab === "connections" && (
           <div role="tabpanel" className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border">
             <div className="grid grid-cols-[2.25rem_1fr_7.5rem_6.5rem_5.5rem] items-center gap-2 border-b border-border bg-muted/40 px-2.5 py-1.5 text-11 font-medium text-muted-foreground">
               <span>#</span>
@@ -492,7 +485,7 @@ export function Progress() {
           </div>
         )}
 
-        {settings.show_tabs && tab === "limit" && (
+        {details && tab === "limit" && (
           <div role="tabpanel" className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border p-3 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <label className="font-medium" htmlFor="dl-limit-kbs">
@@ -570,7 +563,7 @@ export function Progress() {
           </div>
         )}
 
-        {settings.show_tabs && tab === "after" && (
+        {details && tab === "after" && (
           <div role="tabpanel" className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border p-3">
             <div className="grid gap-1.5">
               <label htmlFor={afterId} className="text-xs font-medium">
@@ -623,7 +616,7 @@ export function Progress() {
           </div>
         ) : (
           <>
-            <label htmlFor={minId} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            {details ? <label htmlFor={minId} className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <input
                 id={minId}
                 type="checkbox"
@@ -631,7 +624,16 @@ export function Progress() {
                 onChange={(e) => toggleStartMinimized(e.target.checked)}
               />
               {t("Simge durumunda başlat", "Start minimized")}
-            </label>
+            </label> : (
+              <div className="flex min-w-0 items-center gap-1.5">
+                {detailsToggle}
+                {after !== "nothing" && (
+                  <span className="truncate text-11 text-muted-foreground">
+                    {`${t("Bitince", "When done")}: ${AFTER_OPTIONS.find((o) => o.value === after)?.label ?? ""}`}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <Button
                 size="sm"

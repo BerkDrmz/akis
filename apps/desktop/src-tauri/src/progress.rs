@@ -27,7 +27,8 @@ const FILE: &str = "ilerleme.json";
 const PREFIX: &str = "progress-";
 const WIDTH: f64 = 560.0;
 const HEIGHT: f64 = 460.0;
-const COMPACT_HEIGHT: f64 = 258.0;
+// Sade görünüm: başlık, ölçütler, ilerleme çubuğu, "Ayrıntılar" satırı ve alt düğmeler sığmalı.
+const COMPACT_HEIGHT: f64 = 304.0;
 const MIN_WIDTH: f64 = 460.0;
 const MIN_HEIGHT: f64 = 230.0;
 /// Kendiliğinden aynı anda en çok bu kadar ilerleme penceresi açılır (toplu eklemede boğmasın).
@@ -66,8 +67,10 @@ pub struct ProgressSettings {
     pub show_on_start: bool,
     /// Kendiliğinden açılan ilerleme penceresi simge durumunda başlasın.
     pub start_minimized: bool,
-    /// Bağlantılar / Bitince sekmeleri görünür mü (C04).
-    pub show_tabs: bool,
+    /// "Ayrıntılar" bölümü (bağlantı tablosu, HTTP sürümü, sunucu, sekmeler) açık mı.
+    /// Sadeleştirme: yeni kullanıcı için varsayılan kapalı. Eski `show_tabs` alanı (varsayılanı
+    /// açıktı) bilerek okunmaz; herkes bir kez sade görünümle başlar.
+    pub show_details: bool,
 }
 
 impl Default for ProgressSettings {
@@ -75,7 +78,7 @@ impl Default for ProgressSettings {
         Self {
             show_on_start: true,
             start_minimized: false,
-            show_tabs: true,
+            show_details: false,
         }
     }
 }
@@ -189,10 +192,10 @@ fn build_window(
 ) -> tauri::Result<WebviewWindow> {
     let lbl = label(id);
     let url = format!("progress.html?id={id}");
-    let show_tabs = app
+    let show_details = app
         .try_state::<ProgressState>()
-        .is_none_or(|st| st.saved.lock().unwrap().show_tabs);
-    let height = if show_tabs { HEIGHT } else { COMPACT_HEIGHT };
+        .is_some_and(|st| st.saved.lock().unwrap().show_details);
+    let height = if show_details { HEIGHT } else { COMPACT_HEIGHT };
     let mut b = WebviewWindowBuilder::new(app, &lbl, WebviewUrl::App(url.into()))
         .title(title)
         .inner_size(WIDTH, height)
@@ -529,14 +532,14 @@ pub fn progress_set_after(
 }
 
 #[tauri::command]
-pub fn progress_set_tabs(
+pub fn progress_set_details(
     app: AppHandle,
     st: State<'_, ProgressState>,
     id: DownloadId,
-    show_tabs: bool,
+    show: bool,
 ) -> Result<ProgressSettings, String> {
     let mut next = *st.saved.lock().unwrap();
-    next.show_tabs = show_tabs;
+    next.show_details = show;
     save(&st, next)?;
     if let Some(w) = app.get_webview_window(&label(id)) {
         let width = w
@@ -545,7 +548,7 @@ pub fn progress_set_tabs(
             .and_then(|s| w.scale_factor().ok().map(|f| f64::from(s.width) / f))
             .unwrap_or(WIDTH)
             .max(MIN_WIDTH);
-        let height = if show_tabs { HEIGHT } else { COMPACT_HEIGHT };
+        let height = if show { HEIGHT } else { COMPACT_HEIGHT };
         let _ = w.set_size(LogicalSize::new(width, height));
     }
     Ok(next)
@@ -574,12 +577,15 @@ mod tests {
         let d = ProgressSettings::default();
         assert!(d.show_on_start);
         assert!(!d.start_minimized);
-        assert!(d.show_tabs);
+        assert!(!d.show_details);
         let parsed: ProgressSettings =
-            serde_json::from_str(r#"{"start_minimized":true,"show_tabs":false}"#).unwrap();
+            serde_json::from_str(r#"{"start_minimized":true,"show_details":true}"#).unwrap();
         assert!(parsed.show_on_start);
         assert!(parsed.start_minimized);
-        assert!(!parsed.show_tabs);
+        assert!(parsed.show_details);
+        // Eski kayıttaki `show_tabs: true` sade görünümü açmaz.
+        let old: ProgressSettings = serde_json::from_str(r#"{"show_tabs":true}"#).unwrap();
+        assert!(!old.show_details);
     }
 
     #[test]

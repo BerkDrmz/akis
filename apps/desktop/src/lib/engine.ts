@@ -1014,7 +1014,7 @@ export type AfterDownload = "nothing" | "open_file" | "reveal_folder" | "quit" |
 export interface ProgressSettings {
   show_on_start: boolean;
   start_minimized: boolean;
-  show_tabs: boolean;
+  show_details: boolean;
 }
 
 /** İlerleme penceresi ilk verisi (`progress.rs`, C01, C04). */
@@ -1288,7 +1288,7 @@ export const engine = {
   progressClose: (id: number) => invoke<void>("progress_close", { id }),
   progressSnapshot: (id: number) => invoke<ProgressSnapshot>("progress_snapshot", { id }),
   progressSetAfter: (id: number, action: AfterDownload) => invoke<AfterDownload>("progress_set_after", { id, action }),
-  progressSetTabs: (id: number, showTabs: boolean) => invoke<ProgressSettings>("progress_set_tabs", { id, showTabs }),
+  progressSetDetails: (id: number, show: boolean) => invoke<ProgressSettings>("progress_set_details", { id, show }),
   progressSettings: () => invoke<ProgressSettings>("progress_settings_get"),
   setProgressSettings: (settings: ProgressSettings) => invoke<ProgressSettings>("progress_settings_set", { settings }),
   dropTargetOpen: () => invoke<void>("drop_target_open"),

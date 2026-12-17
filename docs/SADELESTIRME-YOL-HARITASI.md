@@ -74,7 +74,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 - [x] **Araç çubuğu:** Üst çubukta yalnızca bağlantı kutusu, Ekle, yazılı **Araçlar ▾** (toplu ekleme, bağlantı toplayıcı, video, BitTorrent/RSS, bırakma hedefi), yazılı **Ayarlar ▾** ve yardım kaldı; 9 yazısız simge gitti. Bağlantılar ve Ağ zaten Ayarlar menüsündeydi. Sürdür/Durdur ve Kuyruğu başlat ikinci satırda zaten yazılı. Kısayollar ve ⌘K aynı.
 - [ ] **İlk açılış:** Yalnızca dil, indirme klasörü ve "Tarayıcı uzantısını kur" sorulsun. Video araçları ilk video indirilirken önerilsin.
-- [ ] **İlerleme penceresi:** Varsayılan sade görünüm: dosya adı, ilerleme çubuğu, kalan süre, hız, Duraklat ve İptal. Bağlantı tablosu, HTTP sürümü ve sunucu bilgisi katlanmış bir **Ayrıntılar** bölümünde dursun.
+- [x] **İlerleme penceresi:** Sade görünüm varsayılan: dosya adı, ilerleme çubuğu, inen, hız, kalan süre, Duraklat/İptal/Tepsiye gizle; sürdürülemeyen indirmede "Devam edemez" uyarısı. Bağlantı tablosu, HTTP sürümü, sunucu, Hız sınırı/Bitince sekmeleri ve "Simge durumunda başlat" katlanan **Ayrıntılar**'da (tercih hatırlanır; eski `show_tabs` bilerek okunmaz).
 - [ ] **Kuyruktaki indirmeler:** Kuyruk başlayınca her indirme için pencere açılmasın; ilerleme ana listede görünsün. Tek indirmede pencere açılması bir ayar olarak kalsın.
 - [ ] **Birimler:** Kullanıcıya gösterilen ve sorulan hızlar MB/sn olsun; KB/sn yalnızca gelişmiş alanlarda kalsın.
 

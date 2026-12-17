@@ -908,7 +908,7 @@ fn main() {
             progress::progress_close,
             progress::progress_snapshot,
             progress::progress_set_after,
-            progress::progress_set_tabs,
+            progress::progress_set_details,
             progress::progress_settings_get,
             progress::progress_settings_set,
             drop_target::drop_target_open,
