@@ -76,7 +76,7 @@ Akış, Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, 
 
 ## Magnet ve torrent {#magnet}
 
-Akış, `magnet:?` bağlantıları ve `.torrent` dosyalarını **BitTorrent ve RSS** penceresinden indirir (üst çubuktaki mıknatıs simgesi veya adres kutusuna `magnet:?` yapıştırma). Magnet yavaş kalıyorsa:
+Akış, `magnet:?` bağlantıları ve `.torrent` dosyalarını **BitTorrent ve RSS** penceresinden indirir (üst çubukta **Araçlar → BitTorrent, Magnet ve RSS** ya da adres kutusuna `magnet:?` yapıştırma). Magnet yavaş kalıyorsa:
 
 1. **BitTorrent → Ayarlar ve Güvenlik** sekmesinde **DHT** ve **gelen bağlantı** seçeneklerinin gereksiz yere kapalı olmadığını kontrol edin. Magnet uzun süre "Üst veri aranıyor" diyorsa henüz dosya listesini verecek bir eş bulunamamıştır; DHT açık değilse yalnızca tracker'lara bakılır.
 2. Torrent için SOCKS5 proxy girdiyseniz (ya da genel proxy SOCKS ise) eşlere yalnızca proxy üzerinden bağlanılır; gerçek adresiniz sızmasın diye DHT, UDP tracker ve gelen bağlantılar kapanır. Bu, bulunan eş sayısını azaltır.

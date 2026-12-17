@@ -72,7 +72,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 ### Aşama 1: Hızlı kazanımlar (2–3 gün)
 
-- [ ] **Araç çubuğu:** Görünür kalanlar Ekle, Duraklat/Sürdür, Kuyruğu başlat ve Ayarlar olsun; dördünün de yazısı olsun. Bağlantı toplayıcı, torrent/RSS, bırakma kutusu ve ağ simgeleri Ayarlar ya da "Araçlar" menüsüne taşınsın.
+- [x] **Araç çubuğu:** Üst çubukta yalnızca bağlantı kutusu, Ekle, yazılı **Araçlar ▾** (toplu ekleme, bağlantı toplayıcı, video, BitTorrent/RSS, bırakma hedefi), yazılı **Ayarlar ▾** ve yardım kaldı; 9 yazısız simge gitti. Bağlantılar ve Ağ zaten Ayarlar menüsündeydi. Sürdür/Durdur ve Kuyruğu başlat ikinci satırda zaten yazılı. Kısayollar ve ⌘K aynı.
 - [ ] **İlk açılış:** Yalnızca dil, indirme klasörü ve "Tarayıcı uzantısını kur" sorulsun. Video araçları ilk video indirilirken önerilsin.
 - [ ] **İlerleme penceresi:** Varsayılan sade görünüm: dosya adı, ilerleme çubuğu, kalan süre, hız, Duraklat ve İptal. Bağlantı tablosu, HTTP sürümü ve sunucu bilgisi katlanmış bir **Ayrıntılar** bölümünde dursun.
 - [ ] **Kuyruktaki indirmeler:** Kuyruk başlayınca her indirme için pencere açılmasın; ilerleme ana listede görünsün. Tek indirmede pencere açılması bir ayar olarak kalsın.

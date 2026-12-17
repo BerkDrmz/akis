@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, BarChart3, Command, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, BarChart3, Command, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
 import type { AddTab } from "@/components/add/AddDialog";
 import type { PaletteCommand } from "@/components/CommandPalette";
 import type { MediaDialogTab } from "@/components/VideoDialog";
@@ -169,6 +169,7 @@ export default function App() {
   const [about, setAbout] = useState<AboutTab | null>(null);
   const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
   const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number } | null>(null);
+  const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
   const [queueMenu, setQueueMenu] = useState<{ x: number; y: number } | null>(null);
   const [dropTargetOpen, setDropTargetOpen] = useState(false);
   const onMenu = useCallback((a: MenuAction) => {
@@ -1105,38 +1106,34 @@ export default function App() {
             <Plus aria-hidden /> {target === "now" ? t("Ekle", "Add") : t("Sıraya ekle", "Add to queue")}
           </Button>
         </form>
-        <Button variant="ghost" size="icon" onClick={() => setGrabber({})} aria-label={t("Bağlantı toplayıcı", "Link grabber")} title={t(`Bağlantı toplayıcı (${isMac ? "⇧⌘G" : "Ctrl+Shift+G"})`, `Link grabber (${isMac ? "⇧⌘G" : "Ctrl+Shift+G"})`)}>
-          <Package />
-        </Button>
-        <Button variant="ghost" size="icon" onClick={() => setTorrentDialog({})} aria-label={t("BitTorrent ve RSS", "BitTorrent & RSS")} title={t("BitTorrent, Magnet ve RSS", "BitTorrent, Magnet & RSS")}>
-          <Magnet />
-        </Button>
-        <Button variant="ghost" size="icon" onClick={() => setVideoDialog({})} aria-label={t("Video, ses ve canlı yayın", "Video, audio & live")} title={t("Video, ses, oynatma listesi, canlı yayın ve yardımcı araçlar", "Video, audio, playlists, live streams & helper tools")}>
-          <Film />
-        </Button>
-        <Button variant="ghost" size="icon" onClick={() => setAdding({})} aria-label={t("Toplu ekle, şablon, liste dosyası", "Bulk add, pattern, list file")} title={t(`Toplu ekle, şablon, liste dosyası (${modKey}N / ${modKey}B)`, `Bulk add, pattern, list file (${modKey}N / ${modKey}B)`)}>
-          <ListPlus />
-        </Button>
+        {/* Sadeleştirme (Aşama 1): yazısız simgeler yerine iki yazılı menü. Seyrek kullanılan
+            araçlar "Araçlar"da; bağlantı ve ağ ayarları "Ayarlar" menüsünde. */}
         <Button
-          variant={dropTargetOpen ? "secondary" : "ghost"}
-          size="icon"
-          aria-pressed={dropTargetOpen}
-          onClick={() => void engine.dropTargetToggle()}
-          aria-label={t("Bırakma hedefi penceresi", "Floating drop target")}
-          title={t(`Yüzen bırakma hedefi penceresi (${isMac ? "⌥⌘D" : "Ctrl+Alt+D"})`, `Floating drop target window (${isMac ? "⌥⌘D" : "Ctrl+Alt+D"})`)}
+          variant="ghost"
+          className="gap-1.5 px-2.5"
+          aria-haspopup="menu"
+          aria-expanded={!!toolsMenu}
+          title={t("Toplu ekleme, bağlantı toplayıcı, video, BitTorrent", "Bulk add, link grabber, video, BitTorrent")}
+          onKeyDown={(e) => {
+            if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              setToolsMenu({ x: r.right - 260, y: r.bottom + 4 });
+            }
+          }}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setToolsMenu(toolsMenu ? null : { x: r.right - 260, y: r.bottom + 4 });
+          }}
         >
-          <Target />
-        </Button>
-        <Button variant="ghost" size="icon" onClick={() => setShowConnections(true)} aria-label={t("Bağlantılar ve site kuralları", "Connections and site rules")} title={t("Bağlantılar ve site kuralları", "Connections and site rules")}>
-          <SlidersHorizontal />
+          <Wrench aria-hidden /> {t("Araçlar", "Tools")} <ChevronDown className="size-3.5 opacity-60" aria-hidden />
         </Button>
         <Button
           variant="ghost"
-          size="icon"
-          aria-label={t("Ayarlar menüsü", "Settings menu")}
+          className="gap-1.5 px-2.5"
           aria-haspopup="menu"
           aria-expanded={!!settingsMenu}
-          title={t(`Ayarlar ve araçlar (${modKey},)`, `Settings and tools (${modKey},)`)}
+          title={t(`Ayarlar (${modKey},)`, `Settings (${modKey},)`)}
           onKeyDown={(e) => {
             if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
               e.preventDefault();
@@ -1149,10 +1146,7 @@ export default function App() {
             setSettingsMenu(settingsMenu ? null : { x: r.right - 236, y: r.bottom + 4 });
           }}
         >
-          <Settings2 />
-        </Button>
-        <Button variant="ghost" size="icon" onClick={() => setShowNetwork(true)} aria-label={t("Ağ ayarları", "Network settings")} title={t("Ağ ayarları", "Network settings")}>
-          <Network />
+          <Settings2 aria-hidden /> {t("Ayarlar", "Settings")} <ChevronDown className="size-3.5 opacity-60" aria-hidden />
         </Button>
         <Button
           variant="ghost"
@@ -1780,6 +1774,22 @@ export default function App() {
             { label: t("Sütunlar…", "Columns…"), icon: Columns3, onSelect: () => setShowColumns(true) },
             "sep",
             { label: t("Zamanlayıcı…", "Scheduler…"), icon: Clock, onSelect: () => toolbarQueue && setEditQueue(toolbarQueue) },
+            { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
+          ]}
+        />
+      )}
+      {toolsMenu && (
+        <ContextMenu
+          x={toolsMenu.x}
+          y={toolsMenu.y}
+          label={t("Araçlar", "Tools")}
+          onClose={() => setToolsMenu(null)}
+          entries={[
+            { label: t("Toplu ekle, şablon, liste dosyası…", "Bulk add, pattern, list file…"), icon: ListPlus, hint: `${modKey}N`, onSelect: () => setAdding({}) },
+            { label: t("Bağlantı toplayıcı…", "Link grabber…"), icon: Package, hint: isMac ? "⇧⌘G" : "Ctrl+Shift+G", onSelect: () => setGrabber({}) },
+            { label: t("Video, ses ve canlı yayın…", "Video, audio & live…"), icon: Film, onSelect: () => setVideoDialog({}) },
+            { label: t("BitTorrent, Magnet ve RSS…", "BitTorrent, Magnet & RSS…"), icon: Magnet, onSelect: () => setTorrentDialog({}) },
+            "sep",
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
           ]}
         />

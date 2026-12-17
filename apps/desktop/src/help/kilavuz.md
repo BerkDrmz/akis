@@ -112,8 +112,8 @@ Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 ## Tarayıcı uzantısı, video ve BitTorrent {#medya}
 
 - **Tarayıcı uzantısı**: Ayarlar → **Tarayıcı entegrasyonu** penceresinden Chrome, Firefox, Edge, Brave, Safari veya Vivaldi köprüsünü tek tıkla kurabilirsiniz. Gizli sekmeden gelen indirmelerin çerezleri diske yazılmaz.
-- **Video, ses ve galeriler**: Üst çubuktaki film simgesi (veya **⌘K**) ile HLS/DASH akışları, oynatma listeleri, canlı yayın kaydı, altyazı indirme ve resim galerilerini (`yt-dlp`, `FFmpeg`, `gallery-dl` yalnızca izin verdiğinizde) indirebilirsiniz.
-- **BitTorrent ve Magnet**: Üst çubuktaki mıknatıs simgesinden `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
+- **Video, ses ve galeriler**: Üst çubuktaki **Araçlar → Video, ses ve canlı yayın** (veya **⌘K**) ile HLS/DASH akışları, oynatma listeleri, canlı yayın kaydı, altyazı indirme ve resim galerilerini (`yt-dlp`, `FFmpeg`, `gallery-dl` yalnızca izin verdiğinizde) indirebilirsiniz.
+- **BitTorrent ve Magnet**: Üst çubuktaki **Araçlar → BitTorrent, Magnet ve RSS** ile `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
 
 ## Hız sınırı, otomasyon ve eşitleme {#ileri}
 

@@ -112,8 +112,8 @@ Passwords, site sign-ins, approved certificates, and the shortcut are not moved.
 ## Browser extension, video and BitTorrent {#medya}
 
 - **Browser extension**: open Settings → **Browser integration** to install the native bridge for Chrome, Firefox, Edge, Brave, Safari, or Vivaldi in one click. Cookies from private/incognito tabs are never persisted to disk.
-- **Video, audio and galleries**: use the film icon in the toolbar (or **⌘K**) for HLS/DASH streams, playlists, live stream recording, subtitles-only download, and image galleries (`yt-dlp`, `FFmpeg`, `gallery-dl` run only with your explicit approval).
-- **BitTorrent and Magnet**: use the magnet icon to add `.torrent` files or `magnet:` links, pick individual files, enable sequential streaming to VLC/mpv, and configure RSS feeds.
+- **Video, audio and galleries**: use **Tools → Video, audio & live** in the toolbar (or **⌘K**) for HLS/DASH streams, playlists, live stream recording, subtitles-only download, and image galleries (`yt-dlp`, `FFmpeg`, `gallery-dl` run only with your explicit approval).
+- **BitTorrent and Magnet**: use **Tools → BitTorrent, Magnet & RSS** in the toolbar to add `.torrent` files or `magnet:` links, pick individual files, enable sequential streaming to VLC/mpv, and configure RSS feeds.
 
 ## Speed limits, automation and sync {#ileri}
 

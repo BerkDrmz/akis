@@ -76,7 +76,7 @@ Akış includes a least-privilege native extension for Chrome, Edge, Brave, Oper
 
 ## Magnet and torrent {#magnet}
 
-Akış handles `magnet:?` links and `.torrent` files in the **BitTorrent & RSS** window (click the magnet toolbar button or paste a `magnet:?` link into the address bar). If a magnet is slow:
+Akış handles `magnet:?` links and `.torrent` files in the **BitTorrent & RSS** window (**Tools → BitTorrent, Magnet & RSS** in the toolbar, or paste a `magnet:?` link into the address bar). If a magnet is slow:
 
 1. Check **BitTorrent → Settings & Security** to ensure **DHT** and incoming connections are not unnecessarily disabled. If a magnet keeps saying "Fetching metadata", no peer has sent the file list yet; with DHT off only the trackers are asked.
 2. If you set a SOCKS5 proxy for torrents (or the global proxy is SOCKS), peers are reached only through the proxy; DHT, UDP trackers and incoming connections are turned off so your real address does not leak. This finds fewer peers.
