@@ -45,8 +45,8 @@ Bugünkü adımlar ekranda izlendi. "Hedef" sütunu, yol haritası bittikten son
 | Bir dosya indirmek | Bağlantıyı üstteki kutuya yapıştır → Enter → açılan pencerede **Başlat**. (3 adım) | Aynı. |
 | Birden çok dosya indirmek | Bağlantıları boşlukla ayırıp yapıştır → **Ekle** → pencerede **N indirme ekle**. (3) | Aynı. Toplu pencere, eklenemeyecek bağlantıları eklemeden önce göstersin. |
 | Gece indirsin, sabah hazır olsun | **Ne zaman** → "Sonra: Ana kuyruk" → **Ekle** → **Sonra** → kenar çubuğunda Ana kuyruğun kalemi → **Başlat**'ı işaretle → saati ve dakikayı ayrı ayrı gir → pencereyi büyüt → **Kaydet**. (8+) | Dosya bilgisi penceresinde **Ne zaman: Şimdi / Bu gece / Saat seç…** (2) |
-| İndirirken internetim yavaşlamasın | Ayarlar menüsü (dişli) → **Hız sınırlayıcı ve veri kotası** → **Genel hız sınırlayıcıyı etkinleştir** → KB/sn yaz → **Kaydet ve uygula**. (5) | Alt şeritteki hız düğmesi → **Sınırsız / 1 MB/sn / 5 MB/sn / Özel…** (2) |
-| Yalnızca bu indirmeyi yavaşlatmak | İlerleme penceresi → **Hız sınırı** sekmesi → KB/sn yaz → **Uygula**. (4) Sınır, f8f39d8 ile pencere açıkken de uygulanıyor. | Aynı yer, MB/sn seçenekleriyle. (2) |
+| İndirirken internetim yavaşlamasın | Ayarlar menüsü (dişli) → **Hız sınırlayıcı ve veri kotası** → **Genel hız sınırlayıcıyı etkinleştir** → MB/sn yaz → **Kaydet ve uygula**. (5) | Alt şeritteki hız düğmesi → **Sınırsız / 1 MB/sn / 5 MB/sn / Özel…** (2) |
+| Yalnızca bu indirmeyi yavaşlatmak | İlerleme penceresi → **Hız sınırı** sekmesi → MB/sn yaz → **Uygula**. (4) Sınır, f8f39d8 ile pencere açıkken de uygulanıyor. | Aynı yer, MB/sn seçenekleriyle. (2) |
 | Duraklatıp sonra sürdürmek | Listede satırı seç → **Durdur**, sonra **Sürdür**; ya da ilerleme penceresinde **Duraklat**. (2) | Aynı. |
 | "Dosya sunucuda değişmiş" hatası | İlerleme penceresinde **Baştan indir**. (1) | Aynı. |
 | Aynı anda kaç dosya insin | Ana kuyruğun kalemi → **Aynı anda** → **Kaydet**. (3) | Kuyruk başlığında küçük sayı seçici. (2) |
@@ -76,7 +76,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 - [x] **İlk açılış:** Yalnızca dil, indirme klasörü (yeni; seçilen klasör hemen uygulanır ve saklanır) ve tarayıcı uzantısı (seçilen tarayıcılara Başla'da kurulur) soruluyor. Video araçları ve pano sorusu kalktı; video penceresi yt-dlp eksikse uyarıp Yardımcı Araçlar'a götürüyor.
 - [x] **İlerleme penceresi:** Sade görünüm varsayılan: dosya adı, ilerleme çubuğu, inen, hız, kalan süre, Duraklat/İptal/Tepsiye gizle; sürdürülemeyen indirmede "Devam edemez" uyarısı. Bağlantı tablosu, HTTP sürümü, sunucu, Hız sınırı/Bitince sekmeleri ve "Simge durumunda başlat" katlanan **Ayrıntılar**'da (tercih hatırlanır; eski `show_tabs` bilerek okunmaz).
 - [x] **Kuyruktaki indirmeler:** Çalışan bir kuyruğun başlattığı indirmeler için ilerleme penceresi kendiliğinden açılmıyor; ilerleme ana listede, istenirse satır menüsünden ya da yan panelden açılıyor. Tek indirmede "başlayınca aç" ayarı geçerli (3 indirmelik kuyrukla ekranda denendi).
-- [ ] **Birimler:** Kullanıcıya gösterilen ve sorulan hızlar MB/sn olsun; KB/sn yalnızca gelişmiş alanlarda kalsın.
+- [x] **Birimler:** Hızlar her yerde MB/sn (liste, alt şerit, ilerleme penceresi, menü çubuğu, panel, istatistikler, torrent): 1'in altında iki basamak ("0,35 MB/sn"), 100 ve üstünde basamaksız. Genel sınır, saat pencereleri ve indirme başına sınır MB/sn soruyor ("1,5" ya da "1.5"); 1 MB = 1 000 000 bayt, gösterilen hızla aynı birim. KB/sn yalnızca torrent gönderme sınırında (gelişmiş) kaldı.
 
 ### Aşama 2: Ayarlar tek pencerede (3–5 gün)
 
