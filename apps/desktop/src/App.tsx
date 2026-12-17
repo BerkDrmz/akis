@@ -70,7 +70,7 @@ import { IconSelect } from "@/components/ui/icon-select";
 import { ICONS } from "@/components/add/parts";
 import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatSpeed } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
 import { t, plural } from "@/lib/i18n";
 import { categoryName, queueName } from "@/lib/names";
@@ -1496,7 +1496,7 @@ export default function App() {
               </button>
             )}
             {info && <span className="text-foreground">{info}</span>}
-            <span className={cn("ml-auto", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatBytes(totals.bps)}/s`, `${totals.active} active · ${formatBytes(totals.bps)}/s`) : t("Boşta", "Idle")}</span>
+            <span className={cn("ml-auto", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatSpeed(totals.bps)}`, `${totals.active} active · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
           </footer>
         </main>
 

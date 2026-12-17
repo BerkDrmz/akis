@@ -5,7 +5,7 @@ import { engine, type PanelSnapshot, type Record } from "@/lib/engine";
 import { FileGlyph } from "@/components/add/parts";
 import { displayName } from "@/lib/view";
 import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain";
-import { cn, formatBytes, formatEta } from "@/lib/utils";
+import { cn, formatBytes, formatEta, formatSpeed } from "@/lib/utils";
 import { t, plural, locale } from "@/lib/i18n";
 
 /** Canlı ilerleme: kayıt saniyede bir değişmez, olaylardan gelir. */
@@ -13,7 +13,6 @@ type Live = { downloaded: number; total: number | null; bps: number };
 
 const EMPTY: PanelSnapshot = { active: [], active_total: 0, recent: [] };
 
-const speed = (bps: number) => `${formatBytes(bps)}/${t("sn", "s")}`;
 
 function ago(ms: number) {
   const s = (Date.now() - ms) / 1000;
@@ -204,7 +203,7 @@ function Summary({ running, queued, bps, pct, left, loaded }: { running: number;
   return (
     <div className="mx-4 mb-2 shrink-0" aria-live="polite">
       <div className={cn("text-26 leading-tight font-semibold tracking-tight tabular-nums", running === 0 && "text-muted-foreground/70")}>
-        {running > 0 ? speed(bps) : t("Boşta", "Idle")}
+        {running > 0 ? formatSpeed(bps) : t("Boşta", "Idle")}
       </div>
       <div className="mt-0.5 truncate text-11h text-muted-foreground tabular-nums">{sub}</div>
       {running > 0 && <Bar pct={pct} busy={pct === null} className="mt-2.5 h-1" label={t("Toplam ilerleme", "Overall progress")} />}
@@ -283,7 +282,7 @@ function ActiveRow({ r, live }: { r: Record; live?: Live }) {
       : t("Sırada", "Queued")
     : [
         total ? `${formatBytes(downloaded)} / ${formatBytes(total)}` : formatBytes(downloaded),
-        live && live.bps > 0 ? speed(live.bps) : null,
+        live && live.bps > 0 ? formatSpeed(live.bps) : null,
         live && live.bps > 0 && total && (total - downloaded) / live.bps >= 1 ? formatEta((total - downloaded) / live.bps) : null,
       ]
         .filter(Boolean)

@@ -19,6 +19,30 @@ export function formatBytes(n: number): string {
   return `${v.toLocaleString(locale(), { maximumFractionDigits: i === 0 ? 0 : 1 })} ${UNITS[i]}`;
 }
 
+/** Hız her yerde MB/sn ("2,4 MB/sn" / "2.4 MB/s"); 1'in altında iki, 100'ün üstünde hiç basamak. */
+export function formatSpeed(bps: number): string {
+  const unit = t("MB/sn", "MB/s");
+  const v = Math.max(0, bps) / 1e6;
+  const fmt = (n: number, d: number) => n.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d });
+  if (v === 0) return `0 ${unit}`;
+  if (v < 0.01) return `< ${fmt(0.01, 2)} ${unit}`;
+  return `${fmt(v, v >= 100 ? 0 : v >= 1 ? 1 : 2)} ${unit}`;
+}
+
+/** Sınır kutusundaki MB/sn değeri (bayt/sn'den); 0 ya da yoksa boş. */
+export function mbpsInput(bps: number): string {
+  if (!(bps > 0)) return "";
+  return String(Math.round((bps / 1e6) * 100) / 100).replace(".", locale().startsWith("tr") ? "," : ".");
+}
+
+/** Kullanıcının yazdığı MB/sn'yi ("1,5" ya da "1.5") bayt/sn'ye çevirir; geçersizse null, boşsa 0. */
+export function parseMbps(s: string): number | null {
+  const x = s.trim().replace(",", ".");
+  if (x === "") return 0;
+  const n = Number(x);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6) : null;
+}
+
 export function formatEta(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "—";
   const s = Math.round(seconds);

@@ -58,23 +58,24 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// "2,4 MB/sn" (Türkçe) ya da "2.4 MB/s" (İngilizce).
+/// Arayüzle aynı biçim, her zaman MB: "2,4 MB/sn" (Türkçe) ya da "2.4 MB/s" (İngilizce);
+/// 1'in altında iki basamak, 100 ve üstünde basamaksız.
 fn speed(bps: f64, en: bool) -> String {
-    let units = ["B", "KB", "MB", "GB"];
-    let (mut v, mut i) = (bps, 0);
-    while v >= 1000.0 && i + 1 < units.len() {
-        v /= 1000.0;
-        i += 1;
-    }
-    let n = if v >= 100.0 || i == 0 {
+    let unit = if en { "MB/s" } else { "MB/sn" };
+    let v = bps.max(0.0) / 1e6;
+    let n = if v == 0.0 {
+        "0".to_string()
+    } else if v < 0.01 {
+        "< 0.01".to_string()
+    } else if v >= 100.0 {
         format!("{v:.0}")
-    } else if en {
+    } else if v >= 1.0 {
         format!("{v:.1}")
     } else {
-        format!("{v:.1}").replace('.', ",")
+        format!("{v:.2}")
     };
-    let per = if en { "s" } else { "sn" };
-    format!("{n} {}/{per}", units[i])
+    let n = if en { n } else { n.replace('.', ",") };
+    format!("{n} {unit}")
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -764,10 +765,13 @@ mod tests {
 
     #[test]
     fn speed_is_short_and_localized() {
-        assert_eq!(speed(0.0, false), "0 B/sn");
+        assert_eq!(speed(0.0, false), "0 MB/sn");
         assert_eq!(speed(2_400_000.0, false), "2,4 MB/sn");
         assert_eq!(speed(123_000_000.0, false), "123 MB/sn");
-        assert_eq!(speed(0.0, true), "0 B/s");
+        assert_eq!(speed(350_000.0, false), "0,35 MB/sn");
+        assert_eq!(speed(4_000.0, false), "< 0,01 MB/sn");
+        assert_eq!(speed(0.0, true), "0 MB/s");
+        assert_eq!(speed(350_000.0, true), "0.35 MB/s");
         assert_eq!(speed(2_400_000.0, true), "2.4 MB/s");
         assert_eq!(speed(123_000_000.0, true), "123 MB/s");
     }

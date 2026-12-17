@@ -1,6 +1,6 @@
 import type { Category, ColumnPref, Queue } from "@/lib/engine";
 import { displayName, etaText, formatDate, hostOf, remaining, statusText, type Item } from "@/lib/view";
-import { formatBytes, formatEta } from "@/lib/utils";
+import { formatBytes, formatEta, formatSpeed } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 import { queueName as shownQueue, categoryName as shownCategory } from "@/lib/names";
 
@@ -118,9 +118,9 @@ export function cellText(id: ColumnId, it: Item, ctx: Ctx): string {
     case "eta":
       return etaText(it);
     case "speed":
-      return it.status === "running" && it.bps > 0 ? `${formatBytes(it.bps)}/s` : "";
+      return it.status === "running" && it.bps > 0 ? formatSpeed(it.bps) : "";
     case "up_speed":
-      return it.up_bps && it.up_bps > 0 ? `${formatBytes(it.up_bps)}/s` : "";
+      return it.up_bps && it.up_bps > 0 ? formatSpeed(it.up_bps) : "";
     case "peers":
       return it.peers !== undefined && it.peers > 0 ? String(it.peers) : "";
     case "ratio":

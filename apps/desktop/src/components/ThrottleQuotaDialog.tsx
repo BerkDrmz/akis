@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/engine";
 import { throttleApi, type QuotaStatus, type ThrottleConfig } from "@/lib/engineExtra";
 import { t } from "@/lib/i18n";
-import { formatBytes } from "@/lib/utils";
+import { formatBytes, formatSpeed, mbpsInput, parseMbps } from "@/lib/utils";
 
 /**
  * Genel hız sınırlayıcı (C11), saat pencereleri ve dönen N saatlik veri kotası (C12) penceresi.
@@ -13,14 +13,14 @@ import { formatBytes } from "@/lib/utils";
 export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
   const [cfg, setCfg] = useState<ThrottleConfig | null>(null);
   const [quota, setQuota] = useState<QuotaStatus | null>(null);
-  const [globalKbs, setGlobalKbs] = useState("");
+  const [globalMb, setGlobalMb] = useState("");
   const [qHours, setQHours] = useState("24");
   const [qMb, setQMb] = useState("2048");
   const [qEnabled, setQEnabled] = useState(false);
   const [winName, setWinName] = useState("");
   const [winStart, setWinStart] = useState("9");
   const [winEnd, setWinEnd] = useState("18");
-  const [winKbs, setWinKbs] = useState("2048");
+  const [winMb, setWinMb] = useState("2");
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,7 +29,7 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
       .then(([c, q]) => {
         setCfg(c);
         setQuota(q);
-        setGlobalKbs(c.global_bps > 0 ? String(Math.round(c.global_bps / 1024)) : "");
+        setGlobalMb(mbpsInput(c.global_bps));
         if (c.quota) {
           setQEnabled(c.quota.enabled);
           setQHours(String(c.quota.window_hours));
@@ -69,14 +69,14 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-muted-foreground" htmlFor="global-kbs">{t("Genel sınır (KB/sn, 0 = sınırsız):", "Global limit (KB/s, 0 = unlimited):")}</label>
+          <label className="text-muted-foreground" htmlFor="global-mb">{t("Genel sınır (MB/sn, boş = sınırsız):", "Global limit (MB/s, empty = unlimited):")}</label>
           <input
-            id="global-kbs"
-            type="number"
-            min={0}
-            step={128}
-            value={globalKbs}
-            onChange={(e) => setGlobalKbs(e.target.value)}
+            id="global-mb"
+            type="text"
+            inputMode="decimal"
+            placeholder={t("ör. 1,5", "e.g. 1.5")}
+            value={globalMb}
+            onChange={(e) => setGlobalMb(e.target.value)}
             className="h-8 w-28 rounded-md border border-border bg-transparent px-2 tabular-nums"
           />
         </div>
@@ -87,7 +87,7 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
           {cfg.windows.map((w, i) => (
             <div key={i} className="flex items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1">
               <span>
-                {w.name} ({String(w.start_hour).padStart(2, "0")}:00 – {String(w.end_hour).padStart(2, "0")}:00) · {formatBytes(w.limit_bps)}/s
+                {w.name} ({String(w.start_hour).padStart(2, "0")}:00 – {String(w.end_hour).padStart(2, "0")}:00) · {formatSpeed(w.limit_bps)}
               </span>
               <button
                 type="button"
@@ -103,14 +103,19 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
             <input type="number" min={0} max={23} value={winStart} onChange={(e) => setWinStart(e.target.value)} className="h-7 w-14 rounded border border-border bg-transparent px-1.5" />
             <span>–</span>
             <input type="number" min={0} max={23} value={winEnd} onChange={(e) => setWinEnd(e.target.value)} className="h-7 w-14 rounded border border-border bg-transparent px-1.5" />
-            <input type="number" min={64} step={128} value={winKbs} onChange={(e) => setWinKbs(e.target.value)} className="h-7 w-20 rounded border border-border bg-transparent px-1.5" />
-            <span className="text-muted-foreground">KB/s</span>
+            <input type="text" inputMode="decimal" value={winMb} onChange={(e) => setWinMb(e.target.value)} aria-label={t("Pencere sınırı (MB/sn)", "Window limit (MB/s)")} className="h-7 w-20 rounded border border-border bg-transparent px-1.5" />
+            <span className="text-muted-foreground">{t("MB/sn", "MB/s")}</span>
             <Button
               type="button"
               size="sm"
               variant="secondary"
               onClick={() => {
-                const kb = Math.max(64, Number(winKbs) || 512);
+                const bps = parseMbps(winMb);
+                if (!bps) {
+                  setError(t("Pencere sınırını MB/sn olarak sıfırdan büyük bir sayıyla yazın.", "Enter the window limit in MB/s as a number above zero."));
+                  return;
+                }
+                setError(null);
                 setCfg({
                   ...cfg,
                   windows: [
@@ -119,7 +124,7 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
                       name: winName.trim() || t("Pencere", "Window"),
                       start_hour: Number(winStart) % 24,
                       end_hour: Number(winEnd) % 24,
-                      limit_bps: kb * 1024,
+                      limit_bps: bps,
                     },
                   ],
                 });
@@ -161,7 +166,11 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
           <Button
             type="button"
             onClick={() => {
-              const gbps = Math.max(0, Number(globalKbs) || 0) * 1024;
+              const gbps = parseMbps(globalMb);
+              if (gbps === null) {
+                setError(t("Genel sınırı MB/sn olarak bir sayıyla yazın (ör. 1,5).", "Enter the global limit in MB/s as a number (e.g. 1.5)."));
+                return;
+              }
               const next: ThrottleConfig = {
                 ...cfg,
                 global_bps: gbps,

@@ -15,7 +15,7 @@ import {
 import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain";
 import { throttleApi, type QuotaStatus, type ThrottleConfig } from "@/lib/engineExtra";
 import { plural, t } from "@/lib/i18n";
-import { cn, formatBytes, formatEta } from "@/lib/utils";
+import { cn, formatBytes, formatEta, formatSpeed, mbpsInput, parseMbps } from "@/lib/utils";
 import { canKeep, canPause, canResume, displayName, hostOf, isQuotaWait, toItem } from "@/lib/view";
 
 function protocolLabel(proto: string): string {
@@ -37,10 +37,8 @@ function protocolLabel(proto: string): string {
   }
 }
 
-function formatSpeed(bps: number): string {
-  if (bps <= 0) return "—";
-  return `${formatBytes(bps)}${t("/sn", "/s")}`;
-}
+/** Hız ya da "—" (inmiyorsa). */
+const speedText = (bps: number) => (bps > 0 ? formatSpeed(bps) : "—");
 
 const mac = navigator.platform.includes("Mac");
 
@@ -74,7 +72,7 @@ export function Progress() {
   const [tab, setTab] = useState<TabId>("connections");
   const [throttle, setThrottle] = useState<ThrottleConfig | null>(null);
   const [quota, setQuota] = useState<QuotaStatus | null>(null);
-  const [limitKbs, setLimitKbs] = useState("");
+  const [limitMb, setLimitMb] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const minId = useId();
@@ -102,7 +100,7 @@ export function Progress() {
     throttleApi.get().then((cfg) => {
       setThrottle(cfg);
       const cur = cfg.per_download_bps[String(id)] ?? 0;
-      setLimitKbs(cur > 0 ? String(Math.round(cur / 1024)) : "");
+      setLimitMb(mbpsInput(cur));
     }).catch(() => {});
     throttleApi.quota().then(setQuota).catch(() => {});
     load();
@@ -309,7 +307,7 @@ export function Progress() {
         </div>
         <div className="min-w-0">
           <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("Hız", "Speed")}</p>
-          <p className="truncate text-xs font-medium tabular-nums">{formatSpeed(bps)}</p>
+          <p className="truncate text-xs font-medium tabular-nums">{speedText(bps)}</p>
           <p className="text-11 text-muted-foreground tabular-nums">
             {!details ? null : running
               ? plural(connsCount, `${connsCount} bağlantı`, `${connsCount} connection`, `${connsCount} connections`)
@@ -461,7 +459,7 @@ export function Progress() {
                         )}
                       </span>
                       <span className="truncate text-right text-11 text-muted-foreground">
-                        {formatSpeed(c.bps)}
+                        {speedText(c.bps)}
                       </span>
                     </div>
                   );
@@ -488,16 +486,15 @@ export function Progress() {
         {details && tab === "limit" && (
           <div role="tabpanel" className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border p-3 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <label className="font-medium" htmlFor="dl-limit-kbs">
-                {t("Bu indirme sınırı (KB/sn)", "Limit for this download (KB/s)")}
+              <label className="font-medium" htmlFor="dl-limit-mb">
+                {t("Bu indirme sınırı (MB/sn)", "Limit for this download (MB/s)")}
               </label>
               <input
-                id="dl-limit-kbs"
-                type="number"
-                min={0}
-                step={64}
-                value={limitKbs}
-                onChange={(e) => setLimitKbs(e.target.value)}
+                id="dl-limit-mb"
+                type="text"
+                inputMode="decimal"
+                value={limitMb}
+                onChange={(e) => setLimitMb(e.target.value)}
                 placeholder={t("0 = sınırsız", "0 = unlimited")}
                 className="h-7 w-28 rounded-md border border-border bg-transparent px-2 text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
@@ -506,8 +503,12 @@ export function Progress() {
                 size="sm"
                 variant="secondary"
                 onClick={() => {
-                  const kb = Math.max(0, Number(limitKbs) || 0);
-                  throttleApi.setDownloadLimit(id, kb * 1024).then(setThrottle, (e) => setError(errorText(e)));
+                  const bps = parseMbps(limitMb);
+                  if (bps === null) {
+                    setError(t("Sınırı MB/sn olarak bir sayıyla yazın (ör. 1,5).", "Enter the limit in MB/s as a number (e.g. 1.5)."));
+                    return;
+                  }
+                  throttleApi.setDownloadLimit(id, bps).then(setThrottle, (e) => setError(errorText(e)));
                 }}
               >
                 {t("Uygula", "Apply")}
@@ -516,18 +517,18 @@ export function Progress() {
             <div className="flex flex-wrap gap-1.5">
               {[
                 [0, t("Sınırsız", "Unlimited")],
-                [512, "512 KB/s"],
-                [2048, "2 MB/s"],
-                [5120, "5 MB/s"],
-                [10240, "10 MB/s"],
-              ].map(([kb, lbl]) => (
+                [500_000, t("0,5 MB/sn", "0.5 MB/s")],
+                [1_000_000, t("1 MB/sn", "1 MB/s")],
+                [5_000_000, t("5 MB/sn", "5 MB/s")],
+                [10_000_000, t("10 MB/sn", "10 MB/s")],
+              ].map(([b, lbl]) => (
                 <button
-                  key={String(kb)}
+                  key={String(b)}
                   type="button"
                   onClick={() => {
-                    const n = Number(kb);
-                    setLimitKbs(n > 0 ? String(n) : "");
-                    throttleApi.setDownloadLimit(id, n * 1024).then(setThrottle, (e) => setError(errorText(e)));
+                    const n = Number(b);
+                    setLimitMb(mbpsInput(n));
+                    throttleApi.setDownloadLimit(id, n).then(setThrottle, (e) => setError(errorText(e)));
                   }}
                   className="rounded-md border border-border px-2 py-0.5 text-11 hover:bg-muted"
                 >
@@ -549,7 +550,7 @@ export function Progress() {
                     throttleApi.set(next).then(setThrottle, (err) => setError(errorText(err)));
                   }}
                 />
-                {t("Yalnızca bu indirmeye öncelik ver (diğerlerini 64 KB/sn'ye kıs)", "Focus on this download only (throttle others to 64 KB/s)")}
+                {t("Yalnızca bu indirmeye öncelik ver (diğerleri neredeyse durur)", "Focus on this download only (others slow to a crawl)")}
               </label>
             )}
             {quota && quota.enabled && (

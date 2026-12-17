@@ -27,7 +27,7 @@ import {
 } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { torrentExtraApi } from "@/lib/engineExtra";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, formatSpeed } from "@/lib/utils";
 
 type MainTab = "torrents" | "rss" | "settings";
 type DetailTab = "files" | "peers" | "trackers" | "pieces" | "general";
@@ -411,8 +411,8 @@ export function TorrentDialog({
                       <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
                         <span className={cn(tor.state === "error" && "text-destructive")}>{stateText(tor)}</span>
                         <span className="font-mono tabular-nums">
-                          {(tor.down_bps ?? 0) > 0 && `↓ ${formatBytes(tor.down_bps ?? 0)}/s · `}
-                          {(tor.up_bps ?? 0) > 0 && `↑ ${formatBytes(tor.up_bps ?? 0)}/s · `}
+                          {(tor.down_bps ?? 0) > 0 && `↓ ${formatSpeed(tor.down_bps ?? 0)} · `}
+                          {(tor.up_bps ?? 0) > 0 && `↑ ${formatSpeed(tor.up_bps ?? 0)} · `}
                           {pct}% · {tor.total_size > 0 ? formatBytes(tor.total_size) : "—"}
                         </span>
                       </div>
@@ -626,7 +626,7 @@ export function TorrentDialog({
                               {p.transport ? <span className="ml-1.5 text-[10px] uppercase tracking-wide opacity-70">{p.transport}</span> : null}
                             </span>
                             <span className="tabular-nums text-muted-foreground">
-                              ↓ {formatBytes(p.down_bps)}/s · ↑ {formatBytes(p.up_bps)}/s
+                              ↓ {formatSpeed(p.down_bps)} · ↑ {formatSpeed(p.up_bps)}
                             </span>
                             <span>{Math.round(p.progress * 100)}%</span>
                           </div>

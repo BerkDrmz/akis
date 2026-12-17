@@ -3,7 +3,7 @@ import { BarChart3, CheckCircle2, Gauge, HardDrive, Timer } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { engine, errorText, type StatsSummary, type StatsWindow } from "@/lib/engine";
 import { t } from "@/lib/i18n";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, formatSpeed } from "@/lib/utils";
 
 /**
  * İstatistik paneli (§13 #20): gün / hafta / ay / tüm zamanlar toplamı, ortalama hız,
@@ -71,7 +71,7 @@ export function StatsDialog({ onClose }: { onClose: () => void }) {
               <KpiCard
                 icon={Gauge}
                 label={t("Ortalama hız", "Average speed")}
-                value={st.avg_bps > 0 ? `${formatBytes(st.avg_bps)}/s` : "—"}
+                value={st.avg_bps > 0 ? formatSpeed(st.avg_bps) : "—"}
                 sub={t("Etkin aktarım", "Active transfer")}
               />
               <KpiCard
@@ -123,7 +123,7 @@ export function StatsDialog({ onClose }: { onClose: () => void }) {
                     <div key={`f-${h.host}`} className="flex items-center justify-between text-[11px]">
                       <span className="truncate">{h.host}</span>
                       <span className="tabular-nums font-medium text-emerald-600 dark:text-emerald-400">
-                        {formatBytes(h.avg_bps)}/s
+                        {formatSpeed(h.avg_bps)}
                       </span>
                     </div>
                   ))
@@ -137,7 +137,7 @@ export function StatsDialog({ onClose }: { onClose: () => void }) {
                       <div key={`s-${h.host}`} className="flex items-center justify-between text-[11px]">
                         <span className="truncate">{h.host}</span>
                         <span className="tabular-nums text-amber-600 dark:text-amber-400">
-                          {formatBytes(h.avg_bps)}/s
+                          {formatSpeed(h.avg_bps)}
                         </span>
                       </div>
                     ))}
