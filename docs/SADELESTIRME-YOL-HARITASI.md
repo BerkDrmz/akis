@@ -67,7 +67,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 - [x] Toplu ekleme penceresi şifresiz (http://) bağlantıları eklemeden önce "şifresiz" etiketiyle gösteriyor, eklemeye katmıyor ve "Şifresiz bağlantılara izin ver" düğmesi sunuyor. Hata şeridi aynı nedenle düşenleri tek satırda topluyor ("4 bağlantı: …").
 - [x] Uzun pencereler küçük pencerede kendi içinde kayar; kuyruk düzenleme, hız sınırlayıcı ve toplu ekleme pencerelerinin düğme satırı altta sabit kalır (yarım ekranda denendi). Başka pencerelerin düğme satırına `data-dialog-footer` eklemek yeter. Ayarlar (dişli) menüsünün taşması ayrı iş: menü bileşeni, pencere değil.
 - [x] "İndirme tamamlandı" penceresi klavye odağını almıyor (klavye alamaz pencere; imleç üstüne gelince alabilir) ve imleç üstünde değilse 10 saniye sonra kendiliğinden kapanıyor. Ekranda denendi. Biten indirmeler listede kalıyor; Bildirim merkezine taşıma yapılmadı.
-- [ ] Dosya bilgisi penceresi açılınca ilk odak "Bir daha gösterme"de değil, Başlat'ta olsun.
+- [x] Dosya bilgisi penceresinde bilgi gelince odak Başlat'a geçiyor; Boşluk tuşu artık "Bir daha gösterme"yi işaretlemiyor, indirmeyi başlatıyor (ekranda denendi).
 - [x] Kılavuzla PARITY E04 çelişkisi giderildi: macOS'ta uyandırma var (kuyruk penceresi → Uykudan uyandır, yönetici onayıyla), kılavuz ve sorun giderme (TR+EN) buna göre düzeltildi. Windows'ta `WakeTimerGuard` yazılı ama bağlı değil; PARITY'ye eksik olarak not edildi.
 
 ### Aşama 1: Hızlı kazanımlar (2–3 gün)

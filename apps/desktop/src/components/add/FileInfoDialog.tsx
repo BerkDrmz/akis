@@ -145,6 +145,22 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
     }
   }
 
+  // Bilgi gelince odak Başlat'a geçer. Sunucu yanıtlarken düğmeler pasif olduğundan pencere odağı
+  // ilk etkin denetime, "Bir daha gösterme"ye koyuyordu; Boşluk tuşu onu işaretliyordu. Kullanıcı
+  // odağı kendisi başka bir yere taşıdıysa dokunulmaz.
+  const ready = stage.kind === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    const raf = requestAnimationFrame(() => {
+      const start = startRef.current;
+      const a = document.activeElement;
+      const panel = start?.closest('[role="dialog"]');
+      if (!start || !panel) return;
+      if (!a || !panel.contains(a) || a === panel || a.id === ids.skip) start.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [ready, ids.skip]);
+
   // ⌘↵ başlatır.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
