@@ -191,7 +191,7 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - `src-tauri/src/wake.rs`; kuyruk penceresinde "Uykudan uyandır → Ayarla… / Kaldır". Kuyruk başlamadan 1 dakika önce uyandırır.
 - macOS: `pmset schedule wakeorpoweron '<MM/dd/yy HH:mm:ss>' Akis` yönetici ister. Akış komutu `osascript … with administrator privileges` ile çalıştırır; parola sistemin kendi penceresine girilir, Akış görmez. Betiğe yalnızca sabit metin ve rakam/`/`/`:`/boşluktan oluştuğu denetlenen zaman girer.
 - Uyandırmalar "Akis" sahibiyle kurulur; `pmset -g sched` çıktısından yalnızca onlar okunur. Yenisi kurulurken eskileri aynı onayda iptal edilir; sistemin ve başka uygulamaların uyandırmalarına dokunulmaz.
-- Linux: `pkexec rtcwake --mode no --time <unix>` (kaldırma `--mode disable`); RTC'de tek alarm vardır. Windows'ta uyandırma zamanlayıcısı yönetici istemez, bu komutlar kullanılmaz.
+- Linux: `pkexec rtcwake --mode no --time <unix>` (kaldırma `--mode disable`); RTC'de tek alarm vardır. Windows: `SetWaitableTimer` (`fResume`, mutlak FILETIME) yönetici istemez, ama zamanlayıcı süreçle yaşar; Akış açıkken (tepside de) uyandırır. Kurulan zaman `windows_wake_at` ayarına yazılır, açılışta `wake::restore` ileride olanı yeniden kurar, geçmişi siler. Güç seçeneklerinde uyandırma zamanlayıcıları kapalıysa sistem uyanmaz.
 - Tek seferliktir: `pmset repeat` sistemde tek kayıt tutar ve başka uygulamaların yinelenen olayını ezerdi.
 
 ## Tam ekranda açılır pencereleri erteleme (0.8.0-dev, M2)

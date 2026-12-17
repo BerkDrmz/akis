@@ -67,7 +67,7 @@ Akış includes a least-privilege native extension for Chrome, Edge, Brave, Oper
 ## The scheduled queue didn't run {#zamanlayici}
 
 1. Akış must be open at that time. To keep Akış running when you close the window, turn on **General → Keep running in the menu bar when the window is closed** (the notification area on Windows and Linux). To have it run every time the computer starts, also turn on **Open at login**.
-2. If the computer is asleep at that time, the queue doesn't start. On macOS, **Wake from sleep → Set…** in the queue window wakes the computer 1 minute before the queue (it appears after the start time is saved and asks for administrator approval). On Windows, Akış can't wake the computer yet. While a queue is running, though, it keeps the computer awake.
+2. If the computer is asleep at that time, the queue doesn't start. On macOS, **Wake from sleep → Set…** in the queue window wakes the computer 1 minute before the queue (it appears after the start time is saved and asks for administrator approval). On Windows no approval is asked, but Akış must stay open (the tray is enough) and "Allow wake timers" must be on in power options. While a queue is running, though, it keeps the computer awake.
 3. Check that the days and the time are chosen correctly in the queue's schedule, and that the queue has waiting downloads.
 4. The computer's clock and time zone must be correct.
 5. On macOS, for opening at login, Akış must be allowed in System Settings; the General window says so if it is waiting for permission.

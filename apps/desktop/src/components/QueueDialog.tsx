@@ -116,7 +116,7 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
         try {
           const p = await m.powerApi.planWake(secs);
           setWakePlan({ when: p.args[p.args.length - 1] ?? "", requires_elevation: p.requires_elevation });
-          if (p.requires_elevation) setOwnWakes(await m.powerApi.ownWakes());
+          setOwnWakes(await m.powerApi.ownWakes());
         } catch {
           setWakePlan(null);
         }
@@ -188,8 +188,10 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
         <TriggerEditor label={t("Başlat", "Start")} value={s.start} fallback={3 * 60} onChange={(start) => setS({ ...s, start })} />
         <TriggerEditor label={t("Durdur", "Stop")} value={s.stop} fallback={7 * 60} onChange={(stop) => setS({ ...s, stop })} />
         {next && <p className="text-xs text-muted-foreground">{t("Sonraki", "Next")}: {next}</p>}
-        {wakePlan?.requires_elevation && queue?.next_start != null && (() => {
+        {wakePlan && queue?.next_start != null && (() => {
           const armed = ownWakes.includes(wakePlan.when);
+          // Windows: yönetici onayı yok, ama zamanlayıcı Akış açıkken yaşar (wake.rs).
+          const elevated = wakePlan.requires_elevation;
           const at = whenText(queue.next_start - 60_000);
           return (
             <div className="grid gap-1.5 rounded-md border border-border px-2.5 py-2 text-xs">
@@ -199,11 +201,13 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
                   <div role="status" className="text-muted-foreground">
                     {armed
                       ? t(`Ayarlı: ${at} (başlamadan 1 dk önce).`, `Set: ${at} (1 min before start).`)
-                      : t("Bilgisayar uykudaysa kuyruk başlamaz. Uyandırmayı ayarlamak sistemden yönetici onayı ister.", "The queue can't start while the computer sleeps. Setting a wake-up asks the system for administrator approval.")}
+                      : elevated
+                        ? t("Bilgisayar uykudaysa kuyruk başlamaz. Uyandırmayı ayarlamak sistemden yönetici onayı ister.", "The queue can't start while the computer sleeps. Setting a wake-up asks the system for administrator approval.")
+                        : t("Bilgisayar uykudaysa kuyruk başlamaz. Akış açıkken (tepside de) uyandırır; Windows güç seçeneklerinde uyandırma zamanlayıcıları açık olmalı.", "The queue can't start while the computer sleeps. Akış wakes it while running (also from the tray); wake timers must be allowed in Windows power options.")}
                   </div>
                 </div>
                 <Button type="button" size="sm" variant="secondary" className="shrink-0" disabled={wakeBusy} onClick={() => void wake(!armed)}>
-                  {armed ? t("Kaldır", "Remove") : t("Ayarla…", "Set…")}
+                  {armed ? t("Kaldır", "Remove") : elevated ? t("Ayarla…", "Set…") : t("Ayarla", "Set")}
                 </Button>
               </div>
               {!armed && ownWakes.length > 0 && (

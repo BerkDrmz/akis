@@ -722,6 +722,9 @@ fn main() {
             });
             // Önceki oturumun önizleme kopyaları.
             manager.clear_previews();
+            // Windows: uykudan uyandırma zamanlayıcısı süreçle bitti; kayıtlısı yeniden kurulur (E04).
+            #[cfg(windows)]
+            wake::restore(&manager);
             let m_auto = manager.clone();
             let m_remote = manager.clone();
             app.manage(manager);

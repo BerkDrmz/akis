@@ -57,7 +57,7 @@ Kuyruk, indirmeleri sırayla ya da belli saatte indirmek içindir.
 
 **Senkronizasyon** kuyruğunda bitmiş indirmeler de listede kalır.
 
-Zamanlayıcı yalnızca Akış açıkken çalışır. Bilgisayar o saatte uykudaysa kuyruk başlamaz. macOS'ta başlama saatini kaydettikten sonra kuyruk penceresinde **Uykudan uyandır → Ayarla…** görünür: bilgisayar kuyruktan 1 dakika önce uyanır. Sistem yönetici parolasını sorar; parolayı Akış görmez. Windows'ta Akış bilgisayarı henüz uyandıramaz. Ayrıntı için [Zamanlayıcı çalışmadı](akis:help-zamanlayici).
+Zamanlayıcı yalnızca Akış açıkken çalışır. Bilgisayar o saatte uykudaysa kuyruk başlamaz. macOS'ta başlama saatini kaydettikten sonra kuyruk penceresinde **Uykudan uyandır → Ayarla…** görünür: bilgisayar kuyruktan 1 dakika önce uyanır. Sistem yönetici parolasını sorar; parolayı Akış görmez. Windows'ta **Ayarla** yönetici onayı istemez, ama uyandırma yalnızca Akış açıkken (tepside de olur) çalışır; Windows güç seçeneklerinde "Uyandırma zamanlayıcılarına izin ver" açık olmalıdır. Ayrıntı için [Zamanlayıcı çalışmadı](akis:help-zamanlayici).
 
 ## Kategoriler {#kategori}
 

@@ -367,8 +367,15 @@ pub fn list_scheduled_wakes() -> Vec<String> {
     }
 }
 
+/// Unix saniyesini Windows FILETIME'a çevirir (1601-01-01 UTC'den 100 ns).
+/// `SetWaitableTimer`'a pozitif verilince mutlak zaman olur.
+pub fn unix_to_filetime(unix_secs: i64) -> i64 {
+    (unix_secs + 11_644_473_600) * 10_000_000
+}
+
 /// Windows yerel uykudan uyandırma zamanlayıcısı (`CreateWaitableTimerW` + `SetWaitableTimer` `fResume=1`).
-/// Yönetici izni gerektirmez; düşürülünce zamanlayıcı iptal edilir.
+/// Yönetici izni gerektirmez; düşürülünce zamanlayıcı iptal edilir. Süreç kapanınca da biter:
+/// uyandırma ancak Akış (tepside de olsa) açıkken çalışır.
 #[cfg(windows)]
 pub struct WakeTimerGuard {
     handle: *mut std::ffi::c_void,
@@ -380,6 +387,17 @@ unsafe impl Send for WakeTimerGuard {}
 #[cfg(windows)]
 impl WakeTimerGuard {
     pub fn schedule_after_secs(secs: u64) -> io::Result<Self> {
+        // Göreli süre: 100 nanosaniyelik negatif birim.
+        Self::arm(-(secs.min(365 * 86_400) as i64) * 10_000_000)
+    }
+
+    /// Verilen Unix zamanında uyandırır. Mutlak zaman: göreli süre uykuda geçen zamanı
+    /// saymayabilir, sistem saati değişince de kayar.
+    pub fn schedule_at_unix(unix_secs: i64) -> io::Result<Self> {
+        Self::arm(unix_to_filetime(unix_secs))
+    }
+
+    fn arm(due_100ns: i64) -> io::Result<Self> {
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn CreateWaitableTimerW(
@@ -402,8 +420,6 @@ impl WakeTimerGuard {
         if handle.is_null() {
             return Err(io::Error::last_os_error());
         }
-        // Göreli süre: 100 nanosaniyelik negatif birim.
-        let due_100ns = -(secs.min(365 * 86_400) as i64) * 10_000_000;
         let ok = unsafe {
             SetWaitableTimer(
                 handle,
@@ -441,6 +457,17 @@ impl Drop for WakeTimerGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filetime_counts_100ns_from_1601() {
+        // Unix başlangıcı FILETIME'da 116444736000000000; 2026-12-17 03:00:00 UTC.
+        assert_eq!(unix_to_filetime(0), 116_444_736_000_000_000);
+        assert_eq!(
+            unix_to_filetime(1_797_476_400),
+            116_444_736_000_000_000 + 1_797_476_400 * 10_000_000
+        );
+        assert!(unix_to_filetime(1) > 0, "mutlak zaman pozitif olmalı");
+    }
 
     #[test]
     fn commands_never_run_for_app_level_actions() {

@@ -6,12 +6,20 @@
 //!   listelenir ve yenisi kurulurken eskileri aynı onayda kaldırılır.
 //! - Linux: aynı iş `pkexec rtcwake` ile (polkit penceresi). RTC'de tek alarm olduğundan yenisi
 //!   eskisinin yerine geçer.
-//! - Windows: uyandırma zamanlayıcısı yönetici istemez; bu komutlar orada kullanılmaz.
+//! - Windows: `SetWaitableTimer` (`fResume`) yönetici istemez, ama süreçle yaşar: uyandırma
+//!   ancak Akış (tepside de olsa) açıkken çalışır. Kurulan zaman ayarlara yazılır, Akış yeniden
+//!   açılınca `restore` ile yeniden kurulur. Windows güç seçeneklerinde "uyandırma
+//!   zamanlayıcılarına izin ver" kapalıysa sistem uyanmaz.
 //! - Kuyruk başlamadan 1 dakika önce uyandırılır (ağın gelmesi için). Tek seferliktir; yinelenen
 //!   zamanlamada her seferinde yeniden kurulur (macOS'un `pmset repeat`'i tek kayıtlık ve
 //!   başka uygulamaların kaydını ezer).
 
-use crate::err;
+use crate::{Mgr, err};
+use tauri::State;
+
+/// Windows'ta kurulan uyandırmanın zamanı (Unix saniyesi); yeniden açılışta kurulur.
+#[cfg(windows)]
+const WAKE_KEY: &str = "windows_wake_at";
 
 /// Akış'ın uyandırmalarının sahibi (`pmset -g sched` çıktısında `by 'Akis'`).
 #[cfg(any(target_os = "macos", test))]
@@ -177,7 +185,39 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+mod imp {
+    use akis_core::power::WakeTimerGuard;
+    use std::sync::Mutex;
+
+    /// Kurulu zamanlayıcı ve zamanı; düşürülünce iptal olur.
+    static ARMED: Mutex<Option<(i64, WakeTimerGuard)>> = Mutex::new(None);
+
+    pub fn listed() -> Vec<String> {
+        let now = super::now_secs();
+        ARMED
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(at, _)| *at > now)
+            .map(|(at, _)| vec![at.to_string()])
+            .unwrap_or_default()
+    }
+
+    pub fn apply(at_secs: Option<i64>) -> Result<(), String> {
+        let mut armed = ARMED.lock().unwrap();
+        // Önce eskisi iptal edilir: Akış'ın tek uyandırması olur.
+        *armed = None;
+        if let Some(at) = at_secs {
+            let timer = WakeTimerGuard::schedule_at_unix(at)
+                .map_err(|e| format!("Uyandırma ayarlanamadı: {e}"))?;
+            *armed = Some((at, timer));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod imp {
     pub fn listed() -> Vec<String> {
         Vec::new()
@@ -188,35 +228,74 @@ mod imp {
     }
 }
 
-/// Akış'ın kurduğu uyandırmalar (macOS'ta `MM/dd/yy HH:mm:ss`, Linux'ta Unix saniyesi).
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Windows: kurulan zamanı yazar (`None` = kaldırıldı).
+#[cfg(windows)]
+fn remember(m: &Mgr, at: Option<i64>) {
+    if let Err(e) = m.store().set_setting(WAKE_KEY, &at) {
+        log::warn!(target: "akis", "uyandırma zamanı kaydedilemedi: {e}");
+    }
+}
+
+/// Windows: zamanlayıcı süreçle bitti; kayıtlı uyandırma ileride ise yeniden kurulur, geçmişse
+/// silinir. Açılışta çağrılır.
+#[cfg(windows)]
+pub fn restore(m: &Mgr) {
+    let at: Option<i64> = m
+        .store()
+        .setting::<Option<i64>>(WAKE_KEY)
+        .ok()
+        .flatten()
+        .flatten();
+    match at {
+        Some(at) if at > now_secs() + 30 => match imp::apply(Some(at)) {
+            Ok(()) => log::info!(target: "akis", "uykudan uyandırma yeniden kuruldu"),
+            Err(e) => log::warn!(target: "akis", "{e}"),
+        },
+        Some(_) => remember(m, None),
+        None => {}
+    }
+}
+
+/// Akış'ın kurduğu uyandırmalar (macOS'ta `MM/dd/yy HH:mm:ss`, Linux ve Windows'ta Unix saniyesi).
 #[tauri::command]
 pub fn power_own_wakes() -> Vec<String> {
     imp::listed()
 }
 
-/// Kuyruğun başlangıcından (Unix ms) 1 dakika önce uyandırmayı kurar; yönetici onayı istenir.
+/// Kuyruğun başlangıcından (Unix ms) 1 dakika önce uyandırmayı kurar; macOS ve Linux'ta
+/// yönetici onayı istenir.
 #[tauri::command]
-pub async fn power_schedule_wake(start_ms: i64) -> Result<Vec<String>, String> {
+pub async fn power_schedule_wake(m: State<'_, Mgr>, start_ms: i64) -> Result<Vec<String>, String> {
     let at = start_ms / 1000 - LEAD_SECS;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(err)?
-        .as_secs() as i64;
-    if at <= now + 30 {
+    if at <= now_secs() + 30 {
         return Err("Uyandırma zamanı çok yakın ya da geçmiş.".into());
     }
     tauri::async_runtime::spawn_blocking(move || imp::apply(Some(at)))
         .await
         .map_err(err)??;
+    #[cfg(windows)]
+    remember(&m, Some(at));
+    #[cfg(not(windows))]
+    let _ = m;
     Ok(imp::listed())
 }
 
-/// Akış'ın kurduğu uyandırmaları kaldırır; yönetici onayı istenir.
+/// Akış'ın kurduğu uyandırmaları kaldırır; macOS ve Linux'ta yönetici onayı istenir.
 #[tauri::command]
-pub async fn power_cancel_wakes() -> Result<Vec<String>, String> {
+pub async fn power_cancel_wakes(m: State<'_, Mgr>) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(|| imp::apply(None))
         .await
         .map_err(err)??;
+    #[cfg(windows)]
+    remember(&m, None);
+    #[cfg(not(windows))]
+    let _ = m;
     Ok(imp::listed())
 }
 
