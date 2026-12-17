@@ -61,6 +61,7 @@ const USAGE: &str = "kullanım:
   akis verify ID [--json]       biten dosyayı sunucudaki .sha256 / SHA256SUMS ile karşılaştırır,
                                 imza dosyasını ve aynı içerikli indirmeleri gösterir (#18, #19)
   akis api on|off|status|serve [--port P]   yerel otomasyon API'si (M03)
+  akis api token list | add AD [read|write|admin] | revoke KİMLİK   kapsamlı API jetonları (M03)
   akis aria2 on|off|status|serve [--port P] [--lan]   aria2 JSON-RPC sunucusu (M04)
   akis mcp                      stdio üzerinden MCP sunucusu çalıştırır (M05)
   akis video-info URL           video kaliteleri, altyazılar ve bölümleri listeler (I01–I06)

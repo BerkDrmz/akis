@@ -486,6 +486,7 @@ async fn cmd_api(a: &Args) -> i32 {
         cfg.port = p;
     }
     match a.positional.get(1).map(String::as_str) {
+        Some("token") => api_token(&m, a),
         Some("on") => {
             cfg.enabled = true;
             let _ = m.set_automation_api_config(cfg.clone());
@@ -546,6 +547,105 @@ async fn cmd_api(a: &Args) -> i32 {
             }
             0
         }
+    }
+}
+
+/// `akis api token list | add AD [read|write|admin] | revoke KİMLİK` (M03).
+///
+/// Kapsamlı jetonlar veritabanında yalnızca SHA-256 özetiyle durur; düz jeton bir kez, üretilirken
+/// gösterilir. Anahtar Zinciri'ne dokunulmaz.
+fn api_token(m: &Manager, a: &Args) -> i32 {
+    use akis_core::manager::api::TokenScope;
+    let scope_name = |s: TokenScope| match s {
+        TokenScope::Read => "read",
+        TokenScope::Write => "write",
+        TokenScope::Admin => "admin",
+    };
+    // Bütün yardım metni yerine kısa hata.
+    let fail = |msg: &str| -> ! {
+        eprintln!("hata: {msg}");
+        std::process::exit(2)
+    };
+    match a.positional.get(2).map(String::as_str) {
+        Some("add") => {
+            let Some(name) = a
+                .positional
+                .get(3)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            else {
+                fail("kullanım: akis api token add AD [read|write|admin]");
+            };
+            // Varsayılan en dar yetki: yalnızca okuma.
+            let scope = match a.positional.get(4).map(String::as_str) {
+                None | Some("read") => TokenScope::Read,
+                Some("write") => TokenScope::Write,
+                Some("admin") => TokenScope::Admin,
+                Some(o) => fail(&format!("bilinmeyen yetki: {o} (read, write ya da admin)")),
+            };
+            let (rec, raw) = m.issue_scoped_api_token(name, scope).unwrap_or_else(|e| {
+                fail(&format!("{e}"));
+            });
+            if a.json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "id": rec.id, "name": rec.name, "scope": scope_name(rec.scope),
+                        "created_at": rec.created_at, "token": raw,
+                    })
+                );
+            } else {
+                println!("{raw}");
+                eprintln!(
+                    "{} ({}, {}): jeton yalnızca şimdi gösterilir; Akış saklamaz.",
+                    rec.id,
+                    rec.name,
+                    scope_name(rec.scope)
+                );
+            }
+            0
+        }
+        Some("revoke") => {
+            let Some(id) = a.positional.get(3) else {
+                fail("kullanım: akis api token revoke KİMLİK");
+            };
+            match m.revoke_scoped_api_token(id) {
+                Ok(true) => {
+                    println!("{id} geri alındı");
+                    0
+                }
+                Ok(false) => {
+                    eprintln!("hata: {id} adlı jeton yok");
+                    1
+                }
+                Err(e) => fail(&format!("{e}")),
+            }
+        }
+        None | Some("list") => {
+            let list = m.list_scoped_api_tokens();
+            if a.json {
+                let rows: Vec<_> = list
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({
+                            "id": t.id, "name": t.name, "scope": scope_name(t.scope),
+                            "created_at": t.created_at,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::Value::Array(rows));
+            } else if list.is_empty() {
+                println!("kapsamlı jeton yok");
+            } else {
+                for t in &list {
+                    println!("{}  {:<5}  {}", t.id, scope_name(t.scope), t.name);
+                }
+            }
+            0
+        }
+        Some(o) => fail(&format!(
+            "bilinmeyen alt komut: {o} (list, add ya da revoke)"
+        )),
     }
 }
 
