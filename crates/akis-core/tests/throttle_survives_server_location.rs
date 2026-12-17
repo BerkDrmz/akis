@@ -63,10 +63,11 @@ async fn per_download_limit_applies_after_server_location_was_asked() {
     let _ = std::fs::remove_dir_all(&dir);
 
     let rate = (b - a) as f64 / 4.0;
-    // Sınırsızken ~4 MB/sn; hata varken 4 MB/sn sürüyordu. Pay: 3 kat (ayrıca bkz. bulgu notu).
+    // Sınırsızken ~4 MB/sn; hata varken 4 MB/sn sürüyordu. ab0bdd3'ten beri sonradan verilen sınır
+    // da tutuyor (~200 KB/sn); pay ölçüm gürültüsü için 1,5 kat.
     assert!(
-        rate < 3.0 * LIMIT as f64,
-        "sınır uygulanmadı: {:.0} KB/sn (hedef {} KB/sn)",
+        rate < 1.5 * LIMIT as f64,
+        "sınır uygulanmadı ya da aşıldı: {:.0} KB/sn (hedef {} KB/sn)",
         rate / 1024.0,
         LIMIT / 1024
     );
