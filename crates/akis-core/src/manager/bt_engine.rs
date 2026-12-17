@@ -287,7 +287,8 @@ impl Meta {
 }
 
 /// Dosyaların parça adres alanındaki başlangıçları (saf v2'de parça sınırına hizalı).
-fn file_starts(rec: &TorrentRecord) -> Vec<u64> {
+/// Dosyaların torrent bayt alanındaki başlangıçları (saf v2'de parça sınırına hizalı).
+pub(super) fn file_starts(rec: &TorrentRecord) -> Vec<u64> {
     let aligned = !rec.v2_pieces.is_empty() && rec.piece_length > 0;
     let mut off = 0u64;
     rec.files
@@ -343,6 +344,8 @@ struct State {
     active: HashMap<u32, Active>,
     verifying: HashSet<u32>,
     sequential: bool,
+    /// Akış sunucusunda oynatıcının okuduğu parça: sıralı indirme buradan sürer, sonra baştan.
+    focus: Option<usize>,
     rr: u64,
     unchoked: usize,
     peers: HashMap<u64, PeerView>,
@@ -384,6 +387,7 @@ impl State {
             active: HashMap::new(),
             verifying: HashSet::new(),
             sequential: false,
+            focus: None,
             rr: 0,
             unchoked: 0,
             peers: HashMap::new(),
@@ -454,15 +458,16 @@ impl State {
                 && !s.verifying.contains(&(i as u32))
         };
         if self.sequential {
-            let order = std::iter::once(0)
-                .chain((n > 1).then_some(n - 1))
-                .chain(1..n.saturating_sub(1));
-            for i in order {
-                if ok(self, i) {
-                    return Some(i as u32);
-                }
-            }
-            return None;
+            // Oynatma noktası varsa oradan sona, sonra baştan; yoksa ilk ve son parça önce
+            // (kapsayıcı başlıkları), sonra sırayla.
+            let found = match self.focus.filter(|f| *f < n) {
+                Some(f) => (f..n).chain(0..f).find(|&i| ok(self, i)),
+                None => std::iter::once(0)
+                    .chain((n > 1).then_some(n - 1))
+                    .chain(1..n.saturating_sub(1))
+                    .find(|&i| ok(self, i)),
+            };
+            return found.map(|i| i as u32);
         }
         // En nadir parça; eşitlikte sözde rastgele (aynı parçaya herkes yüklenmesin).
         self.rr = self.rr.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -583,7 +588,8 @@ impl State {
         let free = |s: &Self, i: usize| {
             s.wants(i) && !s.active.contains_key(&(i as u32)) && !s.verifying.contains(&(i as u32))
         };
-        let Some(mut i) = (0..n).find(|&i| free(self, i)) else {
+        let from = self.focus.filter(|f| *f < n).unwrap_or(0);
+        let Some(mut i) = (from..n).chain(0..from).find(|&i| free(self, i)) else {
             return Vec::new();
         };
         let mut out = Vec::new();
@@ -1256,6 +1262,31 @@ impl Manager {
             .unwrap()
             .as_ref()
             .and_then(|(u, _)| u.local_addr().ok())
+    }
+
+    /// Akış sunucusu (#31): oynatıcının okuduğu parçadan başlayarak sıralı indirir. Torrent
+    /// çalışmıyorsa etkisizdir.
+    pub fn set_torrent_stream_focus(&self, id: u64, piece: usize) {
+        if let Some(s) = self.bt.session(id) {
+            let mut st = s.st.lock().unwrap();
+            st.sequential = true;
+            st.focus = Some(piece);
+        }
+    }
+
+    /// Parça doğrulanıp diske yazıldı mı? Çalışmayan torrentte kayıttaki haritaya bakılır;
+    /// torrent ya da parça yoksa `None`.
+    pub fn torrent_piece_ready(&self, id: u64, piece: usize) -> Option<bool> {
+        if let Some(s) = self.bt.session(id) {
+            let st = s.st.lock().unwrap();
+            if st.meta.is_some() {
+                return st.have.get(piece).copied();
+            }
+        }
+        self.stored_torrents()
+            .into_iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.pieces_have.get(piece).copied())
     }
 
     /// Eşi elle ekler (ör. "Eş ekle"); yerel / engelli adresler reddedilir.

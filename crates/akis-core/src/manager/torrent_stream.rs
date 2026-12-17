@@ -5,6 +5,9 @@
 //! - `GET /stream/{torrent_id}/{file_index}` ve `HEAD` isteklerinde RFC 7233 `Range: bytes=start-end`
 //!   (`206 Partial Content` + `Content-Range` + `Accept-Ranges: bytes`) destekler.
 //! - İstenen torrenti otomatik olarak sıralı indirme (`sequential = true`) kipine alır.
+//! - Yalnızca doğrulanıp diske yazılmış parçalar gönderilir: inmemiş parçada beklenir ve motor
+//!   oynatıcının okuduğu yerden indirmeye geçer (ileri sarma). `PIECE_WAIT` boyunca yeni parça
+//!   gelmezse bağlantı kapanır; oynatıcı yeniden ister.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -21,6 +24,10 @@ use tokio::sync::oneshot;
 use super::{Manager, ManagerError};
 
 const STREAM_CHUNK: usize = 64 * 1024;
+/// İnmemiş parça için en uzun bekleme.
+const PIECE_WAIT: Duration = Duration::from_secs(60);
+/// Parça hazır mı diye bakma aralığı.
+const PIECE_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 pub struct TorrentStreamServer {
@@ -216,14 +223,28 @@ async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(),
         let _ = mgr.set_torrent_sequential(tid, true);
     }
 
-    let disk_path = tor.file_disk_path(file_entry);
-    let Ok(meta) = std::fs::metadata(&disk_path) else {
+    // Seçilmemiş dosyanın parçaları hiç inmez; beklemek yerine hemen söylenir.
+    if !file_entry.selected || file_entry.pad {
+        let _ = sock
+            .write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return Ok(());
+    }
+    if tor.piece_length == 0 {
         let _ = sock
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
         return Ok(());
-    };
-    let total = meta.len();
+    }
+    let disk_path = tor.file_disk_path(file_entry);
+    // Dosyanın torrent bayt alanındaki başlangıcı: parça = (başlangıç + konum) / parça boyu.
+    let file_start = super::bt_engine::file_starts(&tor)
+        .get(fidx)
+        .copied()
+        .unwrap_or(0);
+    let piece_len = tor.piece_length;
+    // Boyut diskten değil torrentten: dosya henüz yok ya da seyrek olabilir.
+    let total = file_entry.size;
     let mime = mime_for_path(&disk_path);
 
     let (status_line, start, end) = if let Some(rh) = headers.get("range") {
@@ -251,16 +272,31 @@ async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(),
         return Ok(());
     }
 
-    let Ok(mut f) = File::open(disk_path) else {
-        return Ok(());
-    };
-    if f.seek(SeekFrom::Start(start)).is_err() {
-        return Ok(());
-    }
-    let mut remaining = len;
+    let mut file: Option<File> = None;
+    let mut pos = start;
     let mut chunk = vec![0u8; STREAM_CHUNK];
-    while remaining > 0 {
-        let want = (remaining as usize).min(STREAM_CHUNK);
+    while pos <= end {
+        // Bu konumun parçası inene kadar bekle; o parçanın sonunu aşma.
+        let abs = file_start + pos;
+        let piece = (abs / piece_len) as usize;
+        if !wait_piece(&mgr, tid, piece).await {
+            break;
+        }
+        let piece_end = (piece as u64 + 1) * piece_len - file_start; // dosya içi, hariç
+        let want = (end + 1)
+            .min(piece_end)
+            .saturating_sub(pos)
+            .min(STREAM_CHUNK as u64) as usize;
+        if file.is_none() {
+            let Ok(mut f) = File::open(&disk_path) else {
+                break;
+            };
+            if f.seek(SeekFrom::Start(pos)).is_err() {
+                break;
+            }
+            file = Some(f);
+        }
+        let f = file.as_mut().unwrap();
         let Ok(n) = f.read(&mut chunk[..want]) else {
             break;
         };
@@ -270,7 +306,26 @@ async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(),
         if sock.write_all(&chunk[..n]).await.is_err() {
             break;
         }
-        remaining -= n as u64;
+        pos += n as u64;
     }
     Ok(())
+}
+
+/// Parça doğrulanıp diske yazılana dek bekler; beklerken motor bu parçadan indirir.
+/// Torrent ya da parça yoksa, ya da `PIECE_WAIT` dolarsa `false`.
+async fn wait_piece(mgr: &Arc<Manager>, tid: u64, piece: usize) -> bool {
+    let deadline = tokio::time::Instant::now() + PIECE_WAIT;
+    loop {
+        match mgr.torrent_piece_ready(tid, piece) {
+            Some(true) => return true,
+            None => return false,
+            Some(false) => {}
+        }
+        // Her turda: torrent beklerken başlamış olabilir, başka bir istek odağı kaydırmış olabilir.
+        mgr.set_torrent_stream_focus(tid, piece);
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(PIECE_POLL).await;
+    }
 }
