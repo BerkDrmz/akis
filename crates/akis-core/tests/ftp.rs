@@ -14,11 +14,13 @@ use sha2::{Digest, Sha256};
 
 const MB: u64 = 1 << 20;
 
-fn tmp(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-ftp-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+/// Test bitince (başarısız olsa da) silinen geçici klasör. Eskiden her çalıştırma
+/// `akis-ftp-*-<pid>` klasörlerini bırakıyordu (sınır testi 32 MB).
+fn tmp(tag: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("akis-ftp-{tag}-"))
+        .tempdir()
+        .unwrap()
 }
 
 fn fingerprint(der: &[u8]) -> String {
@@ -56,7 +58,8 @@ async fn explicit_tls_login_and_four_sessions() {
         },
     )
     .await;
-    let dir = tmp("explicit");
+    let tmp_dir = tmp("explicit");
+    let dir = tmp_dir.path().to_path_buf();
     let url = lab.url("ftpes", "pub/b%C3%BCy%C3%BCk%20dosya.bin");
     let url = url.replace("ftpes://", "ftpes://ayse:p%40ss%3Aw0rd@");
     let mut o = opts(&lab, url, &dir);
@@ -91,7 +94,8 @@ async fn implicit_tls_and_root_path() {
         },
     )
     .await;
-    let dir = tmp("implicit");
+    let tmp_dir = tmp("implicit");
+    let dir = tmp_dir.path().to_path_buf();
     // `%2F` ile başlayan yol kökten: giriş klasörüne göre değil.
     let out = run(opts(&lab, lab.url("ftps", "%2Fsrv/kok.bin"), &dir))
         .await
@@ -112,7 +116,8 @@ async fn plain_server_needs_permission() {
         FtpFaults::default(),
     )
     .await;
-    let dir = tmp("plain");
+    let tmp_dir = tmp("plain");
+    let dir = tmp_dir.path().to_path_buf();
     let err = run(opts(&lab, lab.url("ftp", "a.bin"), &dir))
         .await
         .unwrap_err();
@@ -145,7 +150,7 @@ async fn wrong_password_is_auth_error() {
     let url = lab
         .url("ftp", "a.bin")
         .replace("ftp://", "ftp://ayse:yanlis@");
-    let err = run(opts(&lab, url, &tmp("auth"))).await.unwrap_err();
+    let err = run(opts(&lab, url, tmp("auth").path())).await.unwrap_err();
     assert!(matches!(err, DownloadError::Status(401)), "{err:?}");
 }
 
@@ -162,7 +167,8 @@ async fn pasv_ignores_announced_ip_and_active_mode_works() {
         },
     )
     .await;
-    let dir = tmp("pasv");
+    let tmp_dir = tmp("pasv");
+    let dir = tmp_dir.path().to_path_buf();
     let mut o = opts(&lab, lab.url("ftp", "a.bin"), &dir);
     o.connections = 2;
     let out = run(o).await.expect("PASV");
@@ -179,7 +185,8 @@ async fn pasv_ignores_announced_ip_and_active_mode_works() {
         },
     )
     .await;
-    let dir = tmp("active");
+    let tmp_dir = tmp("active");
+    let dir = tmp_dir.path().to_path_buf();
     assert!(
         run(opts(&lab, lab.url("ftp", "a.bin"), &dir))
             .await
@@ -206,7 +213,8 @@ async fn session_limit_is_respected() {
         },
     )
     .await;
-    let mut o = opts(&lab, lab.url("ftp", "a.bin"), &tmp("limit"));
+    let tmp_dir = tmp("limit");
+    let mut o = opts(&lab, lab.url("ftp", "a.bin"), tmp_dir.path());
     o.connections = 4;
     let report = o.report.clone();
     let out = run(o).await.expect("421'e rağmen inmeli");
@@ -226,7 +234,8 @@ async fn broken_data_connection_is_retried() {
         },
     )
     .await;
-    let mut o = opts(&lab, lab.url("ftp", "a.bin"), &tmp("drop"));
+    let tmp_dir = tmp("drop");
+    let mut o = opts(&lab, lab.url("ftp", "a.bin"), tmp_dir.path());
     o.connections = 1;
     o.expected_sha256 = Some(sha(&body));
     let out = run(o).await.expect("kopan bağlantı yeniden açılmalı");
@@ -245,7 +254,8 @@ async fn resume_checks_size_and_mtime() {
         },
     )
     .await;
-    let dir = tmp("resume");
+    let tmp_dir = tmp("resume");
+    let dir = tmp_dir.path().to_path_buf();
     let stop = |secs: u64| {
         let c = Arc::new(AtomicBool::new(false));
         let c2 = c.clone();
@@ -290,7 +300,8 @@ async fn socks5h_carries_control_and_data() {
     let proxy = socks5_proxy().await;
     // Bu ad yerelde çözülemez; yalnızca proxy çözerse iner.
     let url = format!("ftp://akis-lab.invalid:{}/a.bin", lab.port);
-    let mut o = opts(&lab, url, &tmp("socks"));
+    let tmp_dir = tmp("socks");
+    let mut o = opts(&lab, url, tmp_dir.path());
     o.allow_insecure_http = true;
     o.connections = 2;
     o.network = Network::new(NetworkConfig {
@@ -322,7 +333,8 @@ async fn manager_keeps_password_out_of_the_list() {
         },
     )
     .await;
-    let dir = tmp("manager");
+    let tmp_dir = tmp("manager");
+    let dir = tmp_dir.path().to_path_buf();
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
     m.set_site_rules(vec![akis_core::SiteRule {
         site: "127.0.0.1".into(),
@@ -370,7 +382,8 @@ async fn untrusted_certificate_can_be_pinned() {
         },
     )
     .await;
-    let dir = tmp("pin");
+    let tmp_dir = tmp("pin");
+    let dir = tmp_dir.path().to_path_buf();
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
     let mut rx = m.subscribe();
     let wait = |rx: &mut tokio::sync::broadcast::Receiver<Event>, id: i64| {
