@@ -62,8 +62,8 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 ### Aşama 0: Yeni kullanıcıyı ilk gün yakan hatalar (1–2 gün)
 
-- [ ] Sınır altında hız ve kalan süre göstergesini düzelt: gösterge son birkaç saniyenin ortalaması olsun; "—" ile gidip gelmesin. Menü çubuğundaki hız da aynı ortalamayı kullansın.
-- [ ] Süren indirmeye sonradan verilen sınırda hızın hedefin yaklaşık 1,8 katında kaldığını incele: 200 KB/sn'de 358 KB/sn ölçüldü; baştan verilen sınır doğru, 204 KB/sn.
+- [x] Sınır altında hız ve kalan süre göstergesi son 2 sn'nin ortalaması; "—" ile gidip gelmiyor. Menü çubuğu, ilerleme penceresi ve bağlantı tablosu aynı değeri kullanıyor (2026-12-17).
+- [x] Süren indirmeye sonradan verilen sınır aşılıyordu (200 KB/sn'de 358 KB/sn). Neden: hyper ~400 KB'lık parçalar veriyor, parça sınırdan önce bütün sayılıyordu; her bağlantı 400 KB önden alıyordu, bağlantı çoğaldıkça aşım büyüyordu (8 bağlantıda baştan verilen sınır da 324 KB/sn). Parça artık saniyede ~20 dilimle, her dilim sınırdan geçtikten sonra sayılıyor: 1 ve 8 bağlantıda 200–202 KB/sn (`tests/throttle_accuracy.rs`, 2026-12-17).
 - [x] Toplu ekleme penceresi şifresiz (http://) bağlantıları eklemeden önce "şifresiz" etiketiyle gösteriyor, eklemeye katmıyor ve "Şifresiz bağlantılara izin ver" düğmesi sunuyor. Hata şeridi aynı nedenle düşenleri tek satırda topluyor ("4 bağlantı: …").
 - [x] Uzun pencereler küçük pencerede kendi içinde kayar; kuyruk düzenleme, hız sınırlayıcı ve toplu ekleme pencerelerinin düğme satırı altta sabit kalır (yarım ekranda denendi). Başka pencerelerin düğme satırına `data-dialog-footer` eklemek yeter. Ayarlar (dişli) menüsünün taşması ayrı iş: menü bileşeni, pencere değil.
 - [ ] "İndirme tamamlandı" penceresi klavye odağını almasın; birikmesin: birkaç saniye sonra kendiliğinden kapansın, liste Bildirim merkezine gitsin.

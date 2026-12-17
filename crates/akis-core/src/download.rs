@@ -75,6 +75,50 @@ const SLOW_FACTOR: f64 = 8.0;
 const SAMPLE: u64 = 16 * 1024;
 /// Üst üste bu kadar kopan ayna bırakılır.
 const MIRROR_MAX_FAILS: usize = 3;
+/// Gösterilen hız bu kadar geriye bakar.
+const SPEED_SPAN: Duration = Duration::from_secs(2);
+
+/// Hız sınırı altında gelen parça bu boyda dilimlerle sayılır (saniyede ~20 dilim).
+/// hyper okuma tamponu ~400 KB'a büyüyor: parça bütün sayılınca her bağlantı sınırdan önce
+/// 400 KB alıyor, bağlantı çoğaldıkça sınır ~2 kat aşılıyor, ilerleme de topak topak
+/// ilerliyordu (uçtan uca deneme 2026-12-17).
+fn pace_step(limiter: Option<&crate::manager::throttle::TokenBucket>) -> usize {
+    match limiter.map_or(0, |l| l.rate_bps()) {
+        0 => usize::MAX,
+        r => ((r / 20) as usize).clamp(4 * 1024, 256 * 1024),
+    }
+}
+
+/// Gösterilen hız: son ~2 sn'de alınan bayt. Kısa pencerede sınır altındaki topaklı akış
+/// hızı "—" ile 1,7 MB/sn arasında zıplatıyor, kalan süreyi de kısa gösteriyordu.
+/// İlk anlarda en az 0,5 sn'ye bölünür (ilk parça 1 ms'de gelince "2 GB/s" görünmesin).
+struct SpeedWindow {
+    samples: std::collections::VecDeque<(Instant, u64)>,
+}
+
+impl SpeedWindow {
+    fn new(bytes: u64) -> Self {
+        Self {
+            samples: [(Instant::now(), bytes)].into(),
+        }
+    }
+
+    fn update(&mut self, bytes: u64) -> f64 {
+        let now = Instant::now();
+        if self
+            .samples
+            .back()
+            .is_none_or(|b| now.duration_since(b.0) >= Duration::from_millis(50))
+        {
+            self.samples.push_back((now, bytes));
+        }
+        while self.samples.len() > 2 && now.duration_since(self.samples[1].0) >= SPEED_SPAN {
+            self.samples.pop_front();
+        }
+        let (t0, b0) = self.samples[0];
+        bytes.saturating_sub(b0) as f64 / now.duration_since(t0).as_secs_f64().max(0.5)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DownloadOptions {
@@ -813,11 +857,10 @@ pub async fn run(
                 limiter: opts.limiter.clone(),
             };
             let reporter = {
-                let (planner, received, name, rates, protocol) = (
+                let (planner, received, name, protocol) = (
                     planner.clone(),
                     received.clone(),
                     file_name.clone(),
-                    ctx.rates.clone(),
                     probe.protocol.clone(),
                 );
                 let tx = progress.clone();
@@ -828,7 +871,10 @@ pub async fn run(
                     probe.last_modified.clone(),
                 );
                 tokio::spawn(async move {
-                    let mut last = (Instant::now(), received.load(Ordering::Relaxed));
+                    let mut speed = SpeedWindow::new(received.load(Ordering::Relaxed));
+                    // Bağlantı tablosundaki hız da son ~2 sn'den. Bölme kararlarının kullandığı
+                    // ilk bayttan beri ortalama, sonradan verilen sınırda dakikalarca yüksek kalıyordu.
+                    let mut seg_speed: HashMap<SegId, SpeedWindow> = HashMap::new();
                     let mut tick = 0u32;
                     loop {
                         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -841,22 +887,21 @@ pub async fn run(
                                 p.segments(),
                             )
                         };
-                        let conns: Vec<LiveConn> = {
-                            let r = rates.lock().unwrap();
-                            segs.into_iter()
-                                .map(|s| LiveConn {
-                                    id: s.id,
-                                    start: s.start,
-                                    pos: s.pos,
-                                    end: s.end,
-                                    bps: r.get(&s.id).copied().unwrap_or(0.0),
-                                })
-                                .collect()
-                        };
-                        let now = (Instant::now(), received.load(Ordering::Relaxed));
-                        let bps = (now.1 - last.1) as f64
-                            / now.0.duration_since(last.0).as_secs_f64().max(1e-3);
-                        last = now;
+                        seg_speed.retain(|id, _| segs.iter().any(|s| s.id == *id));
+                        let conns: Vec<LiveConn> = segs
+                            .into_iter()
+                            .map(|s| LiveConn {
+                                id: s.id,
+                                start: s.start,
+                                pos: s.pos,
+                                end: s.end,
+                                bps: seg_speed
+                                    .entry(s.id)
+                                    .or_insert_with(|| SpeedWindow::new(s.pos))
+                                    .update(s.pos),
+                            })
+                            .collect();
+                        let bps = speed.update(received.load(Ordering::Relaxed));
                         if let Some(tx) = &tx {
                             let _ = tx.send(Progress {
                                 downloaded: done,
@@ -2287,27 +2332,45 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
         if got > 0 {
             longest_gap = longest_gap.max(last.elapsed());
         }
-        ctx.received
-            .fetch_add(chunk.len() as u64, Ordering::Relaxed);
-        got += chunk.len() as u64;
-        let acc = ctx
-            .planner
-            .lock()
-            .unwrap()
-            .accept(asg.seg, chunk.len() as u64);
-        if acc.len > 0 {
-            ctx.part
-                .write_at(&chunk[..acc.len as usize], acc.offset)
-                .map_err(|e| Fail::Error(e.into(), None))?;
-            src.bytes.fetch_add(acc.len, Ordering::Relaxed);
-        }
-        if let Some(ref lim) = ctx.limiter {
-            let wait = lim.reserve(chunk.len());
-            if !wait.is_zero()
-                && or_cancel(&ctx.cancel, tokio::time::sleep(wait))
-                    .await
-                    .is_none()
-            {
+        // Sınır varsa parça dilim dilim, her dilim jetonunu bekledikten sonra sayılır.
+        let mut stopped = false;
+        let mut left = chunk.as_ref();
+        while !left.is_empty() {
+            let (piece, rest) = left.split_at(left.len().min(pace_step(ctx.limiter.as_deref())));
+            left = rest;
+            // Duraklatılsa da dilim ağdan gelmiş ve kotaya sayılmıştır: önce yazılır. Yazılmazsa
+            // sürdürünce yeniden indirilip kotaya iki kez sayılıyordu.
+            let mut paused = false;
+            if let Some(ref lim) = ctx.limiter {
+                let wait = lim.reserve(piece.len());
+                paused = !wait.is_zero()
+                    && or_cancel(&ctx.cancel, tokio::time::sleep(wait))
+                        .await
+                        .is_none();
+            }
+            ctx.received
+                .fetch_add(piece.len() as u64, Ordering::Relaxed);
+            got += piece.len() as u64;
+            let acc = ctx
+                .planner
+                .lock()
+                .unwrap()
+                .accept(asg.seg, piece.len() as u64);
+            if acc.len > 0 {
+                ctx.part
+                    .write_at(&piece[..acc.len as usize], acc.offset)
+                    .map_err(|e| Fail::Error(e.into(), None))?;
+                src.bytes.fetch_add(acc.len, Ordering::Relaxed);
+            }
+            if acc.stop {
+                stopped = true;
+                // Kesimden sonrası da ağdan geldi: kotaya ve sınıra sayılır, beklenmez.
+                if let (Some(lim), false) = (&ctx.limiter, left.is_empty()) {
+                    lim.reserve(left.len());
+                }
+                break;
+            }
+            if paused {
                 return Err(DownloadError::Paused.into());
             }
         }
@@ -2325,7 +2388,7 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
             last_rate = Some(Instant::now());
             ctx.rates.lock().unwrap().insert(asg.seg, own);
         }
-        if acc.stop {
+        if stopped {
             ctx.rates.lock().unwrap().remove(&asg.seg);
             src.fails.store(0, Ordering::Relaxed);
             if span >= RATE_WINDOW {
@@ -2411,11 +2474,7 @@ async fn single_stream(
     }
     part.set_len(0)?;
     let mut offset = 0u64;
-    let started = Instant::now();
-    // Hız son ~0,5 sn'lik pencereden; ilk pencere dolana dek en az 0,5 sn'ye bölünür
-    // (ilk parça 1 ms'de gelince "2 GB/s" görünmesin).
-    let mut window = (started, 0u64);
-    let mut bps = 0.0;
+    let mut speed = SpeedWindow::new(0);
     let mut stream = resp.bytes_stream();
     loop {
         let next = tokio::time::timeout(Duration::from_secs(60), stream.next());
@@ -2433,48 +2492,46 @@ async fn single_stream(
             break;
         };
         let chunk = chunk?;
-        part.write_at(&chunk, offset)?;
-        offset += chunk.len() as u64;
-        received.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-        if let Some(lim) = limiter {
-            let wait = lim.reserve(chunk.len());
-            if !wait.is_zero() && or_cancel(cancel, tokio::time::sleep(wait)).await.is_none() {
+        // Sınır varsa parça dilim dilim, her dilim jetonunu bekledikten sonra yazılır.
+        for piece in chunk.chunks(pace_step(limiter)) {
+            // Duraklatılsa da ağdan gelen ve kotaya sayılan dilim önce yazılır.
+            let paused = match limiter {
+                Some(lim) => {
+                    let wait = lim.reserve(piece.len());
+                    !wait.is_zero() && or_cancel(cancel, tokio::time::sleep(wait)).await.is_none()
+                }
+                None => false,
+            };
+            part.write_at(piece, offset)?;
+            offset += piece.len() as u64;
+            received.fetch_add(piece.len() as u64, Ordering::Relaxed);
+            let bps = speed.update(offset);
+            report(Progress {
+                downloaded: offset,
+                total: probe.size,
+                bytes_per_sec: bps,
+                connections: 1,
+                name: None,
+                detail: Some(LiveDetail {
+                    resumable: false,
+                    protocol: probe.protocol.clone(),
+                    done_ranges: vec![(0, offset)],
+                    conns: vec![LiveConn {
+                        id: 0,
+                        start: 0,
+                        pos: offset,
+                        end: probe.size.unwrap_or(offset),
+                        bps,
+                    }],
+                }),
+            });
+            if paused {
                 if kept(offset) {
                     return Ok(offset);
                 }
                 return Err(DownloadError::Paused);
             }
         }
-        let dt = window.0.elapsed().as_secs_f64();
-        if dt >= 0.5 {
-            bps = (offset - window.1) as f64 / dt;
-            window = (Instant::now(), offset);
-        } else if window.1 == 0 {
-            bps = offset as f64 / started.elapsed().as_secs_f64().max(0.5);
-        }
-        report(Progress {
-            downloaded: offset,
-            total: probe.size,
-            bytes_per_sec: bps,
-            connections: 1,
-            name: None,
-            detail: Some(LiveDetail {
-                resumable: false,
-                protocol: probe.protocol.clone(),
-                done_ranges: if offset > 0 {
-                    vec![(0, offset)]
-                } else {
-                    Vec::new()
-                },
-                conns: vec![LiveConn {
-                    id: 0,
-                    start: 0,
-                    pos: offset,
-                    end: probe.size.unwrap_or(offset),
-                    bps,
-                }],
-            }),
-        });
         if cancel.load(Ordering::Relaxed) {
             if kept(offset) {
                 return Ok(offset);
