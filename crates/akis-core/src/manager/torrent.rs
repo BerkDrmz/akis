@@ -382,10 +382,7 @@ impl Manager {
         }
         let cfg = self.torrent_settings();
         let next_id = list.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-        let save_dir = opts
-            .save_dir
-            .clone()
-            .unwrap_or_else(|| self.default_dir());
+        let save_dir = opts.save_dir.clone().unwrap_or_else(|| self.default_dir());
         let mut rec = TorrentRecord {
             id: next_id,
             info_hash: meta.info_hash.clone(),
