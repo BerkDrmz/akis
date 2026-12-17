@@ -350,7 +350,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
           {error && <Note tone="error">{error}</Note>}
         </div>
 
-        <footer className="grid gap-3 rounded-b-2xl border-t border-border bg-muted/40 px-6 py-4">
+        <footer className="sticky bottom-0 z-10 grid gap-3 rounded-b-2xl border-t border-border bg-[color-mix(in_oklab,var(--color-muted)_40%,var(--color-background))] px-6 py-4">
           {!single && (
             <div className="grid grid-cols-[1fr_auto] items-center gap-2">
               <label htmlFor={ids.dir} className="sr-only">{t("Klasör", "Folder")}</label>

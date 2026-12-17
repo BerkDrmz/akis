@@ -252,7 +252,7 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
         {countdown && <p className="text-xs text-muted-foreground">{t("Kuyruk bitince 60 saniyelik geri sayım çıkar; vazgeçebilirsin. Kuyrukta hiç indirme başlamadıysa yapılmaz.", "When the queue finishes, a 60-second countdown appears; you can cancel it. It does not run if no download in the queue started.")}</p>}
 
         <div aria-live="polite" className="min-h-5 text-sm">{error && <span role="alert" className="text-destructive">{error}</span>}</div>
-        <div className="flex gap-2">
+        <div data-dialog-footer className="flex gap-2 py-2">
           {queue?.kind === "user" && (
             <Button type="button" variant="ghost" className="text-destructive" onClick={remove} title={t("İçindeki indirmeler ana kuyruğa geçer", "Its downloads move to the main queue")}>{t("Sil", "Delete")}</Button>
           )}

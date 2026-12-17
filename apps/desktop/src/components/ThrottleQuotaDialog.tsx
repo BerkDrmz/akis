@@ -156,7 +156,7 @@ export function ThrottleQuotaDialog({ onClose }: { onClose: () => void }) {
         {error && <p className="text-destructive">{error}</p>}
         {info && <p className="text-emerald-700 dark:text-emerald-300">{info}</p>}
 
-        <div className="flex justify-end gap-2">
+        <div data-dialog-footer className="flex justify-end gap-2 py-2">
           <Button type="button" variant="ghost" onClick={onClose}>{t("Kapat", "Close")}</Button>
           <Button
             type="button"

@@ -19,6 +19,7 @@ function focusablesIn(el: HTMLElement): HTMLElement[] {
 /**
  * Ortak pencere (O03, O04): karartılmış arka plan, odak tuzağı, kapanınca eski odağa dönüş,
  * en üstteki pencere için Escape, sekmeli pencerelerde Ctrl+Tab ve tablist ok tuşları.
+ * Pencere ekrandan uzunsa kendi içinde kayar; düğme satırına `data-dialog-footer` verin ki altta sabit kalsın.
  * `AnimatePresence` içinde kullanın.
  */
 export function Dialog({ title, onClose, children, className, bare }: { title: string; onClose: () => void; children: ReactNode; className?: string; /** Başlık yalnızca ekran okuyucuya; içerik kendi başlığını çizer. */ bare?: boolean }) {
@@ -140,7 +141,13 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={cn("relative w-full max-w-lg rounded-2xl border border-border bg-background p-5 shadow-[0_24px_64px_-16px_rgb(0_0_0/0.35)] outline-none", className)}
+        className={cn(
+          "relative max-h-[calc(100dvh-3rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-border bg-background p-5 shadow-[0_24px_64px_-16px_rgb(0_0_0/0.35)] outline-none",
+          // Alçak pencerede içerik kayar; data-dialog-footer ile işaretli düğme satırı hep görünür kalır.
+          // Satır panelin alt boşluğuna (p-5) uzanır; altından kayan içerik görünmez.
+          "[&_[data-dialog-footer]]:sticky [&_[data-dialog-footer]]:-bottom-5 [&_[data-dialog-footer]]:z-10 [&_[data-dialog-footer]]:-mb-5 [&_[data-dialog-footer]]:bg-background [&_[data-dialog-footer]]:pb-7",
+          className,
+        )}
         initial={{ y: -10, scale: 0.985, opacity: 0 }}
         animate={{ y: 0, scale: 1, opacity: 1 }}
         transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.7 }}
