@@ -67,7 +67,7 @@ Akış, Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, 
 ## Zamanlanmış kuyruk çalışmadı {#zamanlayici}
 
 1. Akış o saatte açık olmalı. Pencereyi kapatınca Akış'ın sürmesi için **Genel → Pencere kapatılınca menü çubuğunda sürsün** (Windows ve Linux'ta bildirim alanı) açık olsun. Bilgisayar her açıldığında çalışması için **Oturum açılınca başlat**ı da açın.
-2. Bilgisayar o saatte uykudaysa kuyruk başlamaz; Akış bilgisayarı uykudan henüz uyandıramaz. Kuyruk sürerken ise bilgisayarı uyanık tutar.
+2. Bilgisayar o saatte uykudaysa kuyruk başlamaz. macOS'ta kuyruk penceresindeki **Uykudan uyandır → Ayarla…** ile bilgisayar kuyruktan 1 dakika önce uyanır (başlama saati kaydedildikten sonra görünür; yönetici onayı ister). Windows'ta Akış bilgisayarı henüz uyandıramaz. Kuyruk sürerken ise bilgisayarı uyanık tutar.
 3. Kuyruğun zamanlamasında günlerin ve saatin doğru seçildiğine, kuyrukta bekleyen indirme olduğuna bakın.
 4. Bilgisayarın saati ve saat dilimi doğru olmalı.
 5. macOS'ta oturum açılışında başlatma için Sistem Ayarları'nda Akış'a izin verilmiş olmalı; Genel penceresi izin bekliyorsa bunu söyler.

@@ -57,7 +57,7 @@ You can move downloads onto a queue by dragging them from the list. To start a q
 
 In the **Synchronization** queue, finished downloads stay in the list.
 
-The scheduler only works while Akış is open, and it does not wake a sleeping computer. For details, see [The scheduled queue didn't run](akis:help-zamanlayici).
+The scheduler only works while Akış is open. If the computer is asleep at that time, the queue doesn't start. On macOS, after you save a start time, **Wake from sleep → Set…** appears in the queue window: the computer wakes 1 minute before the queue. The system asks for an administrator password; Akış never sees it. On Windows, Akış can't wake the computer yet. For details, see [The scheduled queue didn't run](akis:help-zamanlayici).
 
 ## Categories {#kategori}
 

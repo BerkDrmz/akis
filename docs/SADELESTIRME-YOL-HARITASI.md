@@ -68,7 +68,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 - [x] Uzun pencereler küçük pencerede kendi içinde kayar; kuyruk düzenleme, hız sınırlayıcı ve toplu ekleme pencerelerinin düğme satırı altta sabit kalır (yarım ekranda denendi). Başka pencerelerin düğme satırına `data-dialog-footer` eklemek yeter. Ayarlar (dişli) menüsünün taşması ayrı iş: menü bileşeni, pencere değil.
 - [x] "İndirme tamamlandı" penceresi klavye odağını almıyor (klavye alamaz pencere; imleç üstüne gelince alabilir) ve imleç üstünde değilse 10 saniye sonra kendiliğinden kapanıyor. Ekranda denendi. Biten indirmeler listede kalıyor; Bildirim merkezine taşıma yapılmadı.
 - [ ] Dosya bilgisi penceresi açılınca ilk odak "Bir daha gösterme"de değil, Başlat'ta olsun.
-- [ ] Kılavuzla PARITY E04 çelişiyor: kılavuz "uyuyan bilgisayarı uyandırmaz" diyor, E04 uyandırmanın var olduğunu söylüyor. Hangisi doğruysa öbürü düzeltilsin.
+- [x] Kılavuzla PARITY E04 çelişkisi giderildi: macOS'ta uyandırma var (kuyruk penceresi → Uykudan uyandır, yönetici onayıyla), kılavuz ve sorun giderme (TR+EN) buna göre düzeltildi. Windows'ta `WakeTimerGuard` yazılı ama bağlı değil; PARITY'ye eksik olarak not edildi.
 
 ### Aşama 1: Hızlı kazanımlar (2–3 gün)
 
