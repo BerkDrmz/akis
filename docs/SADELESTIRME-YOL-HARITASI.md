@@ -75,7 +75,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 - [x] **Araç çubuğu:** Üst çubukta yalnızca bağlantı kutusu, Ekle, yazılı **Araçlar ▾** (toplu ekleme, bağlantı toplayıcı, video, BitTorrent/RSS, bırakma hedefi), yazılı **Ayarlar ▾** ve yardım kaldı; 9 yazısız simge gitti. Bağlantılar ve Ağ zaten Ayarlar menüsündeydi. Sürdür/Durdur ve Kuyruğu başlat ikinci satırda zaten yazılı. Kısayollar ve ⌘K aynı.
 - [x] **İlk açılış:** Yalnızca dil, indirme klasörü (yeni; seçilen klasör hemen uygulanır ve saklanır) ve tarayıcı uzantısı (seçilen tarayıcılara Başla'da kurulur) soruluyor. Video araçları ve pano sorusu kalktı; video penceresi yt-dlp eksikse uyarıp Yardımcı Araçlar'a götürüyor.
 - [x] **İlerleme penceresi:** Sade görünüm varsayılan: dosya adı, ilerleme çubuğu, inen, hız, kalan süre, Duraklat/İptal/Tepsiye gizle; sürdürülemeyen indirmede "Devam edemez" uyarısı. Bağlantı tablosu, HTTP sürümü, sunucu, Hız sınırı/Bitince sekmeleri ve "Simge durumunda başlat" katlanan **Ayrıntılar**'da (tercih hatırlanır; eski `show_tabs` bilerek okunmaz).
-- [ ] **Kuyruktaki indirmeler:** Kuyruk başlayınca her indirme için pencere açılmasın; ilerleme ana listede görünsün. Tek indirmede pencere açılması bir ayar olarak kalsın.
+- [x] **Kuyruktaki indirmeler:** Çalışan bir kuyruğun başlattığı indirmeler için ilerleme penceresi kendiliğinden açılmıyor; ilerleme ana listede, istenirse satır menüsünden ya da yan panelden açılıyor. Tek indirmede "başlayınca aç" ayarı geçerli (3 indirmelik kuyrukla ekranda denendi).
 - [ ] **Birimler:** Kullanıcıya gösterilen ve sorulan hızlar MB/sn olsun; KB/sn yalnızca gelişmiş alanlarda kalsın.
 
 ### Aşama 2: Ayarlar tek pencerede (3–5 gün)

@@ -146,8 +146,10 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   }
 
   // Bilgi gelince odak Başlat'a geçer. Sunucu yanıtlarken düğmeler pasif olduğundan pencere odağı
-  // ilk etkin denetime, "Bir daha gösterme"ye koyuyordu; Boşluk tuşu onu işaretliyordu. Kullanıcı
-  // odağı kendisi başka bir yere taşıdıysa dokunulmaz.
+  // ilk etkin denetime, "Bir daha gösterme"ye koyuyordu; Boşluk tuşu onu işaretliyordu. Bilgi hızlı
+  // gelince de pencere odağı yeni çıkan ad kutusuna koyuyor, Boşluk ada boşluk ekliyordu. Ad kutusu
+  // ancak bilgiyle çıktığı için oradaki odak kullanıcının seçimi olamaz. Kullanıcı odağı kendisi
+  // başka bir yere taşıdıysa dokunulmaz.
   const ready = stage.kind === "ready";
   useEffect(() => {
     if (!ready) return;
@@ -156,10 +158,10 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
       const a = document.activeElement;
       const panel = start?.closest('[role="dialog"]');
       if (!start || !panel) return;
-      if (!a || !panel.contains(a) || a === panel || a.id === ids.skip) start.focus();
+      if (!a || !panel.contains(a) || a === panel || a.id === ids.skip || a.id === ids.name) start.focus();
     });
     return () => cancelAnimationFrame(raf);
-  }, [ready, ids.skip]);
+  }, [ready, ids.skip, ids.name]);
 
   // ⌘↵ başlatır.
   useEffect(() => {

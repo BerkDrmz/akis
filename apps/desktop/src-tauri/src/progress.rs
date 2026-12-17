@@ -7,6 +7,8 @@
 //! - Kapatılınca pencere yok edilir (WebView belleği geri verilir); indirme arka planda sürer.
 //! - Her ilerleme penceresi kendi görev çubuğu ilerlemesini de günceller (B15).
 //! - Başka bir uygulama tam ekrandayken kendiliğinden açılmaz (O08).
+//! - Çalışan bir kuyruğun başlattığı indirmeler için kendiliğinden açılmaz (sadeleştirme): ilerleme
+//!   ana listede görünür, gerekirse satırdan açılır. Tek indirmede ayar geçerli kalır.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -266,7 +268,19 @@ fn open_or_focus(app: &AppHandle, id: DownloadId, title: String, minimized: bool
         });
 }
 
+/// Kayıt şu an çalışan bir kuyruğa mı ait? Öyleyse onu büyük olasılıkla kuyruk başlattı.
+fn started_by_queue(app: &AppHandle, r: &Record) -> bool {
+    let Some(q) = r.queue_id else {
+        return false;
+    };
+    app.try_state::<Mgr>()
+        .and_then(|m| m.queues().ok())
+        .is_some_and(|qs| qs.iter().any(|x| x.id == q && x.running))
+}
+
 /// İndirme çalışmaya başladı: ayar açıksa (ve tam ekran değilse) ilerleme penceresini aç.
+/// Çalışan bir kuyruğun başlattığı indirmelerde açılmaz; yoksa kuyruk başlayınca pencereler
+/// üst üste biner.
 pub fn on_started(app: &AppHandle, r: &Record) {
     if std::env::var_os("AKIS_PERF").is_some() {
         return;
@@ -275,7 +289,7 @@ pub fn on_started(app: &AppHandle, r: &Record) {
         return;
     };
     let cfg = *st.saved.lock().unwrap();
-    if !cfg.show_on_start {
+    if !cfg.show_on_start || started_by_queue(app, r) {
         return;
     }
     // Zaten açıksa ya da çok pencere biriktiyse yenisini açma.
