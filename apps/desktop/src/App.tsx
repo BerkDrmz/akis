@@ -33,6 +33,7 @@ const PipelineDialog = lazy(() => import("@/components/PipelineDialog").then((m)
 const RemoteDialog = lazy(() => import("@/components/RemoteDialog").then((m) => ({ default: m.RemoteDialog })));
 const StatsDialog = lazy(() => import("@/components/StatsDialog").then((m) => ({ default: m.StatsDialog })));
 const SyncDialog = lazy(() => import("@/components/SyncDialog").then((m) => ({ default: m.SyncDialog })));
+import { SpeedLimitButton } from "@/components/SpeedLimitButton";
 const ThrottleQuotaDialog = lazy(() => import("@/components/ThrottleQuotaDialog").then((m) => ({ default: m.ThrottleQuotaDialog })));
 const PluginsDialog = lazy(() => import("@/components/PluginsDialog").then((m) => ({ default: m.PluginsDialog })));
 const TorrentDialog = lazy(() => import("@/components/TorrentDialog").then((m) => ({ default: m.TorrentDialog })));
@@ -1497,6 +1498,7 @@ export default function App() {
             )}
             {info && <span className="text-foreground">{info}</span>}
             <span className={cn("ml-auto", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatSpeed(totals.bps)}`, `${totals.active} active · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
+            <SpeedLimitButton refreshKey={showThrottle} onMore={() => setShowThrottle(true)} />
           </footer>
         </main>
 
