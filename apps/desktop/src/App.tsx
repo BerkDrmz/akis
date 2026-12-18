@@ -1,7 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, BarChart3, Command, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Globe, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Smartphone, Stethoscope, Workflow, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, Network, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, SlidersHorizontal, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, Square, Tags, Target, Trash2, X } from "lucide-react";
 import type { AddTab } from "@/components/add/AddDialog";
+import type { SettingsPage } from "@/components/SettingsDialog";
 import type { PaletteCommand } from "@/components/CommandPalette";
 import type { MediaDialogTab } from "@/components/VideoDialog";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
@@ -23,23 +24,16 @@ import { DEFAULT_UI, SIDEBAR, clampSidebar, loadUi, saveUi } from "@/lib/uistate
 // soğuk başlangıçta yalnızca liste, kenar çubuğu ve üst çubuk ayrıştırılır.
 const AddDialog = lazy(() => import("@/components/add/AddDialog").then((m) => ({ default: m.AddDialog })));
 const FileInfoDialog = lazy(() => import("@/components/add/FileInfoDialog").then((m) => ({ default: m.FileInfoDialog })));
-const BrowsersDialog = lazy(() => import("@/components/BrowsersDialog").then((m) => ({ default: m.BrowsersDialog })));
-const AccountsDialog = lazy(() => import("@/components/AccountsDialog").then((m) => ({ default: m.AccountsDialog })));
-const AutomationDialog = lazy(() => import("@/components/AutomationDialog").then((m) => ({ default: m.AutomationDialog })));
+const SettingsDialog = lazy(() => import("@/components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
 const CommandPalette = lazy(() => import("@/components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 const CnlApprovalDialog = lazy(() => import("@/components/LinkGrabberDialog").then((m) => ({ default: m.CnlApprovalDialog })));
 const LinkGrabberDialog = lazy(() => import("@/components/LinkGrabberDialog").then((m) => ({ default: m.LinkGrabberDialog })));
-const PipelineDialog = lazy(() => import("@/components/PipelineDialog").then((m) => ({ default: m.PipelineDialog })));
 const RemoteDialog = lazy(() => import("@/components/RemoteDialog").then((m) => ({ default: m.RemoteDialog })));
 const StatsDialog = lazy(() => import("@/components/StatsDialog").then((m) => ({ default: m.StatsDialog })));
-const SyncDialog = lazy(() => import("@/components/SyncDialog").then((m) => ({ default: m.SyncDialog })));
 import { SpeedLimitButton } from "@/components/SpeedLimitButton";
-const ThrottleQuotaDialog = lazy(() => import("@/components/ThrottleQuotaDialog").then((m) => ({ default: m.ThrottleQuotaDialog })));
-const PluginsDialog = lazy(() => import("@/components/PluginsDialog").then((m) => ({ default: m.PluginsDialog })));
 const TorrentDialog = lazy(() => import("@/components/TorrentDialog").then((m) => ({ default: m.TorrentDialog })));
 const VideoDialog = lazy(() => import("@/components/VideoDialog").then((m) => ({ default: m.VideoDialog })));
 const CategoriesDialog = lazy(() => import("@/components/CategoriesDialog").then((m) => ({ default: m.CategoriesDialog })));
-const ConnectionsDialog = lazy(() => import("@/components/ConnectionsDialog").then((m) => ({ default: m.ConnectionsDialog })));
 const CertificateDialog = lazy(() => import("@/components/DownloadDialogs").then((m) => ({ default: m.CertificateDialog })));
 const DownloadSettingsDialog = lazy(() => import("@/components/DownloadDialogs").then((m) => ({ default: m.DownloadSettingsDialog })));
 const PropertiesDialog = lazy(() => import("@/components/PropertiesDialog").then((m) => ({ default: m.PropertiesDialog })));
@@ -47,10 +41,8 @@ const Inspector = lazy(() => import("@/components/Inspector").then((m) => ({ def
 const AfterQueueDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.AfterQueueDialog })));
 const DeleteDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.DeleteDialog })));
 const DuplicateDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.DuplicateDialog })));
-const GeneralDialog = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.GeneralDialog })));
 const UndoToast = lazy(() => import("@/components/ListDialogs").then((m) => ({ default: m.UndoToast })));
 const QueueDialog = lazy(() => import("@/components/QueueDialog").then((m) => ({ default: m.QueueDialog })));
-const NetworkSettings = lazy(() => import("@/components/NetworkSettings").then((m) => ({ default: m.NetworkSettings })));
 const DiagnoseDialog = lazy(() => import("@/components/DiagnoseDialog").then((m) => ({ default: m.DiagnoseDialog })));
 const ZipDialog = lazy(() => import("@/components/ZipDialog").then((m) => ({ default: m.ZipDialog })));
 const SignInDialog = lazy(() => import("@/components/SignInDialog").then((m) => ({ default: m.SignInDialog })));
@@ -130,19 +122,12 @@ export default function App() {
   /** Onay bekleyen silme (P02). */
   const [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; withFile: boolean; names: string[] } | null>(null);
 
-  const [showNetwork, setShowNetwork] = useState(false);
-  const [showGeneral, setShowGeneral] = useState(false);
-  const [showBrowsers, setShowBrowsers] = useState(false);
-  const [showAccounts, setShowAccounts] = useState(false);
-  const [showAutomation, setShowAutomation] = useState(false);
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
   const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab } | null>(null);
   const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
-  const [showPipeline, setShowPipeline] = useState(false);
   const [showStats, setShowStats] = useState(false);
-  const [showSync, setShowSync] = useState(false);
-  const [showThrottle, setShowThrottle] = useState(false);
-  const [showPlugins, setShowPlugins] = useState(false);
+  // Tek Ayarlar penceresi (Sadeleştirme 2): açıksa hangi sayfada.
+  const [settings, setSettings] = useState<SettingsPage | null>(null);
   const [showServerMap, setShowServerMap] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [grabber, setGrabber] = useState<{ initial?: string; cnl?: CnlSubmission } | null>(null);
@@ -150,7 +135,6 @@ export default function App() {
   const [crashNew, setCrashNew] = useState(false);
   const dismissCrash = useCallback(() => setCrashNew(false), []);
   const [after, setAfter] = useState<AfterPending | null>(null);
-  const [showConnections, setShowConnections] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
   const [editQueue, setEditQueue] = useState<Queue | null | undefined>(undefined);
   const [settingsFor, setSettingsFor] = useState<Record | null>(null);
@@ -178,7 +162,7 @@ export default function App() {
       case "about":
         return setAbout("akis");
       case "general":
-        return setShowGeneral(true);
+        return setSettings("general");
       case "sidebar":
         return setSidebar((s) => ({ ...s, hidden: !s.hidden }));
       case "drop_target":
@@ -443,7 +427,7 @@ export default function App() {
         setShowShortcuts(true);
       } else if (e.key === ",") {
         e.preventDefault();
-        setShowGeneral(true);
+        setSettings("general");
       } else if (k === "f") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -807,7 +791,7 @@ export default function App() {
       case "clock":
         return act(engine.openClockSettings());
       case "network_settings":
-        return setShowNetwork(true);
+        return setSettings("network");
       case "restart":
         return act(engine.restart(it.id));
       case "relocate":
@@ -1076,7 +1060,7 @@ export default function App() {
         <Suspense fallback={null}>
           <AppMenuBar
             onMenu={onMenu}
-            onOpenSettings={() => setShowGeneral(true)}
+            onOpenSettings={() => setSettings("general")}
             onOpenPalette={() => setShowPalette(true)}
             onOpenAdd={() => setAdding({})}
             onPauseAll={() => act(engine.pauseAll())}
@@ -1498,7 +1482,7 @@ export default function App() {
             )}
             {info && <span className="text-foreground">{info}</span>}
             <span className={cn("ml-auto", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatSpeed(totals.bps)}`, `${totals.active} active · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
-            <SpeedLimitButton refreshKey={showThrottle} onMore={() => setShowThrottle(true)} />
+            <SpeedLimitButton refreshKey={settings} onMore={() => setSettings("throttle")} />
           </footer>
         </main>
 
@@ -1523,10 +1507,6 @@ export default function App() {
         {confirmDelete && <DeleteDialog names={confirmDelete.names} withFile={confirmDelete.withFile} onConfirm={confirmRemove} onClose={() => setConfirmDelete(null)} />}
       </AnimatePresence>
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
-      <AnimatePresence>{showNetwork && <NetworkSettings onClose={() => setShowNetwork(false)} onDiagnose={() => setDiagnose({ url: "", id: null })} />}</AnimatePresence>
-      <AnimatePresence>{showBrowsers && <BrowsersDialog onClose={() => setShowBrowsers(false)} />}</AnimatePresence>
-      <AnimatePresence>{showAccounts && <AccountsDialog onClose={() => setShowAccounts(false)} />}</AnimatePresence>
-      <AnimatePresence>{showAutomation && <AutomationDialog onClose={() => setShowAutomation(false)} />}</AnimatePresence>
       <AnimatePresence>
         {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} onClose={() => setTorrentDialog(null)} />}
       </AnimatePresence>
@@ -1536,10 +1516,7 @@ export default function App() {
       <AnimatePresence>
         {remoteDialog && <RemoteDialog initialTarget={remoteDialog.target} onClose={() => setRemoteDialog(null)} />}
       </AnimatePresence>
-      <AnimatePresence>{showPipeline && <PipelineDialog onClose={() => setShowPipeline(false)} />}</AnimatePresence>
       <AnimatePresence>{showStats && <StatsDialog onClose={() => setShowStats(false)} />}</AnimatePresence>
-      <AnimatePresence>{showThrottle && <ThrottleQuotaDialog onClose={() => setShowThrottle(false)} />}</AnimatePresence>
-      <AnimatePresence>{showPlugins && <PluginsDialog onClose={() => setShowPlugins(false)} />}</AnimatePresence>
       <AnimatePresence>
         {showServerMap && (
           <Suspense fallback={null}>
@@ -1548,9 +1525,16 @@ export default function App() {
         )}
       </AnimatePresence>
       <AnimatePresence>
-        {showSync && (
-          <SyncDialog
-            onClose={() => setShowSync(false)}
+        {settings && (
+          <SettingsDialog
+            page={settings}
+            items={items}
+            onClose={() => {
+              setSettings(null);
+              engine.getPreferences().then(setPrefs);
+              reloadCategories();
+            }}
+            onDiagnose={() => setDiagnose({ url: "", id: null })}
             onImported={() => {
               engine.getPreferences().then(setPrefs);
               reloadCategories();
@@ -1569,14 +1553,14 @@ export default function App() {
               { id: "gallery", label: t("Resim galerisi indir", "Download image gallery"), group: t("Medya", "Media"), keywords: "gallery-dl flickr imgur pixiv", run: () => setVideoDialog({ tab: "gallery" }) },
               { id: "torrent", label: t("BitTorrent, Magnet ve RSS", "BitTorrent, Magnet & RSS"), group: t("Araçlar", "Tools"), keywords: "magnet torrent rss", run: () => setTorrentDialog({}) },
               { id: "stats", label: t("İstatistikler (Gün/Hafta/Ay)", "Statistics dashboard"), group: t("Görünüm", "View"), keywords: "speed hosts success rate", run: () => setShowStats(true) },
-              { id: "pipeline", label: t("Kural motoru, bildirimler ve antivirüs", "Rule pipeline, notifications & AV"), group: t("Otomasyon", "Automation"), keywords: "ntfy telegram discord webhook clamav", run: () => setShowPipeline(true) },
+              { id: "pipeline", label: t("Kural motoru, bildirimler ve antivirüs", "Rule pipeline, notifications & AV"), group: t("Otomasyon", "Automation"), keywords: "ntfy telegram discord webhook clamav", run: () => setSettings("pipeline") },
               { id: "remote", label: t("Uzaktan kontrol ve Cihaza Gönder", "Remote control & Send to device"), group: t("Ağ", "Network"), keywords: "lan qr pair docker", run: () => setRemoteDialog({}) },
-              { id: "automation", label: t("Otomasyon API, aria2 ve MCP", "Automation API, aria2 & MCP"), group: t("Otomasyon", "Automation"), keywords: "rpc token mcp", run: () => setShowAutomation(true) },
-              { id: "accounts", label: t("Hesaplar, Debrid ve site girişleri", "Accounts, Debrid & site logins"), group: t("Ayarlar", "Settings"), run: () => setShowAccounts(true) },
-              { id: "browsers", label: t("Tarayıcı entegrasyonu", "Browser integration"), group: t("Ayarlar", "Settings"), run: () => setShowBrowsers(true) },
-              { id: "connections", label: t("Bağlantılar ve site kuralları", "Connections & site rules"), group: t("Ayarlar", "Settings"), run: () => setShowConnections(true) },
-              { id: "network", label: t("Ağ, proxy ve DNS ayarları", "Network, proxy & DNS"), group: t("Ayarlar", "Settings"), run: () => setShowNetwork(true) },
-              { id: "general", label: t("Genel ayarlar ve temalar", "General settings & themes"), group: t("Ayarlar", "Settings"), hint: `${modKey},`, run: () => setShowGeneral(true) },
+              { id: "automation", label: t("Otomasyon API, aria2 ve MCP", "Automation API, aria2 & MCP"), group: t("Otomasyon", "Automation"), keywords: "rpc token mcp", run: () => setSettings("automation") },
+              { id: "accounts", label: t("Hesaplar, Debrid ve site girişleri", "Accounts, Debrid & site logins"), group: t("Ayarlar", "Settings"), run: () => setSettings("accounts") },
+              { id: "browsers", label: t("Tarayıcı entegrasyonu", "Browser integration"), group: t("Ayarlar", "Settings"), run: () => setSettings("browsers") },
+              { id: "connections", label: t("Bağlantılar ve site kuralları", "Connections & site rules"), group: t("Ayarlar", "Settings"), run: () => setSettings("connections") },
+              { id: "network", label: t("Ağ, proxy ve DNS ayarları", "Network, proxy & DNS"), group: t("Ayarlar", "Settings"), run: () => setSettings("network") },
+              { id: "general", label: t("Genel ayarlar ve temalar", "General settings & themes"), group: t("Ayarlar", "Settings"), hint: `${modKey},`, run: () => setSettings("general") },
               { id: "pause-all", label: t("Tüm indirmeleri duraklat", "Pause all downloads"), group: t("Denetim", "Control"), run: () => act(engine.pauseAll()) },
               { id: "diagnose", label: t("Neden indiremiyorum? (Ağ teşhisi)", "Network diagnostics"), group: t("Yardım", "Help"), run: () => setDiagnose({ url: "", id: null }) },
               {
@@ -1620,7 +1604,7 @@ export default function App() {
                 label: t("Şifreli ayar eşitlemesi…", "Encrypted settings sync…"),
                 group: t("Ayarlar", "Settings"),
                 keywords: "sync icloud syncthing nextcloud encrypted backup",
-                run: () => setShowSync(true),
+                run: () => setSettings("sync"),
               },
               {
                 id: "server-map-3d",
@@ -1634,14 +1618,14 @@ export default function App() {
                 label: t("Hız sınırlayıcı ve veri kotası…", "Speed limiter & data quota…"),
                 group: t("Ağ", "Network"),
                 keywords: "speed limit throttle quota bandwidth c11 c12",
-                run: () => setShowThrottle(true),
+                run: () => setSettings("throttle"),
               },
               {
                 id: "wasm-plugins",
                 label: t("WASM eklentileri ve katalog…", "WASM plugins & catalog…"),
                 group: t("Araçlar", "Tools"),
                 keywords: "wasm plugin extension catalog sandbox",
-                run: () => setShowPlugins(true),
+                run: () => setSettings("plugins"),
               },
               ...queues.map((q): PaletteCommand => ({
                 id: `q-${q.id}`,
@@ -1682,16 +1666,6 @@ export default function App() {
               const cur = cnlQueue[0];
               setCnlQueue((q) => q.filter((x) => x.id !== cur.id));
               void engine.cnlDecide(cur.id, decision);
-            }}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {showGeneral && (
-          <GeneralDialog
-            onClose={() => {
-              setShowGeneral(false);
-              engine.getPreferences().then(setPrefs);
             }}
           />
         )}
@@ -1767,25 +1741,10 @@ export default function App() {
           label={t("Ayarlar", "Settings")}
           onClose={() => setSettingsMenu(null)}
           entries={[
-            { label: t("Genel ayarlar…", "General settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setShowGeneral(true) },
-            { label: t("Hesaplar ve site girişleri…", "Accounts & site logins…"), icon: ShieldCheck, onSelect: () => setShowAccounts(true) },
-            { label: t("Otomasyon, aria2 ve MCP…", "Automation, aria2 & MCP…"), icon: Activity, onSelect: () => setShowAutomation(true) },
-            { label: t("Video, ses ve yardımcı araçlar…", "Video, audio & helper tools…"), icon: Film, onSelect: () => setVideoDialog({}) },
-            { label: t("Uzaktan kontrol ve Cihaza Gönder…", "Remote control & Send to device…"), icon: Smartphone, onSelect: () => setRemoteDialog({}) },
-            { label: t("Kural motoru, bildirim ve antivirüs…", "Rule pipeline, notifications & AV…"), icon: Workflow, onSelect: () => setShowPipeline(true) },
-            { label: t("İstatistikler…", "Statistics…"), icon: BarChart3, onSelect: () => setShowStats(true) },
-            { label: t("Komut paleti…", "Command palette…"), icon: Command, hint: `${modKey}K`, onSelect: () => setShowPalette(true) },
-            { label: t("Tarayıcı entegrasyonu…", "Browser integration…"), icon: Globe, onSelect: () => setShowBrowsers(true) },
-            { label: t("Bağlantılar ve site kuralları…", "Connections & site rules…"), icon: SlidersHorizontal, onSelect: () => setShowConnections(true) },
-            { label: t("Ağ ve proxy…", "Network & proxy…"), icon: Network, onSelect: () => setShowNetwork(true) },
-            { label: t("Hız sınırlayıcı ve veri kotası…", "Speed limiter & data quota…"), icon: Activity, onSelect: () => setShowThrottle(true) },
-            { label: t("Şifreli ayar eşitlemesi…", "Encrypted settings sync…"), icon: ShieldCheck, onSelect: () => setShowSync(true) },
-            { label: t("WASM eklentileri ve katalog…", "WASM plugins & catalog…"), icon: Package, onSelect: () => setShowPlugins(true) },
-            { label: t("Sunucu haritası (3D)…", "Server map (3D)…"), icon: Globe, onSelect: () => setShowServerMap(true) },
+            { label: t("Ayarlar…", "Settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setSettings("general") },
             { label: t("Kategoriler…", "Categories…"), icon: Tags, onSelect: () => setShowCategories(true) },
             { label: t("Sütunlar…", "Columns…"), icon: Columns3, onSelect: () => setShowColumns(true) },
             "sep",
-            { label: t("Zamanlayıcı…", "Scheduler…"), icon: Clock, onSelect: () => toolbarQueue && setEditQueue(toolbarQueue) },
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
           ]}
         />
@@ -1871,14 +1830,13 @@ export default function App() {
               if (a === "diagnose") setDiagnose({ url: "", id: null });
               else if (a === "add") setAdding({});
               else if (a === "categories") setShowCategories(true);
-              else if (a === "network") setShowNetwork(true);
-              else if (a === "general") setShowGeneral(true);
-              else if (a === "connections") setShowConnections(true);
+              else if (a === "network") setSettings("network");
+              else if (a === "general") setSettings("general");
+              else if (a === "connections") setSettings("connections");
             }}
           />
         )}
       </AnimatePresence>
-      <AnimatePresence>{showConnections && <ConnectionsDialog onClose={() => setShowConnections(false)} />}</AnimatePresence>
       <AnimatePresence>
         {showCategories && (
           <CategoriesDialog
@@ -1934,7 +1892,7 @@ export default function App() {
               const it = diagnose.id !== null ? items.find((x) => x.id === diagnose.id) : undefined;
               if (kind === "network_settings") {
                 setDiagnose(null);
-                return setShowNetwork(true);
+                return setSettings("network");
               }
               if (kind === "clock") return act(engine.openClockSettings());
               if (it) {

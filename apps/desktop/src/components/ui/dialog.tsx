@@ -1,10 +1,16 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useUiBusy } from "@/lib/busy";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+/**
+ * Ayarlar penceresi gibi bir kabın içinde açılan pencere, kendi katmanı olmadan sayfa olarak çizilir
+ * (başlık, içerik, `data-dialog-footer` satırı). İçindeki alt pencereler yine normal açılır.
+ */
+export const DialogEmbed = createContext(false);
 
 /** Açık pencerelerin sırası: Esc yalnızca en üstteki pencereyi kapatır. */
 const dialogStack: string[] = [];
@@ -27,9 +33,12 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const embedded = useContext(DialogEmbed);
   useUiBusy();
 
   useEffect(() => {
+    // Gömülü sayfada odak, Esc ve sekme tuşlarını dıştaki pencere yönetir.
+    if (embedded) return;
     const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogStack.push(titleId);
     const raf = requestAnimationFrame(() => {
@@ -125,7 +134,16 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
         requestAnimationFrame(() => prevFocus.focus());
       }
     };
-  }, [titleId]);
+  }, [titleId, embedded]);
+
+  if (embedded) {
+    return (
+      <section aria-labelledby={titleId} className="grid gap-4">
+        <h2 id={titleId} className="text-base font-semibold">{title}</h2>
+        <DialogEmbed.Provider value={false}>{children}</DialogEmbed.Provider>
+      </section>
+    );
+  }
 
   return (
     <motion.div

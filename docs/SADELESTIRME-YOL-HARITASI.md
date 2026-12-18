@@ -80,7 +80,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 ### Aşama 2: Ayarlar tek pencerede (3–5 gün)
 
-- [ ] Ayarlar menüsündeki 19 öğe ve ayrı pencereler, tek bir **Ayarlar** penceresinde birleşsin. Bölümler:
+- [x] Ayarlar menüsündeki 19 öğe ve ayrı pencereler, tek bir **Ayarlar** penceresinde birleşti (⌘, ya da Ayarlar ▾ → Ayarlar…). Solda bölümler ve sayfalar, sağda seçilen sayfa; eski pencereler `DialogEmbed` ile katmansız sayfa olarak çiziliyor, sayfalar tembel yükleniyor. Komut paleti, yardım bağlantıları, hata kartı ve alt şeritteki hız düğmesi ilgili sayfayı açıyor. Bölümler:
   - **Genel:** dil, görünüm, başlangıç.
   - **İndirmeler:** klasör, kategoriler, aynı anda kaç dosya, aynı bağlantı yeniden eklenince ne olacağı.
   - **Hız ve zamanlama:** hız sınırı, saat pencereleri, kota, zamanlayıcı.
@@ -88,7 +88,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
   - **Ağ ve güvenlik:** proxy, şifresiz HTTP, sertifikalar, site kuralları.
   - **Gelişmiş:** otomasyon/aria2/MCP, uzaktan kontrol, WASM, kural motoru, şifreli eşitleme, sunucu haritası, istatistikler.
 - [ ] Ayarlar penceresinin üstünde bir arama kutusu olsun; "hız" yazınca ilgili satır vurgulansın. ⌘K'daki eşleştirme yeniden kullanılır.
-- [ ] Dişli menüsü kısalsın: Ayarlar…, Kategoriler…, Sütunlar…, Bırakma kutusu.
+- [x] Dişli menüsü kısaldı: Ayarlar…, Kategoriler…, Sütunlar…, Bırakma hedefi penceresi. Video ve BitTorrent Araçlar ▾ menüsünde, zamanlayıcı Kuyruklar menüsünde, istatistikler ve sunucu haritası Ayarlar → Gelişmiş ile ⌘K'da.
 
 ### Aşama 3: Görevden başlayan kısayollar (3–4 gün)
 

@@ -1,10 +1,9 @@
 import { useEffect, useId, useState } from "react";
-import { motion } from "motion/react";
-import { CheckCircle2, FolderOpen, Loader2, RefreshCw, TriangleAlert, X } from "lucide-react";
+import { CheckCircle2, FolderOpen, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
+import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { engine, type NetworkConfig, type TestReport } from "@/lib/engine";
 import { networkExtraApi, protocolCacheApi, type HostProtocolProfile } from "@/lib/engineExtra";
-import { useUiBusy } from "@/lib/busy";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 
@@ -39,7 +38,6 @@ const field = "h-9 w-full rounded-md border border-border bg-transparent px-3 te
 
 export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; onDiagnose?: () => void }) {
   const [cfg, setCfg] = useState<NetworkConfig | null>(null);
-  useUiBusy();
   const [interfaces, setInterfaces] = useState<string[]>([]);
   const [manualUrl, setManualUrl] = useState("");
   const [pacUrl, setPacUrl] = useState("");
@@ -65,12 +63,6 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
     engine.interfaces().then(setInterfaces).catch(() => setInterfaces([]));
     protocolCacheApi.list().then(setProtocols).catch(() => setProtocols([]));
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   if (!cfg) return null;
 
@@ -171,26 +163,8 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
   const isCustomDns = cfg.dns.mode !== "system" && cfg.dns.server.kind === "custom";
 
   return (
-    <motion.div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-6"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <motion.section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="net-title"
-        className="max-h-[calc(100vh-3rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl"
-        initial={{ y: -12, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.18 }}
-      >
-        <div className="mb-4 flex items-center">
-          <h2 id="net-title" className="text-base font-semibold">{t("Ağ ayarları", "Network settings")}</h2>
-          <Button variant="ghost" size="icon" className="ml-auto" onClick={onClose} aria-label={t("Kapat", "Close")}><X /></Button>
-        </div>
+    <Dialog title={t("Ağ ayarları", "Network settings")} onClose={onClose}>
+      <div>
 
         <fieldset className="mb-4">
           <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -323,14 +297,14 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
           {error && <span role="alert" className="text-destructive">{error}</span>}
         </div>
 
-        <div className="flex gap-2">
+        <p className="mb-3 text-xs text-muted-foreground">{t("Yeni ayar sonradan başlayan veya sürdürülen indirmelere uygulanır.", "The new setting applies to downloads that start or resume afterwards.")}</p>
+        <div data-dialog-footer className="flex gap-2 pt-2">
           <Button variant="secondary" onClick={runTest} disabled={test.state === "running"}>Test</Button>
           {onDiagnose && <Button variant="ghost" onClick={onDiagnose}>{t("Bir adresi sına…", "Test an address…")}</Button>}
           <Button className="ml-auto" variant="ghost" onClick={onClose}>{t("Vazgeç", "Cancel")}</Button>
           <Button onClick={save}>{t("Kaydet", "Save")}</Button>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">{t("Yeni ayar sonradan başlayan veya sürdürülen indirmelere uygulanır.", "The new setting applies to downloads that start or resume afterwards.")}</p>
-      </motion.section>
-    </motion.div>
+      </div>
+    </Dialog>
   );
 }

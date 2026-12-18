@@ -111,13 +111,13 @@ Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 
 ## Tarayıcı uzantısı, video ve BitTorrent {#medya}
 
-- **Tarayıcı uzantısı**: Ayarlar → **Tarayıcı entegrasyonu** penceresinden Chrome, Firefox, Edge, Brave, Safari veya Vivaldi köprüsünü tek tıkla kurabilirsiniz. Gizli sekmeden gelen indirmelerin çerezleri diske yazılmaz.
+- **Tarayıcı uzantısı**: **Ayarlar** (⌘,) → **Tarayıcı ve video** → **Tarayıcı uzantısı** sayfasından Chrome, Firefox, Edge, Brave, Safari veya Vivaldi köprüsünü tek tıkla kurabilirsiniz. Gizli sekmeden gelen indirmelerin çerezleri diske yazılmaz.
 - **Video, ses ve galeriler**: Üst çubuktaki **Araçlar → Video, ses ve canlı yayın** (veya **⌘K**) ile HLS/DASH akışları, oynatma listeleri, canlı yayın kaydı, altyazı indirme ve resim galerilerini (`yt-dlp`, `FFmpeg`, `gallery-dl` yalnızca izin verdiğinizde) indirebilirsiniz.
 - **BitTorrent ve Magnet**: Üst çubuktaki **Araçlar → BitTorrent, Magnet ve RSS** ile `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
 - **Klasörü toplu indirme**: **Araçlar → Bağlantı toplayıcı…** (**⇧⌘G**) web sayfası, "Index of", FTP ve WebDAV (`davs://sunucu/klasör/`) klasörlerini alt klasörleriyle tarar; dosyaları boyutlarıyla klasör paketleri hâlinde listeler, seçtiklerinizi ekler. WebDAV parolası adreste verilirse anahtar deposuna alınır; şifresiz `dav://`'de parola gönderilmez.
 
 ## Hız sınırı, otomasyon ve eşitleme {#ileri}
 
-- **Hız sınırlayıcı ve kota**: Ayarlar → **Hız sınırlayıcı ve veri kotası** ile genel hız sınırı, saatlik zaman pencereleri ve N saatlik veri kotası tanımlanabilir; indirme penceresindeki **Hız sınırı** sekmesinden anlık ayarlanır.
-- **Kural motoru ve antivirüs**: Ayarlar → **Kural motoru, bildirim ve antivirüs** ile biten indirmeleri otomatik taşıyabilir, ClamAV/Defender ile taratabilir ve ntfy/Telegram/Discord/Webhook/E-posta bildirimleri gönderebilirsiniz.
-- **Şifreli eşitleme, API ve WASM eklentileri**: Ayarlar menüsü veya **⌘K** komut paletinden PBKDF2 + AES-256-GCM şifreli ayar eşitlemesine, kapsamlı (`Read`/`Write`/`Admin`) yerel HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP sunucusuna ve yakıt sayaçlı WASM eklentilerine ulaşabilirsiniz.
+- **Hız sınırlayıcı ve kota**: **Ayarlar** → **Hız ve zamanlama** → **Hız sınırı ve kota** ile genel hız sınırı, saatlik zaman pencereleri ve N saatlik veri kotası tanımlanabilir; indirme penceresindeki **Hız sınırı** sekmesinden anlık ayarlanır.
+- **Kural motoru ve antivirüs**: **Ayarlar** → **Gelişmiş** → **Kural motoru ve bildirimler** ile biten indirmeleri otomatik taşıyabilir, ClamAV/Defender ile taratabilir ve ntfy/Telegram/Discord/Webhook/E-posta bildirimleri gönderebilirsiniz.
+- **Şifreli eşitleme, API ve WASM eklentileri**: **Ayarlar** → **Gelişmiş** bölümünden veya **⌘K** komut paletinden PBKDF2 + AES-256-GCM şifreli ayar eşitlemesine, kapsamlı (`Read`/`Write`/`Admin`) yerel HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP sunucusuna ve yakıt sayaçlı WASM eklentilerine ulaşabilirsiniz.

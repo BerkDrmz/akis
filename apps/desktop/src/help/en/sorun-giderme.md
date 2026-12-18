@@ -57,7 +57,7 @@ If only the date of the file on the server changes and the content stays the sam
 
 Akış includes a least-privilege native extension for Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Safari, and more. If browser downloads are not caught:
 
-1. Open **Settings → Browser integration**, install the bridge for your browser, and run the 4-step check in the **Test & Repair** tab.
+1. Open **Settings → Browser & video → Browser extension**, install the bridge for your browser, and run the 4-step check in the **Test & Repair** tab.
 2. In the extension popup, verify that capture is not paused for this browser and the site is not in the exclusion list.
 3. If the extension is unlisted, the file is smaller than the minimum size, or you held **Alt/Option** while clicking, Akış leaves the download in the browser on purpose (check **Recent decisions** in the popup).
 4. For sites requiring login, grant the optional **Cookies** permission in the extension settings or save credentials under **Accounts & site logins**.

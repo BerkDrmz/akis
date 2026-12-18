@@ -111,13 +111,13 @@ Passwords, site sign-ins, approved certificates, and the shortcut are not moved.
 
 ## Browser extension, video and BitTorrent {#medya}
 
-- **Browser extension**: open Settings → **Browser integration** to install the native bridge for Chrome, Firefox, Edge, Brave, Safari, or Vivaldi in one click. Cookies from private/incognito tabs are never persisted to disk.
+- **Browser extension**: open **Settings** (⌘,) → **Browser & video** → **Browser extension** to install the native bridge for Chrome, Firefox, Edge, Brave, Safari, or Vivaldi in one click. Cookies from private/incognito tabs are never persisted to disk.
 - **Video, audio and galleries**: use **Tools → Video, audio & live** in the toolbar (or **⌘K**) for HLS/DASH streams, playlists, live stream recording, subtitles-only download, and image galleries (`yt-dlp`, `FFmpeg`, `gallery-dl` run only with your explicit approval).
 - **BitTorrent and Magnet**: use **Tools → BitTorrent, Magnet & RSS** in the toolbar to add `.torrent` files or `magnet:` links, pick individual files, enable sequential streaming to VLC/mpv, and configure RSS feeds.
 - **Download a whole folder**: **Tools → Link grabber…** (**⇧⌘G**) crawls web pages, "Index of", FTP and WebDAV (`davs://server/folder/`) folders with their subfolders and lists the files with sizes as folder packages; add the ones you pick. A WebDAV password given in the address is moved to the keychain; it is never sent over plain `dav://`.
 
 ## Speed limits, automation and sync {#ileri}
 
-- **Speed limiter and quota**: configure global bandwidth caps, time-of-day schedules, and rolling N-hour data quotas in Settings → **Speed limiter & data quota**, or adjust per-download limits live from the Progress window.
-- **Rule pipeline and antivirus**: automatically route completed downloads, run ClamAV/Defender scans, and send ntfy/Telegram/Discord/Webhook/Email notifications in Settings → **Rule pipeline, notifications & AV**.
-- **Encrypted sync, API and WASM plugins**: open **⌘K** or the Settings menu for PBKDF2 + AES-256-GCM encrypted settings sync, scoped (`Read`/`Write`/`Admin`) HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP server, and fuel-metered WASM plugins.
+- **Speed limiter and quota**: configure global bandwidth caps, time-of-day schedules, and rolling N-hour data quotas in **Settings** → **Speed & scheduling** → **Speed limit & quota**, or adjust per-download limits live from the Progress window.
+- **Rule pipeline and antivirus**: automatically route completed downloads, run ClamAV/Defender scans, and send ntfy/Telegram/Discord/Webhook/Email notifications in **Settings** → **Advanced** → **Rules & notifications**.
+- **Encrypted sync, API and WASM plugins**: open **⌘K** or **Settings** → **Advanced** for PBKDF2 + AES-256-GCM encrypted settings sync, scoped (`Read`/`Write`/`Admin`) HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP server, and fuel-metered WASM plugins.

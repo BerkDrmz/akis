@@ -57,7 +57,7 @@ Sunucudaki dosyanın yalnızca tarihi değişip içeriği aynı kalıyorsa (baz�
 
 Akış, Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Safari ve diğer desteklenen tarayıcılar için en az ayrıcalıklı yerel uzantı sunar. Yakalama çalışmıyorsa:
 
-1. **Ayarlar → Tarayıcı entegrasyonu** penceresini açıp tarayıcınız için **Kur** düğmesine bastığınızdan emin olun; ardından **Test ve Onarım** sekmesinden 4 adımlı teşhisi çalıştırın.
+1. **Ayarlar → Tarayıcı ve video → Tarayıcı uzantısı** sayfasını açıp tarayıcınız için **Kur** düğmesine bastığınızdan emin olun; ardından **Test ve Onarım** sekmesinden 4 adımlı teşhisi çalıştırın.
 2. Uzantının araç çubuğu panelinde "Bu tarayıcıdan yakalamayı duraklat" veya "Bu siteden asla alma" seçeneğinin açık olmadığını kontrol edin.
 3. Dosya uzantısı yakalama listesinde değilse, boyut en küçük sınırın altındaysa ya da tıklarken **Alt/Option** basılı tuttuysanız Akış indirmeyi bilinçli olarak tarayıcıda bırakır (nedeni uzantı panelindeki **Son kararlar**da yazar).
 4. Oturum gerektiren sitelerde uzantı ayarlarından isteğe bağlı **Çerez izni**ni verin veya Akış'ta **Hesaplar ve site girişleri**ni kullanın.
