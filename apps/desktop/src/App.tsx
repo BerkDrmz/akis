@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, Moon, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, Moon, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowUpDown, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, Square, Tags, Target, Trash2, X } from "lucide-react";
 import type { AddTab } from "@/components/add/AddDialog";
 import type { SettingsPage } from "@/components/SettingsDialog";
 import type { PaletteCommand } from "@/components/CommandPalette";
@@ -155,6 +155,8 @@ export default function App() {
   const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
   const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number } | null>(null);
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
+  // Dar araç çubuğunda dört sıra düğmesi yerine açılan menü.
+  const [orderMenu, setOrderMenu] = useState<{ x: number; y: number } | null>(null);
   /** Kuyruk menüsü; `q` varsa kenar çubuğunda sağ tıklanan kuyruk, yoksa araç çubuğunun kuyruğu. */
   const [queueMenu, setQueueMenu] = useState<{ x: number; y: number; q?: Queue } | null>(null);
   /** "Bitince: Hazırda beklet" bu sistemde var mı (kuyruk penceresindeki listeyle aynı). */
@@ -1286,7 +1288,7 @@ export default function App() {
             >
               {sidebar.hidden ? <PanelLeftOpen /> : <PanelLeftClose />}
             </Button>
-            <div className="relative mr-1 w-36 shrink @3xl:w-56">
+            <div className="relative mr-1 w-36 min-w-24 shrink @5xl:w-56">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <label htmlFor="search" className="sr-only">{t("Ara", "Search")}</label>
               <input
@@ -1300,37 +1302,56 @@ export default function App() {
                 className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
-            <Button variant="ghost" size="sm" disabled={!resumable.length} onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))} title={t("Seçilenleri sürdür (Boşluk)", "Resume selected (Space)")} aria-label={t("Sürdür", "Resume")}>
-              <Play aria-hidden /> <span className="hidden @3xl:inline">{t("Sürdür", "Resume")}</span>
+            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!resumable.length} onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))} title={t("Seçilenleri sürdür (Boşluk)", "Resume selected (Space)")} aria-label={t("Sürdür", "Resume")}>
+              <Play aria-hidden /> <span className="hidden @5xl:inline">{t("Sürdür", "Resume")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={!pausable.length} onClick={() => pausable.forEach((x) => act(engine.pause(x.id)))} title={t("Seçilenleri durdur (Boşluk)", "Pause selected (Space)")} aria-label={t("Durdur", "Pause")}>
-              <Pause aria-hidden /> <span className="hidden @3xl:inline">{t("Durdur", "Pause")}</span>
+            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!pausable.length} onClick={() => pausable.forEach((x) => act(engine.pause(x.id)))} title={t("Seçilenleri durdur (Boşluk)", "Pause selected (Space)")} aria-label={t("Durdur", "Pause")}>
+              <Pause aria-hidden /> <span className="hidden @5xl:inline">{t("Durdur", "Pause")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={totals.active === 0} onClick={() => act(engine.pauseAll())} title={t("Süren her şeyi durdur", "Pause everything in progress")} aria-label={t("Tümünü durdur", "Pause all")}>
-              <CircleStop aria-hidden /> <span className="hidden @3xl:inline">{t("Tümünü durdur", "Pause all")}</span>
+            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={totals.active === 0} onClick={() => act(engine.pauseAll())} title={t("Süren her şeyi durdur", "Pause everything in progress")} aria-label={t("Tümünü durdur", "Pause all")}>
+              <CircleStop aria-hidden /> <span className="hidden @5xl:inline">{t("Tümünü durdur", "Pause all")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={() => remove(selectedItems.map((x) => x.id), false)} title={t("Listeden kaldır (Delete); dosyayla çöpe atmak için ⇧Delete", "Remove from list (Delete); move to Trash with files: ⇧Delete")} aria-label={t("Kaldır", "Remove")}>
-              <Trash2 aria-hidden /> <span className="hidden @3xl:inline">{t("Kaldır", "Remove")}</span>
+            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!selectedItems.length} onClick={() => remove(selectedItems.map((x) => x.id), false)} title={t("Listeden kaldır (Delete); dosyayla çöpe atmak için ⇧Delete", "Remove from list (Delete); move to Trash with files: ⇧Delete")} aria-label={t("Kaldır", "Remove")}>
+              <Trash2 aria-hidden /> <span className="hidden @5xl:inline">{t("Kaldır", "Remove")}</span>
             </Button>
-            <Button variant="ghost" size="sm" disabled={!selectedItems.length} onClick={exportSelected} title={t("Seçilenleri .ef2 listesi olarak kaydet (çerezler yazılmaz)", "Save selected as an .ef2 list (cookies are not written)")} aria-label={t("Dışa aktar", "Export")}>
-              <FileUp aria-hidden /> <span className="hidden @4xl:inline">{t("Dışa aktar", "Export")}</span>
+            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!selectedItems.length} onClick={exportSelected} title={t("Seçilenleri .ef2 listesi olarak kaydet (çerezler yazılmaz)", "Save selected as an .ef2 list (cookies are not written)")} aria-label={t("Dışa aktar", "Export")}>
+              <FileUp aria-hidden />
             </Button>
             <Button
               variant="ghost"
               size="sm"
+              className="px-2 @5xl:px-3"
               disabled={!totals.done}
               onClick={() => remove(items.filter((x) => x.status === "done").map((x) => x.id), false)}
               title={t("Bitmiş indirmeleri listeden kaldır (dosyalar kalır)", "Remove finished downloads from the list (files are kept)")} aria-label={t("Bitenleri kaldır", "Remove finished")}
             >
-              <ListChecks aria-hidden /> <span className="hidden @3xl:inline">{t("Bitenleri kaldır", "Remove finished")}</span>
+              <ListChecks aria-hidden /> <span className="hidden @5xl:inline">{t("Bitenleri kaldır", "Remove finished")}</span>
             </Button>
             <span className="ml-auto flex shrink-0 items-center gap-1">
               {currentQueue && sort === null && (
                 <>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="@6xl:hidden"
+                    disabled={!selectedItems.length}
+                    aria-label={t("Sırada taşı", "Move in queue")}
+                    title={t("Seçilenleri kuyrukta taşı", "Move selected in the queue")}
+                    aria-haspopup="menu"
+                    aria-expanded={!!orderMenu}
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setOrderMenu(orderMenu ? null : { x: r.right - 200, y: r.bottom + 4 });
+                    }}
+                  >
+                    <ArrowUpDown />
+                  </Button>
+                  <span className="hidden items-center gap-1 @6xl:flex">
                   <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("top")} aria-label={t("Sıranın başına", "Move to top of queue")} title={t("Sıranın başına", "Move to top of queue")}><ChevronsUp /></Button>
                   <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("up")} aria-label={t("Bir yukarı", "Move up")} title={t("Bir yukarı", "Move up")}><ArrowUpNarrowWide /></Button>
                   <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("down")} aria-label={t("Bir aşağı", "Move down")} title={t("Bir aşağı", "Move down")}><ArrowDownWideNarrow /></Button>
                   <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("bottom")} aria-label={t("Sıranın sonuna", "Move to bottom of queue")} title={t("Sıranın sonuna", "Move to bottom of queue")}><ChevronsDown /></Button>
+                  </span>
                 </>
               )}
               {toolbarQueue && (
@@ -1347,7 +1368,7 @@ export default function App() {
                     onClick={() => act(toolbarQueue.running ? engine.stopQueue(toolbarQueue.id) : engine.startQueue(toolbarQueue.id))}
                   >
                     {toolbarQueue.running ? <Square aria-hidden /> : <Play aria-hidden />}
-                    <span className="hidden @xl:inline">{toolbarQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
+                    <span className="hidden @3xl:inline">{toolbarQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
                     <WhenDoneMark q={toolbarQueue} className="opacity-80" />
                   </Button>
                   <Button
@@ -1809,6 +1830,20 @@ export default function App() {
             { label: t("BitTorrent, Magnet ve RSS…", "BitTorrent, Magnet & RSS…"), icon: Magnet, onSelect: () => setTorrentDialog({}) },
             "sep",
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
+          ]}
+        />
+      )}
+      {orderMenu && (
+        <ContextMenu
+          x={orderMenu.x}
+          y={orderMenu.y}
+          label={t("Sırada taşı", "Move in queue")}
+          onClose={() => setOrderMenu(null)}
+          entries={[
+            { label: t("Sıranın başına", "Move to top of queue"), icon: ChevronsUp, onSelect: () => shift("top") },
+            { label: t("Bir yukarı", "Move up"), icon: ArrowUpNarrowWide, onSelect: () => shift("up") },
+            { label: t("Bir aşağı", "Move down"), icon: ArrowDownWideNarrow, onSelect: () => shift("down") },
+            { label: t("Sıranın sonuna", "Move to bottom of queue"), icon: ChevronsDown, onSelect: () => shift("bottom") },
           ]}
         />
       )}
