@@ -50,9 +50,13 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   const [password, setPassword] = useState("");
   const ids = { name: useId(), cat: useId(), dir: useId(), note: useId(), user: useId(), pass: useId(), later: useId(), skip: useId() };
   const startRef = useRef<HTMLButtonElement>(null);
+  // Şifresiz http:// bağlantısı ayarlar yüzünden reddedildiyse "Bu siteye izin ver" burada da
+  // görünür (kılavuzdaki tarif: tek adım). Eskiden tek çıkış Ayarlar penceresiydi.
+  const [httpBlocked, setHttpBlocked] = useState(false);
 
   async function load() {
     setStage({ kind: "loading" });
+    setHttpBlocked(false);
     try {
       const ins = await engine.inspect(url, givenName);
       setStage({ kind: "ready", ins });
@@ -65,10 +69,27 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
       else {
         const ie = isInspectError(e) ? e : null;
         setStage({ kind: "failed", error: errorText(e), retryable: ie?.retryable ?? true });
+        if (/^http:\/\//i.test(url))
+          engine.httpAllowed([url]).then(([ok]) => setHttpBlocked(!ok)).catch(() => setHttpBlocked(false));
         // Bilgi alınamasa da klasör ve kategori adresten tahmin edilir; pencere boş kalmaz.
         if (ie?.dir) setDir((d) => d || ie.dir || "");
         if (ie?.category) setCategory((c) => c || ie.category || "");
       }
+    }
+  }
+
+  /** Yalnızca bu siteye (site kuralı) ya da bütün şifresiz bağlantılara izin verip bilgiyi yeniden alır. */
+  async function allowHttp(all: boolean) {
+    try {
+      if (all) {
+        const p = await engine.getPreferences();
+        await engine.setPreferences({ ...p, allow_insecure_http: true });
+      } else {
+        await engine.allowHttpSite(new URL(url).hostname);
+      }
+      await load();
+    } catch (e) {
+      setStage({ kind: "failed", error: errorText(e), retryable: false });
     }
   }
 
@@ -273,6 +294,16 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
         {stage.kind === "failed" && (
           <div className="grid gap-3">
             <Note tone="error">{t("Dosya bilgisi alınamadı:", "Couldn't get file info:")} {stage.error}</Note>
+            {httpBlocked && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="secondary" autoFocus onClick={() => void allowHttp(false)} title={t("Yalnızca bu siteye izin verilir; Ayarlar > Bağlantılar'daki site kuralından geri alabilirsin.", "Only this site is allowed; undo it in the site rule under Settings > Connections.")}>
+                  {t("Bu siteye izin ver", "Allow this site")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => void allowHttp(true)} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsin.", "You can turn it off again in Settings > Connections & site rules.")}>
+                  {t("Hepsine izin ver", "Allow all")}
+                </Button>
+              </div>
+            )}
             {stage.retryable && <p className="text-xs text-muted-foreground">{t("Yine de ekleyebilirsin; indirme başlarken yeniden denenir.", "You can still add it; it will be retried when the download starts.")}</p>}
           </div>
         )}

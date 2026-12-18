@@ -947,8 +947,9 @@ pub async fn run(
         }
     };
     // Ad ve boyut hemen bildirilir: yönetici yarım dosyayı bulabilsin (ilk rapor 250 ms sonra).
+    // Sürdürmede inen kısım da bildirilir; yoksa ilerleme penceresi bir an "%0 — 0 B" gösteriyordu.
     report(Progress {
-        downloaded: 0,
+        downloaded: resume.iter().map(|(a, b)| b.saturating_sub(*a)).sum(),
         total: probe.size,
         bytes_per_sec: 0.0,
         connections: 0,
