@@ -9,6 +9,8 @@ import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
 import type { PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable, fitWidth } from "@/components/DownloadTable";
 import { afterFirstList } from "@/lib/perf";
+// Ayrı satırda: ana lucide satırı başka değişikliklerle sık çakışıyor (kuyruk menüsünde "Aynı anda").
+import { Layers } from "lucide-react";
 import { useUiBusy } from "@/lib/busy";
 import { Sidebar, WhenDoneMark, whenDoneText } from "@/components/Sidebar";
 import { RECIPES, RECIPE_TOPIC, recipeTitle } from "@/lib/recipes";
@@ -821,7 +823,19 @@ export default function App() {
       hibernate: t("hazırda beklet", "hibernate"),
       shutdown: t("kapat", "shut down"),
     };
+    // Aynı anda kaç indirme (Sadeleştirme tarifi "Aynı anda kaç dosya insin": menüden 2 adım).
+    const sizes = [...new Set([1, 2, 3, 4, 6, 8, q.max_active])].sort((a, b) => a - b);
+    const atOnce: MenuEntry = {
+      label: t(`Aynı anda: ${q.max_active}`, `At a time: ${q.max_active}`),
+      icon: Layers,
+      submenu: sizes.map((n) => ({
+        label: String(n),
+        checked: q.max_active === n,
+        onSelect: () => act(engine.updateQueue(q.id, q.name, n).then(() => engine.queues().then(setQueues))),
+      })),
+    };
     return [
+      atOnce,
       {
         label: t(`${queueName(q)} bitince: ${now[cur]}`, `When ${queueName(q)} finishes: ${now[cur]}`),
         icon: Moon,

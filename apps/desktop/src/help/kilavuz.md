@@ -24,7 +24,7 @@ Alt şeridin sağındaki hız düğmesine basın ve **1 MB/sn**, **5 MB/sn** ya 
 
 ### Yalnızca bu indirmeyi yavaşlatmak
 
-İndirmenin ilerleme penceresinde **Ayrıntılar** → **Hız sınırı**'na MB/sn yazın ve **Uygula**'ya basın.
+İndirmenin ilerleme penceresinde **Ayrıntılar** → **Hız sınırı** → **1 MB/sn** gibi bir düğmeye basın; başka bir değer için kutuya MB/sn yazıp **Uygula**'ya basın.
 
 ### Duraklatıp sonra sürdürmek
 
@@ -36,7 +36,7 @@ Listede satırı seçip **Durdur**'a, sonra **Sürdür**'e basın; ya da ilerlem
 
 ### Aynı anda kaç dosya insin
 
-Kuyruğun kalemine basın, **Aynı anda** sayısını değiştirip **Kaydet**'e basın. [Kuyruğu düzenle →](akis:queue)
+Kenar çubuğunda kuyruğa sağ tıklayın ya da **Kuyruğu başlat**'ın yanındaki ▾ menüsünü açın; **Aynı anda** → sayıyı seçin.
 
 ### Hepsi bitince bilgisayar kapansın
 

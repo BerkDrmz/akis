@@ -24,7 +24,7 @@ Press the speed button at the right of the status bar and choose **1 MB/s**, **5
 
 ### Slow down only this download
 
-In the download's progress window, open **Details** → **Speed limit**, type MB/s, and press **Apply**.
+In the download's progress window, open **Details** → **Speed limit** and press a button such as **1 MB/s**; for another value, type MB/s in the box and press **Apply**.
 
 ### Pause and resume later
 
@@ -36,7 +36,7 @@ Press **Download from scratch** in the progress window or on the error card. [Wh
 
 ### How many files download at once
 
-Press the queue's pencil button, change **At a time**, and press **Save**. [Edit the queue →](akis:queue)
+Right-click the queue in the sidebar, or open the ▾ menu next to **Start queue**; choose **At a time** → a number.
 
 ### Shut down the computer when everything is done
 

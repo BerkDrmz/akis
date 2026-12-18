@@ -120,9 +120,15 @@ Her aşamanın sonunda aynı uçtan uca deneme tekrarlanır ve şu işler ölç�
 
 Hedef: tariflerin hepsi en çok 3 adım; sık işlerde ayar penceresi açmak gerekmez.
 
+**Ölçüm (2026-12-18, Aşama 0–5 sonrası, macOS hata ayıklama paketi, geçici veritabanı):**
+
+- Tarifler: 13 tariften 12'si en çok 3 adım. "Bir dosya" 3, "Birden çok dosya" 3, "Gece indirsin" 4 (yapıştır → Enter → **Bu gece** → **Zamanla**; pencere içinde 2, hedefteki gibi), hız sınırı 2, tek indirmeyi yavaşlatmak 3 (**Ayrıntılar** → **Hız sınırı** → **1 MB/sn**), duraklat 2, "Baştan indir" 1, "Aynı anda" 2 (kuyruğa sağ tık ya da ▾ → **Aynı anda** → sayı; eskiden kuyruk penceresinde 3), "Bitince kapat" 2, şifresiz site 1, dil 3, bitenleri kaldır 1, dosyayı bulmak 1–2. Hiçbirinde ayar penceresi gerekmiyor (dil dışında).
+- İlk açılıştan ilk indirmeye: 2 tık (ilk açılış penceresinde **Başla**, dosya bilgisi penceresinde **Başlat**) ve bağlantıyı yapıştırıp Enter. Bilgi alınamayan bağlantıda odak artık "Bir daha gösterme" yerine **Başlat**'ta.
+- Yarım ekran: sol yarıda (~860 pt genişlik) üst şerit, araç çubuğu, **Kuyruğu başlat** ve ▾ görünüyor; üst yarıda (~500 pt yükseklik) kuyruk düzenleme (**Kaydet**), 8 bağlantılı toplu ekleme (**8 indirme ekle**, liste kayıyor) ve Ayarlar (**Kaydet ve uygula**) düğmelerine ulaşılıyor. Araç çubuğu en dar pencerede (820 pt) de taşmıyor (87c9dbd).
+
 ## Karar bekleyenler
 
 1. Yeni kurulumda varsayılan sade kip mi olsun, yoksa ilk açılışta mı sorulsun?
 2. Hangi özellikler "Gelişmiş" sayılsın? Önerilen liste Aşama 5'te.
 3. Kuyruktaki indirmeler için ilerleme penceresi hiç açılmasın mı, yoksa yalnızca ilk indirmede mi açılsın?
-4. "Bu gece" kaçta başlasın? Öneri: 02:00.
+4. ~~"Bu gece" kaçta başlasın? Öneri: 02:00.~~ 02:00 olarak uygulandı (25f6ef6); "Saat seç…" ile başka saat seçilebiliyor.

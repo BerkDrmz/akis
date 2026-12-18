@@ -156,7 +156,9 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   // gelince de pencere odağı yeni çıkan ad kutusuna koyuyor, Boşluk ada boşluk ekliyordu. Ad kutusu
   // ancak bilgiyle çıktığı için oradaki odak kullanıcının seçimi olamaz. Kullanıcı odağı kendisi
   // başka bir yere taşıdıysa dokunulmaz.
-  const ready = stage.kind === "ready";
+  // Bilgi alınamasa da eklenebiliyorsa (yeniden denenecek) odak yine Başlat'a geçer; yoksa Boşluk
+  // "Bir daha gösterme"yi işaretliyordu.
+  const ready = stage.kind === "ready" || (stage.kind === "failed" && stage.retryable);
   useEffect(() => {
     if (!ready) return;
     const raf = requestAnimationFrame(() => {
