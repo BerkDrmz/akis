@@ -16,7 +16,7 @@ Bağlantıları boşlukla ayırıp yapıştırın ve **Ekle**'ye basın. Pencere
 
 ### Gece indirsin, sabah hazır olsun
 
-İndirmeyi eklerken **Sonra**'yı seçin; kuyruğa girer. Kuyruğun kalemine basıp **Zamanlama**'da başlama saatini verin ve **Kaydet**'e basın. [Kuyruğu zamanla →](akis:queue)
+Bağlantıyı ekleyin; dosya bilgisi penceresinde **Ne zaman**'da **Bu gece**'yi (02:00) ya da **Saat seç…**'i seçip **Zamanla**'ya basın. Birden çok bağlantıda alttaki listeden **Bu gece (02:00)** ya da **Saat seç…**'i seçin. İndirmeler "Saat 02:00" adlı kuyrukta bekler ve o saatte başlar; Mac o saatte uyanık, Akış açık olmalı. [Bağlantı ekle →](akis:add)
 
 ### İndirirken internetim yavaşlamasın
 

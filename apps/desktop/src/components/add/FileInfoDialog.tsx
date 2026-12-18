@@ -7,7 +7,9 @@ import { engine, errorText, isAddError, isFtp, isInspectError, isZip, type AddRe
 import { cn, formatBytes } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 import { categoryName, queueName } from "@/lib/names";
+import { scheduledQueue, whenDate, dayTime, type When } from "@/lib/when";
 import { DiskMeter, FileGlyph, FolderField, nameFromUrl, Note, Pill, Row, typeLabel } from "./parts";
+import { WhenPicker } from "./WhenPicker";
 
 type Stage = { kind: "loading" } | { kind: "login"; user: string; error: string | null } | { kind: "failed"; error: string; retryable: boolean } | { kind: "ready"; ins: Inspection };
 
@@ -40,6 +42,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   const [target, setTarget] = useState<TargetCheck | null>(null);
   const [later, setLater] = useState<number>(queueId ?? queues[0]?.id ?? 1);
   const [skipNext, setSkipNext] = useState(false);
+  const [when, setWhen] = useState<When>({ kind: "now" });
   const [confirmMkdir, setConfirmMkdir] = useState(false);
   const [busy, setBusy] = useState(false);
   const [directBypass, setDirectBypass] = useState(false);
@@ -117,14 +120,17 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
         onCategoriesChanged();
       }
       const effectiveUrl = stage.kind === "ready" && stage.ins.resolved_by && !directBypass ? stage.ins.info.url : url;
+      // "Bu gece" / "Saat seç…": o saate kurulu kuyruğa eklenir, kuyruk zamanı gelince başlar.
+      const at = queue ? null : whenDate(when);
+      const timed = at ? await scheduledQueue(queues, at) : null;
       const req: AddRequest = {
         url: effectiveUrl,
         name: name.trim() || null,
         dir: dir || null,
         category: cat,
         note: note?.trim() || null,
-        queue,
-        queue_id: queue ? later : null,
+        queue: queue || !!timed,
+        queue_id: timed ? timed.id : queue ? later : null,
       };
       if (skipNext) {
         const p = await engine.getPreferences();
@@ -179,6 +185,7 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
   const ins = stage.kind === "ready" ? stage.ins : null;
   const kind = ins ? typeLabel(ins.info.content_type, name || ins.info.name) : null;
   const userQueues = queues.filter((q) => q.kind !== "sync");
+  const startAt = whenDate(when);
 
   return (
     <Dialog title={t("Dosya bilgisi", "File info")} onClose={onClose} bare className="max-w-[34rem] p-0">
@@ -325,6 +332,10 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
               </div>
             )}
 
+            <Row label={t("Ne zaman", "When")}>
+              <WhenPicker value={when} onChange={setWhen} />
+            </Row>
+
             <AnimatePresence initial={false}>
               {note === null ? (
                 <motion.button key="b" type="button" exit={{ opacity: 0 }} onClick={() => setNote("")} className="flex w-fit items-center gap-1.5 pl-[6.25rem] text-xs text-muted-foreground hover:text-foreground">
@@ -360,8 +371,16 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
               ))}
             </select>
           </div>
-          <Button ref={startRef} type="button" size="sm" className="px-4" disabled={stage.kind === "loading" || (stage.kind === "failed" && !stage.retryable) || busy || !!target?.problem} onClick={() => submit(false)} title={t("Hemen başlat (⌘↵)", "Start now (⌘↵)")}>
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />} {t("Başlat", "Start")}
+          <Button
+            ref={startRef}
+            type="button"
+            size="sm"
+            className="px-4"
+            disabled={stage.kind === "loading" || (stage.kind === "failed" && !stage.retryable) || busy || !!target?.problem || (when.kind !== "now" && !startAt)}
+            onClick={() => submit(false)}
+            title={startAt ? t(`Kuyruğa ekle, ${dayTime(startAt)} başlat (⌘↵)`, `Add to a queue, start ${dayTime(startAt)} (⌘↵)`) : t("Hemen başlat (⌘↵)", "Start now (⌘↵)")}
+          >
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : startAt ? <Clock3 aria-hidden /> : <ArrowRight aria-hidden />} {startAt ? t("Zamanla", "Schedule") : t("Başlat", "Start")}
           </Button>
         </footer>
       )}

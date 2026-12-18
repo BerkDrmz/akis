@@ -16,7 +16,7 @@ Paste the links separated by spaces and press **Add**. The window shows links th
 
 ### Download overnight, ready in the morning
 
-Choose **Later** when adding the download; it goes into the queue. Press the queue's pencil button, set the start time under **Schedule**, and press **Save**. [Schedule the queue →](akis:queue)
+Add the link; in the file info window, under **When**, choose **Tonight** (02:00) or **Pick a time…** and press **Schedule**. For several links, choose **Tonight (02:00)** or **Pick a time…** in the list at the bottom. The downloads wait in a queue named "At 02:00" and start then; your Mac must be awake and Akış open at that time. [Add a link →](akis:add)
 
 ### Keep my internet usable while downloading
 

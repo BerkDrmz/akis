@@ -7,6 +7,7 @@ import { engine, errorText, type AddSummary, type ImportedList, type ListEntry, 
 import { cn } from "@/lib/utils";
 import { isEn, locale, plural, t } from "@/lib/i18n";
 import { queueName } from "@/lib/names";
+import { dayTime, defaultTime, longWhen, scheduledQueue, whenDate, type When } from "@/lib/when";
 import { FolderField, nameFromUrl, Note, Segmented } from "./parts";
 
 export type AddTab = "links" | "template" | "file";
@@ -83,14 +84,16 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
   const [recentUrls, setRecentUrls] = useState<string[]>([]);
   const [recentDirs, setRecentDirs] = useState<string[]>([]);
   const [dir, setDir] = useState("");
+  /** "now", "tonight", "at" (saat kutusu `atTime`) ya da kuyruk kimliği ("Sonra: …"). */
   const [when, setWhen] = useState(initialWhen ?? "now");
+  const [atTime, setAtTime] = useState(defaultTime);
   const [keepDup, setKeepDup] = useState(false);
   const [auth, setAuth] = useState<{ open: boolean; user: string; pass: string; saved: string | null }>({ open: false, user: "", pass: "", saved: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Şifresiz HTTP izni; bilinene dek null. */
   const [httpOk, setHttpOk] = useState<boolean | null>(null);
-  const ids = { text: useId(), tpl: useId(), from: useId(), to: useId(), width: useId(), dir: useId(), when: useId(), dup: useId(), user: useId(), pass: useId() };
+  const ids = { text: useId(), tpl: useId(), from: useId(), to: useId(), width: useId(), dir: useId(), when: useId(), time: useId(), dup: useId(), user: useId(), pass: useId() };
   const area = useRef<HTMLTextAreaElement>(null);
   const seen = useRef<string[]>([]);
 
@@ -225,11 +228,15 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!addable.length) return;
-    if (single) return onSingle(entries[0].url, when);
+    // Tek bağlantıda dosya bilgisi penceresi kendi "Ne zaman"ını sorar; ona yalnızca kuyruk geçer.
+    if (single) return onSingle(entries[0].url, /^\d+$/.test(when) ? when : "now");
+    if (timed === null && (when === "tonight" || when === "at")) return;
     setBusy(true);
     setError(null);
     try {
-      const s = await engine.addMany(addable, { dir: dir || null, queue_id: when === "now" ? null : Number(when), start: when === "now", keep_duplicates: keepDup });
+      // "Bu gece" / "Saat seç…": o saate kurulu kuyruğa eklenir, kuyruk zamanı gelince başlar.
+      const queueId = timed ? (await scheduledQueue(queues, timed)).id : when === "now" ? null : Number(when);
+      const s = await engine.addMany(addable, { dir: dir || null, queue_id: queueId, start: when === "now", keep_duplicates: keepDup });
       if (tab === "links" && addable.length <= 3) for (const x of addable) await engine.rememberRecent(x.url, null);
       onDone(s);
     } catch (err) {
@@ -239,6 +246,8 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
   }
 
   const userQueues = queues.filter((q) => q.kind !== "sync");
+  const timedWhen: When | null = when === "tonight" ? { kind: "tonight" } : when === "at" ? { kind: "at", time: atTime } : null;
+  const timed = timedWhen ? whenDate(timedWhen) : null;
   const count = addable.length;
   const preview = expanded.urls.length > 4 ? [...expanded.urls.slice(0, 3), "…", expanded.urls[expanded.urls.length - 1]] : expanded.urls;
 
@@ -425,10 +434,32 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
               <label htmlFor={ids.when} className="sr-only">{t("Ne zaman", "When")}</label>
               <select id={ids.when} value={when} onChange={(e) => setWhen(e.target.value)} className="h-9 rounded-lg border border-border bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <option value="now">{t("Hemen başlat", "Start now")}</option>
-                {userQueues.map((q) => (
-                  <option key={q.id} value={q.id}>{t("Sonra:", "Later:")} {queueName(q)}</option>
-                ))}
+                <option value="tonight">{t("Bu gece (02:00)", "Tonight (02:00)")}</option>
+                <option value="at">{t("Saat seç…", "Pick a time…")}</option>
+                <optgroup label={t("Kuyrukta beklesin", "Wait in a queue")}>
+                  {userQueues.map((q) => (
+                    <option key={q.id} value={q.id}>{t("Sonra:", "Later:")} {queueName(q)}</option>
+                  ))}
+                </optgroup>
               </select>
+            </div>
+          )}
+          {!single && (when === "tonight" || when === "at") && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
+              {when === "at" && (
+                <>
+                  <label htmlFor={ids.time} className="sr-only">{t("Başlama saati", "Start time")}</label>
+                  <input id={ids.time} type="time" required value={atTime} onChange={(e) => setAtTime(e.target.value)} className="h-8 rounded-lg border border-border bg-background px-2 text-sm text-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                </>
+              )}
+              {timed ? (
+                <span>
+                  <span className="font-medium text-foreground" title={longWhen(timed)}>{t(`Başlama: ${dayTime(timed)}.`, `Starts ${dayTime(timed)}.`)}</span>{" "}
+                  {t("Mac o saatte açık ve uyanık olmalı; Akış açık kalmalı.", "Your Mac must be on and awake then, with Akış open.")}
+                </span>
+              ) : (
+                <span>{t("Saati 21:30 gibi yaz.", "Enter a time like 21:30.")}</span>
+              )}
             </div>
           )}
           <div className="flex items-center gap-3">
@@ -439,7 +470,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
               </label>
             )}
             <Button type="button" variant="ghost" className="ml-auto" onClick={onClose}>{t("Vazgeç", "Cancel")}</Button>
-            <Button type="submit" disabled={!count || busy} className="min-w-32">
+            <Button type="submit" disabled={!count || busy || (!single && (when === "tonight" || when === "at") && !timed)} className="min-w-32">
               {busy ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowRight aria-hidden />}
               {single ? t("Devam", "Continue") : count > 1 ? t(`${count.toLocaleString(locale())} indirme ekle`, `Add ${count.toLocaleString(locale())} downloads`) : t("Ekle", "Add")}
             </Button>
