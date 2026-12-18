@@ -36,6 +36,8 @@ function summarize(r: TestReport): string {
 
 const field = "h-9 w-full rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+const PROTO: Record<HostProtocolProfile["negotiated"], string> = { http1: "HTTP/1.1", http2: "HTTP/2", http3: "HTTP/3" };
+
 export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; onDiagnose?: () => void }) {
   const [cfg, setCfg] = useState<NetworkConfig | null>(null);
   const [interfaces, setInterfaces] = useState<string[]>([]);
@@ -277,13 +279,20 @@ export function NetworkSettings({ onClose, onDiagnose }: { onClose: () => void; 
         {protocols.length > 0 && (
           <div className="mb-4 rounded-md border border-border bg-muted/20 p-2.5 text-xs">
             <div className="mb-1 flex items-center justify-between font-medium">
-              <span>{t(`Öğrenilen HTTP/2 & Alt-Svc (H3) önbelleği (${protocols.length})`, `Learned HTTP/2 & Alt-Svc (H3) cache (${protocols.length})`)}</span>
+              <span>{t(`Sunucuların HTTP sürümü (${protocols.length})`, `Servers' HTTP version (${protocols.length})`)}</span>
             </div>
             <div className="grid max-h-24 gap-1 overflow-y-auto font-mono text-[11px]">
               {protocols.slice(0, 8).map((p) => (
                 <div key={p.host} className="flex items-center justify-between gap-2 text-muted-foreground">
                   <span className="truncate text-foreground">{p.host}</span>
-                  <span className="shrink-0">{p.negotiated.toUpperCase()} → {p.preferred.toUpperCase()}</span>
+                  <span className="shrink-0" title={t("Son bağlantı → sonraki bağlantıda denenecek sürüm", "Last connection → version to try next")}>
+                    {PROTO[p.negotiated]} → {PROTO[p.preferred]}
+                    {p.h3_failed_at != null && Date.now() - p.h3_failed_at < 86_400_000 && (
+                      <span className="ml-1.5 font-sans text-amber-600 dark:text-amber-400" title={t("HTTP/3 son 24 saatte hata verdi; bu sunucuda şimdilik TCP (HTTP/2 ya da 1.1) kullanılıyor.", "HTTP/3 failed in the last 24 hours; TCP (HTTP/2 or 1.1) is used for this server for now.")}>
+                        {t("H3 hata", "H3 failed")}
+                      </span>
+                    )}
+                  </span>
                 </div>
               ))}
             </div>

@@ -177,6 +177,8 @@ export type HostProtocolProfile = {
   alt_svc: { alpn: string; host: string | null; port: number; max_age_secs: number }[];
   h3_failures: number;
   updated_at: number;
+  /** Son HTTP/3 hatasının zamanı (ms); son 24 saatte hata varsa HTTP/3 denenmez, TCP kullanılır. */
+  h3_failed_at?: number | null;
 };
 
 export const protocolCacheApi = {
