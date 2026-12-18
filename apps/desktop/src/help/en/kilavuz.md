@@ -118,6 +118,6 @@ Passwords, site sign-ins, approved certificates, and the shortcut are not moved.
 
 ## Speed limits, automation and sync {#ileri}
 
-- **Speed limiter and quota**: configure global bandwidth caps, time-of-day schedules, and rolling N-hour data quotas in **Settings** → **Speed & scheduling** → **Speed limit & quota**, or adjust per-download limits live from the Progress window.
+- **Speed limiter and quota**: configure global bandwidth caps, time-of-day schedules, and rolling N-hour data quotas in **Settings** → **Speed & scheduling** → **Speed limit & quota**, or adjust per-download limits live from the Progress window. The speed button at the right of the status bar changes the global limit in one click (Unlimited / 1 / 5 MB/s / Custom).
 - **Rule pipeline and antivirus**: automatically route completed downloads, run ClamAV/Defender scans, and send ntfy/Telegram/Discord/Webhook/Email notifications in **Settings** → **Advanced** → **Rules & notifications**.
 - **Encrypted sync, API and WASM plugins**: open **⌘K** or **Settings** → **Advanced** for PBKDF2 + AES-256-GCM encrypted settings sync, scoped (`Read`/`Write`/`Admin`) HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP server, and fuel-metered WASM plugins.
