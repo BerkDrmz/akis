@@ -11,6 +11,9 @@ import { DownloadTable, fitWidth } from "@/components/DownloadTable";
 import { afterFirstList } from "@/lib/perf";
 import { useUiBusy } from "@/lib/busy";
 import { Sidebar, WhenDoneMark, whenDoneText } from "@/components/Sidebar";
+import { RECIPES, RECIPE_TOPIC, recipeTitle } from "@/lib/recipes";
+// Ayrı satırda: ana lucide satırı başka değişikliklerle sık çakışıyor.
+import { Sparkles } from "lucide-react";
 import { UpdateBanner } from "@/components/UpdateControls";
 import type { HelpAction } from "@/components/HelpDialog";
 import { onOpenHelp, type HelpOpen } from "@/lib/help";
@@ -178,6 +181,8 @@ export default function App() {
         return;
       case "guide":
         return setHelp({ doc: "kilavuz", topic: null });
+      case "recipes":
+        return setHelp({ doc: "kilavuz", topic: RECIPE_TOPIC });
       case "troubleshoot":
         return setHelp({ doc: "sorun", topic: null });
       case "shortcuts":
@@ -1703,6 +1708,14 @@ export default function App() {
                 group: t("Kuyruklar", "Queues"),
                 run: () => act(q.running ? engine.stopQueue(q.id) : engine.startQueue(q.id)),
               })),
+              // Kılavuzun "Ne yapmak istiyorsun?" tarifleri: "gece", "yavaş" yazınca çıkar; seçilince yardım o tarife kayar.
+              ...RECIPES.map((r): PaletteCommand => ({
+                id: `recipe-${r.id}`,
+                label: recipeTitle(r),
+                group: t("Nasıl yapılır", "How to"),
+                keywords: r.keywords,
+                run: () => setHelp({ doc: "kilavuz", topic: RECIPE_TOPIC, heading: recipeTitle(r) }),
+              })),
             ] as PaletteCommand[])}
           />
         )}
@@ -1885,6 +1898,8 @@ export default function App() {
           label={t("Yardım", "Help")}
           onClose={() => setHelpMenu(null)}
           entries={[
+            { label: t("Ne yapmak istiyorsun?", "What do you want to do?"), icon: Sparkles, onSelect: () => onMenu("recipes") },
+            "sep",
             { label: t("Kullanım kılavuzu", "User guide"), icon: BookOpen, hint: "F1", onSelect: () => onMenu("guide") },
             { label: t("Klavye kısayolları", "Keyboard shortcuts"), icon: Keyboard, hint: mac ? "⌘/" : "Ctrl+/", onSelect: () => onMenu("shortcuts") },
             { label: t("Sorun giderme", "Troubleshooting"), icon: LifeBuoy, onSelect: () => onMenu("troubleshoot") },
@@ -1903,6 +1918,7 @@ export default function App() {
             key={help.doc}
             doc={help.doc}
             topic={help.topic}
+            heading={help.heading}
             onClose={() => setHelp(undefined)}
             onAction={(a: HelpAction) => {
               // Saat ve günlük sistemde açılır; rehber açık kalır.
@@ -1916,6 +1932,8 @@ export default function App() {
               else if (a === "network") setSettings("network");
               else if (a === "general") setSettings("general");
               else if (a === "connections") setSettings("connections");
+              else if (a === "throttle") setSettings("throttle");
+              else if (a === "queue") setEditQueue(queues.find((q) => q.id === MAIN_QUEUE) ?? queues[0] ?? null);
             }}
           />
         )}

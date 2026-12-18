@@ -92,7 +92,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 ### Aşama 3: Görevden başlayan kısayollar (3–4 gün)
 
-- [ ] Dosya bilgisi ve toplu ekleme pencerelerinde **Ne zaman: Şimdi / Bu gece (02:00) / Saat seç…** seçeneği olsun; arkasında yine kuyruk zamanlaması çalışır.
+- [x] Dosya bilgisi ve toplu ekleme pencerelerinde **Ne zaman: Şimdi / Bu gece (02:00) / Saat seç…** seçeneği olsun; arkasında yine kuyruk zamanlaması çalışır. (2026-12-18: dosya bilgisinde bölümlü seçim, toplu eklemede "ne zaman" listesinde iki yeni seçenek; altında "Başlama: yarın 02:00" yazar. Seçilen saat için "Saat 02:00" adlı kuyruk bulunur ya da açılır, başlatma tetikleyicisi o güne kurulur; sonraki gecelerde aynı kuyruk yeniden kullanılır. `lib/when.ts`, `add/WhenPicker.tsx`.)
 - [x] Alt şeritte hız düğmesi olsun: Sınırsız / 1 MB/sn / 5 MB/sn / Özel…; etkin bir sınır varsa düğme renklensin. (2026-12-18: `SpeedLimitButton`; genel sınırı değiştirir, saat pencereleri ve kota olduğu gibi kalır. Etkin sınır çekirdekteki gibi genel sınırla o saatin pencerelerinin en sıkısı; varsa düğme "En çok … MB/sn" yazar ve amber renklenir. "Saat pencereleri ve kota…" ayrıntılı pencereyi açar.)
 - [x] Kuyruğun ▶ düğmesinin menüsünde "Bitince: hiçbir şey / uygulamadan çık / bilgisayarı uyut / kapat" seçilebilsin. (2026-12-18: araç çubuğundaki ▾ menüsünde ve kenar çubuğunda kuyruğa sağ tıklayınca "<kuyruk> bitince: …" alt menüsü; destekleniyorsa hazırda beklet de var, dosya açma kuyruk penceresinde kalır. Seçim yapılmışsa ▶ düğmelerinin yanında simge ve açıklama görünür. Ekranda denendi.)
 - [x] Kenar çubuğunda boş kategoriler katlansın ("Diğer kategoriler (9)"). (2026-12-18: indirmesi olmayan kategoriler "Diğer kategoriler (N)" altında katlı; hiçbirinde indirme yoksa "Boş kategoriler (N)". Açık/katlı durumu hatırlanır. Seçili boş kategori, bölüm katlıyken yukarıda görünür kalır; açıkken yerinde durur, tıklanınca satır kaymaz. Ekranda denendi.)
@@ -100,10 +100,10 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 ### Aşama 4: "Ne yapmak istiyorsun?" yardımı (2 gün)
 
-- [ ] Yukarıdaki tarif tablosu, kılavuzun başına ayrı bir bölüm olarak eklensin (`help/kilavuz.md`, `help/en/kilavuz.md`).
-- [ ] Her tarifin sonunda "Bunu aç" bağlantısı olsun; `akis:` bağlantıları zaten var, tarif o ayarı ya da pencereyi doğrudan açar.
-- [ ] ⌘K komut paleti tarifleri de bulsun: "gece" yazınca "Gece indirsin" tarifi, "yavaş" yazınca hız sınırı çıksın.
-- [ ] Yardım menüsünün en üstünde **Ne yapmak istiyorsun?** yer alsın.
+- [x] Yukarıdaki tarif tablosu, kılavuzun başına ayrı bir bölüm olarak eklensin (`help/kilavuz.md`, `help/en/kilavuz.md`). (2026-12-18: "Ne yapmak istiyorsun?" `{#tarifler}`, 13 tarif, iki dilde; tablo bugünkü düğme adlarına göre güncellendi.)
+- [x] Her tarifin sonunda "Bunu aç" bağlantısı olsun; `akis:` bağlantıları zaten var, tarif o ayarı ya da pencereyi doğrudan açar. (2026-12-18: paragraf sonunda "… →" bağlantısı; yeni `akis:throttle` hız sınırı sayfasını, `akis:queue` ana kuyruk penceresini açar. Ekranda denendi.)
+- [x] ⌘K komut paleti tarifleri de bulsun: "gece" yazınca "Gece indirsin" tarifi, "yavaş" yazınca hız sınırı çıksın. (2026-12-18: `lib/recipes.ts`, "Nasıl yapılır" grubu; seçilince yardım o tarifin başlığına kayar ve başlığı kısa süre vurgular. Ekranda denendi.)
+- [x] Yardım menüsünün en üstünde **Ne yapmak istiyorsun?** yer alsın. (2026-12-18: hem uygulama içindeki ? menüsünde hem macOS menü çubuğundaki Yardım menüsünde. Ekranda denendi.)
 
 ### Aşama 5: Sade ve gelişmiş kip (2–3 gün)
 

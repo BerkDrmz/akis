@@ -343,7 +343,7 @@ export type UpdateStatus =
   | { state: "failed"; message: string };
 
 /** Menü çubuğu ve Yardım düğmesi eylemleri (P12). */
-export type MenuAction = "about" | "general" | "sidebar" | "drop_target" | "guide" | "shortcuts" | "troubleshoot" | "report" | "updates";
+export type MenuAction = "about" | "general" | "sidebar" | "drop_target" | "guide" | "recipes" | "shortcuts" | "troubleshoot" | "report" | "updates";
 
 /** Bağlantı Toplayıcı (G01–G08, `grabber.rs`). */
 export type PackageKind =

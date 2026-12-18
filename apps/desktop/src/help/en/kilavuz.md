@@ -2,6 +2,62 @@
 
 Short guides to get to know Akış. If something goes wrong, see the **Troubleshooting** guide; the full list of shortcuts is on the **Keyboard shortcuts** page.
 
+## What do you want to do? {#tarifler}
+
+The shortest way to do common tasks. The button under each recipe opens the right window or setting directly. The **⌘K** / **Ctrl+K** command palette finds these recipes too: just type "night" or "slow".
+
+### Download a file
+
+Paste the link into the box at the top, press **Enter**, then press **Start** in the window that opens. [Add a link →](akis:add)
+
+### Download several files
+
+Paste the links separated by spaces and press **Add**. The window shows links that can't be added before adding. [Add a link →](akis:add)
+
+### Download overnight, ready in the morning
+
+Choose **Later** when adding the download; it goes into the queue. Press the queue's pencil button, set the start time under **Schedule**, and press **Save**. [Schedule the queue →](akis:queue)
+
+### Keep my internet usable while downloading
+
+Press the speed button at the right of the status bar and choose **1 MB/s**, **5 MB/s**, or **Custom**. Time windows and the quota are in Settings. [Open speed limit →](akis:throttle)
+
+### Slow down only this download
+
+In the download's progress window, open **Details** → **Speed limit**, type MB/s, and press **Apply**.
+
+### Pause and resume later
+
+Select the row in the list and press **Pause**, then **Resume**; or press **Pause** in the progress window.
+
+### "The file changed on the server" error
+
+Press **Download from scratch** in the progress window or on the error card. [Why does this happen? →](akis:help-bastan)
+
+### How many files download at once
+
+Press the queue's pencil button, change **At a time**, and press **Save**. [Edit the queue →](akis:queue)
+
+### Shut down the computer when everything is done
+
+Right-click the queue in the sidebar, or open the ▾ menu next to **Start queue**; choose **When … finishes** → **Shut down the computer**. A 60-second countdown runs first.
+
+### Download from an unencrypted (http://) site
+
+Press **Allow this site** on the error card; only that site is allowed. To allow all sites, go to Settings → Connections. [Open connection settings →](akis:connections)
+
+### Change the language
+
+Settings → **General** → **Language**. [Open general settings →](akis:general)
+
+### Clear finished downloads from the list
+
+Press **Remove finished**. The files stay on disk.
+
+### Find a downloaded file
+
+Press **Show in Finder** (Windows: **Show in folder**) in the "Download complete" window, or right-click the row.
+
 ## First download {#ilk}
 
 1. Copy the file's link in your browser.

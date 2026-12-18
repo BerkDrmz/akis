@@ -2,6 +2,62 @@
 
 Akış'ı tanımak için kısa rehberler. Bir şey ters giderse **Sorun giderme** rehberine bakın; kısayolların tamamı **Klavye kısayolları** sayfasında.
 
+## Ne yapmak istiyorsun? {#tarifler}
+
+Sık yapılan işler için en kısa yol. Her tarifin altındaki düğme ilgili pencereyi ya da ayarı doğrudan açar. **⌘K** / **Ctrl+K** komut paleti de bu tarifleri bulur: "gece" ya da "yavaş" yazmanız yeter.
+
+### Bir dosya indirmek
+
+Bağlantıyı üstteki kutuya yapıştırın, **Enter**'a basın, açılan pencerede **Başlat**'a basın. [Bağlantı ekle →](akis:add)
+
+### Birden çok dosya indirmek
+
+Bağlantıları boşlukla ayırıp yapıştırın ve **Ekle**'ye basın. Pencere, eklenemeyecek bağlantıları eklemeden önce gösterir. [Bağlantı ekle →](akis:add)
+
+### Gece indirsin, sabah hazır olsun
+
+İndirmeyi eklerken **Sonra**'yı seçin; kuyruğa girer. Kuyruğun kalemine basıp **Zamanlama**'da başlama saatini verin ve **Kaydet**'e basın. [Kuyruğu zamanla →](akis:queue)
+
+### İndirirken internetim yavaşlamasın
+
+Alt şeridin sağındaki hız düğmesine basın ve **1 MB/sn**, **5 MB/sn** ya da **Özel** seçin. Saat pencereleri ve kota Ayarlar'dadır. [Hız sınırını aç →](akis:throttle)
+
+### Yalnızca bu indirmeyi yavaşlatmak
+
+İndirmenin ilerleme penceresinde **Ayrıntılar** → **Hız sınırı**'na MB/sn yazın ve **Uygula**'ya basın.
+
+### Duraklatıp sonra sürdürmek
+
+Listede satırı seçip **Durdur**'a, sonra **Sürdür**'e basın; ya da ilerleme penceresinde **Duraklat**.
+
+### "Dosya sunucuda değişmiş" hatası
+
+İlerleme penceresinde ya da hata kartında **Baştan indir**'e basın. [Neden olur? →](akis:help-bastan)
+
+### Aynı anda kaç dosya insin
+
+Kuyruğun kalemine basın, **Aynı anda** sayısını değiştirip **Kaydet**'e basın. [Kuyruğu düzenle →](akis:queue)
+
+### Hepsi bitince bilgisayar kapansın
+
+Kenar çubuğunda kuyruğa sağ tıklayın ya da **Kuyruğu başlat**'ın yanındaki ▾ menüsünü açın; **… bitince** → **Bilgisayarı kapat**. Kapatmadan önce 60 saniye geri sayılır.
+
+### Şifresiz (http://) bir siteden indirmek
+
+Hata kartında **Bu siteye izin ver**'e basın; yalnızca o siteye izin verilir. Hepsine izin vermek için Ayarlar → Bağlantılar. [Bağlantı ayarlarını aç →](akis:connections)
+
+### Dili değiştirmek
+
+Ayarlar → **Genel** → **Dil**. [Genel ayarları aç →](akis:general)
+
+### Bitenleri listeden temizlemek
+
+**Bitenleri kaldır**'a basın. Dosyalar diskte kalır.
+
+### İnen dosyayı bulmak
+
+"İndirme tamamlandı" penceresinde **Klasörde göster**'e basın ya da satıra sağ tıklayın.
+
 ## İlk indirme {#ilk}
 
 1. Tarayıcıda dosyanın bağlantısını kopyalayın.

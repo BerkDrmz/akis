@@ -2,7 +2,8 @@ import type { ErrorCode } from "@/lib/engine";
 
 /** Rehberler: sorun giderme (P09) ve kullanım kılavuzu (P12). */
 export type HelpDoc = "sorun" | "kilavuz";
-export type HelpOpen = { doc: HelpDoc; topic: string | null };
+/** `heading`: konudaki `###` başlığı; verilirse yardım oraya kayar ve onu kısa süre vurgular. */
+export type HelpOpen = { doc: HelpDoc; topic: string | null; heading?: string };
 
 /** Rehberi herhangi bir yerden açar (App dinler). */
 const EVENT = "akis:sorun-giderme";

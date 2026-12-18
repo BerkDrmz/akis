@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ChevronRight, Search } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
@@ -18,7 +18,7 @@ const parsed: Partial<Record<HelpDoc, Guide>> = {};
 const getGuide = (doc: HelpDoc) => (parsed[doc] ??= parseGuide(SOURCES[doc]));
 
 /** Rehberdeki `akis:` eylemleri; `help-<konu>` sorun giderme rehberinin o konusunu açar. */
-export type HelpAction = "diagnose" | "logs" | "connections" | "network" | "general" | "clock" | "add" | "categories" | `help-${string}`;
+export type HelpAction = "diagnose" | "logs" | "connections" | "network" | "general" | "clock" | "add" | "categories" | "throttle" | "queue" | `help-${string}`;
 
 /** `onAction`: `akis:` eylemi ya da `#konu` (başında `#`). */
 function Text({ inl, onAction }: { inl: Inline[]; onAction: (a: string) => void }) {
@@ -54,7 +54,7 @@ export function Blocks({ blocks, onAction }: { blocks: Block[]; onAction: (a: st
           case "p":
             return <p key={k}><Text inl={b.inl} onAction={onAction} /></p>;
           case "h3":
-            return <h4 key={k} className="pt-1 text-13 font-semibold text-foreground">{b.text}</h4>;
+            return <h4 key={k} data-heading={b.text} className="-mx-1.5 scroll-mt-4 rounded-md px-1.5 pt-1 text-13 font-semibold text-foreground transition-colors duration-700">{b.text}</h4>;
           case "ul":
           case "ol": {
             const L = b.t === "ul" ? "ul" : "ol";
@@ -83,7 +83,7 @@ export function Blocks({ blocks, onAction }: { blocks: Block[]; onAction: (a: st
 }
 
 /** Sorun giderme rehberi (P09) ve kullanım kılavuzu (P12): solda konular ve arama, sağda seçili konu. */
-export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; topic: string | null; onClose: () => void; onAction: (a: HelpAction) => void }) {
+export function HelpDialog({ doc, topic, heading, onClose, onAction }: { doc: HelpDoc; topic: string | null; heading?: string; onClose: () => void; onAction: (a: HelpAction) => void }) {
   const guide = getGuide(doc);
   const [query, setQuery] = useState("");
   const [current, setCurrent] = useState(() => guide.topics.find((x) => x.id === topic)?.id ?? guide.topics[0].id);
@@ -96,6 +96,17 @@ export function HelpDialog({ doc, topic, onClose, onAction }: { doc: HelpDoc; to
     article.current?.scrollTo({ top: 0 });
   };
   const act = (a: string) => (a.startsWith("#") ? select(a.slice(1)) : onAction(a as HelpAction));
+
+  // ⌘K'dan bir tarif seçildiyse o başlığa kay ve kısa süre vurgula.
+  useEffect(() => {
+    if (!heading) return;
+    const el = [...(article.current?.querySelectorAll<HTMLElement>("[data-heading]") ?? [])].find((x) => x.dataset.heading === heading);
+    if (!el) return;
+    el.scrollIntoView({ block: "start" });
+    el.classList.add("bg-amber-500/15");
+    const id = window.setTimeout(() => el.classList.remove("bg-amber-500/15"), 1600);
+    return () => window.clearTimeout(id);
+  }, [heading]);
 
   return (
     <Dialog title={guide.title || t("Sorun giderme", "Troubleshooting")} onClose={onClose} className="max-w-3xl p-0" bare>
