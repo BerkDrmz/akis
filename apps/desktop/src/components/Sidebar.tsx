@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
-import { CheckCircle2, CircleDashed, Clock, Folder, Layers, ListOrdered, Pencil, Play, Plus, RefreshCw, Square, Tags } from "lucide-react";
+import { Fragment, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { CheckCircle2, ChevronRight, CircleDashed, Clock, Folder, Layers, ListOrdered, Pencil, Play, Plus, RefreshCw, Square, Tags } from "lucide-react";
 import { ICONS } from "@/components/add/parts";
 import { Button } from "@/components/ui/button";
 import type { Category, Queue } from "@/lib/engine";
@@ -25,9 +26,40 @@ type Props = {
   onDropToQueue: (q: Queue, ids: number[]) => void;
 };
 
+/** Boş kategoriler katlı mı açık mı; pencereler arasında ve yeniden açılışta hatırlanır. */
+const EMPTY_KEY = "akis.sidebar.emptyCategoriesOpen";
+
+function readOpen(): boolean {
+  try {
+    return localStorage.getItem(EMPTY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** Kategori ağacı (B04): Tümü / Bitmemiş / Bitmiş, kuyruklar ve kategoriler; her düğümde sayı. */
 export function Sidebar({ width, items, queues, categories, view, onView, onStartQueue, onStopQueue, onEditQueue, onEditCategories, onDropToQueue }: Props) {
   const count = (v: View) => items.reduce((n, it) => n + (inView(it, v, queues) ? 1 : 0), 0);
+  const [emptyOpen, setEmptyOpen] = useState(readOpen);
+  const toggleEmpty = () => {
+    const next = !emptyOpen;
+    setEmptyOpen(next);
+    try {
+      localStorage.setItem(EMPTY_KEY, next ? "1" : "0");
+    } catch {
+      /* saklanamazsa yalnızca bu oturumda geçerli */
+    }
+  };
+  // Boş kategoriler "Diğer kategoriler (N)" altında katlanır. Seçili boş kategori, bölüm katlıyken
+  // yukarıda görünür kalır; bölüm açıkken yerinde durur (tıklanınca satır imlecin altından kaymaz).
+  const catRows = categories.map((c) => ({ c, n: count({ kind: "category", id: c.id }) }));
+  const pinned = (id: string) => !emptyOpen && view.kind === "category" && view.id === id;
+  const shown = catRows.filter((r) => r.n > 0 || pinned(r.c.id));
+  const empty = catRows.filter((r) => r.n === 0 && !pinned(r.c.id));
+  const catNode = ({ c }: { c: Category }) => {
+    const Icon = ICONS[c.id] ?? Folder;
+    return <Fragment key={c.id}>{node({ kind: "category", id: c.id }, <Icon />, categoryName(c))}</Fragment>;
+  };
   const node = (v: View, icon: ReactNode, label: string, extra?: ReactNode, drop?: (ids: number[]) => void) => {
     const active = sameView(view, v);
     return (
@@ -140,12 +172,38 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
           <Tags />
         </Button>,
       )}
-      <ul className="grid gap-0.5">
-        {categories.map((c) => {
-          const Icon = ICONS[c.id] ?? Folder;
-          return node({ kind: "category", id: c.id }, <Icon />, categoryName(c));
-        })}
-      </ul>
+      <ul className="grid gap-0.5">{shown.map(catNode)}</ul>
+      {empty.length > 0 && (
+        <>
+          <button
+            type="button"
+            data-nav-item
+            aria-expanded={emptyOpen}
+            aria-controls={emptyOpen ? "akis-empty-categories" : undefined}
+            onClick={toggleEmpty}
+            className="mt-0.5 flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronRight className={cn("size-4 shrink-0 transition-transform duration-150", emptyOpen && "rotate-90")} aria-hidden />
+            <span className="min-w-0 flex-1 truncate">
+              {shown.length ? t(`Diğer kategoriler (${empty.length})`, `Other categories (${empty.length})`) : t(`Boş kategoriler (${empty.length})`, `Empty categories (${empty.length})`)}
+            </span>
+          </button>
+          <AnimatePresence initial={false}>
+            {emptyOpen && (
+              <motion.ul
+                id="akis-empty-categories"
+                className="grid gap-0.5 overflow-hidden"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.18, ease: [0.2, 0.9, 0.3, 1] }}
+              >
+                {empty.map(catNode)}
+              </motion.ul>
+            )}
+          </AnimatePresence>
+        </>
+      )}
     </nav>
   );
 }

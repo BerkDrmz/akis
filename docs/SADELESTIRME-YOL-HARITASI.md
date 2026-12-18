@@ -95,7 +95,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 - [ ] Dosya bilgisi ve toplu ekleme pencerelerinde **Ne zaman: Şimdi / Bu gece (02:00) / Saat seç…** seçeneği olsun; arkasında yine kuyruk zamanlaması çalışır.
 - [x] Alt şeritte hız düğmesi olsun: Sınırsız / 1 MB/sn / 5 MB/sn / Özel…; etkin bir sınır varsa düğme renklensin. (2026-12-18: `SpeedLimitButton`; genel sınırı değiştirir, saat pencereleri ve kota olduğu gibi kalır. Etkin sınır çekirdekteki gibi genel sınırla o saatin pencerelerinin en sıkısı; varsa düğme "En çok … MB/sn" yazar ve amber renklenir. "Saat pencereleri ve kota…" ayrıntılı pencereyi açar.)
 - [ ] Kuyruğun ▶ düğmesinin menüsünde "Bitince: hiçbir şey / uygulamadan çık / bilgisayarı uyut / kapat" seçilebilsin.
-- [ ] Kenar çubuğunda boş kategoriler katlansın ("Diğer kategoriler (9)").
+- [x] Kenar çubuğunda boş kategoriler katlansın ("Diğer kategoriler (9)"). (2026-12-18: indirmesi olmayan kategoriler "Diğer kategoriler (N)" altında katlı; hiçbirinde indirme yoksa "Boş kategoriler (N)". Açık/katlı durumu hatırlanır. Seçili boş kategori, bölüm katlıyken yukarıda görünür kalır; açıkken yerinde durur, tıklanınca satır kaymaz. Ekranda denendi.)
 - [x] Hata iletilerinde çözüm düğmesi olsun: HTTP reddinde "Bu siteye izin ver", 404'te "Yeni bağlantı yapıştır". (2026-12-18: hata kartında ve ekleme penceresinde "Bu siteye izin ver" yalnızca o siteye site kuralıyla izin verir, genel ayar kapalı kalır; `tests/site_http.rs`. 404'te kart zaten "Yeni bağlantı ver" sunuyordu.)
 
 ### Aşama 4: "Ne yapmak istiyorsun?" yardımı (2 gün)
