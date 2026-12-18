@@ -11,6 +11,11 @@ const PRESETS = [1 * MB, 5 * MB];
 
 type Choice = "none" | "custom" | number;
 
+/** Tam MB/sn değerler kısa yazılır ("1 MB/sn", "1,0 MB/sn" değil); ötekiler formatSpeed ile. */
+function limitText(bps: number): string {
+  return bps % MB === 0 ? `${bps / MB} ${t("MB/sn", "MB/s")}` : formatSpeed(bps);
+}
+
 function choiceOf(c: ThrottleConfig): Choice {
   if (!c.enabled || c.global_bps <= 0) return "none";
   return PRESETS.includes(c.global_bps) ? c.global_bps : "custom";
@@ -132,7 +137,7 @@ export function SpeedLimitButton({ refreshKey, onMore }: { refreshKey: unknown; 
     ? t("Sınırsız", "Unlimited")
     : limit.kind === "focus"
       ? t("Tek indirmeye öncelik", "One download first")
-      : t(`En çok ${formatSpeed(limit.bps)}`, `Up to ${formatSpeed(limit.bps)}`);
+      : t(`En çok ${limitText(limit.bps)}`, `Up to ${limitText(limit.bps)}`);
   const title = !limit
     ? t("Hız sınırı yok. Sınır koymak için tıklayın.", "No speed limit. Click to set one.")
     : limit.kind === "window"
@@ -192,7 +197,7 @@ export function SpeedLimitButton({ refreshKey, onMore }: { refreshKey: unknown; 
           >
             <h3 id={titleId} className="px-2 pt-1 pb-1.5 text-xs font-semibold">{t("Genel hız sınırı", "Global speed limit")}</h3>
             {option("none", t("Sınırsız", "Unlimited"), () => apply(0))}
-            {PRESETS.map((b) => option(b, formatSpeed(b), () => apply(b)))}
+            {PRESETS.map((b) => option(b, limitText(b), () => apply(b)))}
             <form
               className="flex items-center gap-1.5 px-2 py-1.5"
               onSubmit={(e) => {
@@ -218,7 +223,7 @@ export function SpeedLimitButton({ refreshKey, onMore }: { refreshKey: unknown; 
             </form>
             {limit?.kind === "window" && (
               <p className="px-2 pb-1 text-xs text-muted-foreground">
-                {t(`Şu an "${limit.name}" saat penceresi ${formatSpeed(limit.bps)} ile sınırlıyor.`, `The "${limit.name}" time window currently limits to ${formatSpeed(limit.bps)}.`)}
+                {t(`Şu an "${limit.name}" saat penceresi ${limitText(limit.bps)} ile sınırlıyor.`, `The "${limit.name}" time window currently limits to ${limitText(limit.bps)}.`)}
               </p>
             )}
             {error && <p role="alert" className="px-2 pb-1 text-xs text-destructive">{error}</p>}
