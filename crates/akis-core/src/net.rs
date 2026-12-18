@@ -449,6 +449,17 @@ pub(crate) fn ftp_tls(trusted: &[String]) -> Result<Arc<rustls::ClientConfig>, N
     Ok(Arc::new(cfg))
 }
 
+/// HTTP/3 (QUIC) için TLS ayarı (#1): HTTP ile aynı kökler ve sertifika sabitleme, ALPN `h3`.
+pub(crate) fn quic_tls(trusted: &[String]) -> Result<rustls::ClientConfig, NetError> {
+    let mut cfg = if trusted.is_empty() {
+        tls::standard()
+    } else {
+        tls::config(trusted, None)?
+    };
+    cfg.alpn_protocols = vec![b"h3".to_vec()];
+    Ok(cfg)
+}
+
 /// FTPS sertifikasını görmek için: olağan doğrulama, sunulan sertifika `seen`e yazılır.
 pub(crate) fn ftp_tls_seen(seen: Seen) -> Result<Arc<rustls::ClientConfig>, NetError> {
     let mut cfg = tls::config(&[], Some(seen))?;

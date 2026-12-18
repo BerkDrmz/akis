@@ -135,6 +135,8 @@ In the [Connections and site rules](akis:connections) window:
 - **Site rules**: the number of connections, browser identity, request headers, or proxy for a site. Order matters: put the narrow rule above the broad one.
 - **When the same link is added again**: ask, open / resume the existing one, download a new copy, or replace the old one.
 
+If a server says it supports HTTP/3, Akış tries it on the next download; if that fails, it goes back to HTTP/2 by itself. When a proxy or network adapter is selected, HTTP/3 is not used, so traffic always takes the path you chose.
+
 For proxy and DNS, see [Network settings](akis:network).
 
 ## Sites that require sign-in {#giris}

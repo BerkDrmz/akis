@@ -27,7 +27,7 @@ Bir segment kısaltıldığında sahibine ait istek zaten `bytes=a-b` ile gönde
 
 ## Taşıma (`akis_core::transport`)
 
-- `reqwest` (hyper tabanlı) + `rustls`; HTTP/1.1 ve HTTP/2 ALPN ile seçilir. HTTP/3 (`quinn` + `h3`) M4'te.
+- `reqwest` (hyper tabanlı) + `rustls`; HTTP/1.1 ve HTTP/2 ALPN ile seçilir. HTTP/3 `quinn` + `h3` ile (`manager/http3.rs`): sunucu `Alt-Svc` ile aynı portta `h3` bildirdiyse yoklama ve parça istekleri tek QUIC bağlantısında ayrı akışlarla gider, yanıt `reqwest::Response`'a çevrilir; hata ya da yönlendirmede istek TCP'den yinelenir. Proxy ya da bağdaştırıcı seçiliyse kullanılmaz.
 - Sunucu profili (bağlantı sınırı, TTFB, protokol, range desteği) `state` içinde saklanır; 10 dakikada sönümlenir.
 - `429` / `503` ve `Retry-After` uyulur; site başına üstel geri çekilme.
 - Şifresiz `http://` ve HTTPS'ten HTTP'ye yönlendirme **varsayılan kapalı** (ürün kararı); açıldığında indirme kaydında işaretlenir.

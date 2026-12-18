@@ -163,6 +163,9 @@ pub struct DownloadOptions {
     pub report: Arc<Mutex<RunReport>>,
     /// C11 canlı hız sınırlayıcı (0 = sınırsız; çalışma sırasında anlık güncellenebilir).
     pub limiter: Option<Arc<crate::manager::throttle::TokenBucket>>,
+    /// Önce HTTP/3 (QUIC) denensin (#1): sunucu daha önce `Alt-Svc` ile aynı portta `h3`
+    /// bildirdi. Proxy ya da bağdaştırıcı seçiliyse yok sayılır; olmazsa TCP'ye düşülür.
+    pub http3: bool,
 }
 
 /// Bir çalışmanın öğrettikleri (§4.2 sunucu profili, aynalar).
@@ -190,6 +193,10 @@ pub struct RunReport {
     pub cdn: Option<String>,
     /// RFC 7838 `Alt-Svc` yanıt başlığı (#1 HTTP/2 & HTTP/3 keşfi).
     pub alt_svc: Option<String>,
+    /// HTTP/3 denendi ama bağlanamadı ya da bağlantı bozuldu; indirme TCP'den sürdü (#1).
+    pub h3_failed: bool,
+    /// HTTP/3 hatasının açıklaması (günlük için).
+    pub h3_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -225,7 +232,95 @@ impl DownloadOptions {
             ftp_active: false,
             report: Arc::default(),
             limiter: None,
+            http3: false,
         }
+    }
+}
+
+/// İndirmenin istemcisi: TCP (HTTP/2, 1.1) ve kurulduysa dosyanın sunucusuna HTTP/3 (#1).
+/// `Deref` her zamanki TCP istemcisini verir; HTTP/3'ü kullanabilecek istekler [`Http::req`] ile.
+#[derive(Clone)]
+pub(crate) struct Http {
+    tcp: reqwest::Client,
+    h3: Option<crate::manager::http3::H3>,
+}
+
+impl From<reqwest::Client> for Http {
+    fn from(tcp: reqwest::Client) -> Self {
+        Self { tcp, h3: None }
+    }
+}
+
+impl std::ops::Deref for Http {
+    type Target = reqwest::Client;
+    fn deref(&self) -> &reqwest::Client {
+        &self.tcp
+    }
+}
+
+impl Http {
+    /// Aynı HTTP/3 bağlantısıyla başka bir TCP istemcisi (işçinin kendi TCP bağlantısı).
+    fn with_tcp(&self, tcp: reqwest::Client) -> Self {
+        Self {
+            tcp,
+            h3: self.h3.clone(),
+        }
+    }
+
+    /// `GET` isteği: dosyanın sunucusuna HTTP/3 kuruluysa oradan, değilse TCP'den.
+    pub(crate) fn req(&self, url: reqwest::Url) -> Req {
+        Req {
+            tcp: self.tcp.clone(),
+            h3: self.h3.clone(),
+            url,
+            headers: header::HeaderMap::new(),
+        }
+    }
+}
+
+/// [`Http::req`] ile kurulan istek.
+pub(crate) struct Req {
+    tcp: reqwest::Client,
+    h3: Option<crate::manager::http3::H3>,
+    url: reqwest::Url,
+    headers: header::HeaderMap,
+}
+
+impl Req {
+    /// Geçersiz ad ya da değer atlanır.
+    pub(crate) fn header<K, V>(mut self, k: K, v: V) -> Self
+    where
+        header::HeaderName: TryFrom<K>,
+        header::HeaderValue: TryFrom<V>,
+    {
+        if let (Ok(k), Ok(v)) = (
+            header::HeaderName::try_from(k),
+            header::HeaderValue::try_from(v),
+        ) {
+            self.headers.append(k, v);
+        }
+        self
+    }
+
+    pub(crate) fn headers(mut self, headers: &[(String, String)]) -> Self {
+        for (k, v) in headers {
+            self = self.header(k.as_str(), v.as_str());
+        }
+        self
+    }
+
+    /// HTTP/3 hata verir ya da sunucu yönlendirirse istek TCP'den yinelenir ve indirmenin geri
+    /// kalanı TCP'den sürer.
+    pub(crate) async fn send(self) -> Result<reqwest::Response, reqwest::Error> {
+        if let Some(h3) = self.h3.as_ref().filter(|h| h.serves(&self.url)) {
+            match h3.get(&self.url, self.headers.clone()).await {
+                // Yönlendirmeyi TCP istemcisi kendi kurallarıyla (HTTPS dışı, yerel ağ) izler.
+                Ok(r) if r.status().is_redirection() => h3.give_up(None),
+                Ok(r) => return Ok(r),
+                Err(e) => h3.give_up(Some(&e)),
+            }
+        }
+        self.tcp.get(self.url).headers(self.headers).send().await
     }
 }
 
@@ -559,11 +654,14 @@ pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> 
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
         .map_err(net_error)?;
     let t0 = Instant::now();
-    let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers, 0))
-        .await
-        .map_err(|_| {
-            DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
-        })??;
+    let p = tokio::time::timeout(
+        INSPECT_TIMEOUT,
+        probe(&Http::from(http.clone()), &url, &opts.headers, 0),
+    )
+    .await
+    .map_err(|_| {
+        DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+    })??;
     let ttfb_ms = t0.elapsed().as_millis() as u64;
     let name = opts
         .name
@@ -637,11 +735,14 @@ pub async fn check_remote_change(
     let (etag, last_modified, size) = if status == reqwest::StatusCode::METHOD_NOT_ALLOWED
         || status == reqwest::StatusCode::NOT_IMPLEMENTED
     {
-        let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers, 0))
-            .await
-            .map_err(|_| {
-                DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
-            })??;
+        let p = tokio::time::timeout(
+            INSPECT_TIMEOUT,
+            probe(&Http::from(http.clone()), &url, &opts.headers, 0),
+        )
+        .await
+        .map_err(|_| {
+            DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+        })??;
         (p.etag, p.last_modified, p.size)
     } else if status.is_success() {
         let h = resp.headers();
@@ -724,6 +825,38 @@ pub(crate) fn claim_part(dir: &Path, wanted: &str) -> Result<(String, PartFile),
     Err(std::io::Error::other("bu adla süren çok fazla indirme var").into())
 }
 
+/// HTTP/3 bağlantısı kurmayı dener (#1). Proxy ya da bağdaştırıcı seçiliyse hiç denenmez (QUIC
+/// onları atlardı); kurulamazsa `None` ve rapora hata yazılır, indirme TCP'den yapılır.
+async fn try_http3(
+    opts: &DownloadOptions,
+    url: &reqwest::Url,
+) -> Option<crate::manager::http3::H3> {
+    let host = url.host_str()?.to_string();
+    let network = opts.network.clone();
+    let ok = tokio::task::spawn_blocking(move || crate::manager::http3::allowed(&network, &host))
+        .await
+        .unwrap_or(false);
+    if !ok || url.scheme() != "https" {
+        return None;
+    }
+    match crate::manager::http3::connect(
+        &opts.network,
+        url,
+        &opts.trusted_certs,
+        opts.report.clone(),
+    )
+    .await
+    {
+        Ok(h3) => Some(h3),
+        Err(e) => {
+            let mut r = opts.report.lock().unwrap();
+            r.h3_failed = true;
+            r.h3_error = Some(e);
+            None
+        }
+    }
+}
+
 /// `<ad>.akis.part.json` yolu.
 pub fn state_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}{}", storage::PART_SUFFIX))
@@ -743,10 +876,14 @@ pub async fn run(
         return crate::ftp::run(opts, progress, cancel).await;
     }
     let url = check_scheme(&opts.url, opts.allow_insecure_http)?;
-    let http = opts
-        .network
-        .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
-        .map_err(net_error)?;
+    let mut http = Http::from(
+        opts.network
+            .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
+            .map_err(net_error)?,
+    );
+    if opts.http3 {
+        http.h3 = try_http3(&opts, &url).await;
+    }
     let t0 = Instant::now();
     let mut probe = with_retry(&cancel, &opts.report, || {
         probe(&http, &url, &opts.headers, PROBE_HEAD)
@@ -1098,7 +1235,7 @@ pub async fn check_new_link(
         .network
         .client_with(opts.allow_insecure_http, &opts.trusted_certs, None)
         .map_err(net_error)?;
-    let p = probe(&http, &url, &opts.headers, 0).await?;
+    let p = probe(&Http::from(http.clone()), &url, &opts.headers, 0).await?;
     if p.is_html() {
         return Err(DownloadError::Refused(
             "Bu adres dosya yerine bir web sayfası gönderiyor (giriş veya bekleme sayfası olabilir)."
@@ -1293,13 +1430,15 @@ pub(crate) fn total_from_headers(h: &header::HeaderMap) -> Option<u64> {
 }
 
 async fn probe(
-    http: &reqwest::Client,
+    http: &Http,
     url: &reqwest::Url,
     headers: &[(String, String)],
     head: u64,
 ) -> Result<Probe, DownloadError> {
     let range = format!("bytes=0-{}", head.saturating_sub(1));
-    let resp = apply_headers(http.get(url.clone()), headers)
+    let resp = http
+        .req(url.clone())
+        .headers(headers)
         .header(header::RANGE, range)
         .send()
         .await?;
@@ -1650,7 +1789,7 @@ async fn check_mirrors(
 struct Ctx {
     /// Yoklamanın getirdiği dosya başı (`[0, n)` yanıtı); ilk işçi yeni istek açmadan okur.
     head: Arc<Mutex<Option<(reqwest::Response, u64)>>>,
-    http: reqwest::Client,
+    http: Http,
     allow_insecure_http: bool,
     network: Network,
     trusted_certs: Vec<String>,
@@ -1995,7 +2134,7 @@ fn spawn_worker(
                 ctx.network
                     .client_with(ctx.allow_insecure_http, &ctx.trusted_certs, None)
             {
-                ctx.http = c;
+                ctx.http = ctx.http.with_tcp(c);
             }
         }
         worker(ctx, i, first).await
@@ -2150,7 +2289,7 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment) -> Result<(), Fail> {
     let resp = if let Some((resp, _)) = head {
         resp
     } else {
-        let mut rb = apply_headers(ctx.http.get(src.url.clone()), &src.headers).header(
+        let mut rb = ctx.http.req(src.url.clone()).headers(&src.headers).header(
             header::RANGE,
             format!("bytes={}-{}", asg.start, asg.end - 1),
         );

@@ -135,6 +135,8 @@ Yeni kategoriyi dosya bilgisi penceresinden de ekleyebilirsiniz.
 - **Site kuralları**: bir site için bağlantı sayısı, tarayıcı kimliği, istek başlıkları ya da proxy. Sıra önemlidir: dar kuralı genişin üstüne koyun.
 - **Aynı bağlantı yeniden eklenince**: sor, var olanı aç / sürdür, yeni kopya ya da eskisinin yerine indir.
 
+Sunucu HTTP/3 desteklediğini bildirirse Akış sonraki indirmede onu dener; olmazsa kendiliğinden HTTP/2'ye döner. Proxy ya da bağdaştırıcı seçiliyse HTTP/3 kullanılmaz, trafik her zaman seçtiğiniz yoldan gider.
+
 Proxy ve DNS için [Ağ ayarları](akis:network).
 
 ## Giriş isteyen siteler {#giris}

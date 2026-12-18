@@ -9,6 +9,9 @@ use url::Url;
 use super::{Manager, ManagerError, now_ms};
 
 const HOST_PROTOCOLS_KEY: &str = "host_protocols";
+/// HTTP/3 hatasından sonra bu süre HTTP/2'de kalınır; sonra yeniden denenir (geçici UDP
+/// engeli sunucuyu kalıcı olarak HTTP/3'ten düşürmesin).
+const H3_RETRY_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -34,6 +37,41 @@ pub struct HostProtocolProfile {
     pub alt_svc: Vec<AltSvcEntry>,
     pub h3_failures: u32,
     pub updated_at: i64,
+    /// Son HTTP/3 hatasının zamanı (ms).
+    #[serde(default)]
+    pub h3_failed_at: Option<i64>,
+}
+
+impl HostProtocolProfile {
+    /// Bu adrese HTTP/3 ile gidilebilir mi (#1): sunucu aynı ad ve portta `h3` bildirdi, bildirimin
+    /// süresi (`ma`) dolmadı ve son 24 saatte HTTP/3 hatası olmadı. Başka ad ya da porta işaret
+    /// eden `Alt-Svc` kullanılmaz (istek başka bir yere gitmesin).
+    pub fn http3_for(&self, url: &Url, now: i64) -> bool {
+        if self.preferred != HttpProtocol::Http3 || url.scheme() != "https" {
+            return false;
+        }
+        if self
+            .h3_failed_at
+            .is_some_and(|t| now.saturating_sub(t) < H3_RETRY_AFTER_MS)
+        {
+            return false;
+        }
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        let port = url.port_or_known_default().unwrap_or(443);
+        self.alt_svc.iter().any(|e| {
+            e.alpn == "h3"
+                && e.port == port
+                && e.host
+                    .as_deref()
+                    .is_none_or(|h| h.eq_ignore_ascii_case(host))
+                && self
+                    .updated_at
+                    .saturating_add((e.max_age_secs as i64).saturating_mul(1000))
+                    >= now
+        })
+    }
 }
 
 /// RFC 7838 `Alt-Svc` başlığını ayrıştırır (ör. `h3=":443"; ma=86400, h2="alt.ornek:8443"; ma=3600`).
@@ -94,6 +132,13 @@ fn advertised_best_protocol(entries: &[AltSvcEntry], fallback: HttpProtocol) -> 
 }
 
 impl Manager {
+    /// Bu adres için indirme HTTP/3 ile denensin mi (#1; bkz. [`HostProtocolProfile::http3_for`]).
+    pub fn http3_for(&self, url: &Url) -> bool {
+        url.host_str()
+            .and_then(|h| self.host_protocols().remove(&h.to_ascii_lowercase()))
+            .is_some_and(|p| p.http3_for(url, now_ms()))
+    }
+
     /// Öğrenilmiş tüm sunucu protokol profillerini döner.
     pub fn host_protocols(&self) -> HashMap<String, HostProtocolProfile> {
         self.store
@@ -112,10 +157,25 @@ impl Manager {
     ) -> Result<HostProtocolProfile, ManagerError> {
         let key = host.trim().to_ascii_lowercase();
         let mut map = self.host_protocols();
-        let prev_failures = map.get(&key).map(|p| p.h3_failures).unwrap_or(0);
-        let alt_svc = alt_svc_header.map(parse_alt_svc).unwrap_or_default();
+        let prev = map.get(&key);
+        let mut failures = prev.map(|p| p.h3_failures).unwrap_or(0);
+        let mut failed_at = prev.and_then(|p| p.h3_failed_at);
+        let mut alt_svc = alt_svc_header.map(parse_alt_svc).unwrap_or_default();
+        if negotiated == HttpProtocol::Http3 {
+            // HTTP/3 çalıştı: eski hatalar silinir. Sunucu HTTP/3 yanıtında `Alt-Svc`'yi
+            // yinelemiyorsa öğrenilen bildirim korunur.
+            failures = 0;
+            failed_at = None;
+            if alt_svc.is_empty()
+                && let Some(p) = prev
+            {
+                alt_svc = p.alt_svc.clone();
+            }
+        }
+        let now = now_ms();
         let mut preferred = advertised_best_protocol(&alt_svc, negotiated);
-        if preferred == HttpProtocol::Http3 && prev_failures > 0 {
+        let recent_failure = failed_at.is_none_or(|t| now.saturating_sub(t) < H3_RETRY_AFTER_MS);
+        if preferred == HttpProtocol::Http3 && failures > 0 && recent_failure {
             preferred = HttpProtocol::Http2;
         }
         let prof = HostProtocolProfile {
@@ -123,8 +183,9 @@ impl Manager {
             negotiated,
             preferred,
             alt_svc,
-            h3_failures: prev_failures,
-            updated_at: now_ms(),
+            h3_failures: failures,
+            updated_at: now,
+            h3_failed_at: failed_at,
         };
         map.insert(key, prof.clone());
         self.store.set_setting(HOST_PROTOCOLS_KEY, &map)?;
@@ -142,6 +203,7 @@ impl Manager {
             return Ok(None);
         };
         prof.h3_failures = prof.h3_failures.saturating_add(1);
+        prof.h3_failed_at = Some(now_ms());
         if prof.preferred == HttpProtocol::Http3 {
             prof.preferred = match prof.negotiated {
                 HttpProtocol::Http2 => HttpProtocol::Http2,

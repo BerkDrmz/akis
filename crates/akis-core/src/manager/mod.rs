@@ -40,6 +40,7 @@ mod preview;
 pub mod priority;
 pub mod protocol_cache;
 pub mod protocols;
+pub(crate) mod http3;
 pub(crate) mod sftp;
 mod queues;
 pub mod remote;
@@ -1287,6 +1288,8 @@ impl Manager {
         // Sunucu bu sayıyı daha önce sınır görmeden kaldırdıysa kademe basamaksız çıkar. İlk kez
         // görülen sunucuda 4 → 8 → 16 basamakları korunur: aradaki bir sınırda IP engeli olmasın.
         opts.ramp_jump = proven.is_some_and(|n| n >= opts.connections);
+        // Sunucu aynı portta `h3` bildirdiyse önce HTTP/3 denenir (#1).
+        opts.http3 = self.http3_for(&url);
         opts
     }
 
@@ -1595,6 +1598,10 @@ impl Manager {
                 "HTTP/2" => protocol_cache::HttpProtocol::Http2,
                 _ => protocol_cache::HttpProtocol::Http1,
             };
+            // HTTP/3 olmadıysa sunucu bir süre yalnızca TCP'den denenir (#1).
+            if r.h3_failed {
+                let _ = self.record_h3_failure(host);
+            }
             let _ = self.record_host_protocol(host, negotiated, r.alt_svc.as_deref());
         }
         p.ranges = r.ranges.or(p.ranges);

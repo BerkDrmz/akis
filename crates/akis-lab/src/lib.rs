@@ -2,6 +2,7 @@
 //! MDM'in benchmark senaryolarını (hız, gecikme, yavaş bağlantı, bağlantı sınırı, kopma) üretir.
 
 pub mod ftp;
+pub mod h3;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -154,8 +155,27 @@ pub async fn start_tls(body: Vec<u8>, faults: Faults) -> Lab {
     lab
 }
 
+/// `start_tls` gibi, ama verilen portta (aynı numaralı UDP portundaki HTTP/3 sunucusuna
+/// `Alt-Svc` ile işaret etmek için). Port doluysa `None`.
+pub async fn start_tls_at(body: Vec<u8>, faults: Faults, port: u16) -> Option<Lab> {
+    let listener = TcpListener::bind(("127.0.0.1", port)).await.ok()?;
+    let (acceptor, der) = self_signed_acceptor();
+    let mut lab = launch_on(listener, body, faults, Some(acceptor)).await;
+    lab.cert_der = der;
+    Some(lab)
+}
+
 async fn launch(body: Vec<u8>, faults: Faults, tls: Option<tokio_rustls::TlsAcceptor>) -> Lab {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    launch_on(listener, body, faults, tls).await
+}
+
+async fn launch_on(
+    listener: TcpListener,
+    body: Vec<u8>,
+    faults: Faults,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+) -> Lab {
     let addr = listener.local_addr().unwrap();
     let sent = Arc::new(AtomicU64::new(0));
     let connections = Arc::new(AtomicUsize::new(0));

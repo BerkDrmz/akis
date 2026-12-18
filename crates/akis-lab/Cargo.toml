@@ -10,3 +10,9 @@ tokio.workspace = true
 rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+# HTTP/3 test sunucusu (yalnızca 127.0.0.1 UDP).
+quinn = { version = "0.11", default-features = false, features = ["rustls-ring", "runtime-tokio"] }
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+http = "1"
+bytes = "1"
