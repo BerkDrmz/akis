@@ -44,16 +44,18 @@ export async function advancedInUse(): Promise<Set<AdvancedFeature>> {
   const [torrents, rss, auto, remote, pipeline, plug, syncStatus] = await Promise.all([
     ok(engine.torrentList()),
     ok(engine.torrentRssState()),
-    ok(engine.automationStatus()),
-    ok(engine.remoteStatus()),
+    // automationStatus değil: o jetonları anahtar zincirinden okur, yoksa üretip yazar; açılışta
+    // macOS erişim sorusu çıkarır ve yeni kurulumda gereksiz sır yaratırdı.
+    ok(engine.automationInUse()),
+    ok(engine.remoteInUse()), // remoteStatus değil: o da sunucu anahtarını anahtar zincirinden okur
     ok(engine.pipelineState()),
     ok(pluginsApi.snapshot()),
     ok(syncApi.status()),
   ]);
   const used = new Set<AdvancedFeature>();
   if ((torrents?.length ?? 0) > 0 || (rss?.feeds.length ?? 0) > 0) used.add("torrent");
-  if (auto?.api.enabled || auto?.aria2.enabled) used.add("automation");
-  if (remote && (remote.config.enabled || remote.devices.length > 0 || remote.peers.length > 0)) used.add("remote");
+  if (auto) used.add("automation");
+  if (remote) used.add("remote");
   if (pipeline && (pipeline.rules.length > 0 || pipeline.channels.length > 0 || pipeline.antivirus.enabled)) used.add("pipeline");
   if ((plug?.installed.length ?? 0) > 0) used.add("plugins");
   if (syncStatus && (syncStatus.last_exported_at > 0 || syncStatus.last_applied_at > 0)) used.add("sync");

@@ -141,9 +141,21 @@ pub fn restore(app: &AppHandle, m: Mgr) {
     }
 }
 
+// async: jeton ve aria2 sırrı anahtar zincirinden okunur (yoksa yazılır). macOS erişim sorusu
+// cevap beklerken eşzamanlı komut ana iş parçacığını, yani bütün pencereyi dondururdu.
 #[tauri::command]
-pub fn automation_status(m: State<'_, Mgr>, st: State<'_, AutomationState>) -> AutomationStatus {
-    st.snapshot(&m)
+pub async fn automation_status(
+    m: State<'_, Mgr>,
+    st: State<'_, AutomationState>,
+) -> Result<AutomationStatus, String> {
+    Ok(st.snapshot(&m))
+}
+
+/// API ya da aria2 arayüzü açık mı (Sadeleştirme Aşama 5, "kullanılan gelişmiş özellik").
+/// Yalnızca ayarları okur; açılışta anahtar zincirine dokunmaz, jeton üretmez.
+#[tauri::command]
+pub fn automation_in_use(m: State<'_, Mgr>) -> bool {
+    m.automation_api_config().enabled || m.aria2_config().enabled
 }
 
 #[tauri::command]

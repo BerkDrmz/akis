@@ -1353,6 +1353,8 @@ export const engine = {
   torrentRssDeleteRule: (id: string) => invoke<RssState>("torrent_rss_delete_rule", { id }),
   torrentRssPoll: () => invoke<RssPollSummary>("torrent_rss_poll"),
   automationStatus: () => invoke<AutomationStatus>("automation_status"),
+  /** Yalnızca ayarlara bakar; anahtar zincirine dokunmaz (açılışta güvenli). */
+  automationInUse: () => invoke<boolean>("automation_in_use"),
   automationSetApi: (config: AutomationApiConfig) => invoke<AutomationStatus>("automation_set_api", { config }),
   automationRotateApiToken: () => invoke<AutomationStatus>("automation_rotate_api_token"),
   automationSetAria2: (config: Aria2Config) => invoke<AutomationStatus>("automation_set_aria2", { config }),
@@ -1395,6 +1397,8 @@ export const engine = {
   galleryStop: (id: number) => invoke<boolean>("gallery_stop", { id }),
   galleryRemove: (id: number) => invoke<boolean>("gallery_remove", { id }),
   remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+  /** Yalnızca ayarlara bakar; anahtar zincirine dokunmaz (açılışta güvenli). */
+  remoteInUse: () => invoke<boolean>("remote_in_use"),
   remoteSetConfig: (config: RemoteConfig) => invoke<RemoteStatus>("remote_set_config", { config }),
   remoteGenerateCode: (hostHint?: string | null) =>
     invoke<PairingCodeInfo>("remote_generate_code", { hostHint: hostHint ?? null }),

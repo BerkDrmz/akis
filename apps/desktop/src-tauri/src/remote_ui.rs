@@ -59,8 +59,22 @@ pub fn restore(app: &AppHandle, m: Mgr) {
 }
 
 #[tauri::command]
-pub fn remote_status(m: State<'_, Mgr>, rt: State<'_, RemoteRuntime>) -> RemoteStatus {
-    build_status(&m, &rt)
+pub async fn remote_status(
+    m: State<'_, Mgr>,
+    rt: State<'_, RemoteRuntime>,
+) -> Result<RemoteStatus, String> {
+    // async: parmak izi için sunucu anahtarı anahtar zincirinden okunur (yoksa üretilip yazılır);
+    // macOS erişim sorusu beklerken eşzamanlı komut bütün pencereyi dondururdu.
+    Ok(build_status(&m, &rt))
+}
+
+/// Uzaktan kontrol kullanılıyor mu (Sadeleştirme Aşama 5). Yalnızca ayarları okur; anahtar
+/// zincirine dokunmaz, sertifika üretmez.
+#[tauri::command]
+pub fn remote_in_use(m: State<'_, Mgr>) -> bool {
+    m.remote_config().enabled
+        || !m.list_paired_devices().is_empty()
+        || !m.list_remote_peers().is_empty()
 }
 
 #[tauri::command]
