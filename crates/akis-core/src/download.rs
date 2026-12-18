@@ -543,6 +543,9 @@ pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Tek bir küçük istekle (`Range: bytes=0-0`) dosyanın adını, boyutunu ve türünü öğrenir.
 /// Gövde okunmaz; yeniden deneme yapılmaz.
 pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> {
+    if url::Url::parse(&opts.url).is_ok_and(|u| crate::manager::sftp::is_sftp(u.scheme())) {
+        return crate::manager::sftp::inspect(opts).await;
+    }
     if url::Url::parse(&opts.url).is_ok_and(|u| crate::ftp::is_ftp(u.scheme())) {
         return tokio::time::timeout(INSPECT_TIMEOUT, crate::ftp::inspect(opts))
             .await
@@ -587,6 +590,13 @@ pub async fn check_remote_change(
     opts: &DownloadOptions,
     prev: &SyncStamp,
 ) -> Result<RemoteChange, DownloadError> {
+    if url::Url::parse(&opts.url).is_ok_and(|u| crate::manager::sftp::is_sftp(u.scheme())) {
+        return Ok(if crate::manager::sftp::changed(opts, prev.size).await? {
+            RemoteChange::Changed
+        } else {
+            RemoteChange::Unchanged
+        });
+    }
     if url::Url::parse(&opts.url).is_ok_and(|u| crate::ftp::is_ftp(u.scheme())) {
         let info = tokio::time::timeout(INSPECT_TIMEOUT, crate::ftp::inspect(opts))
             .await
@@ -726,6 +736,9 @@ pub async fn run(
     progress: Option<watch::Sender<Progress>>,
     cancel: Arc<AtomicBool>,
 ) -> Result<Outcome, DownloadError> {
+    if url::Url::parse(&opts.url).is_ok_and(|u| crate::manager::sftp::is_sftp(u.scheme())) {
+        return crate::manager::sftp::run(opts, progress, cancel).await;
+    }
     if url::Url::parse(&opts.url).is_ok_and(|u| crate::ftp::is_ftp(u.scheme())) {
         return crate::ftp::run(opts, progress, cancel).await;
     }

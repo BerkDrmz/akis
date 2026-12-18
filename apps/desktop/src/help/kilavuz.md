@@ -147,6 +147,8 @@ Sunucu kullanıcı adı ve parola isterse Akış sorar; dosya bilgisi penceresin
 
 Çerez isteyen siteler için indirmenin ayarlarında **İstek başlıkları**'na `Cookie:` satırı eklenebilir.
 
+**SFTP sunucuları** (`sftp://kullanıcı@sunucu/yol/dosya`): Akış bilgisayarınızdaki OpenSSH'ı kullanır ve yalnızca SSH anahtarıyla giriş yapar (ssh-agent ya da `~/.ssh` altındaki anahtar); parola sorulmaz. Güvenlik için yalnızca daha önce tanıdığınız sunuculara bağlanır: ilk kez bağlanacaksanız Terminal'de bir kez `ssh kullanıcı@sunucu` yazıp sunucu anahtarını doğrulayın. Duraklatılan indirme kaldığı yerden sürer.
+
 ## Menü çubuğunda çalışma {#arka-plan}
 
 [Genel ayarlar](akis:general) → **Başlangıç ve pencere**:

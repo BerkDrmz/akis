@@ -321,11 +321,12 @@ fn webdav_names_are_decoded() {
 }
 
 #[test]
-fn sftp_and_smb_links_explain_what_to_do() {
+fn scp_and_smb_links_explain_what_to_do() {
+    // sftp:// artık iner (tests/sftp_local.rs); scp:// için sftp:// önerilir.
     let d = dir("sftp");
     let m = manager(&d);
     for (url, want) in [
-        ("sftp://sunucu/dosya.bin", "SFTP"),
+        ("scp://sunucu/dosya.bin", "sftp://"),
         ("smb://sunucu/paylasim/dosya.bin", "SMB"),
     ] {
         let e = m

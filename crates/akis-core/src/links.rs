@@ -143,7 +143,7 @@ pub fn classify(link: &str) -> Result<String, Unsupported> {
         Ok(u)
             if matches!(
                 u.scheme(),
-                "http" | "https" | "ftp" | "ftps" | "ftpes" | "dav" | "davs" | "s3"
+                "http" | "https" | "ftp" | "ftps" | "ftpes" | "dav" | "davs" | "s3" | "sftp"
             ) && u.host_str().is_some_and(|h| !h.is_empty()) =>
         {
             Ok(u.to_string())

@@ -60,6 +60,8 @@ macOS Keychain, Windows Credential Manager, Linux Secret Service (`keyring` crat
 
 yt-dlp, ffmpeg, gallery-dl, 7-Zip yalnızca imza veya imzalı özet listesiyle doğrulanarak kurulur ve güncellenir; sabit yoldan, ayrı çalışma klasöründe, sınırlı ortam değişkenleriyle çalışır.
 
+SFTP için sistemin OpenSSH `sftp` istemcisi kabuksuz, temizlenmiş ortamla (yalnızca `PATH`, `HOME`, `USER`, `SSH_AUTH_SOCK` ve Windows karşılıkları) çalışır: `BatchMode=yes` (parola sorulmaz, adresteki parola reddedilir), `StrictHostKeyChecking=yes` (bilinmeyen ya da değişmiş sunucu anahtarı kabul edilmez, `known_hosts`'a yazılmaz), sunucu adından önce `--`; kullanıcı ve sunucu adı `-` ile başlayamaz, uzak yol toplu komut dilinde kaçırılır.
+
 ## Tedarik zinciri
 
 `cargo-auditable`, CycloneDX SBOM, `cargo-deny`, imzalı sürümler. Ayrıştırıcılar için `cargo-fuzz` hedefleri (HTML, ZIP dizini, arşiv, torrent, Metalink, HLS, aria2 RPC, Click'n'Load, yt-dlp JSON, imza, dosya adı).

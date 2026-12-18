@@ -147,6 +147,8 @@ If a server asks for a username and password, Akış asks you; the file info win
 
 For sites that need cookies, you can add a `Cookie:` line under **Request headers** in the download's settings.
 
+**SFTP servers** (`sftp://user@server/path/file`): Akış uses your computer's OpenSSH and signs in only with an SSH key (ssh-agent or a key under `~/.ssh`); it never asks for a password. For safety it only connects to servers you already know: before the first connection, run `ssh user@server` once in Terminal and verify the server key. A paused download resumes where it left off.
+
 ## Running in the menu bar {#arka-plan}
 
 [General settings](akis:general) → **Startup and window**:

@@ -11,7 +11,7 @@ apps/desktop (Tauri 2)
         │  Tauri IPC (invoke / event)
 crates/akis-core  ← iş mantığının tamamı, UI'den bağımsız
  ├─ planner     saf segment planlayıcı (I/O yok, proptest ile test)
- ├─ transport   HTTP/1.1 + HTTP/2 (reqwest/hyper, rustls), FTP/FTPS; WebDAV ve S3 (imzalı adres) HTTP üstünden (`manager/cloud.rs`); ileride h3, SFTP
+ ├─ transport   HTTP/1.1 + HTTP/2 (reqwest/hyper, rustls), FTP/FTPS; WebDAV ve S3 (imzalı adres) HTTP üstünden (`manager/cloud.rs`); SFTP sistemin OpenSSH istemcisiyle (`manager/sftp.rs`); ileride h3
  ├─ storage     .akis.part dosyası, konumlu yazma, önceden ayırma, atomik yayımlama
  ├─ integrity   SHA-256 akışı, beklenen özet, sunucu özetleri
  ├─ state       SQLite (WAL) durum deposu ve olay günlüğü

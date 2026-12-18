@@ -40,6 +40,7 @@ mod preview;
 pub mod priority;
 pub mod protocol_cache;
 pub mod protocols;
+pub(crate) mod sftp;
 mod queues;
 pub mod remote;
 mod remote_cert;
@@ -847,9 +848,13 @@ impl Manager {
             s if crate::ftp::is_ftp(s) && url.host_str().is_some_and(|h| !h.is_empty()) => {
                 Ok(url.into())
             }
-            "sftp" | "scp" => Err(ManagerError::Refused(
-                "SFTP henüz desteklenmiyor; sunucu WebDAV (davs://) ya da HTTPS sunuyorsa onu kullanın."
-                    .into(),
+            // SFTP sistemin OpenSSH istemcisiyle, yalnızca anahtarla ve bilinen sunucu anahtarıyla (#16).
+            "sftp" => {
+                protocols::parse_sftp_url(url.as_str()).map_err(ManagerError::Refused)?;
+                Ok(url.into())
+            }
+            "scp" => Err(ManagerError::Refused(
+                "scp:// yerine sftp:// adresi verin; Akış dosyayı SFTP ile indirir.".into(),
             )),
             "smb" | "cifs" => Err(ManagerError::Refused(
                 "SMB paylaşımından indirme desteklenmiyor; paylaşımı Finder'da / Dosya Gezgini'nde bağlayıp dosyayı oradan kopyalayın."

@@ -550,7 +550,8 @@ pub fn build_sftp_scp_args(
         "-o".into(),
         "BatchMode=yes".into(),
         "-o".into(),
-        "StrictHostKeyChecking=accept-new".into(),
+        // Bilinmeyen sunucu anahtarı kabul edilmez ve known_hosts'a yazılmaz.
+        "StrictHostKeyChecking=yes".into(),
         "-P".into(),
         target.port.to_string(),
     ];
