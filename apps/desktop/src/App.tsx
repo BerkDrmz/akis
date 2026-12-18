@@ -12,6 +12,7 @@ import { afterFirstList } from "@/lib/perf";
 import { useUiBusy } from "@/lib/busy";
 import { Sidebar, WhenDoneMark, whenDoneText } from "@/components/Sidebar";
 import { RECIPES, RECIPE_TOPIC, recipeTitle } from "@/lib/recipes";
+import { advancedInUse, COMMAND_FEATURE, onShowAdvanced, PAGE_FEATURE, showAdvanced, type AdvancedFeature } from "@/lib/advanced";
 // Ayrı satırda: ana lucide satırı başka değişikliklerle sık çakışıyor.
 import { Sparkles } from "lucide-react";
 import { UpdateBanner } from "@/components/UpdateControls";
@@ -125,7 +126,7 @@ export default function App() {
   /** Onay bekleyen silme (P02). */
   const [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; withFile: boolean; names: string[] } | null>(null);
 
-  const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string } | null>(null);
+  const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string; file?: string } | null>(null);
   const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab } | null>(null);
   const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
   const [showStats, setShowStats] = useState(false);
@@ -224,6 +225,16 @@ export default function App() {
   const [setup, setSetup] = useState(false);
   useEffect(() => onOpenSetup(() => setSetup(true)), []);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
+  // Aşama 5: gelişmiş özellikler tercih açıkken ya da o özellik kullanılıyorsa görünür.
+  const [advancedUsed, setAdvancedUsed] = useState<Set<AdvancedFeature>>(() => new Set());
+  const refreshAdvanced = useCallback(() => void advancedInUse().then(setAdvancedUsed), []);
+  const advanced = (f: AdvancedFeature) => !!prefs?.show_advanced || advancedUsed.has(f);
+  useEffect(() => {
+    refreshAdvanced();
+    window.addEventListener("focus", refreshAdvanced);
+    const off = onShowAdvanced((on) => setPrefs((p) => (p ? { ...p, show_advanced: on } : p)));
+    return () => (window.removeEventListener("focus", refreshAdvanced), off());
+  }, [refreshAdvanced]);
   const [adding, setAdding] = useState<AddOpen | null>(null);
   const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
   const [clipboard, setClipboard] = useState<string[] | null>(null);
@@ -280,7 +291,10 @@ export default function App() {
       setPrefs(p);
     });
     const handleDropPayload = (p: DropPayload) => {
-      if (p.file) {
+      // Bırakılan .torrent dosyası BitTorrent penceresinde onaya sunulur (gelişmiş özellikler gizliyken de).
+      if (p.file && /\.torrent$/i.test(p.file)) {
+        setTorrentDialog({ file: p.file });
+      } else if (p.file) {
         engine
           .readListFile(p.file)
           .then((list) => setAdding({ list, tab: "file" }))
@@ -986,7 +1000,7 @@ export default function App() {
         ],
       },
       { label: targets.length > 1 ? t("Adresleri kopyala", "Copy addresses") : t("Adresi kopyala", "Copy address"), icon: Copy, onSelect: () => act(navigator.clipboard.writeText(targets.map((x) => x.url).join("\n"))) },
-      one && {
+      one && advanced("remote") && {
         label: t("Cihaza gönder…", "Send to device…"),
         icon: Send,
         onSelect: () => setRemoteDialog({ target: one.status === "done" && one.path && !one.missing ? one.path : one.url }),
@@ -1581,13 +1595,13 @@ export default function App() {
       </AnimatePresence>
       <AnimatePresence>{toast && <UndoToast text={toast.text} onUndo={undo} onClose={() => setToast(null)} />}</AnimatePresence>
       <AnimatePresence>
-        {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} onClose={() => setTorrentDialog(null)} />}
+        {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} initialFile={torrentDialog.file} onClose={() => (setTorrentDialog(null), refreshAdvanced())} />}
       </AnimatePresence>
       <AnimatePresence>
         {videoDialog && <VideoDialog initialUrl={videoDialog.url} initialTab={videoDialog.tab} onClose={() => setVideoDialog(null)} />}
       </AnimatePresence>
       <AnimatePresence>
-        {remoteDialog && <RemoteDialog initialTarget={remoteDialog.target} onClose={() => setRemoteDialog(null)} />}
+        {remoteDialog && <RemoteDialog initialTarget={remoteDialog.target} onClose={() => (setRemoteDialog(null), refreshAdvanced())} />}
       </AnimatePresence>
       <AnimatePresence>{showStats && <StatsDialog onClose={() => setShowStats(false)} />}</AnimatePresence>
       <AnimatePresence>
@@ -1602,10 +1616,12 @@ export default function App() {
           <SettingsDialog
             page={settings}
             items={items}
+            pageShown={(p) => !PAGE_FEATURE[p] || advanced(PAGE_FEATURE[p])}
             onClose={() => {
               setSettings(null);
               engine.getPreferences().then(setPrefs);
               reloadCategories();
+              refreshAdvanced();
             }}
             onDiagnose={() => setDiagnose({ url: "", id: null })}
             onImported={() => {
@@ -1716,7 +1732,14 @@ export default function App() {
                 keywords: r.keywords,
                 run: () => setHelp({ doc: "kilavuz", topic: RECIPE_TOPIC, heading: recipeTitle(r) }),
               })),
-            ] as PaletteCommand[])}
+              !prefs?.show_advanced && {
+                id: "show-advanced",
+                label: t("Gelişmiş özellikleri göster", "Show advanced features"),
+                group: t("Ayarlar", "Settings"),
+                keywords: "gelişmiş advanced torrent rss otomasyon automation uzaktan remote eklenti plugin istatistik statistics harita map",
+                run: () => void showAdvanced(),
+              },
+            ].filter((c): c is PaletteCommand => !!c && (!COMMAND_FEATURE[c.id] || advanced(COMMAND_FEATURE[c.id]))) as PaletteCommand[])}
           />
         )}
       </AnimatePresence>
@@ -1840,7 +1863,7 @@ export default function App() {
             { label: t("Toplu ekle, şablon, liste dosyası…", "Bulk add, pattern, list file…"), icon: ListPlus, hint: `${modKey}N`, onSelect: () => setAdding({}) },
             { label: t("Bağlantı toplayıcı…", "Link grabber…"), icon: Package, hint: isMac ? "⇧⌘G" : "Ctrl+Shift+G", onSelect: () => setGrabber({}) },
             { label: t("Video, ses ve canlı yayın…", "Video, audio & live…"), icon: Film, onSelect: () => setVideoDialog({}) },
-            { label: t("BitTorrent, Magnet ve RSS…", "BitTorrent, Magnet & RSS…"), icon: Magnet, onSelect: () => setTorrentDialog({}) },
+            ...(advanced("torrent") ? [{ label: t("BitTorrent, Magnet ve RSS…", "BitTorrent, Magnet & RSS…"), icon: Magnet, onSelect: () => setTorrentDialog({}) }] : []),
             "sep",
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
           ]}

@@ -174,6 +174,8 @@ Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 
 ## Hız sınırı, otomasyon ve eşitleme {#ileri}
 
+Bu bölümdeki gelişmiş özellikler (BitTorrent ve RSS, otomasyon, uzaktan kontrol, kural motoru, WASM eklentileri, şifreli eşitleme, istatistikler, sunucu haritası) ilk açılışta menülerde gizlidir. Görmek için **Ayarlar** → **Genel** → **Gelişmiş özellikleri göster**'i açın. Kullandığınız bir özellik (ör. eklediğiniz bir torrent ya da açtığınız API) bu seçenek kapalıyken de görünür; gizli olanlar da çalışmayı sürdürür.
+
 - **Hız sınırlayıcı ve kota**: **Ayarlar** → **Hız ve zamanlama** → **Hız sınırı ve kota** ile genel hız sınırı, saatlik zaman pencereleri ve N saatlik veri kotası tanımlanabilir; indirme penceresindeki **Hız sınırı** sekmesinden anlık ayarlanır. Alt şeridin sağındaki hız düğmesi genel sınırı tek tıkla değiştirir (Sınırsız / 1 / 5 MB/sn / Özel).
 - **Kural motoru ve antivirüs**: **Ayarlar** → **Gelişmiş** → **Kural motoru ve bildirimler** ile biten indirmeleri otomatik taşıyabilir, ClamAV/Defender ile taratabilir ve ntfy/Telegram/Discord/Webhook/E-posta bildirimleri gönderebilirsiniz.
 - **Şifreli eşitleme, API ve WASM eklentileri**: **Ayarlar** → **Gelişmiş** bölümünden veya **⌘K** komut paletinden PBKDF2 + AES-256-GCM şifreli ayar eşitlemesine, kapsamlı (`Read`/`Write`/`Admin`) yerel HTTP/WebSocket API + OpenAPI 3.1 + aria2 JSON-RPC + MCP sunucusuna ve yakıt sayaçlı WASM eklentilerine ulaşabilirsiniz.

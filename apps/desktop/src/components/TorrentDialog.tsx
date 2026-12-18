@@ -47,11 +47,15 @@ function splitStemExt(name: string): [string, string] {
  */
 export function TorrentDialog({
   initialMagnet,
+  initialFile,
   onClose,
 }: {
   initialMagnet?: string;
+  /** Pencereye bırakılan .torrent dosyası; onaylanınca eklenir. */
+  initialFile?: string;
   onClose: () => void;
 }) {
+  const [droppedFile, setDroppedFile] = useState(initialFile ?? null);
   const [mainTab, setMainTab] = useState<MainTab>("torrents");
   const [detailTab, setDetailTab] = useState<DetailTab>("files");
   const [list, setList] = useState<TorrentRecord[]>([]);
@@ -168,7 +172,10 @@ export function TorrentDialog({
 
   const addTorrentFile = async () => {
     const picked = await engine.torrentPickFile();
-    if (!picked) return;
+    if (picked) await addTorrentPath(picked);
+  };
+
+  const addTorrentPath = async (picked: string) => {
     setError(null);
     setInfo(null);
     try {
@@ -329,6 +336,20 @@ export function TorrentDialog({
 
       {mainTab === "torrents" && (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
+          {droppedFile && (
+            <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-2.5 text-xs">
+              <span className="min-w-0 flex-1 truncate" title={droppedFile}>
+                {t("Bırakılan dosya:", "Dropped file:")} <span className="font-medium">{droppedFile.split(/[\\/]/).pop()}</span>
+              </span>
+              <Button size="sm" type="button" onClick={() => (setDroppedFile(null), void addTorrentPath(droppedFile))}>
+                <Plus className="h-3.5 w-3.5" />
+                {t("Ekle", "Add")}
+              </Button>
+              <Button size="sm" variant="ghost" type="button" onClick={() => setDroppedFile(null)}>
+                {t("Vazgeç", "Cancel")}
+              </Button>
+            </div>
+          )}
           {/* Magnet / .torrent ekleme çubuğu (K01) */}
           <form onSubmit={addMagnet} className="grid gap-2 rounded-lg border border-border/80 bg-muted/20 p-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">

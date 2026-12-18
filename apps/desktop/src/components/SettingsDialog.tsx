@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
-import { FolderDown, Gauge, Globe, Search, Settings2, ShieldCheck, Wrench } from "lucide-react";
+import { Eye, FolderDown, Gauge, Globe, Search, Settings2, ShieldCheck, Wrench } from "lucide-react";
 import { Dialog, DialogEmbed } from "@/components/ui/dialog";
 import { t } from "@/lib/i18n";
 import { fold, matchesQuery, queryTerms } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import type { Item } from "@/lib/view";
+import { showAdvanced } from "@/lib/advanced";
 
 // Sayfalar tembel yüklenir: pencere açılınca yalnızca seçilen sayfanın kodu gelir (docs/PERF.md).
 const AccountsDialog = lazy(() => import("@/components/AccountsDialog").then((m) => ({ default: m.AccountsDialog })));
@@ -179,9 +180,12 @@ export function SettingsDialog({
   onClose,
   onDiagnose,
   onImported,
+  pageShown = () => true,
 }: {
   page: SettingsPage;
   items: Item[];
+  /** Sayfa kenar listesinde görünsün mü (Aşama 5: gizli gelişmiş özellikler). Açılan sayfa hep görünür. */
+  pageShown?: (p: SettingsPage) => boolean;
   onClose: () => void;
   onDiagnose: () => void;
   onImported: () => void;
@@ -192,14 +196,15 @@ export function SettingsDialog({
   const searchId = useId();
   const all = useMemo(sections, []);
 
-  // Sayfa adı, bölüm adı ya da anahtar sözcüklerle eşleşen sayfalar.
-  const visible = useMemo(
-    () =>
-      all
-        .map((s) => ({ ...s, pages: s.pages.filter((p) => matchesQuery(`${p.label} ${s.label} ${p.keywords}`, query)) }))
-        .filter((s) => s.pages.length > 0),
-    [all, query],
-  );
+  // Sayfa adı, bölüm adı ya da anahtar sözcüklerle eşleşen sayfalar; gizli gelişmiş sayfalar ayrıca sayılır.
+  const { visible, hidden } = useMemo(() => {
+    const open = (p: Page) => pageShown(p.id) || p.id === initial;
+    const matching = all.map((s) => ({ ...s, pages: s.pages.filter((p) => matchesQuery(`${p.label} ${s.label} ${p.keywords}`, query)) }));
+    return {
+      visible: matching.map((s) => ({ ...s, pages: s.pages.filter(open) })).filter((s) => s.pages.length > 0),
+      hidden: matching.reduce((n, s) => n + s.pages.filter((p) => !open(p)).length, 0),
+    };
+  }, [all, query, pageShown, initial]);
   const first = visible[0]?.pages[0]?.id;
   const shown = visible.some((s) => s.pages.some((p) => p.id === page));
 
@@ -263,7 +268,7 @@ export function SettingsDialog({
             className="h-8 w-full rounded-md border border-border bg-background pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
-        {visible.length === 0 && (
+        {visible.length === 0 && hidden === 0 && (
           <p role="status" className="px-2 text-xs text-muted-foreground">
             {t("Eşleşen ayar yok. Başka bir sözcük deneyin.", "No matching settings. Try another word.")}
           </p>
@@ -290,6 +295,23 @@ export function SettingsDialog({
             ))}
           </div>
         ))}
+        {hidden > 0 && (
+          <div className="mt-auto grid gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-2 text-xs text-muted-foreground">
+            <p>
+              {query
+                ? t(`${hidden} gizli gelişmiş sayfa da eşleşiyor.`, `${hidden} hidden advanced ${hidden === 1 ? "page also matches" : "pages also match"}.`)
+                : t(`${hidden} gelişmiş sayfa gizli.`, `${hidden} advanced ${hidden === 1 ? "page is" : "pages are"} hidden.`)}
+            </p>
+            <button
+              type="button"
+              onClick={() => void showAdvanced()}
+              className="inline-flex items-center gap-1.5 justify-self-start rounded-md font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Eye className="size-3.5" aria-hidden />
+              {t("Gelişmiş özellikleri göster", "Show advanced features")}
+            </button>
+          </div>
+        )}
       </nav>
       <div ref={contentRef} className="min-w-0 flex-1 overflow-y-auto overscroll-contain p-5 pr-14">
         <DialogEmbed.Provider value={true}>

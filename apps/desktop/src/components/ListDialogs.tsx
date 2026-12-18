@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
 import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type PortableInfo, type Preferences, type ProgressSettings, type Record, type UaMode } from "@/lib/engine";
 
-type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard" | "check_updates" | "mark_origin" | "server_time";
+type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard" | "check_updates" | "mark_origin" | "server_time" | "show_advanced";
 import { displayName } from "@/lib/view";
 import { ShortcutField } from "@/components/ShortcutField";
 import { SettingsTransfer } from "@/components/SettingsTransfer";
@@ -19,6 +19,7 @@ import { ArchiveSection } from "@/components/ArchiveSection";
 import { LanguagePicker } from "@/components/LanguagePicker";
 import { SoundsSection } from "@/components/SoundsSection";
 import { isEn, t } from "@/lib/i18n";
+import { announceShowAdvanced, onShowAdvanced } from "@/lib/advanced";
 
 const CHOICES: { policy: Exclude<DuplicatePolicy, "ask">; icon: React.ReactNode; title: (done: boolean) => string; text: (done: boolean) => string }[] = [
   {
@@ -175,7 +176,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const doneId = useId();
   const progId = useId();
   const progMinId = useId();
-  const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId(), upd: useId(), origin: useId(), mtime: useId() };
+  const ids = { login: useId(), tray: useId(), mini: useId(), dock: useId(), hotkey: useId(), done: useId(), failed: useId(), queue: useId(), info: useId(), clip: useId(), ua: useId(), uaValue: useId(), dbl: useId(), del: useId(), upd: useId(), origin: useId(), mtime: useId(), adv: useId() };
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
     engine.notificationPermission().then(setPermission);
@@ -209,7 +210,13 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
     setPrefs(p);
     await engine.setPreferences(p);
   };
-  const toggle = async (k: BoolPref, v: boolean) => prefs && save({ ...prefs, [k]: v });
+  const toggle = async (k: BoolPref, v: boolean) => {
+    if (!prefs) return;
+    await save({ ...prefs, [k]: v });
+    if (k === "show_advanced") announceShowAdvanced(v);
+  };
+  // Ayarlar'daki "Göster" düğmesi tercihi açınca bu sayfadaki kopya eskimesin.
+  useEffect(() => onShowAdvanced((on) => setPrefs((p) => (p ? { ...p, show_advanced: on } : p))), []);
   const row = (id: string, k: BoolPref, label: string, hint?: string) =>
     prefs && (
       <label htmlFor={id} className="flex items-start gap-2 text-sm">
@@ -511,6 +518,16 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
             : t("Sistem dosyayı açmadan önce denetler. Kapatırsan bu koruma olmaz.", "The system checks the file before opening it. If you turn this off, you lose this protection."),
         )}
         {row(ids.mtime, "server_time", t("Dosya tarihi sunucunun tarihi olsun", "Use the server's date as the file date"), t("Kapalıysa dosyanın tarihi indirildiği an olur.", "When off, the file date is the moment it was downloaded."))}
+        <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Menüler", "Menus")}</h3>
+        {row(
+          ids.adv,
+          "show_advanced",
+          t("Gelişmiş özellikleri göster", "Show advanced features"),
+          t(
+            "BitTorrent ve RSS, otomasyon, uzaktan kontrol, WASM eklentileri, kural motoru, şifreli eşitleme, istatistikler ve sunucu haritası menülerde ve Ayarlar'da görünür. Kapalıyken de açık olanlar çalışmayı sürdürür; kullandığınız bir özellik kendiliğinden görünür.",
+            "BitTorrent and RSS, automation, remote control, WASM plugins, the rule engine, encrypted sync, statistics and the server map appear in menus and Settings. When off, anything already on keeps working, and a feature you use shows up by itself.",
+          ),
+        )}
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Güncellemeler", "Updates")}</h3>
         {row(ids.upd, "check_updates", t("Güncellemeleri denetle", "Check for updates"), t("Açılışta ve çalışırken günde bir kez. İmzası doğrulanmayan sürüm kurulmaz.", "At launch and once a day while running. A version whose signature can't be verified isn't installed."))}
         <UpdateSection />

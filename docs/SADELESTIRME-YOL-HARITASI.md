@@ -107,8 +107,8 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 
 ### Aşama 5: Sade ve gelişmiş kip (2–3 gün)
 
-- [ ] Genel ayarlarda **Gelişmiş özellikleri göster** seçeneği olsun; varsayılanı kapalı. Kapalıyken torrent/RSS, otomasyon, uzaktan kontrol, WASM, kural motoru, şifreli eşitleme, sunucu haritası ve istatistikler menülerde görünmez; açık kayıtları ve kuralları çalışmaya devam eder.
-- [ ] Bir özellik kullanıldığında (ör. torrent dosyası bırakıldığında) ilgili bölüm kendiliğinden görünür olsun.
+- [x] Genel ayarlarda **Gelişmiş özellikleri göster** seçeneği olsun; varsayılanı kapalı. Kapalıyken torrent/RSS, otomasyon, uzaktan kontrol, WASM, kural motoru, şifreli eşitleme, sunucu haritası ve istatistikler menülerde görünmez; açık kayıtları ve kuralları çalışmaya devam eder. (2026-12-18: `Preferences.show_advanced`, `tests/show_advanced_pref.rs`; Genel → **Menüler**. Kapalıyken Araçlar menüsünde BitTorrent, ⌘K'da 8 komut, Ayarlar'da Gelişmiş sayfaları ve satırdaki "Cihaza gönder" gizli; Ayarlar'ın altında "N gelişmiş sayfa gizli · Göster", ⌘K'da "Gelişmiş özellikleri göster". Yalnızca arayüz; arka plandaki hiçbir şey kapanmaz. Ekranda denendi.)
+- [x] Bir özellik kullanıldığında (ör. torrent dosyası bırakıldığında) ilgili bölüm kendiliğinden görünür olsun. (2026-12-18: `lib/advanced.ts` açılışta, pencere öne gelince ve ilgili pencere kapanınca durum çağrılarıyla bakar: torrent ya da RSS beslemesi, açık API/aria2, eşli cihaz, kural/bildirim/antivirüs, kurulu eklenti, yapılmış eşitleme. Bırakılan .torrent dosyası artık liste dosyası sanılmıyor, BitTorrent penceresinde "Ekle" onayına sunuluyor. Ekranda denendi: eşitleme yapılınca yalnızca o sayfa göründü.)
 
 ### Başarı ölçütü
 

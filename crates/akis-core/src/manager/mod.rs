@@ -191,6 +191,11 @@ pub struct Preferences {
     /// Şifresiz HTTP (ve şifresiz FTP) bağlantılarına izin. Gizlilik: varsayılan kapalı; açıkken
     /// aradaki herkes indirilen dosyayı görebilir ve değiştirebilir.
     pub allow_insecure_http: bool,
+    /// Masaüstü: gelişmiş özellikler (torrent/RSS, otomasyon, uzaktan kontrol, WASM, kural motoru,
+    /// şifreli eşitleme, istatistikler, sunucu haritası) menülerde görünsün. Varsayılan kapalı;
+    /// yalnızca arayüzü sadeleştirir, açık olan özellikler çalışmayı sürdürür ve kullanılan
+    /// özellik kapalıyken de görünür.
+    pub show_advanced: bool,
 }
 
 /// Arayüz dili. Yalnızca Türkçe ve İngilizce.
@@ -278,6 +283,7 @@ impl Default for Preferences {
             server_time: false,
             language: Language::System,
             allow_insecure_http: false,
+            show_advanced: false,
         }
     }
 }

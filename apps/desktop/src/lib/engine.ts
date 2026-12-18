@@ -310,6 +310,8 @@ export interface Preferences {
   language: Language;
   /** Şifresiz HTTP/FTP'ye izin (varsayılan kapalı). */
   allow_insecure_http: boolean;
+  /** Gelişmiş özellikler menülerde görünsün (Sadeleştirme Aşama 5, varsayılan kapalı). */
+  show_advanced: boolean;
 }
 
 /** Güncelleme durumu (P06). */

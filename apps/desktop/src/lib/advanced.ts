@@ -1,0 +1,81 @@
+import { engine } from "@/lib/engine";
+import { pluginsApi, syncApi } from "@/lib/engineExtra";
+
+/**
+ * Sadeleştirme Aşama 5: gelişmiş özellikler. "Gelişmiş özellikleri göster" kapalıyken menülerde,
+ * ⌘K paletinde ve Ayarlar'da görünmezler; ama kullanılan bir özellik (ör. eklenmiş bir torrent,
+ * açık API) kapalıyken de görünür. Yalnızca arayüz sadeleşir; açık olan her şey çalışmayı sürdürür.
+ */
+export type AdvancedFeature = "torrent" | "automation" | "remote" | "pipeline" | "plugins" | "sync" | "stats" | "servermap";
+
+export const ADVANCED_FEATURES: AdvancedFeature[] = ["torrent", "automation", "remote", "pipeline", "plugins", "sync", "stats", "servermap"];
+
+/** Ayarlar sayfasının özelliği; gelişmiş olmayan sayfalar burada yok. */
+export const PAGE_FEATURE: { [page: string]: AdvancedFeature } = {
+  automation: "automation",
+  remote: "remote",
+  pipeline: "pipeline",
+  plugins: "plugins",
+  sync: "sync",
+  stats: "stats",
+  servermap: "servermap",
+};
+
+/** ⌘K komutunun özelliği. */
+export const COMMAND_FEATURE: { [id: string]: AdvancedFeature } = {
+  torrent: "torrent",
+  stats: "stats",
+  pipeline: "pipeline",
+  remote: "remote",
+  automation: "automation",
+  "encrypted-sync": "sync",
+  "server-map-3d": "servermap",
+  "wasm-plugins": "plugins",
+};
+
+const ok = <T>(p: Promise<T>) => p.then((v): T | null => v).catch(() => null);
+
+/**
+ * Bu makinede kullanılan gelişmiş özellikler. Yalnızca okuyan durum çağrıları; biri hata verirse
+ * o özellik kullanılmıyor sayılır (gizli kalır, çalışmasına dokunulmaz).
+ * İstatistikler ve sunucu haritası yalnızca görünümdür; "kullanılmış" sayılmazlar.
+ */
+export async function advancedInUse(): Promise<Set<AdvancedFeature>> {
+  const [torrents, rss, auto, remote, pipeline, plug, syncStatus] = await Promise.all([
+    ok(engine.torrentList()),
+    ok(engine.torrentRssState()),
+    ok(engine.automationStatus()),
+    ok(engine.remoteStatus()),
+    ok(engine.pipelineState()),
+    ok(pluginsApi.snapshot()),
+    ok(syncApi.status()),
+  ]);
+  const used = new Set<AdvancedFeature>();
+  if ((torrents?.length ?? 0) > 0 || (rss?.feeds.length ?? 0) > 0) used.add("torrent");
+  if (auto?.api.enabled || auto?.aria2.enabled) used.add("automation");
+  if (remote && (remote.config.enabled || remote.devices.length > 0 || remote.peers.length > 0)) used.add("remote");
+  if (pipeline && (pipeline.rules.length > 0 || pipeline.channels.length > 0 || pipeline.antivirus.enabled)) used.add("pipeline");
+  if ((plug?.installed.length ?? 0) > 0) used.add("plugins");
+  if (syncStatus && (syncStatus.last_exported_at > 0 || syncStatus.last_applied_at > 0)) used.add("sync");
+  return used;
+}
+
+/** Tercih başka bir pencereden değişince (Genel sayfası, "Göster" düğmesi) haber verir. */
+const EVENT = "akis:gelismis";
+
+export function announceShowAdvanced(on: boolean) {
+  window.dispatchEvent(new CustomEvent<boolean>(EVENT, { detail: on }));
+}
+
+export function onShowAdvanced(f: (on: boolean) => void) {
+  const h = (e: Event) => f((e as CustomEvent<boolean>).detail);
+  window.addEventListener(EVENT, h);
+  return () => window.removeEventListener(EVENT, h);
+}
+
+/** Tercihi açar (Ayarlar'daki ve ⌘K'daki "Göster"). */
+export async function showAdvanced() {
+  const p = await engine.getPreferences();
+  if (!p.show_advanced) await engine.setPreferences({ ...p, show_advanced: true });
+  announceShowAdvanced(true);
+}
