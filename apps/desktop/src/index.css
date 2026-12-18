@@ -115,3 +115,13 @@ html[data-high-contrast] input,
 html[data-high-contrast] select {
   border-color: var(--color-border);
 }
+
+/* Ayarlar araması (SettingsDialog): eşleşen yazı (CSS Custom Highlight API, destek varsa) ve satırı. */
+::highlight(akis-ayar-arama) {
+  background-color: oklch(0.85 0.16 85 / 0.55);
+}
+[data-ayar-eslesme] {
+  border-radius: 0.375rem;
+  background-color: oklch(0.85 0.16 85 / 0.16);
+  box-shadow: 0 0 0 3px oklch(0.85 0.16 85 / 0.16);
+}

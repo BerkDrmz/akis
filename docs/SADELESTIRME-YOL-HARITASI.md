@@ -87,7 +87,7 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
   - **Tarayıcı ve video:** uzantı, yt-dlp ve diğer araçlar.
   - **Ağ ve güvenlik:** proxy, şifresiz HTTP, sertifikalar, site kuralları.
   - **Gelişmiş:** otomasyon/aria2/MCP, uzaktan kontrol, WASM, kural motoru, şifreli eşitleme, sunucu haritası, istatistikler.
-- [ ] Ayarlar penceresinin üstünde bir arama kutusu olsun; "hız" yazınca ilgili satır vurgulansın. ⌘K'daki eşleştirme yeniden kullanılır.
+- [x] Ayarlar penceresinin sol üstünde arama kutusu: sayfa adı, bölüm ve anahtar sözcüklerle (TR+EN) sayfaları süzer, açık sayfa eşleşmiyorsa ilk eşleşene geçer; sayfadaki eşleşen satırlar amber zeminle işaretlenir, ilki görünür alana kaydırılır. Eşleştirme ⌘K ile ortak (`lib/search.ts`) ve Türkçe harfleri katlar: "hiz" "Hız"ı, "baglanti" "Bağlantı"yı bulur.
 - [x] Dişli menüsü kısaldı: Ayarlar…, Kategoriler…, Sütunlar…, Bırakma hedefi penceresi. Video ve BitTorrent Araçlar ▾ menüsünde, zamanlayıcı Kuyruklar menüsünde, istatistikler ve sunucu haritası Ayarlar → Gelişmiş ile ⌘K'da.
 
 ### Aşama 3: Görevden başlayan kısayollar (3–4 gün)

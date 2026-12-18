@@ -3,6 +3,7 @@ import { Command, Search } from "lucide-react";
 import { Dialog } from "@/components/ui/dialog";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { matchesQuery } from "@/lib/search";
 
 export interface PaletteCommand {
   id: string;
@@ -33,15 +34,8 @@ export function CommandPalette({
   }, []);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    if (!q) return commands.slice(0, 24);
-    const terms = q.split(/\s+/);
-    return commands
-      .filter((c) => {
-        const hay = `${c.label} ${c.group} ${c.keywords ?? ""}`.toLocaleLowerCase();
-        return terms.every((term) => hay.includes(term));
-      })
-      .slice(0, 24);
+    if (!query.trim()) return commands.slice(0, 24);
+    return commands.filter((c) => matchesQuery(`${c.label} ${c.group} ${c.keywords ?? ""}`, query)).slice(0, 24);
   }, [commands, query]);
 
   useEffect(() => {
