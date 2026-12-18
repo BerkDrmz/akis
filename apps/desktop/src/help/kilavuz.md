@@ -50,7 +50,7 @@ Kuyruk, indirmeleri sırayla ya da belli saatte indirmek içindir.
 1. Kenar çubuğunda **Kuyruklar**'ın yanındaki **+** ile yeni kuyruk açın ya da bir kuyruğun kalem düğmesine basın.
 2. **Aynı anda** kaç indirmenin süreceğini seçin.
 3. **Zamanlama**'da **Bir kez**, **Her gün** ya da **Seçili günler** için başlama ve durma saatini verin.
-4. **Kuyruk bitince** ne olacağını seçin: hiçbir şey yapma, bir dosya aç, Akış'tan çık, bilgisayarı uyut, hazırda beklet ya da kapat. Bilgisayarı etkileyenler 60 saniye geri sayar; vazgeçebilirsiniz.
+4. **Kuyruk bitince** ne olacağını seçin: hiçbir şey yapma, bir dosya aç, Akış'tan çık, bilgisayarı uyut, hazırda beklet ya da kapat. Bilgisayarı etkileyenler 60 saniye geri sayar; vazgeçebilirsiniz. Pencereyi açmadan da seçebilirsiniz: kenar çubuğunda kuyruğa sağ tıklayın ya da araç çubuğunda **Kuyruğu başlat**'ın yanındaki ▾ menüsünden **… bitince** seçeneğini kullanın. Bir seçim yapılmışsa ▶ düğmesinin yanında küçük bir simge görünür.
 5. **Kaydet**.
 
 İndirmeleri listeden kuyruğun üstüne sürükleyerek taşıyabilirsiniz. Kuyruğu hemen başlatmak için yanındaki ▶ düğmesi.

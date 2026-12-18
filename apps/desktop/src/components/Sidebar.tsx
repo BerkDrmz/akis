@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { CheckCircle2, ChevronRight, CircleDashed, Clock, Folder, Layers, ListOrdered, Pencil, Play, Plus, RefreshCw, Square, Tags } from "lucide-react";
+import { CheckCircle2, ChevronRight, CircleDashed, Clock, FileText, Folder, LogOut, Moon, Power, Layers, ListOrdered, Pencil, Play, Plus, RefreshCw, Square, Tags } from "lucide-react";
 import { ICONS } from "@/components/add/parts";
 import { Button } from "@/components/ui/button";
 import type { Category, Queue } from "@/lib/engine";
@@ -22,9 +22,46 @@ type Props = {
   onStopQueue: (q: Queue) => void;
   onEditQueue: (q: Queue | null) => void;
   onEditCategories: () => void;
+  /** Kuyruk satırında sağ tık: başlat/durdur ve "Bitince" menüsü. */
+  onQueueMenu?: (q: Queue, x: number, y: number) => void;
   /** Satırlar kenar çubuğundaki bir kuyruğa bırakılınca (sürükle-bırak ile kuyruğa taşıma). */
   onDropToQueue: (q: Queue, ids: number[]) => void;
 };
+
+/** Kuyruk bitince yapılacak iş (`Schedule.when_done`) için kısa ad; "nothing" için null. */
+export function whenDoneText(q: Queue): string | null {
+  switch (q.schedule.when_done.kind) {
+    case "quit":
+      return t("Akış'tan çık", "quit Akış");
+    case "sleep":
+      return t("bilgisayarı uyut", "sleep");
+    case "hibernate":
+      return t("hazırda beklet", "hibernate");
+    case "shutdown":
+      return t("bilgisayarı kapat", "shut down");
+    case "open":
+      return t("dosya aç", "open a file");
+    default:
+      return null;
+  }
+}
+
+/**
+ * Kuyrukta bir "Bitince" işi seçiliyse ▶ düğmesinin yanındaki küçük simge: ayar unutulup bilgisayar
+ * beklenmedik anda uyumasın ya da kapanmasın.
+ */
+export function WhenDoneMark({ q, className }: { q: Queue; className?: string }) {
+  const text = whenDoneText(q);
+  if (!text) return null;
+  const kind = q.schedule.when_done.kind;
+  const Icon = kind === "shutdown" ? Power : kind === "quit" ? LogOut : kind === "open" ? FileText : Moon;
+  const label = t(`Bitince: ${text}`, `When done: ${text}`);
+  return (
+    <span className={cn("inline-flex", className)} title={label} aria-label={label} role="img">
+      <Icon className="size-3.5" aria-hidden />
+    </span>
+  );
+}
 
 /** Boş kategoriler katlı mı açık mı; pencereler arasında ve yeniden açılışta hatırlanır. */
 const EMPTY_KEY = "akis.sidebar.emptyCategoriesOpen";
@@ -38,7 +75,7 @@ function readOpen(): boolean {
 }
 
 /** Kategori ağacı (B04): Tümü / Bitmemiş / Bitmiş, kuyruklar ve kategoriler; her düğümde sayı. */
-export function Sidebar({ width, items, queues, categories, view, onView, onStartQueue, onStopQueue, onEditQueue, onEditCategories, onDropToQueue }: Props) {
+export function Sidebar({ width, items, queues, categories, view, onView, onStartQueue, onStopQueue, onEditQueue, onEditCategories, onDropToQueue, onQueueMenu }: Props) {
   const count = (v: View) => items.reduce((n, it) => n + (inView(it, v, queues) ? 1 : 0), 0);
   const [emptyOpen, setEmptyOpen] = useState(readOpen);
   const toggleEmpty = () => {
@@ -60,12 +97,20 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
     const Icon = ICONS[c.id] ?? Folder;
     return <Fragment key={c.id}>{node({ kind: "category", id: c.id }, <Icon />, categoryName(c))}</Fragment>;
   };
-  const node = (v: View, icon: ReactNode, label: string, extra?: ReactNode, drop?: (ids: number[]) => void) => {
+  const node = (v: View, icon: ReactNode, label: string, extra?: ReactNode, drop?: (ids: number[]) => void, onMenu?: (x: number, y: number) => void) => {
     const active = sameView(view, v);
     return (
       <li
         data-queue={drop && v.kind === "queue" ? v.id : undefined}
         className={cn("group flex min-w-0 items-center rounded-md pr-1 text-sm", active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}
+        onContextMenu={
+          onMenu
+            ? (e) => {
+                e.preventDefault();
+                onMenu(e.clientX, e.clientY);
+              }
+            : undefined
+        }
         onDragOver={drop ? (e) => e.dataTransfer.types.includes("application/x-akis-ids") && e.preventDefault() : undefined}
         onDrop={
           drop
@@ -131,6 +176,7 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
             q.kind === "sync" ? <RefreshCw /> : <ListOrdered />,
             queueName(q),
             <span className="flex items-center">
+              <WhenDoneMark q={q} className={cn("mr-0.5", q.schedule.when_done.kind === "shutdown" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")} />
               {(q.schedule.on_launch || q.next_start !== null) && (
                 <span
                   className="mr-0.5 text-muted-foreground"
@@ -156,12 +202,17 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
                 className={cn("size-6", q.running && "text-primary")}
                 onClick={() => (q.running ? onStopQueue(q) : onStartQueue(q))}
                 aria-label={q.running ? t(`${queueName(q)} kuyruğunu durdur`, `Pause queue ${queueName(q)}`) : t(`${queueName(q)} kuyruğunu başlat`, `Start queue ${queueName(q)}`)}
-                title={q.running ? t(`Durdur (aynı anda ${q.max_active})`, `Pause (${q.max_active} at a time)`) : t(`Başlat (aynı anda ${q.max_active})`, `Start (${q.max_active} at a time)`)}
+                title={
+                  q.running
+                    ? t(`Durdur (aynı anda ${q.max_active}) · sağ tık: Bitince`, `Pause (${q.max_active} at a time) · right-click: When done`)
+                    : t(`Başlat (aynı anda ${q.max_active}) · sağ tık: Bitince`, `Start (${q.max_active} at a time) · right-click: When done`)
+                }
               >
                 {q.running ? <Square /> : <Play />}
               </Button>
             </span>,
             (ids) => onDropToQueue(q, ids),
+            onQueueMenu && ((x, y) => onQueueMenu(q, x, y)),
           ),
         )}
       </ul>

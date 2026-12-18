@@ -50,7 +50,7 @@ A queue downloads items one after another or at a set time.
 1. In the sidebar, click **+** next to **Queues** to create a queue, or click a queue's pencil button.
 2. Choose how many downloads run **at the same time**.
 3. Under **Schedule**, set the start and stop time for **Once**, **Every day**, or **Selected days**.
-4. Choose what happens **when the queue finishes**: do nothing, open a file, quit Akış, sleep, hibernate, or shut down the computer. Actions that affect the computer count down for 60 seconds; you can cancel.
+4. Choose what happens **when the queue finishes**: do nothing, open a file, quit Akış, sleep, hibernate, or shut down the computer. Actions that affect the computer count down for 60 seconds; you can cancel. You can also choose without opening the window: right-click the queue in the sidebar, or use **When … finishes** in the ▾ menu next to **Start queue** on the toolbar. When an action is set, a small icon appears next to the ▶ button.
 5. **Save**.
 
 You can move downloads onto a queue by dragging them from the list. To start a queue right away, use the ▶ button next to it.

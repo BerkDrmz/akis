@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AppWindow, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, Moon, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, Square, Tags, Target, Trash2, X } from "lucide-react";
 import type { AddTab } from "@/components/add/AddDialog";
 import type { SettingsPage } from "@/components/SettingsDialog";
 import type { PaletteCommand } from "@/components/CommandPalette";
@@ -10,7 +10,7 @@ import type { PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable, fitWidth } from "@/components/DownloadTable";
 import { afterFirstList } from "@/lib/perf";
 import { useUiBusy } from "@/lib/busy";
-import { Sidebar } from "@/components/Sidebar";
+import { Sidebar, WhenDoneMark, whenDoneText } from "@/components/Sidebar";
 import { UpdateBanner } from "@/components/UpdateControls";
 import type { HelpAction } from "@/components/HelpDialog";
 import { onOpenHelp, type HelpOpen } from "@/lib/help";
@@ -155,7 +155,13 @@ export default function App() {
   const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
   const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number } | null>(null);
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
-  const [queueMenu, setQueueMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Kuyruk menüsü; `q` varsa kenar çubuğunda sağ tıklanan kuyruk, yoksa araç çubuğunun kuyruğu. */
+  const [queueMenu, setQueueMenu] = useState<{ x: number; y: number; q?: Queue } | null>(null);
+  /** "Bitince: Hazırda beklet" bu sistemde var mı (kuyruk penceresindeki listeyle aynı). */
+  const [canHibernate, setCanHibernate] = useState(false);
+  useEffect(() => {
+    engine.canHibernate().then(setCanHibernate).catch(() => {});
+  }, []);
   const [dropTargetOpen, setDropTargetOpen] = useState(false);
   const onMenu = useCallback((a: MenuAction) => {
     switch (a) {
@@ -775,6 +781,42 @@ export default function App() {
     if (moved) act(engine.rememberRecent(null, d));
   }
 
+  /**
+   * Kuyruk menüsünün başı (Sadeleştirme Aşama 3): seçili kuyruğu başlat/durdur ve "Bitince" seçimi.
+   * Dosya açma ayrıntı istediği için kuyruk penceresinde kalır; seçiliyse burada işaretli görünür.
+   */
+  function whenDoneEntries(q: Queue | undefined): MenuEntry[] {
+    if (!q) return [];
+    const cur = q.schedule.when_done.kind;
+    const pick = (kind: "nothing" | "quit" | "sleep" | "hibernate" | "shutdown") => () =>
+      act(engine.setQueueSchedule(q.id, { ...q.schedule, when_done: { kind } }).then(() => engine.queues().then(setQueues)));
+    const opt = (kind: "nothing" | "quit" | "sleep" | "hibernate" | "shutdown", label: string): MenuEntry => ({ label, checked: cur === kind, onSelect: pick(kind) });
+    const other: MenuEntry | null = cur === "open" ? { label: t("Bir dosya aç (kuyruk penceresinde)", "Open a file (set in queue window)"), checked: true, disabled: true } : null;
+    const now: { [kind: string]: string } = {
+      nothing: t("hiçbir şey", "nothing"),
+      open: t("dosya aç", "open a file"),
+      quit: t("Akış'tan çık", "quit Akış"),
+      sleep: t("uyut", "sleep"),
+      hibernate: t("hazırda beklet", "hibernate"),
+      shutdown: t("kapat", "shut down"),
+    };
+    return [
+      {
+        label: t(`${queueName(q)} bitince: ${now[cur]}`, `When ${queueName(q)} finishes: ${now[cur]}`),
+        icon: Moon,
+        submenu: [
+          opt("nothing", t("Hiçbir şey yapma", "Do nothing")),
+          opt("quit", t("Akış'tan çık", "Quit Akış")),
+          opt("sleep", t("Bilgisayarı uyut", "Put the computer to sleep")),
+          ...(canHibernate || cur === "hibernate" ? [opt("hibernate", t("Hazırda beklet", "Hibernate"))] : []),
+          opt("shutdown", t("Bilgisayarı kapat", "Shut down the computer")),
+          ...(other ? ["sep" as const, other] : []),
+        ],
+      },
+      "sep",
+    ];
+  }
+
   /** Hata açıklayıcının önerisi (§13 madde 10). */
   function applyFix(it: Record, kind: FixKind) {
     switch (kind) {
@@ -1223,6 +1265,7 @@ export default function App() {
               onStartQueue={(q) => act(engine.startQueue(q.id))}
               onStopQueue={(q) => act(engine.stopQueue(q.id))}
               onEditQueue={setEditQueue}
+              onQueueMenu={(q, x, y) => setQueueMenu({ x, y, q })}
               onEditCategories={() => setShowCategories(true)}
               onDropToQueue={(q, ids) => act(engine.moveToQueue(ids, q.id))}
             />
@@ -1297,11 +1340,15 @@ export default function App() {
                     variant={toolbarQueue.running ? "secondary" : "default"}
                     className="rounded-r-none"
                     aria-label={toolbarQueue.running ? t(`${queueName(toolbarQueue)} kuyruğunu durdur`, `Pause ${queueName(toolbarQueue)}`) : t(`${queueName(toolbarQueue)} kuyruğunu başlat`, `Start ${queueName(toolbarQueue)}`)}
-                    title={t(`${queueName(toolbarQueue)} — aynı anda en çok ${toolbarQueue.max_active}`, `${queueName(toolbarQueue)} — up to ${toolbarQueue.max_active} at a time`)}
+                    title={
+                      t(`${queueName(toolbarQueue)} — aynı anda en çok ${toolbarQueue.max_active}`, `${queueName(toolbarQueue)} — up to ${toolbarQueue.max_active} at a time`) +
+                      (whenDoneText(toolbarQueue) ? t(` · Bitince: ${whenDoneText(toolbarQueue)}`, ` · When done: ${whenDoneText(toolbarQueue)}`) : "")
+                    }
                     onClick={() => act(toolbarQueue.running ? engine.stopQueue(toolbarQueue.id) : engine.startQueue(toolbarQueue.id))}
                   >
                     {toolbarQueue.running ? <Square aria-hidden /> : <Play aria-hidden />}
                     <span className="hidden @xl:inline">{toolbarQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
+                    <WhenDoneMark q={toolbarQueue} className="opacity-80" />
                   </Button>
                   <Button
                     size="icon"
@@ -1772,6 +1819,7 @@ export default function App() {
           label={t("Kuyruklar", "Queues")}
           onClose={() => setQueueMenu(null)}
           entries={[
+            ...whenDoneEntries(queueMenu.q ?? toolbarQueue),
             ...queues.map((q): MenuEntry => ({
               label: q.running ? t(`Durdur: ${queueName(q)}`, `Stop: ${queueName(q)}`) : t(`Başlat: ${queueName(q)}`, `Start: ${queueName(q)}`),
               icon: q.running ? Square : Play,
