@@ -349,7 +349,11 @@ pub async fn pick_folder(app: AppHandle, start: Option<PathBuf>) -> Option<PathB
     d.blocking_pick_folder().and_then(|p| p.into_path().ok())
 }
 
-fn read_list_path(path: &std::path::Path, en: bool) -> Result<ImportedList, String> {
+fn read_list_path(
+    m: &akis_core::Manager,
+    path: &std::path::Path,
+    en: bool,
+) -> Result<ImportedList, String> {
     let meta = std::fs::metadata(path).map_err(err)?;
     if meta.len() > MAX_LIST_BYTES {
         return Err(t(
@@ -359,32 +363,44 @@ fn read_list_path(path: &std::path::Path, en: bool) -> Result<ImportedList, Stri
         )
         .into());
     }
-    Ok(akis_core::read_list(&std::fs::read(path).map_err(err)?))
+    // Uzantısını bildiren içe aktarıcı eklenti varsa dosya ona verilir (#29).
+    m.read_list_file(path).map_err(err)
 }
 
 /// `.ef2` / metin listesi seçtirip okur.
 #[tauri::command]
-pub async fn import_list(app: AppHandle) -> Result<Option<ImportedList>, String> {
+pub async fn import_list(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+) -> Result<Option<ImportedList>, String> {
     let en = lang::is_en(&app);
+    let mut exts: Vec<String> = ["ef2", "txt", "lst", "csv"].map(String::from).to_vec();
+    for e in m.importer_extensions() {
+        if !exts.contains(&e) {
+            exts.push(e);
+        }
+    }
+    let exts: Vec<&str> = exts.iter().map(String::as_str).collect();
     let picked = app
         .dialog()
         .file()
         .set_title(t(en, "İndirme listesini içe aktar", "Import download list"))
-        .add_filter(
-            t(en, "İndirme listesi", "Download list"),
-            &["ef2", "txt", "lst", "csv"],
-        )
+        .add_filter(t(en, "İndirme listesi", "Download list"), &exts)
         .blocking_pick_file();
     match picked.and_then(|p| p.into_path().ok()) {
-        Some(p) => read_list_path(&p, en).map(Some),
+        Some(p) => read_list_path(&m, &p, en).map(Some),
         None => Ok(None),
     }
 }
 
 /// Pencereye bırakılan dosyayı okur.
 #[tauri::command]
-pub fn read_list_file(app: AppHandle, path: PathBuf) -> Result<ImportedList, String> {
-    read_list_path(&path, lang::is_en(&app))
+pub fn read_list_file(
+    app: AppHandle,
+    m: State<'_, Mgr>,
+    path: PathBuf,
+) -> Result<ImportedList, String> {
+    read_list_path(&m, &path, lang::is_en(&app))
 }
 
 /// Seçili indirmeleri kaydettirir; yazılan yol döner.

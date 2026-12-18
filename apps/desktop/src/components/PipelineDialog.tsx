@@ -11,6 +11,7 @@ import {
   type PipelineRunReport,
   type PipelineStateSnapshot,
 } from "@/lib/engine";
+import { pluginsApi, type InstalledPlugin } from "@/lib/engineExtra";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,9 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
   const [actExtract, setActExtract] = useState(false);
   const [actMoveDir, setActMoveDir] = useState("");
   const [actNotifyId, setActNotifyId] = useState("");
+  const [actPluginId, setActPluginId] = useState("");
+  // Açık işlem hattı eklentileri (#29); yoksa seçim gösterilmez.
+  const [stepPlugins, setStepPlugins] = useState<InstalledPlugin[]>([]);
 
   // Deneme kipi (dry-run)
   const [dryUrl, setDryUrl] = useState("https://huggingface.co/org/model/resolve/main/weights.safetensors");
@@ -58,6 +62,10 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     void load();
+    pluginsApi.snapshot().then(
+      (s) => setStepPlugins(s.installed.filter((p) => p.enabled && p.manifest.kind === "pipeline_step")),
+      () => setStepPlugins([]),
+    );
   }, [load]);
 
   if (!st) return null;
@@ -70,6 +78,7 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
     if (actMoveDir.trim()) {
       actions.push({ kind: "rename_move", dest_dir: actMoveDir.trim(), name_template: null });
     }
+    if (actPluginId) actions.push({ kind: "plugin", id: actPluginId });
     if (actNotifyId) {
       actions.push({ kind: "notify", channel_id: actNotifyId, message_template: null });
     }
@@ -104,6 +113,7 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
       setCondExt("");
       setCondRegex("");
       setActMoveDir("");
+      setActPluginId("");
       setError(null);
       setNotice(t("Kural kaydedildi.", "Rule saved."));
     } catch (e) {
@@ -190,6 +200,21 @@ export function PipelineDialog({ onClose }: { onClose: () => void }) {
                     </option>
                   ))}
                 </select>
+                {stepPlugins.length > 0 && (
+                  <select
+                    value={actPluginId}
+                    onChange={(e) => setActPluginId(e.target.value)}
+                    className={cn(field, "col-span-2")}
+                    aria-label={t("Eklenti eylemi", "Plugin action")}
+                  >
+                    <option value="">{t("Eklenti eylemi yok", "No plugin action")}</option>
+                    {stepPlugins.map((p) => (
+                      <option key={p.manifest.id} value={p.manifest.id}>
+                        {t(`Eklenti: ${p.manifest.name} (yeni ad önerir)`, `Plugin: ${p.manifest.name} (suggests a new name)`)}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="flex justify-end">
                 <Button size="sm" onClick={() => void addRule()}>

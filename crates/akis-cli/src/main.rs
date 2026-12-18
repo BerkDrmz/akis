@@ -57,6 +57,7 @@ const USAGE: &str = "kullanım:
   akis torrent-get KAYNAK [-o KLASÖR] [--sequential] [--queue] [--files 0,2]   magnet veya .torrent indirir; --queue yalnızca ekler, --files yalnızca bu dosyaları (sıralar torrent-info'dan) (K01)
   akis torrent-create YOL -o ÇIKTI.torrent [--tracker URL] [--piece-kb N] [--private] [--comment METİN]   .torrent oluşturur (K07)
   akis add URL [--private] [--queue] [--category K] [--name AD] [-o KLASÖR]   indirme ekler (M02)
+  akis import LİSTE [--queue] [--category K] [-o KLASÖR] [--json]   .ef2 / metin listesini (ya da içe aktarıcı eklentinin biçimini) ekler (A12, #29)
   akis status [--json]          indirme listesi ve özet (list eşanlamlısı)
   akis pause [ID|all] | start ID | remove ID | delete ID   hızlı kontrol komutları (M02)
   akis verify ID [--json]       biten dosyayı sunucudaki .sha256 / SHA256SUMS ile karşılaştırır,

@@ -138,14 +138,14 @@ fn tampered_or_wrong_kind_bundles_are_refused() {
         .unwrap_err();
     assert!(e.to_string().contains("imza"), "{e}");
 
-    // Henüz hiçbir yere bağlı olmayan tür kurulmaz.
-    let mut pipe = ipfs_manifest();
-    pipe.id = "deneme.hat".into();
-    pipe.kind = PluginKind::PipelineStep;
+    // Çalışamayacak tür (bildirim: eklentiler ağa erişemez) kurulmaz.
+    let mut notify = ipfs_manifest();
+    notify.id = "deneme.bildirim".into();
+    notify.kind = PluginKind::NotifyChannel;
     let e = m
-        .install_plugin_bundle(&bundle(pipe, &wasm, &key))
+        .install_plugin_bundle(&bundle(notify, &wasm, &key))
         .unwrap_err();
-    assert!(e.to_string().contains("site çözücü"), "{e}");
+    assert!(e.to_string().contains("bildirim"), "{e}");
     assert!(m.installed_plugins().is_empty());
 }
 

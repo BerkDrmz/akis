@@ -12,6 +12,16 @@ function formatCap(c: PluginManifest["capabilities"][number]): string {
   return { fs_none: t("dosya yok", "no files"), fs_read_output: t("çıktıyı okur", "reads output"), notify: t("bildirim", "notify"), read_metadata: t("üst veri", "metadata") }[c.cap];
 }
 
+/** Eklenti türünün kısa adı (#29). */
+function kindLabel(k: PluginManifest["kind"]): string {
+  return {
+    site_resolver: t("site çözücü", "site resolver"),
+    importer: t("içe aktarıcı", "importer"),
+    pipeline_step: t("işlem hattı", "pipeline step"),
+    notify_channel: t("bildirim", "notification"),
+  }[k];
+}
+
 /** Uzun Ed25519 anahtarını okunur dörtlü gruplara böler. */
 function keyGroups(hex: string): string {
   return hex.match(/.{1,4}/g)?.join(" ") ?? hex;
@@ -31,8 +41,8 @@ function CapChips({ m }: { m: PluginManifest }) {
 
 /**
  * İmzalı WASM eklentileri (§13 #29): `.akisplugin` paketini inceleyip kurma, açıp kapama, geri alma,
- * kaldırma ve güvenilen imzacılar. Şimdilik site çözücüler çalışır: Akış'ın tanımadığı bağlantıları
- * (ör. ipfs://) eklentinin izinli sunucularındaki HTTPS adresine çevirirler.
+ * kaldırma ve güvenilen imzacılar. Site çözücü, içe aktarıcı ve işlem hattı eklentileri çalışır;
+ * bildirim eklentisi (ağ erişimi gerekir) kurulmaz.
  */
 export function PluginsDialog({ onClose }: { onClose: () => void }) {
   const [snap, setSnap] = useState<PluginsSnapshot | null>(null);
@@ -85,8 +95,8 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
         <p className="flex items-start gap-1.5 text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
           {t(
-            "Eklentiler, Akış'ın tanımadığı bağlantıları (ör. ipfs://) indirilebilir HTTPS adresine çevirir. Yalnızca güvendiğiniz imzacıların paketleri kurulur; her eklenti yalıtılmış, süre ve bellek sınırlı çalışır ve yalnızca izin verilen sunuculara yönlendirebilir.",
-            "Plugins turn links Akış doesn't know (e.g. ipfs://) into downloadable HTTPS addresses. Only packages from signers you trust are installed; each plugin runs isolated with time and memory limits and may only point to its allowed servers.",
+            "Eklentiler Akış'ın tanımadığı bağlantıları (ör. ipfs://) HTTPS adresine çevirir, kendi liste biçimlerini içe aktarır ya da biten dosyaya yeni ad önerir. Yalnızca güvendiğiniz imzacıların paketleri kurulur; her eklenti yalıtılmış, süre ve bellek sınırlı çalışır, dosyalara ve ağa erişemez.",
+            "Plugins turn links Akış doesn't know (e.g. ipfs://) into HTTPS addresses, import their own list formats, or suggest a new name for a finished file. Only packages from signers you trust are installed; each plugin runs isolated with time and memory limits and can't touch files or the network.",
           )}
         </p>
 
@@ -98,7 +108,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm font-medium">{picked.info.manifest.name}</span>
               <span className="font-mono text-[10px] text-muted-foreground">
-                {picked.info.manifest.id} · v{picked.info.manifest.version}
+                {kindLabel(picked.info.manifest.kind)} · {picked.info.manifest.id} · v{picked.info.manifest.version}
                 {picked.info.installed_version && ` (${t("kurulu", "installed")}: v${picked.info.installed_version})`}
               </span>
             </div>
@@ -174,7 +184,10 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                         />
                         <div className="grid min-w-0 flex-1 gap-1">
                           <div className="truncate font-medium">
-                            {p.manifest.name} <span className="font-mono text-[10px] text-muted-foreground">v{p.manifest.version}</span>
+                            {p.manifest.name}{" "}
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              v{p.manifest.version} · {kindLabel(p.manifest.kind)}
+                            </span>
                           </div>
                           <CapChips m={p.manifest} />
                           {!signerOk && (

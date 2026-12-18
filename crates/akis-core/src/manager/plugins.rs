@@ -59,6 +59,10 @@ pub struct PluginManifest {
     pub wasm_sha256: String,
     pub entry_export: String,
     pub description: String,
+    /// İçe aktarıcı eklentinin okuduğu liste dosyası uzantıları (`csv`, `semi`; noktasız, küçük
+    /// harf). Boşsa yazılmaz: eski imzalı manifestlerin JSON'u ve imzası değişmez.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +388,7 @@ pub fn reference_plugins() -> Vec<(PluginManifest, Vec<u8>)> {
                 wasm_sha256: sha,
                 entry_export: entry.into(),
                 description: desc.into(),
+                extensions: Vec::new(),
             };
             (manifest, wasm)
         })
@@ -658,66 +663,173 @@ impl Manager {
     /// sorar. Eklenti `0` uzunluk dönerse bağlantı onun değildir. Çıkan adres HTTPS olmalı ve
     /// eklentinin izinli sunucularından birine gitmeli.
     pub(crate) fn resolve_with_plugins(&self, url: &str) -> Result<Option<String>, ManagerError> {
-        let trusted: std::collections::HashSet<String> = self
-            .trusted_plugin_keys()
-            .into_iter()
-            .map(|k| k.public_key_hex)
-            .collect();
-        let resolvers: Vec<InstalledPlugin> = self
-            .installed_plugins()
-            .into_iter()
-            .filter(|p| {
-                p.enabled
-                    && p.manifest.kind == PluginKind::SiteResolver
-                    && trusted.contains(&p.signer_public_key_hex.to_ascii_lowercase())
-            })
-            .collect();
+        let resolvers = self.usable_plugins(PluginKind::SiteResolver);
         if resolvers.is_empty() {
             return Ok(None);
         }
-        let blobs = self.plugin_blobs();
         let mut failure = None;
         for p in resolvers {
             let id = &p.manifest.id;
-            let sha = p.manifest.wasm_sha256.to_ascii_lowercase();
-            let Some(wasm) = blobs
-                .get(&sha)
-                .and_then(|h| hex::decode(h).ok())
-                .filter(|w| hex::encode(Sha256::digest(w)) == sha)
-            else {
-                failure = Some(format!(
-                    "`{id}` eklentisinin ikilisi eksik ya da bozuk; yeniden kurun."
-                ));
-                continue;
-            };
-            match run_wasm_url_rewriter(&wasm, &p.manifest, url, DEFAULT_WASM_FUEL) {
-                Ok((out, _)) if out.is_empty() || out == url => {}
-                Ok((out, _)) => {
+            match self.run_plugin_text(&p, url) {
+                Ok(out) if out.is_empty() || out == url => {}
+                Ok(out) => {
                     enforce_http_capability(&p.manifest, &out)
                         .map_err(|e| ManagerError::Refused(format!("`{id}` eklentisi: {e}")))?;
                     return Ok(Some(out));
                 }
-                Err(trap) => failure = Some(format!("`{id}` eklentisi durduruldu: {trap}")),
+                Err(e) => failure = Some(e),
             }
         }
         failure.map_or(Ok(None), |e| Err(ManagerError::Refused(e)))
     }
-}
 
-/// Şimdilik yalnızca site çözücüler bir yere bağlı; çalışmayacak bir eklenti kurulmaz.
-fn check_installable_kind(m: &PluginManifest) -> Result<(), ManagerError> {
-    if m.kind == PluginKind::SiteResolver {
-        Ok(())
-    } else {
-        Err(ManagerError::Refused(format!(
-            "`{}` bir {:?} eklentisi; şimdilik yalnızca site çözücü eklentileri çalıştırılabiliyor.",
-            m.id, m.kind
-        )))
+    /// Açık ve imzacısı hâlâ güvenilen, bu türdeki eklentiler.
+    fn usable_plugins(&self, kind: PluginKind) -> Vec<InstalledPlugin> {
+        let trusted: std::collections::HashSet<String> = self
+            .trusted_plugin_keys()
+            .into_iter()
+            .map(|k| k.public_key_hex.to_ascii_lowercase())
+            .collect();
+        self.installed_plugins()
+            .into_iter()
+            .filter(|p| {
+                p.enabled
+                    && p.manifest.kind == kind
+                    && trusted.contains(&p.signer_public_key_hex.to_ascii_lowercase())
+            })
+            .collect()
+    }
+
+    /// Eklentiyi sanal alanda çalıştırır: `input` belleğin başına yazılır, çıktı UTF-8 metin.
+    /// Eklentinin dosyaya ve ağa erişimi yoktur; sonsuz döngü yakıt sınırıyla durur.
+    fn run_plugin_text(&self, p: &InstalledPlugin, input: &str) -> Result<String, String> {
+        let id = &p.manifest.id;
+        let sha = p.manifest.wasm_sha256.to_ascii_lowercase();
+        let wasm = self
+            .plugin_blobs()
+            .get(&sha)
+            .and_then(|h| hex::decode(h).ok())
+            .filter(|w| hex::encode(Sha256::digest(w)) == sha)
+            .ok_or_else(|| {
+                format!("`{id}` eklentisinin ikilisi eksik ya da bozuk; yeniden kurun.")
+            })?;
+        match run_wasm_url_rewriter(&wasm, &p.manifest, input, DEFAULT_WASM_FUEL) {
+            Ok((out, _)) => Ok(out),
+            Err(WasmTrap::MemoryOutOfBounds) if !input.is_empty() => Err(format!(
+                "`{id}` eklentisi: girdi eklentinin belleğine sığmadı ya da eklenti belleğin dışına çıktı."
+            )),
+            Err(trap) => Err(format!("`{id}` eklentisi durduruldu: {trap}")),
+        }
+    }
+
+    /// Liste dosyasını okur (A12, #29): uzantısını bildiren içe aktarıcı eklenti varsa dosya
+    /// ona verilir ve döndürdüğü metindeki bağlantılar alınır; yoksa `.ef2` ya da düz metin.
+    /// Eklentinin çıktısı da düz metin gibi ayıklanır: yalnızca desteklenen bağlantılar geçer.
+    pub fn read_list_file(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<super::ImportedList, ManagerError> {
+        let bytes = std::fs::read(path)
+            .map_err(|e| ManagerError::Refused(format!("{}: {e}", path.display())))?;
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let importer = (!ext.is_empty())
+            .then(|| {
+                self.usable_plugins(PluginKind::Importer)
+                    .into_iter()
+                    .find(|p| p.manifest.extensions.contains(&ext))
+            })
+            .flatten();
+        let Some(p) = importer else {
+            return Ok(crate::read_list(&bytes));
+        };
+        let text = crate::ef2::decode_text(&bytes);
+        let out = self
+            .run_plugin_text(&p, &text)
+            .map_err(ManagerError::Refused)?;
+        let x = crate::links::extract(&out);
+        Ok(super::ImportedList {
+            entries: x
+                .links
+                .into_iter()
+                .map(|url| crate::ef2::ListEntry {
+                    url,
+                    ..Default::default()
+                })
+                .collect(),
+            unsupported: x.unsupported,
+        })
+    }
+
+    /// Açık içe aktarıcı eklentilerin okuduğu uzantılar (dosya seçicide gösterilir).
+    pub fn importer_extensions(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .usable_plugins(PluginKind::Importer)
+            .into_iter()
+            .flat_map(|p| p.manifest.extensions)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// İşlem hattı eklentisinin önerdiği dosya adı (#29). Eklentiye yalnızca şimdiki ad verilir
+    /// (adres, klasör ya da içerik verilmez); boş ya da aynı ad dönerse `None`. Çıktı güvenli bir
+    /// dosya adına çevrilir: klasör ayırıcısı ve `..` geçmez.
+    pub(crate) fn plugin_rename(&self, id: &str, name: &str) -> Result<Option<String>, String> {
+        let p = self
+            .usable_plugins(PluginKind::PipelineStep)
+            .into_iter()
+            .find(|p| p.manifest.id == id)
+            .ok_or_else(|| {
+                format!("`{id}` işlem hattı eklentisi kurulu değil, kapalı ya da imzacısına artık güvenilmiyor.")
+            })?;
+        let out = self.run_plugin_text(&p, name)?;
+        let out = out.trim();
+        if out.is_empty() || out == name {
+            return Ok(None);
+        }
+        crate::name::sanitize(out)
+            .filter(|n| n != name)
+            .map(Some)
+            .ok_or_else(|| format!("`{id}` eklentisi geçersiz bir ad döndürdü."))
     }
 }
 
-/// Manifest alanlarının biçimi: kimlik küçük harf, rakam, `.`, `-`, `_`; ad ve sürüm dolu.
+/// Çalışmayacak bir eklenti kurulmaz: site çözücü, içe aktarıcı (uzantı bildirmeli) ve işlem
+/// hattı eklentileri bağlı; bildirim eklentisi ağa erişemeyeceği için desteklenmez.
+fn check_installable_kind(m: &PluginManifest) -> Result<(), ManagerError> {
+    match m.kind {
+        PluginKind::SiteResolver | PluginKind::PipelineStep => Ok(()),
+        PluginKind::Importer if m.extensions.is_empty() => Err(ManagerError::Refused(format!(
+            "`{}` içe aktarıcı eklentisi hangi dosya uzantılarını okuduğunu bildirmiyor (`extensions`).",
+            m.id
+        ))),
+        PluginKind::Importer => Ok(()),
+        PluginKind::NotifyChannel => Err(ManagerError::Refused(format!(
+            "`{}` bir bildirim eklentisi; eklentiler ağa erişemediği için bildirim eklentileri desteklenmiyor. Bildirim için Ayarlar → Bildirim kanalları.",
+            m.id
+        ))),
+    }
+}
+
+/// Manifest alanlarının biçimi: kimlik küçük harf, rakam, `.`, `-`, `_`; ad ve sürüm dolu;
+/// uzantılar noktasız, küçük harf ve rakam (en çok 12 karakter).
 pub fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
+    if let Some(bad) = m.extensions.iter().find(|e| {
+        e.is_empty()
+            || e.len() > 12
+            || !e
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    }) {
+        return Err(format!(
+            "Geçersiz uzantı `{bad}`: noktasız, küçük harf ve rakam olmalı."
+        ));
+    }
     let id_ok = !m.id.is_empty()
         && m.id.len() <= 64
         && m.id
@@ -868,4 +980,137 @@ pub fn example_ipfs_resolver_wasm() -> Vec<u8> {
     code.extend_from_slice(&c);
     section(&mut w, 10, &code);
     w
+}
+
+/// Eklenti yazarları için çalışan örnekler: `(dosya adı kökü, imzasız manifest, wasm)`.
+/// Site çözücü (ipfs://), içe aktarıcı (`.semi`, noktalı virgüllü liste) ve işlem hattı adımı
+/// (dosya adını küçük harfe çevirir).
+pub fn example_plugins() -> Vec<(&'static str, PluginManifest, Vec<u8>)> {
+    let mk =
+        |id: &str, name: &str, kind, entry: &str, desc: &str, caps, exts: &[&str]| PluginManifest {
+            id: id.into(),
+            name: name.into(),
+            version: "1.0.0".into(),
+            kind,
+            capabilities: caps,
+            wasm_sha256: String::new(),
+            entry_export: entry.into(),
+            description: desc.into(),
+            extensions: exts.iter().map(|e| e.to_string()).collect(),
+        };
+    let ipfs = reference_plugins()
+        .into_iter()
+        .find(|(m, _)| m.kind == PluginKind::SiteResolver)
+        .map(|(mut m, w)| {
+            m.wasm_sha256 = String::new();
+            ("ipfs-resolver", m, w)
+        });
+    ipfs.into_iter()
+        .chain([
+            (
+                "semicolon-importer",
+                mk(
+                    "ornek.semi-liste",
+                    "Noktalı virgüllü liste",
+                    PluginKind::Importer,
+                    "import_list",
+                    "`.semi` dosyasındaki `;` ile ayrılmış bağlantıları içe aktarır.",
+                    vec![PluginCapability::FsNone],
+                    &["semi"],
+                ),
+                example_semicolon_importer_wasm(),
+            ),
+            (
+                "lowercase-name",
+                mk(
+                    "ornek.kucuk-ad",
+                    "Küçük harfli ad",
+                    PluginKind::PipelineStep,
+                    "rename",
+                    "Biten dosyanın adındaki büyük harfleri küçültür.",
+                    vec![PluginCapability::ReadMetadata],
+                    &[],
+                ),
+                example_lowercase_pipeline_wasm(),
+            ),
+        ])
+        .collect()
+}
+
+/// `(i32 ptr, i32 len) -> i32` imzalı, tek sayfa bellekli, tek işlevli modül (örnek eklentiler).
+fn simple_module(export: &str, locals: u8, body: &[u8]) -> Vec<u8> {
+    fn uleb(out: &mut Vec<u8>, mut v: u32) {
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            out.push(if v == 0 { b } else { b | 0x80 });
+            if v == 0 {
+                break;
+            }
+        }
+    }
+    fn section(out: &mut Vec<u8>, id: u8, body: &[u8]) {
+        out.push(id);
+        uleb(out, body.len() as u32);
+        out.extend_from_slice(body);
+    }
+    let mut w = WASM_MAGIC.to_vec();
+    w.extend_from_slice(&1u32.to_le_bytes());
+    section(&mut w, 1, &[1, 0x60, 2, 0x7f, 0x7f, 1, 0x7f]);
+    section(&mut w, 3, &[1, 0]);
+    section(&mut w, 5, &[1, 0, 1]);
+    let mut exp = vec![1u8];
+    uleb(&mut exp, export.len() as u32);
+    exp.extend_from_slice(export.as_bytes());
+    exp.extend_from_slice(&[0x00, 0]);
+    section(&mut w, 7, &exp);
+    let mut func = if locals > 0 {
+        vec![1, locals, 0x7f]
+    } else {
+        vec![0]
+    };
+    func.extend_from_slice(body);
+    let mut code = vec![1u8];
+    uleb(&mut code, func.len() as u32);
+    code.extend_from_slice(&func);
+    section(&mut w, 10, &code);
+    w
+}
+
+/// Örnek içe aktarıcı (#29): noktalı virgülle ayrılmış bağlantı listesini satırlara böler
+/// (`;` → satır sonu). Giriş işlevi `import_list`.
+pub fn example_semicolon_importer_wasm() -> Vec<u8> {
+    // yerel 2: i
+    let body = [
+        0x41, 0, 0x21, 2, // i = 0
+        0x02, 0x40, 0x03, 0x40, // block loop
+        0x20, 2, 0x20, 1, 0x4f, 0x0d, 1, // i >= len ise çık
+        0x20, 0, 0x20, 2, 0x6a, 0x2d, 0, 0, 0x41, 59, 0x46, // mem[p+i] == ';'
+        0x04, 0x40, 0x20, 0, 0x20, 2, 0x6a, 0x41, 10, 0x3a, 0, 0, 0x0b, // ise '\n' yaz
+        0x20, 2, 0x41, 1, 0x6a, 0x21, 2, 0x0c, 0, // i++
+        0x0b, 0x0b, // loop block sonu
+        0x20, 1, 0x0b, // len dön
+    ];
+    simple_module("import_list", 1, &body)
+}
+
+/// Örnek işlem hattı adımı (#29): dosya adındaki ASCII büyük harfleri küçültür
+/// (`Rapor.PDF` → `rapor.pdf`). Giriş işlevi `rename`.
+pub fn example_lowercase_pipeline_wasm() -> Vec<u8> {
+    // yerel 2: i, yerel 3: bayt
+    let body = [
+        0x41, 0, 0x21, 2, // i = 0
+        0x02, 0x40, 0x03, 0x40, // block loop
+        0x20, 2, 0x20, 1, 0x4f, 0x0d, 1, // i >= len ise çık
+        0x20, 0, 0x20, 2, 0x6a, 0x2d, 0, 0, 0x21, 3, // b = mem[p+i]
+        0x20, 3, 0x41, 0xc1, 0x00, 0x4f, // b >= 'A'
+        0x20, 3, 0x41, 0xda, 0x00, 0x4d, // b <= 'Z'
+        0x71, 0x04, 0x40, // ikisi de ise
+        0x20, 0, 0x20, 2, 0x6a, 0x20, 3, 0x41, 32, 0x6a, 0x3a, 0, 0,    // mem[p+i] = b + 32
+        0x0b, // if sonu
+        0x20, 2, 0x41, 1, 0x6a, 0x21, 2, 0x0c, 0, // i++
+        0x0b, 0x0b, // loop block sonu
+        0x20, 1, 0x0b, // len dön
+    ];
+    simple_module("rename", 2, &body)
 }

@@ -76,6 +76,32 @@ pub enum PipelineAction {
         #[serde(default = "default_script_timeout")]
         timeout_secs: u64,
     },
+    /// İşlem hattı eklentisi (#29): dosyayı aynı klasörde eklentinin önerdiği adla yeniden
+    /// adlandırır. Eklentiye yalnızca dosyanın adı verilir; dosyaya ve ağa erişimi yoktur.
+    Plugin {
+        id: String,
+    },
+}
+
+/// İki yol aynı dosyayı mı gösteriyor (büyük/küçük harf ayırmayan dosya sisteminde
+/// `Rapor.PDF` ile `rapor.pdf` gibi).
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        match (fs::metadata(a), fs::metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows dosya sistemleri büyük/küçük harf ayırmaz: yalnızca harf büyüklüğü farklıysa
+        // aynı dosyadır.
+        a.parent() == b.parent()
+            && a.file_name().map(|n| n.to_string_lossy().to_lowercase())
+                == b.file_name().map(|n| n.to_string_lossy().to_lowercase())
+    }
 }
 
 fn default_script_timeout() -> u64 {
@@ -1050,6 +1076,50 @@ impl Manager {
                         dry_run: false,
                         detail: e.to_string(),
                     },
+                }
+            }
+            PipelineAction::Plugin { id } => {
+                let step = |ok: bool, dry: bool, detail: String| PipelineStepResult {
+                    action: format!("plugin:{id}"),
+                    ok,
+                    dry_run: dry,
+                    detail,
+                };
+                let Some(src) = current_path.clone() else {
+                    return step(false, dry_run, "Kaynak dosya bulunamadı.".into());
+                };
+                let Some(name) = src.file_name().and_then(|n| n.to_str()).map(str::to_string)
+                else {
+                    return step(false, dry_run, "Dosya adı okunamadı.".into());
+                };
+                let new = match self.plugin_rename(id, &name) {
+                    Ok(Some(n)) => n,
+                    Ok(None) => return step(true, dry_run, "Eklenti adı değiştirmedi.".into()),
+                    Err(e) => return step(false, dry_run, e),
+                };
+                let dir = src.parent().map(Path::to_path_buf).unwrap_or_default();
+                if dry_run {
+                    return step(true, true, format!("Yeni ad: {new}"));
+                }
+                // Var olan başka bir dosyanın üzerine yazılmaz. Yalnızca harf büyüklüğü
+                // değişiyorsa hedef, büyük/küçük harf ayırmayan dosya sisteminde aynı dosyadır.
+                let direct = dir.join(&new);
+                let dest = if !direct.exists() || same_file(&src, &direct) {
+                    direct
+                } else {
+                    crate::storage::free_name(&dir, &new)
+                };
+                match fs::rename(&src, &dest) {
+                    Ok(()) => {
+                        let shown = dest
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&new)
+                            .to_string();
+                        *current_path = Some(dest);
+                        step(true, false, format!("Yeni ad: {shown}"))
+                    }
+                    Err(e) => step(false, false, e.to_string()),
                 }
             }
             PipelineAction::Notify {

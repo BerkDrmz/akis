@@ -14,6 +14,7 @@ pub async fn run_extra(cmd: &str, a: &Args) -> Option<i32> {
         "torrent-create" => Some(cmd_torrent_create(a)),
         "torrent-get" => Some(cmd_torrent_get(a).await),
         "add" => Some(cmd_add(a)),
+        "import" => Some(cmd_import(a)),
         "status" => Some(cmd_status(a)),
         "pause" => Some(cmd_pause(a)),
         "start" => Some(cmd_start(a)),
@@ -375,6 +376,52 @@ fn cmd_add(a: &Args) -> i32 {
             1
         }
     }
+}
+
+/// Liste dosyasını içe aktarır (A12, #29): `.ef2`, düz metin ya da uzantısını bildiren
+/// içe aktarıcı eklentinin okuduğu biçim. `--queue` yoksa hemen başlar.
+fn cmd_import(a: &Args) -> i32 {
+    let Some(path) = a.positional.get(1) else {
+        die("import bir liste dosyası ister");
+    };
+    let m = open(a);
+    apply_overrides(&m, a);
+    let list = match m.read_list_file(std::path::Path::new(path)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("hata: {e}");
+            return 1;
+        }
+    };
+    let sum = m.add_many(
+        list.entries,
+        akis_core::BulkOptions {
+            dir: a.out.clone(),
+            start: !a.queue,
+            category: a.category.clone(),
+            ..Default::default()
+        },
+    );
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({
+                "summary": sum,
+                "unsupported": list.unsupported,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!(
+            "{} eklendi, {} zaten listede, {} eklenemedi, {} desteklenmeyen bağlantı",
+            sum.added.len(),
+            sum.skipped.len(),
+            sum.failed.len(),
+            list.unsupported.len()
+        );
+    }
+    // Hiçbiri eklenemediyse hata; zaten listede olanlar hata sayılmaz.
+    i32::from(sum.added.is_empty() && !sum.failed.is_empty())
 }
 
 fn cmd_status(a: &Args) -> i32 {
@@ -1699,8 +1746,14 @@ fn cmd_plugins(a: &Args) -> i32 {
                     k.public_key_hex
                         .eq_ignore_ascii_case(&p.signer_public_key_hex)
                 });
+                let kind = match p.manifest.kind {
+                    pl::PluginKind::SiteResolver => "site çözücü",
+                    pl::PluginKind::Importer => "içe aktarıcı",
+                    pl::PluginKind::PipelineStep => "işlem hattı",
+                    pl::PluginKind::NotifyChannel => "bildirim",
+                };
                 println!(
-                    "  {} v{} — {}{}{}",
+                    "  {} v{} — {} [{kind}]{}{}",
                     p.manifest.id,
                     p.manifest.version,
                     p.manifest.name,
@@ -1744,19 +1797,18 @@ fn cmd_plugins(a: &Args) -> i32 {
         }
         Some("example") => {
             let dir = PathBuf::from(arg(2, "klasör"));
-            let Some((mut mf, wasm)) = pl::reference_plugins()
-                .into_iter()
-                .find(|(m, _)| m.kind == pl::PluginKind::SiteResolver)
-            else {
-                die("örnek eklenti yok");
-            };
-            mf.wasm_sha256 = String::new();
-            let json = serde_json::to_vec_pretty(&mf).unwrap_or_default();
-            write_new(&dir.join("ipfs-resolver.wasm"), &wasm, false);
-            write_new(&dir.join("ipfs-resolver.json"), &json, false);
+            for (stem, mf, wasm) in pl::example_plugins() {
+                let json = serde_json::to_vec_pretty(&mf).unwrap_or_default();
+                write_new(&dir.join(format!("{stem}.wasm")), &wasm, false);
+                write_new(&dir.join(format!("{stem}.json")), &json, false);
+                println!(
+                    "Örnek yazıldı: {}/{stem}.json + .wasm ({:?})",
+                    dir.display(),
+                    mf.kind
+                );
+            }
             println!(
-                "Örnek yazıldı: {0}/ipfs-resolver.json ve {0}/ipfs-resolver.wasm\n\
-                 İmzalamak için: akis plugins sign {0}/ipfs-resolver.json {0}/ipfs-resolver.wasm ANAHTAR",
+                "İmzalamak için: akis plugins sign {0}/AD.json {0}/AD.wasm ANAHTAR",
                 dir.display()
             );
             0

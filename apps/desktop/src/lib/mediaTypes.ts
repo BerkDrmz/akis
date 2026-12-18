@@ -283,7 +283,9 @@ export type PipelineAction =
   | { kind: "extract_archive"; trash_after: boolean }
   | { kind: "rename_move"; dest_dir: string; name_template: string | null }
   | { kind: "notify"; channel_id: string; message_template: string | null }
-  | { kind: "run_script"; program: string; args: string[]; approved: boolean; timeout_secs: number };
+  | { kind: "run_script"; program: string; args: string[]; approved: boolean; timeout_secs: number }
+  /** #29: işlem hattı eklentisi biten dosyaya aynı klasörde yeni ad önerir. */
+  | { kind: "plugin"; id: string };
 
 export interface PipelineRule {
   id: string;
