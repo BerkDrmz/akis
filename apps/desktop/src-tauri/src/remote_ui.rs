@@ -145,8 +145,9 @@ pub async fn remote_pair_peer(
     Ok(build_status(&m, &rt))
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn remote_remove_peer(
+pub async fn remote_remove_peer(
     m: State<'_, Mgr>,
     rt: State<'_, RemoteRuntime>,
     peer_id: String,

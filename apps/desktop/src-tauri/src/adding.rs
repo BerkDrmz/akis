@@ -169,8 +169,9 @@ pub fn list_logins(m: State<'_, Mgr>) -> Vec<Login> {
     m.logins()
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn save_login(
+pub async fn save_login(
     m: State<'_, Mgr>,
     url: String,
     path_prefix: Option<String>,
@@ -187,8 +188,9 @@ pub fn s3_profile_get(m: State<'_, Mgr>) -> Option<akis_core::manager::cloud::S3
     m.s3_profile()
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn s3_profile_set(
+pub async fn s3_profile_set(
     m: State<'_, Mgr>,
     profile: akis_core::manager::cloud::S3Profile,
     secret: Option<String>,
@@ -196,13 +198,15 @@ pub fn s3_profile_set(
     m.set_s3_profile(profile, secret.as_deref()).map_err(err)
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn s3_profile_clear(m: State<'_, Mgr>) -> Result<(), String> {
+pub async fn s3_profile_clear(m: State<'_, Mgr>) -> Result<(), String> {
     m.clear_s3_profile().map_err(err)
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn forget_login(
+pub async fn forget_login(
     m: State<'_, Mgr>,
     origin: String,
     path_prefix: Option<String>,
@@ -212,8 +216,9 @@ pub fn forget_login(
 }
 
 /// H03: Taşınabilir kipte `<akis-data>/kasa.enc` şifreli kasasını parola ile açar.
+// async: kasanın parolası yavaş bir anahtar türetmeyle açılır; pencere bu sırada donmasın.
 #[tauri::command]
-pub fn portable_vault_unlock(m: State<'_, Mgr>, passphrase: String) -> Result<bool, String> {
+pub async fn portable_vault_unlock(m: State<'_, Mgr>, passphrase: String) -> Result<bool, String> {
     let Some(dir) = akis_core::portable_dir() else {
         return Err("Taşınabilir kip etkin değil.".into());
     };
@@ -228,8 +233,9 @@ pub fn debrid_accounts(m: State<'_, Mgr>) -> Vec<DebridAccount> {
     m.debrid_accounts()
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn debrid_save(
+pub async fn debrid_save(
     m: State<'_, Mgr>,
     provider: DebridProvider,
     label: String,
@@ -249,8 +255,9 @@ pub fn debrid_set_enabled(
     m.set_debrid_enabled(&id, enabled).map_err(err)
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn debrid_delete(m: State<'_, Mgr>, id: String) -> Result<Vec<DebridAccount>, String> {
+pub async fn debrid_delete(m: State<'_, Mgr>, id: String) -> Result<Vec<DebridAccount>, String> {
     m.delete_debrid_account(&id).map_err(err)
 }
 

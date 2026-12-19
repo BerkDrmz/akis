@@ -78,8 +78,9 @@ pub fn pipeline_save_rules(
     Ok(snapshot(&m))
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn pipeline_save_channel(
+pub async fn pipeline_save_channel(
     m: State<'_, Mgr>,
     channel: NotifyChannel,
     secret: Option<String>,
@@ -89,8 +90,9 @@ pub fn pipeline_save_channel(
     Ok(snapshot(&m))
 }
 
+// async: anahtar zincirine yazar/okur; macOS erişim sorusu beklerken ana iş parçacığını (pencereyi) dondurmasın.
 #[tauri::command]
-pub fn pipeline_delete_channel(
+pub async fn pipeline_delete_channel(
     m: State<'_, Mgr>,
     id: String,
 ) -> Result<PipelineStateSnapshot, String> {
