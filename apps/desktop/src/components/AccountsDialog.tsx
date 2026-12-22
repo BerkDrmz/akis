@@ -171,6 +171,19 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
+  // Silme anahtar deposunda başarısız olabilir: hata gösterilir, liste her durumda gerçeği yansıtır.
+  const remove = async (run: () => Promise<unknown>, done: string) => {
+    setError(null);
+    setInfo(null);
+    try {
+      await run();
+      setInfo(done);
+    } catch (err) {
+      setError(errorText(err));
+    }
+    await reload();
+  };
+
   const unlockVault = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vaultPass) return;
@@ -349,7 +362,7 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={async () => setAccounts(await engine.debridDelete(acc.id))}
+                      onClick={() => void remove(() => engine.debridDelete(acc.id), t("Debrid hesabı silindi.", "Debrid account deleted."))}
                       aria-label={t("Hesabı sil", "Delete account")}
                     >
                       <Trash2 className="h-3.5 w-3.5 text-destructive" />
@@ -443,10 +456,7 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={async () => {
-                        await engine.forgetLogin(l.origin, l.path_prefix ?? null);
-                        await reload();
-                      }}
+                      onClick={() => void remove(() => engine.forgetLogin(l.origin, l.path_prefix ?? null), t("Site girişi silindi.", "Site login deleted."))}
                       aria-label={t("Girişi unut", "Forget login")}
                     >
                       <Trash2 className="h-3.5 w-3.5 text-destructive" />
@@ -538,6 +548,8 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
                     variant="ghost"
                     type="button"
                     onClick={async () => {
+                      setError(null);
+                      setInfo(null);
                       try {
                         await engine.clearS3Profile();
                         setS3(null);

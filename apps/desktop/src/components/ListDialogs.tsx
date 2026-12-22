@@ -4,7 +4,7 @@ import { Copy, FileCheck2, Power, Replace, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
-import { engine, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type PortableInfo, type Preferences, type ProgressSettings, type Record, type UaMode } from "@/lib/engine";
+import { engine, errorText, type AfterPending, type ConfirmDelete, type DoubleClick, type LoginItem, type DuplicatePolicy, type Login, type PortableInfo, type Preferences, type ProgressSettings, type Record, type UaMode } from "@/lib/engine";
 
 type BoolPref = "close_to_tray" | "minimize_to_tray" | "hide_dock" | "notify_done" | "notify_failed" | "notify_queue" | "file_info" | "watch_clipboard" | "check_updates" | "mark_origin" | "server_time" | "show_advanced";
 import { displayName } from "@/lib/view";
@@ -165,6 +165,7 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [permission, setPermission] = useState<string | null>(null);
   const [logins, setLogins] = useState<Login[]>([]);
+  const [forgetError, setForgetError] = useState<string | null>(null);
   const [browserUa, setBrowserUa] = useState("");
   const [cleared, setCleared] = useState(false);
   const [login, setLogin] = useState<LoginItem | null>(null);
@@ -199,6 +200,16 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
       setLoginError(String(e));
       engine.loginItem().then(setLogin).catch(() => {});
     }
+  };
+  // Yol kapsamı da gönderilir; yoksa yalnızca satır kaybolur, giriş ve parolası kalırdı.
+  const forgetLogin = async (l: Login) => {
+    setForgetError(null);
+    try {
+      await engine.forgetLogin(l.origin, l.path_prefix ?? null);
+    } catch (e) {
+      setForgetError(errorText(e));
+    }
+    engine.logins().then(setLogins).catch(() => {});
   };
   const mac = navigator.platform.includes("Mac");
   const [hotkeyLost, setHotkeyLost] = useState(false);
@@ -485,17 +496,18 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
             <p className="text-xs text-muted-foreground">{t("Site kuralındaki ya da indirmenin kendi User-Agent'ı her zaman önce gelir.", "A site rule's or the download's own User-Agent always takes priority.")}</p>
           </div>
         )}
-        {logins.length > 0 && (
+        {(logins.length > 0 || forgetError) && (
           <div className="grid gap-1">
             <p className="text-sm">{t("Kayıtlı site girişleri", "Saved site sign-ins")}</p>
             <ul className="grid gap-1">
               {logins.map((l) => (
-                <li key={l.origin} className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs">
-                  <span className="min-w-0 flex-1 truncate">{l.user} · {l.origin.replace(/^https:\/\//, "")}</span>
-                  <Button size="sm" variant="ghost" className="h-6 px-2 text-destructive" onClick={() => engine.forgetLogin(l.origin).then(() => setLogins((x) => x.filter((y) => y.origin !== l.origin)))}>{t("Unut", "Forget")}</Button>
+                <li key={`${l.origin}${l.path_prefix ?? ""}`} className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs">
+                  <span className="min-w-0 flex-1 truncate">{l.user} · {l.origin.replace(/^https:\/\//, "")}{l.path_prefix ?? ""}</span>
+                  <Button size="sm" variant="ghost" className="h-6 px-2 text-destructive" onClick={() => forgetLogin(l)}>{t("Unut", "Forget")}</Button>
                 </li>
               ))}
             </ul>
+            {forgetError && <p role="alert" className="text-xs text-destructive">{forgetError}</p>}
             <p className="text-xs text-muted-foreground">{portable?.dir ? t("Taşınabilir kip: parolalar kaydedilmez, Akış kapanınca unutulur.", "Portable mode: passwords aren't saved and are forgotten when Akış quits.") : mac ? t("Parolalar Anahtar Zinciri'nde durur.", "Passwords are kept in Keychain.") : t("Parolalar sistemin parola deposunda durur.", "Passwords are kept in the system password store.")}</p>
           </div>
         )}
