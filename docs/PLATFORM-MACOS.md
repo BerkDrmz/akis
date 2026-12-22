@@ -6,7 +6,7 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §5.1. Swift 0.7.0'ın macOS'ta zaten doğru
 
 - En düşük sürüm: macOS 13 (Swift sürümü 14 istiyordu; `SMAppService` ve App Intents 13 ile gelir).
 - universal2 (arm64 + x86_64): `tauri build --target universal-apple-darwin`.
-- Developer ID imzası, hardened runtime, notarization + stapling. Kimlik `AKIS_SIGNING_IDENTITY`, noter profili `AKIS_NOTARY_PROFILE` ortam değişkenleriyle verilir; tanımlı değilse yerel ad-hoc imza kullanılır ve derleme bunu açıkça yazar.
+- Developer ID imzası, hardened runtime, notarization + stapling. İmza kimliği `APPLE_SIGNING_IDENTITY` ortam değişkeniyle verilir (Tauri okur; ad depoya yazılmaz), tanımlı değilse yerel ad-hoc imza kullanılır. Noter onayı henüz kurulmadı: ücretli Apple Developer programı gerekir.
 - CI: `codesign -dv --verbose=4`, `spctl -a -vv`, `xcrun stapler validate`.
 - Paket kimliği `local.akis.downloads` olarak korunur (mevcut kullanıcı verisiyle sürekliliği için); yayından önce ters alan adlı kalıcı bir kimliğe geçiş kararı verilecek.
 

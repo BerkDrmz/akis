@@ -28,8 +28,8 @@ pub enum Permission {
     Denied,
     /// Henüz sorulmadı.
     Unknown,
-    /// macOS bu derlemeye bildirim izni vermiyor: paket bir geliştirici sertifikasıyla
-    /// imzalı değil (ad-hoc). Sertifikayla imzalı sürümde kendiliğinden düzelir.
+    /// macOS izin istemeyi geri çevirdi ama kullanıcı reddetmiş de değil: paket büyük
+    /// olasılıkla geliştirici sertifikasıyla imzalı değil (ad-hoc).
     Unsigned,
     /// Sistem izin sormuyor (Windows, Linux, paketsiz macOS).
     Always,
@@ -218,7 +218,10 @@ mod mac {
         );
         let failed = category(
             "akis.failed",
-            &[action("retry", if en { "Try again" } else { "Yeniden dene" })],
+            &[action(
+                "retry",
+                if en { "Try again" } else { "Yeniden dene" },
+            )],
         );
         center.setNotificationCategories(&NSSet::from_slice(&[&*done, &*failed]));
     }
@@ -288,23 +291,27 @@ mod mac {
             .addNotificationRequest_withCompletionHandler(&request, Some(&done));
     }
 
+    /// macOS'un bildirdiği durum esastır: izin kapalıyken izin isteği de
+    /// UNErrorCodeNotificationsNotAllowed (1) ile döner, bu yüzden hata tek başına
+    /// "imzasız" demek değildir. Kullanıcı izni sonradan açarsa durum da güncellenir.
+    pub(super) fn permission_from(status: UNAuthorizationStatus, not_allowed: bool) -> Permission {
+        match status {
+            UNAuthorizationStatus::Authorized | UNAuthorizationStatus::Provisional => {
+                Permission::Granted
+            }
+            UNAuthorizationStatus::Denied => Permission::Denied,
+            _ if not_allowed => Permission::Unsigned,
+            _ => Permission::Unknown,
+        }
+    }
+
     /// İzin durumu; yanıt kanaldan gelir (blok `await` boyunca tutulmasın).
     pub fn permission() -> tokio::sync::oneshot::Receiver<Permission> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        if NOT_ALLOWED.load(Ordering::Relaxed) {
-            let _ = tx.send(Permission::Unsigned);
-            return rx;
-        }
         let tx = std::sync::Mutex::new(Some(tx));
         let block = RcBlock::new(move |s: std::ptr::NonNull<UNNotificationSettings>| {
             let status = unsafe { s.as_ref() }.authorizationStatus();
-            let p = match status {
-                UNAuthorizationStatus::Authorized | UNAuthorizationStatus::Provisional => {
-                    Permission::Granted
-                }
-                UNAuthorizationStatus::Denied => Permission::Denied,
-                _ => Permission::Unknown,
-            };
+            let p = permission_from(status, NOT_ALLOWED.load(Ordering::Relaxed));
             if let Some(tx) = tx.lock().unwrap().take() {
                 let _ = tx.send(p);
             }
@@ -364,6 +371,26 @@ pub fn open_notification_settings() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// İzin kapalıyken istek "izin verilmiyor" hatasıyla döner; bu "imzasız" sayılmamalı.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_refused_permission_is_not_reported_as_unsigned() {
+        use objc2_user_notifications::UNAuthorizationStatus as S;
+        assert_eq!(mac::permission_from(S::Denied, true), Permission::Denied);
+        assert_eq!(
+            mac::permission_from(S::Authorized, true),
+            Permission::Granted
+        );
+        assert_eq!(
+            mac::permission_from(S::NotDetermined, true),
+            Permission::Unsigned
+        );
+        assert_eq!(
+            mac::permission_from(S::NotDetermined, false),
+            Permission::Unknown
+        );
+    }
 
     #[test]
     fn actions_round_trip_through_the_request_id() {
