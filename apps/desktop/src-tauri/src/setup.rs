@@ -343,6 +343,8 @@ fn info(saved: &Saved, en: bool) -> SetupInfo {
     let exists = |p: &Path| p.exists();
     let browsers = found_browsers(OS, &env, &dirs, &exists)
         .into_iter()
+        // Safari için uzantı yok; seçilirse kurulamazdı.
+        .filter(|id| *id != "safari")
         .filter_map(|id| BROWSERS.iter().find(|b| b.0 == id))
         .map(|b| Browser {
             id: b.0,
