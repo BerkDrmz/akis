@@ -153,6 +153,10 @@ pub fn parse_webdav_multistatus(xml: &str, base_url: &str) -> Vec<WebDavEntry> {
     entries
 }
 
+/// Sunucu 401 döndü: giriş yok ya da yanlış.
+pub(super) const LOGIN_REFUSED: &str = "Sunucu giriş istiyor ya da kullanıcı adı ve parolayı \
+    kabul etmedi (HTTP 401). Girişi Ayarlar > Hesaplar ve site girişleri'nden ekleyin ya da düzeltin.";
+
 /// WebDAV klasörünü `PROPFIND` (`Depth: 1`) ile listeler.
 pub async fn webdav_list(
     client: &reqwest::Client,
@@ -171,11 +175,11 @@ pub async fn webdav_list(
     if let Some(a) = auth_header {
         req = req.header("Authorization", a);
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("WebDAV PROPFIND isteği başarısız: {e}"))?;
+    let resp = req.send().await.map_err(|e| crate::download::explain(&e))?;
     let status = resp.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(LOGIN_REFUSED.into());
+    }
     if status.as_u16() != 207 && !status.is_success() {
         return Err(format!("WebDAV sunucusu HTTP {status} döndü"));
     }

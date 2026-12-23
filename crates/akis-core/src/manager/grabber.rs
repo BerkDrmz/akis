@@ -601,21 +601,51 @@ impl Manager {
         })
     }
 
+    /// Bu adrese uyan site kurallarında güvenilen sertifika parmak izleri.
+    fn trusted_certs_for(&self, url: &Url) -> Vec<String> {
+        crate::rules::resolve(
+            &self.rules.read().unwrap(),
+            url,
+            &crate::rules::DownloadSettings::default(),
+        )
+        .trusted_certs
+    }
+
+    /// Tarama istemcisi, indirmeyle aynı site kurallarıyla: siteye özel şifresiz HTTP izni ve
+    /// güvenilen sertifika (ör. kendinden imzalı NAS).
+    fn grab_client(&self, url: &Url) -> Result<reqwest::Client, ManagerError> {
+        Ok(self.network().client_with(
+            self.allow_http_for(url),
+            &self.trusted_certs_for(url),
+            None,
+        )?)
+    }
+
+    /// Sayfa isteği; kayıtlı giriş varsa onunla (yalnızca HTTPS, bkz. `authorization`).
+    fn grab_get(&self, client: &reqwest::Client, url: &Url) -> reqwest::RequestBuilder {
+        let req = client.get(url.clone());
+        match self.authorization(url) {
+            Some(a) => req.header(reqwest::header::AUTHORIZATION, a),
+            None => req,
+        }
+    }
+
     async fn grab_http_page(
         &self,
         start: &Url,
         max_depth: u8,
         exts: &[String],
     ) -> Result<GrabResult, ManagerError> {
-        let net = self.network();
-        let allow_http = self
-            .allow_insecure_http
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let client = net.client_with(allow_http, &[], None)?;
-        let resp = tokio::time::timeout(REQ_TIMEOUT, client.get(start.clone()).send())
+        let client = self.grab_client(start)?;
+        let resp = tokio::time::timeout(REQ_TIMEOUT, self.grab_get(&client, start).send())
             .await
             .map_err(|_| ManagerError::Refused("Sayfa 15 saniyede yanıt vermedi.".into()))?
-            .map_err(|e| ManagerError::Refused(e.to_string()))?;
+            .map_err(|e| ManagerError::Refused(crate::download::explain(&e)))?;
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(ManagerError::Refused(
+                super::protocols::LOGIN_REFUSED.into(),
+            ));
+        }
         let ct = resp
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -654,7 +684,8 @@ impl Manager {
                     Some(h) => h,
                     None => {
                         let Ok(Ok(r)) =
-                            tokio::time::timeout(REQ_TIMEOUT, client.get(cur.clone()).send()).await
+                            tokio::time::timeout(REQ_TIMEOUT, self.grab_get(&client, &cur).send())
+                                .await
                         else {
                             continue;
                         };
@@ -725,9 +756,8 @@ impl Manager {
         exts: &[String],
     ) -> Result<GrabResult, ManagerError> {
         let net = self.network();
-        let allow_plain = self
-            .allow_insecure_http
-            .load(std::sync::atomic::Ordering::Relaxed);
+        let allow_plain = self.allow_http_for(start);
+        let trusted = self.trusted_certs_for(start);
         let auth_for = |u: &Url| -> Vec<(String, String)> {
             self.authorization(u)
                 .map(|a| vec![("Authorization".into(), a)])
@@ -739,7 +769,7 @@ impl Manager {
             start.as_str(),
             &auth_for(start),
             allow_plain,
-            &[],
+            &trusted,
         )
         .await
         {
@@ -777,7 +807,7 @@ impl Manager {
                     cur.as_str(),
                     &auth_for(&cur),
                     allow_plain,
-                    &[],
+                    &trusted,
                 )
                 .await
                 {
@@ -853,9 +883,7 @@ impl Manager {
         let http = self.keep_ftp_password(http)?;
         let mut start = Url::parse(&http)
             .map_err(|_| ManagerError::Refused("Geçersiz WebDAV bağlantısı.".into()))?;
-        // Genel ayar ya da bu sitenin kuralı (check_url ile aynı).
-        let allow_http = self.allow_http_for(&start);
-        let client = self.network().client_with(allow_http, &[], None)?;
+        let client = self.grab_client(&start)?;
         let list = |u: Url| {
             let auth = self.authorization(&u);
             let client = client.clone();
@@ -1263,20 +1291,32 @@ impl Manager {
 
     /// G06: Bağlantı denetimi (Çevrimiçi / Çevrimdışı 404 / Giriş gerekli / Meşgul / web sayfası).
     pub async fn check_grab_links(&self, urls: Vec<String>) -> HashMap<String, GrabCheck> {
+        // Site kuralı aynı olan adresler tek istemciyi (bağlantı havuzunu) paylaşır.
         let net = self.network();
-        let allow_http = self
-            .allow_insecure_http
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let Ok(client) = net.client_with(allow_http, &[], None) else {
-            return HashMap::new();
-        };
-        let results: Vec<(String, GrabCheck)> = stream::iter(urls)
-            .map(|u| {
-                let c = client.clone();
-                async move {
-                    let check = probe_one(&c, &u).await;
-                    (u, check)
+        let mut clients: HashMap<(bool, Vec<String>), reqwest::Client> = HashMap::new();
+        let mut jobs = Vec::with_capacity(urls.len());
+        for u in urls {
+            let parsed = Url::parse(&u).ok();
+            let key = parsed.as_ref().map_or_else(Default::default, |p| {
+                (self.allow_http_for(p), self.trusted_certs_for(p))
+            });
+            let client = match clients.get(&key) {
+                Some(c) => c.clone(),
+                None => {
+                    let Ok(c) = net.client_with(key.0, &key.1, None) else {
+                        continue;
+                    };
+                    clients.insert(key, c.clone());
+                    c
                 }
+            };
+            let auth = parsed.as_ref().and_then(|p| self.authorization(p));
+            jobs.push((u, client, auth));
+        }
+        let results: Vec<(String, GrabCheck)> = stream::iter(jobs)
+            .map(|(u, client, auth)| async move {
+                let check = probe_one(&client, &u, auth.as_deref()).await;
+                (u, check)
             })
             .buffer_unordered(CHECK_CONCURRENCY)
             .collect()
@@ -1292,8 +1332,12 @@ pub struct GrabCheck {
     pub is_html: bool,
 }
 
-async fn probe_one(client: &reqwest::Client, url: &str) -> GrabCheck {
-    let res = tokio::time::timeout(Duration::from_secs(10), client.head(url).send()).await;
+async fn probe_one(client: &reqwest::Client, url: &str, auth: Option<&str>) -> GrabCheck {
+    let mut req = client.head(url);
+    if let Some(a) = auth {
+        req = req.header(reqwest::header::AUTHORIZATION, a);
+    }
+    let res = tokio::time::timeout(Duration::from_secs(10), req.send()).await;
     let Ok(Ok(resp)) = res else {
         return GrabCheck {
             status: LinkStatus::Unchecked,
