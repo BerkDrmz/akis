@@ -7,6 +7,15 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §12 (142 madde). Her satır yeni (Rust + Ta
 - **Fark:** prompt'ta "(fark)" diye işaretli; MDM'deki gibi değil, prompt'ta yazan biçimde yapılır.
 - Bağımlı maddeler altyapısının geldiği taşta kapanır.
 
+## Kapanış durumu (2026-12-23)
+
+Kullanıcı kararıyla proje kapandı: uygulama kişisel kullanım için, yeni özellik ve dağıtım işi (noter onayı, Windows imzası, yayın adresi) yok.
+
+- **Eşdeğerlik:** 142 maddenin 135'i `var`, 4'ü `kısmi` (O01, P05, P06, P07), 3'ü `kaldırıldı`.
+- **Yeni özellikler (`FEATURES.md`):** 5, 13, 17, 31 ve 33 `kısmi`; eksikleri kendi satırlarında.
+- **Gerçek ortamda denenmeyenler:** gerçek e-posta sağlayıcısı (#13), gerçek bulut hesabı (#16), gerçek yönlendiricide UPnP (#17), VLC/mpv ile elle izleme (#31).
+- **Son paket:** `c9d6d68` üzerinden, geliştirme sertifikasıyla imzalı macOS paketi. Geçici veriyle elle denendi: karşılama, varsayılan kapalı HTTP uyarısı ve siteye özel izin, 60 MB yerel indirme (SHA-256 aynı), "İndirme tamamlandı" penceresi, açık/koyu kip, Türkçe/İngilizce, site kuralları sayfası, menü çubuğu paneli, ikinci örneğin açık pencereye devretmesi.
+
 ## Ürün kararları (2026-12-05)
 
 | Karar | Seçim |
