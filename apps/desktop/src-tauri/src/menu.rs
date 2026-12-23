@@ -27,6 +27,7 @@ const ACTIONS: &[&str] = &[
     "general",
     "sidebar",
     "drop_target",
+    "mini",
     "guide",
     "recipes",
     "shortcuts",
@@ -108,6 +109,12 @@ pub fn build(app: &AppHandle, queues: &[Queue], en: bool) -> tauri::Result<Menu<
                 "drop_target",
                 t(en, "Bırakma Hedefi Penceresi", "Floating Drop Target"),
                 Some("Alt+CmdOrCtrl+D"),
+            )?,
+            &item(
+                app,
+                "mini",
+                t(en, "Mini Pencere", "Mini Window"),
+                Some("Alt+CmdOrCtrl+M"),
             )?,
             &sep()?,
             &zoom(
@@ -239,6 +246,10 @@ pub fn on_event(app: &AppHandle, id: &str) {
         Some("zoom-reset") => return crate::appearance::zoom_step(app, 0),
         Some("drop_target") => {
             crate::drop_target::toggle(app);
+            return;
+        }
+        Some("mini") => {
+            crate::mini::toggle(app);
             return;
         }
         Some("pause_all") => {

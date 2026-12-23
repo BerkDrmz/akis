@@ -10,7 +10,7 @@ import type { PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable, fitWidth } from "@/components/DownloadTable";
 import { afterFirstList } from "@/lib/perf";
 // Ayrı satırda: ana lucide satırı başka değişikliklerle sık çakışıyor (kuyruk menüsünde "Aynı anda").
-import { Layers } from "lucide-react";
+import { Layers, PictureInPicture2 } from "lucide-react";
 import { useUiBusy } from "@/lib/busy";
 import { Sidebar, WhenDoneMark, whenDoneText } from "@/components/Sidebar";
 import { RECIPES, RECIPE_TOPIC, recipeTitle } from "@/lib/recipes";
@@ -170,6 +170,7 @@ export default function App() {
     engine.canHibernate().then(setCanHibernate).catch(() => {});
   }, []);
   const [dropTargetOpen, setDropTargetOpen] = useState(false);
+  const [miniOpen, setMiniOpen] = useState(false);
   const onMenu = useCallback((a: MenuAction) => {
     switch (a) {
       case "about":
@@ -180,6 +181,9 @@ export default function App() {
         return setSidebar((s) => ({ ...s, hidden: !s.hidden }));
       case "drop_target":
         void engine.dropTargetToggle();
+        return;
+      case "mini":
+        void engine.miniToggle();
         return;
       case "guide":
         return setHelp({ doc: "kilavuz", topic: null });
@@ -309,6 +313,7 @@ export default function App() {
       handleDropPayload(p);
     });
     const offDropState = engine.onDropTargetState(setDropTargetOpen);
+    const offMiniState = engine.onMiniState(setMiniOpen);
     const offBrowserBatch = engine.onBrowserBatch((urls) => {
       if (urls.length > 0) setGrabber({ initial: urls.join("\n") });
     });
@@ -375,6 +380,7 @@ export default function App() {
       off.then((f) => f());
       offDrop.then((f) => f());
       offDropState.then((f) => f());
+      offMiniState.then((f) => f());
       offBrowserBatch.then((f) => f());
       offCnlReq.then((f) => f());
       offCnlOpen.then((f) => f());
@@ -390,6 +396,7 @@ export default function App() {
       engine.takePending().then((p) => p && applyPrefill(p)).catch(() => {});
       engine.afterQueuePending().then(setAfter).catch(() => {});
       engine.dropTargetIsOpen().then(setDropTargetOpen, () => {});
+      engine.miniIsOpen().then(setMiniOpen, () => {});
       engine.dropTargetTake().then((p) => {
         if (!p) return;
         if (p.file) {
@@ -439,6 +446,9 @@ export default function App() {
       } else if (e.altKey && e.code === "KeyD") {
         e.preventDefault();
         void engine.dropTargetToggle();
+      } else if (e.altKey && e.code === "KeyM") {
+        e.preventDefault();
+        void engine.miniToggle();
       } else if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") {
         // Arayüz boyutu (O01). macOS'ta menü de aynı kısayola sahip; olay burada tüketilince
         // menü ikinci kez çalışmaz.
@@ -1663,6 +1673,7 @@ export default function App() {
               { id: "connections", label: t("Bağlantılar ve site kuralları", "Connections & site rules"), group: t("Ayarlar", "Settings"), run: () => setSettings("connections") },
               { id: "network", label: t("Ağ, proxy ve DNS ayarları", "Network, proxy & DNS"), group: t("Ayarlar", "Settings"), run: () => setSettings("network") },
               { id: "general", label: t("Genel ayarlar ve temalar", "General settings & themes"), group: t("Ayarlar", "Settings"), hint: `${modKey},`, run: () => setSettings("general") },
+              { id: "mini", label: t("Mini pencereyi aç / kapat", "Show / hide mini window"), group: t("Görünüm", "View"), keywords: "küçük yüzen small floating always on top", hint: isMac ? "⌥⌘M" : "Ctrl+Alt+M", run: () => void engine.miniToggle() },
               { id: "pause-all", label: t("Tüm indirmeleri duraklat", "Pause all downloads"), group: t("Denetim", "Control"), run: () => act(engine.pauseAll()) },
               { id: "diagnose", label: t("Neden indiremiyorum? (Ağ teşhisi)", "Network diagnostics"), group: t("Yardım", "Help"), run: () => setDiagnose({ url: "", id: null }) },
               {
@@ -1863,6 +1874,7 @@ export default function App() {
             { label: t("Sütunlar…", "Columns…"), icon: Columns3, onSelect: () => setShowColumns(true) },
             "sep",
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
+            { label: t("Mini pencere", "Mini window"), icon: PictureInPicture2, toggle: true, checked: miniOpen, hint: isMac ? "⌥⌘M" : "Ctrl+Alt+M", onSelect: () => void engine.miniToggle() },
           ]}
         />
       )}
@@ -1879,6 +1891,7 @@ export default function App() {
             ...(advanced("torrent") ? [{ label: t("BitTorrent, Magnet ve RSS…", "BitTorrent, Magnet & RSS…"), icon: Magnet, onSelect: () => setTorrentDialog({}) }] : []),
             "sep",
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
+            { label: t("Mini pencere", "Mini window"), icon: PictureInPicture2, toggle: true, checked: miniOpen, hint: isMac ? "⌥⌘M" : "Ctrl+Alt+M", onSelect: () => void engine.miniToggle() },
           ]}
         />
       )}

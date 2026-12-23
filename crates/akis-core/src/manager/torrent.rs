@@ -49,6 +49,10 @@ pub struct TorrentSettings {
     pub max_open_files: usize,
     /// Gelen bağlantıların dinlendiği port (doluysa sonraki 9 port, o da olmazsa rastgele).
     pub listen_port: u16,
+    /// İzlenen klasör: buraya atılan `.torrent` dosyaları kendiliğinden eklenir (varsayılan kapalı).
+    pub watch_dir: Option<String>,
+    /// İzlenen klasörden gelenler duraklatılmış eklensin.
+    pub watch_start_paused: bool,
 }
 
 impl Default for TorrentSettings {
@@ -77,6 +81,8 @@ impl Default for TorrentSettings {
             custom_trackers: Vec::new(),
             max_open_files: 64,
             listen_port: 6881,
+            watch_dir: None,
+            watch_start_paused: false,
         }
     }
 }
@@ -90,6 +96,10 @@ impl TorrentSettings {
         if self.listen_port < 1024 {
             self.listen_port = 6881;
         }
+        self.watch_dir = self
+            .watch_dir
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
         self
     }
 }
@@ -105,6 +115,16 @@ pub enum TorrentState {
     Error,
 }
 
+/// Dosyanın indirme önceliği: yüksek olanların parçaları önce, düşüklerinki en son istenir.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilePriority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TorrentFileEntry {
     pub index: usize,
@@ -114,6 +134,8 @@ pub struct TorrentFileEntry {
     pub display_name: String,
     pub size: u64,
     pub selected: bool,
+    #[serde(default)]
+    pub priority: FilePriority,
     /// K08: Bu dosyayı Akış mı oluşturdu? Yalnızca `true` olanlar silmede kaldırılır.
     pub owned_by_akis: bool,
     pub completed_bytes: u64,
@@ -187,6 +209,18 @@ pub struct TorrentRecord {
     /// Saf v2 (BEP 52) parça özetleri; doluysa dosyalar parça sınırından başlar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub v2_pieces: Vec<super::bencode::V2Piece>,
+}
+
+/// Küçük pencere için özet: parça haritası ve eş listesi taşınmaz.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TorrentBrief {
+    pub id: u64,
+    pub name: String,
+    pub state: TorrentState,
+    /// Yalnızca seçili dosyaların parçaları; üst veri henüz yoksa 0.
+    pub total: u64,
+    pub done: u64,
+    pub bps: u64,
 }
 
 impl TorrentRecord {
@@ -316,8 +350,40 @@ impl Manager {
         settings: TorrentSettings,
     ) -> Result<TorrentSettings, ManagerError> {
         let norm = settings.normalize();
+        if let Some(dir) = &norm.watch_dir
+            && self.torrent_settings().watch_dir.as_ref() != Some(dir)
+        {
+            self.torrent_watch_begin(dir)?;
+        }
         self.store.set_setting(TORRENT_SETTINGS_KEY, &norm)?;
         Ok(norm)
+    }
+
+    /// İnmekte olan ve yarım duraklatılmış torrentler (paylaşılanlar ve bitenler değil).
+    pub fn unfinished_torrents(&self) -> Vec<TorrentBrief> {
+        self.stored_torrents()
+            .into_iter()
+            .filter(|r| matches!(r.state, TorrentState::Downloading | TorrentState::Paused))
+            .map(|r| {
+                let sel = || r.files.iter().filter(|f| f.selected);
+                let (done, total, bps) = self.bt.wanted_progress(r.id).unwrap_or_else(|| {
+                    (
+                        sel().map(|f| f.completed_bytes).sum(),
+                        sel().map(|f| f.size).sum(),
+                        0,
+                    )
+                });
+                TorrentBrief {
+                    id: r.id,
+                    name: r.name,
+                    state: r.state,
+                    total,
+                    done,
+                    bps,
+                }
+            })
+            .filter(|b| b.state == TorrentState::Downloading || b.total == 0 || b.done < b.total)
+            .collect()
     }
 
     /// Torrent listesi; çalışanlarda canlı eş, hız ve parça durumuyla.
@@ -535,6 +601,30 @@ impl Manager {
             .ok_or_else(|| ManagerError::Refused("Torrent bulunamadı.".into()))?;
         for f in &mut rec.files {
             f.selected = !f.pad && selected.contains(&f.index);
+        }
+        let out = rec.clone();
+        self.save_torrents(&list)?;
+        Ok(out)
+    }
+
+    /// K01: Dosyaların indirme önceliği; çalışan torrentte bir iki saniye içinde etkili olur.
+    /// Seçili olmayan dosyada da saklanır, seçilince geçerli olur.
+    pub fn set_torrent_file_priority(
+        &self,
+        id: u64,
+        files: &[usize],
+        priority: FilePriority,
+    ) -> Result<TorrentRecord, ManagerError> {
+        let _g = self.bt.list_lock.lock().unwrap();
+        let mut list = self.stored_torrents();
+        let rec = list
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| ManagerError::Refused("Torrent bulunamadı.".into()))?;
+        for f in &mut rec.files {
+            if files.contains(&f.index) {
+                f.priority = priority;
+            }
         }
         let out = rec.clone();
         self.save_torrents(&list)?;
@@ -798,6 +888,7 @@ pub(super) fn apply_meta(
                 .unwrap_or_else(|| f.rel_path.clone()),
             size: f.size,
             selected: !f.pad && selected.is_none_or(|s| s.contains(&f.index)),
+            priority: FilePriority::Normal,
             owned_by_akis: false,
             completed_bytes: 0,
             pad: f.pad,

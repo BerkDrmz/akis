@@ -60,6 +60,7 @@ export function AppMenuBar({
       items: [
         { label: t("Kenar çubuğunu göster/gizle", "Toggle sidebar"), hint: "Ctrl+Alt+S", action: () => onMenu("sidebar") },
         { label: t("Bırakma hedefi penceresi", "Floating drop target"), hint: "Ctrl+Alt+D", action: () => onMenu("drop_target") },
+        { label: t("Mini pencere", "Mini window"), hint: "Ctrl+Alt+M", action: () => onMenu("mini") },
       ],
     },
     {

@@ -41,9 +41,10 @@ const ok = <T>(p: Promise<T>) => p.then((v): T | null => v).catch(() => null);
  * İstatistikler ve sunucu haritası yalnızca görünümdür; "kullanılmış" sayılmazlar.
  */
 export async function advancedInUse(): Promise<Set<AdvancedFeature>> {
-  const [torrents, rss, auto, remote, pipeline, plug, syncStatus] = await Promise.all([
+  const [torrents, rss, torrentCfg, auto, remote, pipeline, plug, syncStatus] = await Promise.all([
     ok(engine.torrentList()),
     ok(engine.torrentRssState()),
+    ok(engine.torrentSettings()),
     // automationStatus değil: o jetonları anahtar zincirinden okur, yoksa üretip yazar; açılışta
     // macOS erişim sorusu çıkarır ve yeni kurulumda gereksiz sır yaratırdı.
     ok(engine.automationInUse()),
@@ -53,7 +54,7 @@ export async function advancedInUse(): Promise<Set<AdvancedFeature>> {
     ok(syncApi.status()),
   ]);
   const used = new Set<AdvancedFeature>();
-  if ((torrents?.length ?? 0) > 0 || (rss?.feeds.length ?? 0) > 0) used.add("torrent");
+  if ((torrents?.length ?? 0) > 0 || (rss?.feeds.length ?? 0) > 0 || torrentCfg?.watch_dir) used.add("torrent");
   if (auto) used.add("automation");
   if (remote) used.add("remote");
   if (pipeline && (pipeline.rules.length > 0 || pipeline.channels.length > 0 || pipeline.antivirus.enabled)) used.add("pipeline");

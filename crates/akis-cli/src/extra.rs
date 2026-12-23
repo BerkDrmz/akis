@@ -1227,6 +1227,7 @@ async fn cmd_serve(a: &Args) -> i32 {
         m_sched.run_scheduler();
         m_sched.run_pac_keeper();
         m_sched.run_torrent_engine();
+        m_sched.run_torrent_watch();
         // İçerik dizini (#18) ve işlem hattı kuralları ekransız da çalışsın.
         m_sched.run_finish_hooks();
     });

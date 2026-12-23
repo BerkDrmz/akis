@@ -161,6 +161,8 @@ Sunucu kullanıcı adı ve parola isterse Akış sorar; dosya bilgisi penceresin
 
 Menü çubuğu simgesine tıklayınca süren indirmeleri gösteren küçük bir panel açılır.
 
+**Mini pencere** (**⌥⌘M**, Windows'ta **Ctrl+Alt+M**): süren indirmelerin hızını ve ilerlemesini gösteren, hep üstte duran küçük bir pencere. **Araçlar** menüsünden ya da menü çubuğu simgesine sağ tıklayarak da açılır. İstediğiniz yere sürükleyin; yerini hatırlar, açık bıraktıysanız Akış'la birlikte açılır. Satırdaki düğme indirmeyi duraklatır ve sürdürür.
+
 ## Ayarları taşıma {#tasima}
 
 [Genel ayarlar](akis:general) → **Ayarları taşı**: tercihler, ağ ayarı, site kuralları ve kategoriler bir dosyaya ya da panoya yazılır. Öbür bilgisayarda aynı yerden içe aktarın; uygulamadan önce neyin değişeceği gösterilir.
@@ -174,6 +176,8 @@ Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 - **Tarayıcı uzantısı**: **Ayarlar** (⌘,) → **Tarayıcı ve video** → **Tarayıcı uzantısı** sayfasından Chrome, Firefox, Edge, Brave, Safari veya Vivaldi köprüsünü tek tıkla kurabilirsiniz. Gizli sekmeden gelen indirmelerin çerezleri diske yazılmaz.
 - **Video, ses ve galeriler**: Üst çubuktaki **Araçlar → Video, ses ve canlı yayın** (veya **⌘K**) ile HLS/DASH akışları, oynatma listeleri, canlı yayın kaydı, altyazı indirme ve resim galerilerini (`yt-dlp`, `FFmpeg`, `gallery-dl` yalnızca izin verdiğinizde) indirebilirsiniz.
 - **BitTorrent ve Magnet**: Üst çubuktaki **Araçlar → BitTorrent, Magnet ve RSS** ile `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
+- **Torrentte dosya önceliği**: torrentin **Dosyalar** sekmesinde her dosyanın yanında **Yüksek / Normal / Düşük** seçilir. Yüksek olanlar önce, düşük olanlar en son iner.
+- **İzlenen klasör**: aynı pencerenin **Ayarlar ve Güvenlik** sekmesinde bir klasör seçin; oraya sonradan attığınız `.torrent` dosyaları birkaç saniye içinde kendiliğinden eklenir. Varsayılan kapalıdır. Klasörde zaten duranlar eklenmez, dosyalarınıza dokunulmaz.
 - **Klasörü toplu indirme**: **Araçlar → Bağlantı toplayıcı…** (**⇧⌘G**) web sayfası, "Index of", FTP ve WebDAV (`davs://sunucu/klasör/`) klasörlerini alt klasörleriyle tarar; dosyaları boyutlarıyla klasör paketleri hâlinde listeler, seçtiklerinizi ekler. WebDAV parolası adreste verilirse anahtar deposuna alınır; şifresiz `dav://`'de parola gönderilmez.
 
 ## Hız sınırı, otomasyon ve eşitleme {#ileri}

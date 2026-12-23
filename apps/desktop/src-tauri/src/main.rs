@@ -22,6 +22,7 @@ mod lang;
 mod login;
 #[cfg(target_os = "macos")]
 mod menu;
+mod mini;
 mod nmhost;
 mod notify;
 mod panel;
@@ -656,6 +657,8 @@ fn main() {
             progress::restore(app.handle());
             // Yüzen bırakma hedefi penceresi (A10).
             drop_target::restore(app.handle());
+            // Mini pencere (P01).
+            mini::restore(app.handle());
             // Tarayıcı entegrasyonu ayarları (M3; hiçbir tarayıcıya sorulmadan yazılmaz).
             browsers::restore(app.handle());
             cnl::restore(app.handle());
@@ -726,6 +729,8 @@ fn main() {
                 m3.run_pac_keeper();
                 // BitTorrent motoru: etkin torrent varken eşlere bağlanır, yoksa kapanır (K01–K08).
                 m3.run_torrent_engine();
+                // İzlenen klasöre atılan .torrent dosyaları (ayarda klasör seçiliyse).
+                m3.run_torrent_watch();
             });
             // Akış'ın kurduğu yardımcı araçlar: ayarda açıksa açılıştan bir dakika sonra, günde en
             // çok bir kez resmî kaynaktan denetlenir (I11).
@@ -755,6 +760,7 @@ fn main() {
                 shell::show_main(app.handle());
                 shell::guard_launch_minimize(app.handle());
                 drop_target::maybe_reopen(app.handle());
+                mini::maybe_reopen(app.handle());
             }
             perf::mark("setup");
             if !cmd.is_empty() {
@@ -934,6 +940,11 @@ fn main() {
             drop_target::drop_target_is_open,
             drop_target::drop_target_submit,
             drop_target::drop_target_take,
+            mini::mini_toggle,
+            mini::mini_close,
+            mini::mini_is_open,
+            mini::mini_snapshot,
+            mini::mini_fit,
             browsers::browser_list,
             browsers::browser_config_get,
             browsers::browser_config_set,
@@ -962,6 +973,9 @@ fn main() {
             torrent_ui::torrent_pick_file,
             torrent_ui::torrent_pick_blocklist,
             torrent_ui::torrent_set_files,
+            torrent_ui::torrent_set_file_priority,
+            torrent_ui::torrent_watch_status,
+            torrent_ui::torrent_pick_watch_dir,
             torrent_ui::torrent_rename_file,
             torrent_ui::torrent_recheck,
             torrent_ui::torrent_reannounce,
@@ -1088,6 +1102,7 @@ fn main() {
         .run(|app, event| {
             winstate::on_event(app, &event);
             drop_target::on_event(app, &event);
+            mini::on_event(app, &event);
             match event {
                 // Pencere kapatılınca Akış menü çubuğunda / tepside sürer (P01); çıkış menüden.
                 tauri::RunEvent::WindowEvent {

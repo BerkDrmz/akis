@@ -161,6 +161,8 @@ For sites that need cookies, you can add a `Cookie:` line under **Request header
 
 Clicking the menu bar icon opens a small panel showing the downloads in progress.
 
+**Mini window** (**⌥⌘M**, **Ctrl+Alt+M** on Windows): a small window that stays on top and shows the speed and progress of current downloads. You can also open it from the **Tools** menu or by right-clicking the menu bar icon. Drag it anywhere; it remembers its place, and if you leave it open it comes back with Akış. The button on each row pauses and resumes the download.
+
 ## Moving your settings {#tasima}
 
 [General settings](akis:general) → **Move settings**: preferences, network settings, site rules, and categories are written to a file or to the clipboard. Import them from the same place on the other computer; before they are applied, you see what will change.
@@ -174,6 +176,8 @@ Passwords, site sign-ins, approved certificates, and the shortcut are not moved.
 - **Browser extension**: open **Settings** (⌘,) → **Browser & video** → **Browser extension** to install the native bridge for Chrome, Firefox, Edge, Brave, Safari, or Vivaldi in one click. Cookies from private/incognito tabs are never persisted to disk.
 - **Video, audio and galleries**: use **Tools → Video, audio & live** in the toolbar (or **⌘K**) for HLS/DASH streams, playlists, live stream recording, subtitles-only download, and image galleries (`yt-dlp`, `FFmpeg`, `gallery-dl` run only with your explicit approval).
 - **BitTorrent and Magnet**: use **Tools → BitTorrent, Magnet & RSS** in the toolbar to add `.torrent` files or `magnet:` links, pick individual files, enable sequential streaming to VLC/mpv, and configure RSS feeds.
+- **File priority in torrents**: in a torrent's **Files** tab, pick **High / Normal / Low** next to each file. High goes first, low goes last.
+- **Watched folder**: choose a folder in the same window's **Settings & Security** tab; any `.torrent` file you put there from then on is added within seconds. Off by default. Files already in the folder are not added, and your files are left as they are.
 - **Download a whole folder**: **Tools → Link grabber…** (**⇧⌘G**) crawls web pages, "Index of", FTP and WebDAV (`davs://server/folder/`) folders with their subfolders and lists the files with sizes as folder packages; add the ones you pick. A WebDAV password given in the address is moved to the keychain; it is never sent over plain `dav://`.
 
 ## Speed limits, automation and sync {#ileri}

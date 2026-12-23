@@ -315,6 +315,13 @@ fn menu(app: &AppHandle, queues: &[Queue], en: bool) -> tauri::Result<Menu<Wry>>
         true,
         None::<&str>,
     )?)?;
+    m.append(&MenuItem::with_id(
+        app,
+        "mini",
+        t(en, "Mini pencere", "Mini window"),
+        true,
+        None::<&str>,
+    )?)?;
     m.append(&PredefinedMenuItem::separator(app)?)?;
     for q in queues {
         let qname = lang::queue_name(en, q.kind, &q.name);
@@ -387,6 +394,9 @@ pub fn install(app: &AppHandle, m: &Mgr) -> tauri::Result<()> {
                 "show" => show_main(app),
                 "drop_target" => {
                     crate::drop_target::toggle(app);
+                }
+                "mini" => {
+                    crate::mini::toggle(app);
                 }
                 "pause_all" => {
                     for q in m.queues().unwrap_or_default() {

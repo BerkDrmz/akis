@@ -21,6 +21,7 @@ export default defineConfig({
         done: path.resolve(import.meta.dirname, "done.html"),
         progress: path.resolve(import.meta.dirname, "progress.html"),
         drop: path.resolve(import.meta.dirname, "drop.html"),
+        mini: path.resolve(import.meta.dirname, "mini.html"),
       },
     },
   },

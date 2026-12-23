@@ -38,6 +38,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { keys: [["mod", "F"], ["F3"]], what: t("Listede ara", "Search the list") },
       { keys: [["alt", "mod", "S"]], what: t("Kenar çubuğunu göster / gizle", "Show / hide sidebar") },
       { keys: [["alt", "mod", "D"]], what: t("Bırakma hedefi penceresini aç / kapat", "Show / hide floating drop target") },
+      { keys: [["alt", "mod", "M"]], what: t("Mini pencereyi aç / kapat", "Show / hide mini window") },
       { keys: [["F10"]], what: t("Araç çubuğuna odaklan (ok tuşları, F4 / Alt+↓ menü açar)", "Focus toolbar (arrows navigate, F4 / Alt+↓ opens menus)") },
       { keys: [["mod", "+"], ["mod", "−"]], what: t("Arayüzü büyüt / küçült", "Zoom in / out") },
       { keys: [["mod", "0"]], what: t("Arayüzü gerçek boyuta döndür", "Reset zoom") },

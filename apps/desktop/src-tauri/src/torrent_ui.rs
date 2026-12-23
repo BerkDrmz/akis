@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use akis_core::manager::bt_portmap::PortMapStatus;
 use akis_core::manager::torrent::{
-    self, MAX_TORRENT_BYTES, TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState,
+    self, FilePriority, MAX_TORRENT_BYTES, TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState,
 };
 use akis_core::manager::torrent_rss::{RssFeed, RssPollSummary, RssRule, RssState};
+use akis_core::manager::torrent_watch::WatchStatus;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -93,6 +94,38 @@ pub fn torrent_set_files(
     selected: Vec<usize>,
 ) -> Result<TorrentRecord, String> {
     m.set_torrent_files(id, &selected).map_err(err)
+}
+
+#[tauri::command]
+pub fn torrent_set_file_priority(
+    m: State<'_, Mgr>,
+    id: u64,
+    files: Vec<usize>,
+    priority: FilePriority,
+) -> Result<TorrentRecord, String> {
+    m.set_torrent_file_priority(id, &files, priority)
+        .map_err(err)
+}
+
+/// İzlenen klasör: bu oturumda eklenenler ve eklenemeyen dosyalar.
+#[tauri::command]
+pub fn torrent_watch_status(m: State<'_, Mgr>) -> WatchStatus {
+    m.torrent_watch_status()
+}
+
+#[tauri::command]
+pub async fn torrent_pick_watch_dir(app: AppHandle, start: Option<PathBuf>) -> Option<String> {
+    let en = lang::is_en(&app);
+    let mut d = app
+        .dialog()
+        .file()
+        .set_title(t(en, "İzlenecek klasörü seç", "Choose a folder to watch"));
+    if let Some(s) = start.filter(|s| s.is_dir()) {
+        d = d.set_directory(s);
+    }
+    d.blocking_pick_folder()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command]

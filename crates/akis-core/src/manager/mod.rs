@@ -53,6 +53,7 @@ pub mod tools;
 pub mod torrent;
 pub mod torrent_rss;
 pub mod torrent_stream;
+pub mod torrent_watch;
 mod transfer;
 mod trash;
 pub mod video;

@@ -841,6 +841,7 @@ async fn main() {
             m.run_scheduler();
             m.run_pac_keeper();
             m.run_torrent_engine();
+            m.run_torrent_watch();
             eprintln!("zamanlayıcı çalışıyor; çıkmak için Ctrl-C");
             loop {
                 tokio::select! {

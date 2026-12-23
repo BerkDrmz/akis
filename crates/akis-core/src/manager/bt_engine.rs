@@ -44,8 +44,8 @@ use super::bt_wire::{
 };
 use super::throttle::TokenBucket;
 use super::torrent::{
-    IDLE_SHUTDOWN_SECS, MAX_TORRENT_BYTES, TorrentPeer, TorrentRecord, TorrentSettings,
-    TorrentState, TorrentTracker,
+    FilePriority, IDLE_SHUTDOWN_SECS, MAX_TORRENT_BYTES, TorrentPeer, TorrentRecord,
+    TorrentSettings, TorrentState, TorrentTracker,
 };
 use crate::net::{Network, Proxy, RedirectGuard};
 
@@ -121,6 +121,8 @@ pub struct BtEngine {
     /// Torrent listesinin oku-değiştir-yaz kilidi (motor ve kullanıcı komutları çakışmasın).
     pub(super) list_lock: Mutex<()>,
     running: AtomicBool,
+    pub(super) watch_running: AtomicBool,
+    pub(super) watch: Mutex<super::torrent_watch::WatchState>,
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
     hooks: RwLock<BtHooks>,
     listener: Mutex<Option<(SocketAddr, AbortHandle)>>,
@@ -174,6 +176,22 @@ impl BtEngine {
         if let Some(s) = self.session(rec.id) {
             s.overlay(rec);
         }
+    }
+
+    /// Çalışan torrentin seçili parçaları: (inen, toplam, hız).
+    pub(super) fn wanted_progress(&self, id: u64) -> Option<(u64, u64, u64)> {
+        let s = self.session(id)?;
+        let st = s.st.lock().unwrap();
+        let meta = st.meta.as_ref()?;
+        let (mut done, mut total) = (0, 0);
+        for i in (0..meta.count()).filter(|&i| st.wanted.get(i) == Some(&true)) {
+            let n = u64::from(meta.piece_size(i));
+            total += n;
+            if st.have[i] {
+                done += n;
+            }
+        }
+        Some((done, total, st.down_bps))
     }
 
     pub fn listen_addr(&self) -> Option<SocketAddr> {
@@ -340,6 +358,8 @@ struct State {
     have: Vec<bool>,
     have_count: usize,
     wanted: Vec<bool>,
+    /// Parça önceliği (üstüne düşen seçili dosyaların en yükseği); boşsa hepsi eşit.
+    prio: Vec<FilePriority>,
     avail: Vec<u32>,
     active: HashMap<u32, Active>,
     verifying: HashSet<u32>,
@@ -383,6 +403,7 @@ impl State {
             have: Vec::new(),
             have_count: 0,
             wanted: Vec::new(),
+            prio: Vec::new(),
             avail: Vec::new(),
             active: HashMap::new(),
             verifying: HashSet::new(),
@@ -449,14 +470,33 @@ impl State {
         (size - begin).min(BLOCK_LEN)
     }
 
+    fn prio_of(&self, i: usize) -> FilePriority {
+        self.prio.get(i).copied().unwrap_or_default()
+    }
+
+    /// `free` parçalar içindeki en yüksek öncelik. Oynatıcı bir yeri beklerken ya da dosyalar
+    /// eşitken `None`: öncelik seçimi etkilemez.
+    fn top_prio(&self, free: impl Fn(&Self, usize) -> bool) -> Option<FilePriority> {
+        if self.prio.is_empty() || self.focus.is_some() {
+            return None;
+        }
+        (0..self.have.len())
+            .filter(|&i| free(self, i))
+            .map(|i| self.prio_of(i))
+            .max()
+    }
+
     fn choose_new(&mut self, bits: &[u8]) -> Option<u32> {
         let n = self.have.len();
-        let ok = |s: &Self, i: usize| {
+        let free = |s: &Self, i: usize| {
             s.wants(i)
                 && bitfield_get(bits, i)
                 && !s.active.contains_key(&(i as u32))
                 && !s.verifying.contains(&(i as u32))
         };
+        // Önce yüksek öncelikli dosyalar; sıralı ve en nadir kuralları aynı öncelik içinde işler.
+        let top = self.top_prio(free);
+        let ok = |s: &Self, i: usize| free(s, i) && top.is_none_or(|t| s.prio_of(i) == t);
         if self.sequential {
             // Oynatma noktası varsa oradan sona, sonra baştan; yoksa ilk ve son parça önce
             // (kapsayıcı başlıkları), sonra sırayla.
@@ -588,6 +628,8 @@ impl State {
         let free = |s: &Self, i: usize| {
             s.wants(i) && !s.active.contains_key(&(i as u32)) && !s.verifying.contains(&(i as u32))
         };
+        let top = self.top_prio(free);
+        let free = |s: &Self, i: usize| free(s, i) && top.is_none_or(|t| s.prio_of(i) == t);
         let from = self.focus.filter(|f| *f < n).unwrap_or(0);
         let Some(mut i) = (from..n).chain(0..from).find(|&i| free(self, i)) else {
             return Vec::new();
@@ -727,6 +769,7 @@ struct Span {
     len: u64,
     path: PathBuf,
     selected: bool,
+    prio: FilePriority,
     owned: bool,
     /// BEP 47 dolgu: okunurken sıfır, hiç yazılmaz.
     pad: bool,
@@ -877,10 +920,31 @@ fn spans_from(rec: &TorrentRecord) -> Vec<Span> {
             len: f.size,
             path: rec.file_disk_path(f),
             selected: f.selected,
+            prio: f.priority,
             owned: f.owned_by_akis,
             pad: f.pad,
         })
         .collect()
+}
+
+/// Parça öncelikleri; seçili dosyaların hepsi aynıysa boş (seçici ek iş yapmaz).
+fn prio_from(meta: &Meta, spans: &[Span]) -> Vec<FilePriority> {
+    let mut sel = spans.iter().filter(|s| s.selected && s.len > 0);
+    let Some(first) = sel.next().map(|s| s.prio) else {
+        return Vec::new();
+    };
+    if sel.all(|s| s.prio == first) {
+        return Vec::new();
+    }
+    let mut out = vec![FilePriority::Low; meta.count()];
+    for s in spans.iter().filter(|s| s.selected && s.len > 0) {
+        let a = (s.offset / meta.piece_len) as usize;
+        let b = ((s.offset + s.len - 1) / meta.piece_len) as usize;
+        for p in out.iter_mut().take(b + 1).skip(a) {
+            *p = (*p).max(s.prio);
+        }
+    }
+    out
 }
 
 fn wanted_from(meta: &Meta, spans: &[Span]) -> Vec<bool> {
@@ -1828,6 +1892,7 @@ impl Manager {
                 }
             }
             let wanted = wanted_from(&meta, &spans);
+            st.prio = prio_from(&meta, &spans);
             st.install(meta, have, wanted);
             if rec.state == TorrentState::Seeding && !st.missing_wanted() {
                 st.phase = Phase::Seeding(Instant::now());
@@ -3010,7 +3075,7 @@ fn sync_from_record(s: &Session, mgr: &Manager) {
             .spans
             .iter()
             .zip(&new_spans)
-            .any(|(a, b)| a.path != b.path || a.selected != b.selected);
+            .any(|(a, b)| a.path != b.path || a.selected != b.selected || a.prio != b.prio);
     if changed {
         let owned: HashSet<usize> = files
             .spans
@@ -3027,8 +3092,10 @@ fn sync_from_record(s: &Session, mgr: &Manager) {
             })
             .collect();
         let wanted = wanted_from(&meta, &files.spans);
+        let prio = prio_from(&meta, &files.spans);
         let mut st = s.st.lock().unwrap();
         st.wanted = wanted;
+        st.prio = prio;
         if (st.phase == Phase::Finished || matches!(st.phase, Phase::Seeding(_)))
             && st.missing_wanted()
         {
@@ -3707,10 +3774,12 @@ fn install_metadata(s: &Session, mgr: &Manager, info: Vec<u8>) -> Result<(), Str
     };
     let spans = spans_from(&rec);
     let wanted = wanted_from(&m, &spans);
+    let prio = prio_from(&m, &spans);
     s.files.lock().unwrap().spans = spans;
     {
         let mut st = s.st.lock().unwrap();
         st.install(m, rec.pieces_have.clone(), wanted);
+        st.prio = prio;
         st.private = meta.private;
         st.dirty = true;
     }
@@ -3895,6 +3964,56 @@ mod tests {
         assert!(!ok("udp://tracker.example:80/a", false));
         assert!(ok("http://127.0.0.1:8080/a", true));
         assert!(!ok("http://192.168.1.1/a", true));
+    }
+
+    fn picker(prio: Vec<FilePriority>) -> State {
+        let n = prio.len();
+        let mut st = State::new();
+        let meta = Meta {
+            piece_len: u64::from(BLOCK_LEN),
+            total: n as u64 * u64::from(BLOCK_LEN),
+            bytes: n as u64 * u64::from(BLOCK_LEN),
+            hashes: vec![[0; 20]; n],
+            v2: Vec::new(),
+            sizes: Vec::new(),
+        };
+        st.install(Arc::new(meta), vec![false; n], vec![true; n]);
+        st.prio = prio;
+        st
+    }
+
+    #[test]
+    fn high_priority_pieces_come_first_and_low_last() {
+        use FilePriority::{High, Low, Normal};
+        let prio = vec![Low, Low, Normal, Normal, High, High, Normal, Low];
+        for sequential in [false, true] {
+            let mut st = picker(prio.clone());
+            st.sequential = sequential;
+            // Nadirlik önceliğin önüne geçmez.
+            st.avail = vec![1, 1, 5, 5, 9, 9, 5, 1];
+            let order: Vec<u32> = st
+                .pick(&[0xFF], 8, &HashMap::new())
+                .iter()
+                .map(|b| b.0)
+                .collect();
+            let got: Vec<FilePriority> = order.iter().map(|&i| prio[i as usize]).collect();
+            assert_eq!(
+                got,
+                [High, High, Normal, Normal, Normal, Low, Low, Low],
+                "{order:?}"
+            );
+        }
+        // Yüksek öncelikli parça bu eşte yoksa eldeki en yükseğe geçilir; eş boş beklemez.
+        let mut st = picker(prio.clone());
+        assert!([2, 3, 6].contains(&st.choose_new(&[0b1111_0011]).unwrap()));
+        // Oynatıcı bir yeri bekliyorsa oradan sürer.
+        st.sequential = true;
+        st.focus = Some(1);
+        assert_eq!(st.choose_new(&[0xFF]), Some(1));
+        // WebSeed koşusu da öncelikli bölgeden başlar, sınırında biter.
+        let mut st = picker(prio);
+        let run: Vec<u32> = st.pick_run(1 << 20).iter().map(|b| b.0).collect();
+        assert_eq!(run, [4, 5]);
     }
 
     #[test]

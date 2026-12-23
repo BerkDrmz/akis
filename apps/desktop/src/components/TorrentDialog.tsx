@@ -19,11 +19,13 @@ import { area, Dialog, field } from "@/components/ui/dialog";
 import {
   engine,
   errorText,
+  type FilePriority,
   type PortMapStatus,
   type RssMatchMode,
   type RssState,
   type TorrentRecord,
   type TorrentSettings,
+  type TorrentWatchStatus,
 } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { torrentExtraApi } from "@/lib/engineExtra";
@@ -85,6 +87,7 @@ export function TorrentDialog({
   const [ruleDir, setRuleDir] = useState("");
 
   const [portStatus, setPortStatus] = useState<PortMapStatus | null>(null);
+  const [watch, setWatch] = useState<TorrentWatchStatus | null>(null);
   const [interfaces, setInterfaces] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
@@ -124,6 +127,10 @@ export function TorrentDialog({
       engine
         .torrentPortStatus()
         .then(setPortStatus)
+        .catch(() => {});
+      engine
+        .torrentWatchStatus()
+        .then(setWatch)
         .catch(() => {});
     }, 1000);
     return () => clearInterval(timer);
@@ -208,6 +215,14 @@ export function TorrentDialog({
     }
   };
 
+  const setPriority = async (rec: TorrentRecord, idx: number, priority: FilePriority) => {
+    try {
+      updateRec(await engine.torrentSetFilePriority(rec.id, [idx], priority));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const submitRename = async (rec: TorrentRecord) => {
     if (!renaming) return;
     try {
@@ -225,6 +240,8 @@ export function TorrentDialog({
       setCfg(await engine.setTorrentSettings(next));
     } catch (e) {
       setError(errorText(e));
+      // Kabul edilmeyen ayar ekranda kalmasın.
+      engine.torrentSettings().then(setCfg, () => {});
     }
   };
 
@@ -563,6 +580,7 @@ export function TorrentDialog({
                           <div key={f.index} className="flex flex-wrap items-center gap-2 py-1.5">
                             <input
                               type="checkbox"
+                              aria-label={t(`${f.display_name}: indir`, `${f.display_name}: download`)}
                               checked={f.selected}
                               onChange={() => void toggleFile(active, f.index)}
                             />
@@ -596,6 +614,18 @@ export function TorrentDialog({
                                   {f.display_name}
                                 </span>
                                 <span className="font-mono text-[11px] text-muted-foreground">{formatBytes(f.size)}</span>
+                                <select
+                                  value={f.priority ?? "normal"}
+                                  disabled={!f.selected}
+                                  aria-label={t(`${f.display_name}: öncelik`, `${f.display_name}: priority`)}
+                                  title={t("Öncelik: yüksekler önce, düşükler en son iner", "Priority: high goes first, low goes last")}
+                                  onChange={(e) => void setPriority(active, f.index, e.target.value as FilePriority)}
+                                  className={cn(field, "h-7 w-auto px-1.5 text-[11px] disabled:opacity-40", f.priority === "high" && f.selected && "text-primary")}
+                                >
+                                  <option value="high">{t("Yüksek", "High")}</option>
+                                  <option value="normal">Normal</option>
+                                  <option value="low">{t("Düşük", "Low")}</option>
+                                </select>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1104,6 +1134,66 @@ export function TorrentDialog({
                 </Button>
               </div>
             </div>
+          </div>
+
+          <div className="grid gap-2 rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">{t("İzlenen klasör", "Watched folder")}</span>
+              <span className={cn("min-w-0 flex-1 truncate", !cfg.watch_dir && "text-muted-foreground")} title={cfg.watch_dir ?? undefined}>
+                {cfg.watch_dir ?? t("Kapalı", "Off")}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={async () => {
+                  const p = await engine.torrentPickWatchDir(cfg.watch_dir ?? null);
+                  if (p) await saveCfg({ ...cfg, watch_dir: p });
+                }}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                {t("Klasör seç", "Choose folder")}
+              </Button>
+              {cfg.watch_dir && (
+                <Button size="sm" variant="ghost" onClick={() => void saveCfg({ ...cfg, watch_dir: null })}>
+                  {t("Kapat", "Turn off")}
+                </Button>
+              )}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {t(
+                "Bu klasöre sonradan attığınız .torrent dosyaları birkaç saniye içinde kendiliğinden eklenir. Klasörde zaten duranlar eklenmez, dosyalarınıza dokunulmaz.",
+                "Any .torrent file you put in this folder from now on is added within seconds. Files already there are not added, and your files are left as they are.",
+              )}
+            </p>
+            {cfg.watch_dir && (
+              <>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={cfg.watch_start_paused ?? false}
+                    onChange={(e) => void saveCfg({ ...cfg, watch_start_paused: e.target.checked })}
+                  />
+                  {t("Duraklatılmış ekle (dosyaları önce ben seçeyim)", "Add paused (let me pick the files first)")}
+                </label>
+                <div aria-live="polite" className="grid gap-1 text-[11px]">
+                  {watch?.dir_error && (
+                    <p className="text-destructive">
+                      {t("Klasör okunamıyor", "Cannot read the folder")}: {watch.dir_error}
+                    </p>
+                  )}
+                  {!!watch?.added && (
+                    <p className="text-muted-foreground">
+                      {t(`Bu oturumda ${watch.added} torrent eklendi, son: ${watch.last_added}`, `${watch.added} added this session, latest: ${watch.last_added}`)}
+                    </p>
+                  )}
+                  {watch?.errors.map((e) => (
+                    <p key={e.file} className="text-destructive">
+                      {t("Eklenemedi", "Could not add")}: {e.file} — {e.invalid ? t("geçerli bir .torrent dosyası değil", "not a valid .torrent file") : e.message}
+                    </p>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="grid gap-1.5 rounded-lg border border-border p-3">

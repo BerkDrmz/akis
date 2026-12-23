@@ -47,7 +47,7 @@ fn file() -> Option<PathBuf> {
     crate::crash::data_dir().map(|d| d.join(FILE))
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);
@@ -184,7 +184,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 }
 
 #[cfg(target_os = "macos")]
-fn hide_buttons(w: &WebviewWindow) {
+pub(crate) fn hide_buttons(w: &WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowButton};
     let Ok(ptr) = w.ns_window() else {
         return;
@@ -204,18 +204,41 @@ fn hide_buttons(w: &WebviewWindow) {
     });
 }
 
+/// Ekran iş alanı: x, y, genişlik, yükseklik (mantıksal nokta).
+pub(crate) type Area = (f64, f64, f64, f64);
+
+/// Pencerenin ortası hangi iş alanındaysa o.
+pub(crate) fn area_of(pos: (f64, f64), size: (f64, f64), areas: &[Area]) -> Option<Area> {
+    let (cx, cy) = (pos.0 + size.0 * 0.5, pos.1 + size.1 * 0.5);
+    areas
+        .iter()
+        .copied()
+        .find(|&(ax, ay, aw, ah)| cx >= ax && cx <= ax + aw && cy >= ay && cy <= ay + ah)
+}
+
+pub(crate) fn work_areas(app: &AppHandle) -> Vec<Area> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let s = m.scale_factor();
+            let a = m.work_area();
+            (
+                f64::from(a.position.x) / s,
+                f64::from(a.position.y) / s,
+                f64::from(a.size.width) / s,
+                f64::from(a.size.height) / s,
+            )
+        })
+        .collect()
+}
+
 /// Kayıtlı konum bir ekranın iş alanında görünüyorsa orası; değilse sağ üst köşe.
-fn resolve_pos(saved: Option<(f64, f64)>, areas: &[(f64, f64, f64, f64)]) -> (f64, f64) {
-    if let Some((x, y)) = saved {
-        let visible = areas.iter().any(|&(ax, ay, aw, ah)| {
-            x + WIDTH * 0.5 >= ax
-                && x + WIDTH * 0.5 <= ax + aw
-                && y + HEIGHT * 0.5 >= ay
-                && y + HEIGHT * 0.5 <= ay + ah
-        });
-        if visible {
-            return (x, y);
-        }
+fn resolve_pos(saved: Option<(f64, f64)>, areas: &[Area]) -> (f64, f64) {
+    if let Some(p) = saved
+        && area_of(p, (WIDTH, HEIGHT), areas).is_some()
+    {
+        return p;
     }
     if let Some(&(ax, ay, aw, _ah)) = areas.first() {
         let x = (ax + aw - WIDTH - MARGIN).max(ax + MARGIN);
@@ -232,20 +255,7 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
             let s = st.saved.lock().unwrap();
             Some((s.x?, s.y?))
         });
-    let mut areas = Vec::new();
-    if let Ok(list) = app.available_monitors() {
-        for m in list {
-            let s = m.scale_factor();
-            let a = m.work_area();
-            areas.push((
-                a.position.x as f64 / s,
-                a.position.y as f64 / s,
-                a.size.width as f64 / s,
-                a.size.height as f64 / s,
-            ));
-        }
-    }
-    let (x, y) = resolve_pos(saved, &areas);
+    let (x, y) = resolve_pos(saved, &work_areas(app));
     let _ = w.set_position(LogicalPosition::new(x, y));
 }
 

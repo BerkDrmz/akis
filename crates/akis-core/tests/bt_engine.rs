@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod support;
+
 use akis_core::manager::bt_engine::BtHooks;
 use akis_core::manager::torrent::{
-    TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState, create_torrent,
+    FilePriority, TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState, create_torrent,
 };
 use akis_core::{Manager, Store};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -107,6 +109,8 @@ async fn add_peer_when_running(m: &Manager, id: u64, a: SocketAddr) {
 struct SeedLog {
     connections: usize,
     requests: usize,
+    /// İstenen parçalar, istek sırasıyla.
+    pieces: Vec<usize>,
 }
 
 async fn fake_seeder(
@@ -174,9 +178,13 @@ async fn seed_conn(
         match body[0] {
             2 => s.write_all(&[0, 0, 0, 1, 1]).await?,
             6 => {
-                log.lock().unwrap().requests += 1;
                 let u = |i: usize| u32::from_be_bytes(body[i..i + 4].try_into().unwrap()) as usize;
                 let (index, begin, length) = (u(1), u(5), u(9));
+                {
+                    let mut l = log.lock().unwrap();
+                    l.requests += 1;
+                    l.pieces.push(index);
+                }
                 let start = index * piece_len + begin;
                 let mut block = content[start..start + length].to_vec();
                 if corrupt {
@@ -325,6 +333,66 @@ async fn only_selected_file_is_written() {
         "{reqs} istek, {total_pieces} parça"
     );
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Öncelik uçtan uca: sıradaki torrentte yüksek öncelikli son dosya ilk biter ve kayıtta kalır.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn high_priority_file_is_requested_first() {
+    let f = support::fixture("bt-prio");
+    let root = f.path();
+    let (src, files) = make_source(root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(16 * 1024), false, None).unwrap();
+    let order: Vec<String> = meta.files.iter().map(|f| f.rel_path.clone()).collect();
+    let content = Arc::new(concat(&files, &order));
+    let ih = hash20(&meta.info_hash);
+    let (good, log) = fake_seeder(ih, content, meta.piece_length as usize, false).await;
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(&dl, local_hooks(true), false);
+    let r = m
+        .add_torrent_bytes(
+            &bytes,
+            TorrentAddOptions {
+                sequential: true,
+                start_paused: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let last = meta.files.last().unwrap();
+    let first = &meta.files[0];
+    m.set_torrent_file_priority(r.id, &[first.index], FilePriority::Low)
+        .unwrap();
+    let r = m
+        .set_torrent_file_priority(r.id, &[last.index], FilePriority::High)
+        .unwrap();
+    assert_eq!(r.files[last.index].priority, FilePriority::High);
+    m.run_torrent_engine();
+    m.set_torrent_state(r.id, TorrentState::Downloading)
+        .unwrap();
+    add_peer_when_running(&m, r.id, good).await;
+    let done = wait_for(&m, r.id, 30, "indirme", |t| t.state == TorrentState::Done).await;
+    for f in &done.files {
+        let want = &files.iter().find(|(n, _)| *n == f.rel_path).unwrap().1;
+        assert!(fs::read(done.file_disk_path(f)).unwrap() == **want);
+    }
+    assert_eq!(done.files[first.index].priority, FilePriority::Low);
+
+    // İstek sırası: son dosyanın parçaları önce, yalnızca ilk dosyaya ait olanlar en son.
+    let asked = log.lock().unwrap().pieces.clone();
+    let start_last = (meta.total_size - last.size) / meta.piece_length;
+    let only_first = first.size / meta.piece_length;
+    let pos = |ok: &dyn Fn(u64) -> bool| -> Vec<usize> {
+        asked
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| ok(**p as u64))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let high_end = *pos(&|p| p >= start_last).iter().max().unwrap();
+    let low_start = *pos(&|p| p < only_first).iter().min().unwrap();
+    assert!(high_end < low_start, "istek sırası: {asked:?}");
 }
 
 // ---------------------------------------------------------------------------

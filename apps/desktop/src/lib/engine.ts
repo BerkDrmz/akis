@@ -345,7 +345,7 @@ export type UpdateStatus =
   | { state: "failed"; message: string };
 
 /** Menü çubuğu ve Yardım düğmesi eylemleri (P12). */
-export type MenuAction = "about" | "general" | "sidebar" | "drop_target" | "guide" | "recipes" | "shortcuts" | "troubleshoot" | "report" | "updates";
+export type MenuAction = "about" | "general" | "sidebar" | "drop_target" | "mini" | "guide" | "recipes" | "shortcuts" | "troubleshoot" | "report" | "updates";
 
 /** Bağlantı Toplayıcı (G01–G08, `grabber.rs`). */
 export type PackageKind =
@@ -441,12 +441,25 @@ export interface AutomationStatus {
 /** BitTorrent ve RSS (K01–K08, `torrent.rs`, `torrent_rss.rs`). */
 export type TorrentState = "downloading" | "seeding" | "paused" | "checking" | "done" | "error";
 
+/** Dosya önceliği: yüksekler önce, düşükler en son iner. */
+export type FilePriority = "low" | "normal" | "high";
+
+/** İzlenen klasörün bu oturumdaki durumu (`torrent_watch.rs`). */
+export interface TorrentWatchStatus {
+  added: number;
+  last_added: string | null;
+  errors: { file: string; invalid: boolean; message: string }[];
+  dir_error: string | null;
+}
+
 export interface TorrentFileEntry {
   index: number;
   rel_path: string;
   display_name: string;
   size: number;
   selected: boolean;
+  /** Eski kayıtta yoksa "normal". */
+  priority?: FilePriority;
   owned_by_akis: boolean;
   completed_bytes: number;
   /** BEP 47 dolgu dosyası: gösterilmez, seçilmez. */
@@ -557,6 +570,9 @@ export interface TorrentSettings {
   max_open_files: number;
   /** Gelen bağlantı portu (doluysa sonraki 9 port denenir). */
   listen_port?: number;
+  /** Buraya atılan .torrent dosyaları kendiliğinden eklenir; boşsa kapalı. */
+  watch_dir?: string | null;
+  watch_start_paused?: boolean;
 }
 
 export type RssMatchMode = "wildcard" | "regex";
@@ -1075,6 +1091,24 @@ export interface DropPayload {
   file: string | null;
 }
 
+/** Mini penceredeki torrent satırı (`torrent.rs` `TorrentBrief`): yalnızca seçili dosyalar sayılır. */
+export interface TorrentBrief {
+  id: number;
+  name: string;
+  state: TorrentState;
+  total: number;
+  done: number;
+  bps: number;
+}
+
+/** Mini pencere (`mini.rs`). */
+export interface MiniSnapshot {
+  active: Record[];
+  active_total: number;
+  paused: Record[];
+  torrents: TorrentBrief[];
+}
+
 export type EngineEvent =
   | { kind: "updated"; record: Record }
   | { kind: "progress"; id: number; downloaded: number; total: number | null; bps: number; connections: number; name: string | null; detail?: LiveDetail | null }
@@ -1296,6 +1330,12 @@ export const engine = {
   progressSetDetails: (id: number, show: boolean) => invoke<ProgressSettings>("progress_set_details", { id, show }),
   progressSettings: () => invoke<ProgressSettings>("progress_settings_get"),
   setProgressSettings: (settings: ProgressSettings) => invoke<ProgressSettings>("progress_settings_set", { settings }),
+  miniToggle: () => invoke<boolean>("mini_toggle"),
+  miniClose: () => invoke<void>("mini_close"),
+  miniIsOpen: () => invoke<boolean>("mini_is_open"),
+  miniSnapshot: () => invoke<MiniSnapshot>("mini_snapshot"),
+  miniFit: (height: number) => invoke<void>("mini_fit", { height }),
+  onMiniState: (cb: (open: boolean) => void): Promise<UnlistenFn> => listen<boolean>("akis://mini-state", (m) => cb(m.payload)),
   dropTargetOpen: () => invoke<void>("drop_target_open"),
   dropTargetClose: () => invoke<void>("drop_target_close"),
   dropTargetToggle: () => invoke<boolean>("drop_target_toggle"),
@@ -1336,6 +1376,10 @@ export const engine = {
   torrentPickFile: () => invoke<string | null>("torrent_pick_file"),
   torrentPickBlocklist: () => invoke<string | null>("torrent_pick_blocklist"),
   torrentSetFiles: (id: number, selected: number[]) => invoke<TorrentRecord>("torrent_set_files", { id, selected }),
+  torrentSetFilePriority: (id: number, files: number[], priority: FilePriority) =>
+    invoke<TorrentRecord>("torrent_set_file_priority", { id, files, priority }),
+  torrentWatchStatus: () => invoke<TorrentWatchStatus>("torrent_watch_status"),
+  torrentPickWatchDir: (start: string | null) => invoke<string | null>("torrent_pick_watch_dir", { start }),
   torrentRenameFile: (id: number, fileIndex: number, stem: string, ext: string) =>
     invoke<TorrentRecord>("torrent_rename_file", { id, fileIndex, stem, ext }),
   torrentRecheck: (id: number) => invoke<TorrentRecord>("torrent_recheck", { id }),

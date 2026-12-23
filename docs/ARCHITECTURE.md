@@ -331,6 +331,16 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 - Pencere üstüne tarayıcıdan sürüklenen metin / `text/uri-list` bağlantıları ya da `.ef2`/`.txt`/`.lst` liste dosyaları bırakılınca `drop_target_submit` yükü `DropTargetState.pending` içine yazar, ana pencereyi öne getirir (`shell::show_main`) ve `akis://drop` olayı yollar (`drop_target_take` park edilmiş pencere açılışında da veriyi kaçırmaz).
 - Açma/kapatma: ana pencere üst çubuğu düğmesi, macOS `Görünüm → Bırakma Hedefi Penceresi` (`menu.rs`) ve `⌥⌘D` / `Ctrl+Alt+D` kısayolu.
 
+## Mini pencere (0.8.0-dev, P01)
+
+- `src-tauri/src/mini.rs` + `mini.html` → `src/mini/Mini.tsx`: `mini` etiketli, her zaman üstte, görev çubuğuna girmeyen pencere. İndirmeler `akis://event` olaylarıyla, torrentler olay yollamadığı için `mini_snapshot` ile okunur (inen varken 1 sn, yokken 4 sn); `Manager::unfinished_torrents` parça haritasını taşımaz.
+- Arayüz içeriğinin yüksekliğini `mini_fit` ile bildirir (64–360 nokta). Ekranın alt yarısındaki pencerenin alt kenarı, üst yarıdakinin üst kenarı sabit kalır. Yer, yükseklik ve açık durumu `mini.json` (`0600`).
+- `core:window:allow-start-dragging` izni: `data-tauri-drag-region` bu izin olmadan yalnızca macOS'un başlık şeridinde sürükler.
+
+## İzlenen torrent klasörü (0.8.0-dev, K01)
+
+- `manager/torrent_watch.rs`: `TorrentSettings.watch_dir` doluysa `run_torrent_watch` klasöre 3 sn'de bir bakar (yeni bağımlılık yok, dosya olayı dinlenmez). Boyutu ve zamanı iki bakışta aynı kalan dosya eklenir. Görülenler `torrent_watch_seen` ayarında (ad → boyut, zaman); klasörden kalkan ad unutulur, klasör okunamazsa hiçbiri unutulmaz.
+
 ## Kuyruk ve araç çubuğu menüleri (0.8.0-dev, E02, B17)
 
 - macOS menü çubuğu (`src-tauri/src/menu.rs`): `Kuyruklar / Queues` alt menüsü tüm kuyrukları canlı durumlarına göre (`Başlat / Durdur`) listeler ve `Event::Queues` (`shell.rs`) ya da dil değişimi (`lang.rs`) geldiğinde `menu::refresh` ile anında yenilenir. Tepsi sağ tık menüsü (`shell.rs`) aynı kuyruk listesiyle birlikte bırakma hedefi aç/kapa öğesini sunar.
