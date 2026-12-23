@@ -184,6 +184,9 @@ pub struct VideoDownloadRequest {
     pub cookies_header: Option<String>,
     pub cookie_browser: Option<String>,
     pub cookie_profile: Option<String>,
+    /// Videonun gömülü olduğu sayfa; bazı siteler akışı yalnızca oradan verir.
+    #[serde(default)]
+    pub referrer: Option<String>,
 }
 
 /// I01: Verilen URL'nin bir video/medya sayfası gibi görünüp görünmediğini hızla sınar.

@@ -140,7 +140,7 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
         <Section
           icon={<Globe />}
           title={t("Tarayıcı uzantısı", "Browser extension")}
-          hint={t("Tarayıcıdaki indirmeleri Akış'a göndermek için kullandığınız tarayıcıları seçin; Başla'ya basınca bağlantı kurulur. Seçmediğiniz tarayıcıya hiçbir şey yazılmaz.", "Pick the browsers whose downloads should go to Akış; the connection is set up when you press Start. Nothing is written to browsers you don't pick.")}
+          hint={t("Tarayıcıdaki indirmeleri ve videoları Akış'a göndermek için kullandığınız tarayıcıyı seçin. Uzantıyı yüklemek için kalan üç adımı Ayarlar → Tarayıcı uzantısı gösterir.", "Pick the browser whose downloads and videos should go to Akış. Settings → Browser extension shows the three steps left to load the extension.")}
         >
           {info &&
             (info.browsers.length ? (
@@ -165,7 +165,7 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
               <p className="text-xs text-muted-foreground">{t("Bilinen bir tarayıcı bulunamadı.", "No known browser was found.")}</p>
             ))}
           <p className="text-xs text-muted-foreground">
-            {t("Sonradan Ayarlar → Tarayıcı entegrasyonu'ndan kurup kaldırabilirsiniz. Uzantısız da olur: bağlantıyı pencereye sürükleyin ya da ", "You can add or remove it later in Settings → Browser integration. It works without one too: drag a link into the window or paste it with ")}{mac ? "⌘L" : "Ctrl+L"}{t(" ile yapıştırın.", ".")}
+            {t("Sonradan da kurup kaldırabilirsiniz. Uzantısız da olur: bağlantıyı pencereye sürükleyin ya da ", "You can add or remove it later. It works without one too: drag a link into the window or paste it with ")}{mac ? "⌘L" : "Ctrl+L"}{t(" ile yapıştırın.", ".")}
           </p>
         </Section>
 

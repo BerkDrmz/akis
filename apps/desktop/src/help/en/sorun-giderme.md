@@ -65,12 +65,12 @@ If only the date of the file on the server changes and the content stays the sam
 
 ## It doesn't catch downloads from the browser {#tarayici}
 
-Akış includes a least-privilege native extension for Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Safari, and more. If browser downloads are not caught:
+The extension works in Chromium browsers (Chrome, Edge, Brave, Opera, Vivaldi…) and Firefox. If browser downloads are not caught:
 
-1. Open **Settings → Browser & video → Browser extension**, install the bridge for your browser, and run the 4-step check in the **Test & Repair** tab.
-2. In the extension popup, verify that capture is not paused for this browser and the site is not in the exclusion list.
+1. In **Settings → Browser & video → Browser extension**, check that your browser says **Connected**. If it says **Waiting for the extension**, finish the steps on screen; if the problem remains, run the check in the **Test & Repair** tab.
+2. In the extension panel, check that **Settings → Let Akış download files** and the site switch under **This page** are on.
 3. If the extension is unlisted, the file is smaller than the minimum size, or you held **Alt/Option** while clicking, Akış leaves the download in the browser on purpose (check **Recent decisions** in the popup).
-4. For sites requiring login, grant the optional **Cookies** permission in the extension settings or save credentials under **Accounts & site logins**.
+4. If files from sites you're signed in to stay in the browser, turn on **Settings → Also download from sites I'm signed in to** in the extension panel.
 5. On Linux, sandboxed Snap/Flatpak browsers may block native messaging; use **General → Watch the clipboard** or drag-and-drop as a fallback.
 
 [General settings](akis:general)

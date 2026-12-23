@@ -1,7 +1,11 @@
 /**
- * Akış MV3 arka plan servis çalışanı (L01–L11, D02, B16, §10).
- * - Zorunlu izinler yalnızca: downloads, nativeMessaging, storage, contextMenus.
- * - cookies / webRequest / scripting / proxy yalnızca kullanıcı onayladığında kullanılır.
+ * Akış MV3 arka plan betiği (L01–L11, D02, B16, §10).
+ *
+ * - Zorunlu izinler sayfa okumaz: `activeTab` + `scripting` yalnızca kullanıcı paneli açınca ya da
+ *   sağ tıklayınca o sekmeye erişir. Bütün siteler, çerezler ve `webRequest` ayrıca sorulur.
+ * - Tarayıcı bu betiği boşta kapatır: bellekteki hiçbir şeye güvenilmez, ayarlar `storage`dadır.
+ * - İndirme ancak Akış gerçekten indirmeye başlayınca tarayıcıdan silinir; başlayamazsa (oturum
+ *   isteyen site, tek kullanımlık adres) tarayıcıda kaldığı yerden sürer.
  */
 
 import {
@@ -9,61 +13,67 @@ import {
   HOST_NAME,
   chunkBatch,
   classifyMedia,
+  filterImages,
+  handoffVerdict,
   isEn,
+  isSegment,
+  matchesPattern,
   normalizeRemoteTarget,
   shouldCaptureDownload,
   shouldCaptureInline,
   splitRemoteDownloads,
   tr,
+  videoPage,
+  videoTarget,
 } from "./shared.js";
 
 const api = typeof browser !== "undefined" ? browser : chrome;
-const BROWSER_ID = detectBrowserId();
+const EXT_VERSION = api.runtime.getManifest().version;
+const ALL_SITES = ["http://*/*", "https://*/*"];
+const CONFIG_TTL = 45_000;
+const t = (a, b) => tr(isEn(), a, b);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const has = (perm) => api.permissions.contains(perm).catch(() => false);
 
-let cachedConfig = { ...DEFAULT_CONFIG };
-let remoteTarget = normalizeRemoteTarget(null);
-let lastStatus = { connected: false, version: null, error: null, updatedAt: 0 };
-let altBypassUntil = 0;
-const recentLogs = [];
-const tabMedia = new Map();
-const redirectChains = new Map();
-const postHeaders = new Map();
-
-function detectBrowserId() {
+const BROWSER_ID = (() => {
   const ua = (navigator.userAgent || "").toLowerCase();
+  if (navigator.brave) return "brave";
   if (ua.includes("edg/")) return "edge";
-  if (ua.includes("opr/") || ua.includes("opera")) return "opera";
+  if (ua.includes("opr/")) return "opera";
   if (ua.includes("vivaldi")) return "vivaldi";
   if (ua.includes("firefox")) return "firefox";
   if (ua.includes("safari") && !ua.includes("chrome")) return "safari";
   return "chrome";
+})();
+const HELLO = { browser: BROWSER_ID, ext_version: EXT_VERSION };
+
+let altBypassUntil = 0;
+let handoffs = 0;
+const redirectChains = new Map();
+const posted = new Map();
+
+/** Son kararlar panelde görünür; betik kapanınca da kalsın. */
+async function logEvent(msg) {
+  const { logs = [] } = await api.storage.session.get("logs").catch(() => ({}));
+  await api.storage.session.set({ logs: [{ at: Date.now(), msg }, ...logs].slice(0, 30) }).catch(() => {});
 }
 
-function logEvent(msg) {
-  recentLogs.unshift({ at: Date.now(), msg });
-  if (recentLogs.length > 40) recentLogs.length = 40;
+function badge(text, color) {
+  if (color) void api.action.setBadgeBackgroundColor({ color });
+  void api.action.setBadgeText({ text });
+  if (text) setTimeout(() => void api.action.setBadgeText({ text: "" }), 3000);
 }
+const badgeOk = () => badge("✓", "#1f9d57");
+const badgeBad = () => badge("!", "#d4382c");
 
-/** Native messaging üzerinden tek istek-yanıt. */
-export function sendNative(payload) {
+/** Yerel Akış'a tek istek, tek yanıt. */
+function sendNative(payload) {
   return new Promise((resolve) => {
     try {
       api.runtime.sendNativeMessage(HOST_NAME, payload, (resp) => {
         const err = api.runtime.lastError;
-        if (err) {
-          lastStatus = { connected: false, version: null, error: err.message || "native host unreachable", updatedAt: Date.now() };
-          resolve({ ok: false, fallback: true, error: err.message });
-          return;
-        }
-        if (resp && resp.ok) {
-          lastStatus = {
-            connected: true,
-            version: resp.data?.version || lastStatus.version,
-            error: null,
-            updatedAt: Date.now(),
-          };
-        }
-        resolve(resp || { ok: false, fallback: true, error: "empty response" });
+        if (err || !resp) resolve({ ok: false, fallback: true, error: err?.message || "empty response" });
+        else resolve(resp);
       });
     } catch (e) {
       resolve({ ok: false, fallback: true, error: String(e) });
@@ -71,462 +81,489 @@ export function sendNative(payload) {
   });
 }
 
-async function loadRemoteTarget() {
-  const saved = await api.storage.local.get("akisRemote").catch(() => ({}));
-  remoteTarget = normalizeRemoteTarget(saved.akisRemote);
-  return remoteTarget;
-}
+/* ---------- Uzak Akış (N04) ---------- */
 
-async function saveRemoteTarget(next) {
-  remoteTarget = normalizeRemoteTarget(next);
-  await api.storage.local.set({ akisRemote: remoteTarget }).catch(() => {});
-  return remoteTarget;
+async function getRemote() {
+  const { akisRemote } = await api.storage.local.get("akisRemote").catch(() => ({}));
+  return normalizeRemoteTarget(akisRemote);
 }
-
-/** N04: Eşleşmiş uzak Akış sunucusuna kimlik doğrulamalı HTTP isteği. */
-async function callRemote(path, { method = "GET", body = null } = {}) {
-  if (!remoteTarget.enabled || !remoteTarget.url || !remoteTarget.token) {
-    return { ok: false, error: "remote not configured" };
-  }
+async function setRemote(next) {
+  const clean = normalizeRemoteTarget(next);
+  await api.storage.local.set({ akisRemote: clean });
+  return clean;
+}
+async function callRemote(remote, path, { method = "GET", body = null } = {}) {
   try {
-    const headers = { Authorization: `Bearer ${remoteTarget.token}` };
+    const headers = { Authorization: `Bearer ${remote.token}` };
     if (body !== null) headers["Content-Type"] = "application/json";
-    const resp = await fetch(`${remoteTarget.url}${path}`, {
-      method,
-      headers,
-      body: body !== null ? JSON.stringify(body) : undefined,
-    });
+    const resp = await fetch(remote.url + path, { method, headers, body: body === null ? undefined : JSON.stringify(body) });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) return { ok: false, status: resp.status, error: data.error || `HTTP ${resp.status}` };
-    return { ok: true, data };
+    return resp.ok ? { ok: true, data } : { ok: false, error: data.error || `HTTP ${resp.status}` };
   } catch (e) {
     return { ok: false, error: String(e) };
   }
 }
 
-/** N04: Uzak sunucu etkinse oraya, değilse yerel native host'a indirme yollar. */
-async function dispatchAddDownload(payload) {
-  await loadRemoteTarget();
-  if (remoteTarget.enabled) {
-    return await callRemote("/api/add", {
-      method: "POST",
-      body: {
-        url: payload.url,
-        name: payload.filename || null,
-        queue: Boolean(payload.queue),
-      },
-    });
-  }
-  return await sendNative({ op: "add_download", ...payload });
+/* ---------- Ayarlar ---------- */
+
+async function storeConfig(config) {
+  const clean = { ...DEFAULT_CONFIG, ...config };
+  await api.storage.local.set({ akisConfig: clean, akisConfigAt: Date.now() });
+  return clean;
 }
 
-/** Akış ayarlarını 45 sn içinde güncel tut (L02). */
 async function syncConfig() {
-  await loadRemoteTarget();
-  const resp = await sendNative({ op: "get_config" });
-  if (resp.ok && resp.data?.config) {
-    cachedConfig = { ...DEFAULT_CONFIG, ...resp.data.config };
-    await api.storage.local.set({ akisConfig: cachedConfig }).catch(() => {});
-  } else {
-    const saved = await api.storage.local.get("akisConfig").catch(() => ({}));
-    if (saved.akisConfig) cachedConfig = { ...DEFAULT_CONFIG, ...saved.akisConfig };
+  const resp = await sendNative({ op: "get_config", ...HELLO });
+  if (!resp.ok || !resp.data?.config) return null;
+  const config = await storeConfig(resp.data.config);
+  // Akış güncellenince uzantının dosyaları da yenilenir; tarayıcı onları ancak yeniden yükleyince alır.
+  const fresh = resp.data.extension_version;
+  if (fresh && fresh !== EXT_VERSION && handoffs === 0) {
+    const { reloadedFor } = await api.storage.local.get("reloadedFor");
+    if (reloadedFor !== fresh) {
+      await api.storage.local.set({ reloadedFor: fresh });
+      api.runtime.reload();
+    }
   }
-  return cachedConfig;
+  return config;
 }
 
-/** İsteğe bağlı çerez izni verilmişse tüm yönlendirme zinciri ve bölümlenmiş çerezleri toplar (L03, §10). */
-async function collectCookiesForChain(urls, storeId) {
-  if (!api.cookies) return { header: null, missingPermission: true };
-  const hasPerm = await new Promise((res) =>
-    api.permissions.contains({ permissions: ["cookies"] }, (ok) => res(Boolean(ok))),
-  );
-  if (!hasPerm) return { header: null, missingPermission: true };
+/** Kayıtlı ayar; eskidiyse önce Akış'a sorulur ama indirme bunun için uzun bekletilmez. */
+async function getConfig() {
+  const { akisConfig, akisConfigAt = 0 } = await api.storage.local.get(["akisConfig", "akisConfigAt"]).catch(() => ({}));
+  const saved = { ...DEFAULT_CONFIG, ...akisConfig };
+  if (Date.now() - akisConfigAt < CONFIG_TTL) return saved;
+  return (await Promise.race([syncConfig(), sleep(1200).then(() => null)])) || saved;
+}
 
-  const pairs = new Map();
-  for (const u of urls) {
-    try {
-      const parsed = new URL(u);
-      const list = await new Promise((res) =>
-        api.cookies.getAll({ url: parsed.href, storeId }, (c) => res(c || [])),
-      );
+async function changeConfig(payload) {
+  const r = await sendNative(payload);
+  if (r.ok && r.data?.config) await storeConfig(r.data.config);
+  return r;
+}
+
+/* ---------- İndirmeyi Akış'a verme ---------- */
+
+/** İndirilecek adresin çerezleri; yalnızca kullanıcı izin verdiyse (L03, §10). Başka siteninki eklenmez. */
+async function cookiesFor(url, incognito) {
+  if (!api.cookies || !(await has({ permissions: ["cookies"] }))) return null;
+  try {
+    const stores = await api.cookies.getAllCookieStores();
+    // Gizli sekmenin deposu olağan depodan ayrıdır; bulunamazsa olağan çerezler gizliye karışmasın.
+    const storeId = incognito ? stores.find((s) => s.id === "1" || s.id === "firefox-private")?.id : undefined;
+    if (incognito && !storeId) return null;
+    const pairs = new Map();
+    for (const extra of [{}, { partitionKey: {} }]) {
+      const list = await api.cookies.getAll({ url, ...(storeId ? { storeId } : {}), ...extra }).catch(() => []);
       for (const c of list) pairs.set(c.name, c.value);
-      // Bölümlenmiş (CHIPS) çerezler destekleniyorsa onları da ekle (L03).
-      try {
-        const part = await new Promise((res) =>
-          api.cookies.getAll({ url: parsed.href, storeId, partitionKey: {} }, (c) => res(c || [])),
-        );
-        for (const c of part) pairs.set(c.name, c.value);
-      } catch {
-        // Tarayıcı partitionKey desteklemiyorsa sessizce atla.
-      }
-    } catch {
-      // geçersiz URL
     }
+    return pairs.size ? [...pairs].map(([k, v]) => `${k}=${v}`).join("; ") : null;
+  } catch {
+    return null;
   }
-  if (pairs.size === 0) return { header: null, missingPermission: false };
-  return {
-    header: [...pairs.entries()].map(([k, v]) => `${k}=${v}`).join("; "),
-    missingPermission: false,
-  };
 }
 
-/** Firefox'ta `proxy` izni varsa isteğin proxy'sini okur (D02). */
-async function resolveProxyForUrl(url) {
-  if (!cachedConfig.use_browser_proxy) return null;
-  if (typeof browser !== "undefined" && browser.proxy?.settings) {
-    try {
-      const s = await browser.proxy.settings.get({});
-      const val = s?.value;
-      if (val?.proxyType === "manual" && val.http) return `http://${val.http}`;
-      if (val?.proxyType === "manual" && val.socks) return `socks5h://${val.socks}`;
-    } catch {
-      // izin yoksa yok say
-    }
+/** Firefox'ta `proxy` izni varsa tarayıcının proxy'si (D02). */
+async function browserProxy(cfg) {
+  if (!cfg.use_browser_proxy || typeof browser === "undefined" || !browser.proxy?.settings) return null;
+  try {
+    const v = (await browser.proxy.settings.get({}))?.value;
+    if (v?.proxyType !== "manual") return null;
+    return v.http ? `http://${v.http}` : v.socks ? `socks5h://${v.socks}` : null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
-/** L02 / L03 / B16 / D02 / L10 / L11: Tarayıcı indirmesini yakala ve Akış'a devret. */
-api.downloads.onCreated.addListener(async (item) => {
-  const en = isEn();
-  const altBypass = Date.now() < altBypassUntil;
-  const chain = redirectChains.get(item.url) || [];
+async function addDownload({ url, referrer = null, filename = null, incognito = false, trialSize = null }) {
+  const remote = await getRemote();
+  if (remote.enabled) return callRemote(remote, "/api/add", { method: "POST", body: { url, name: filename, queue: false } });
+  const cfg = await getConfig();
+  return sendNative({
+    op: "add_download",
+    url,
+    referrer,
+    user_agent: navigator.userAgent || null,
+    cookies: await cookiesFor(url, incognito),
+    filename,
+    proxy: await browserProxy(cfg),
+    incognito,
+    trial_size: trialSize,
+  });
+}
+
+/** Akış'taki kayıt gerçekten iniyor mu? En çok ~6 sn bakılır; hâlâ hazırlanıyorsa Akış'a güvenilir. */
+async function reallyStarted(id, expectedSize) {
+  for (let i = 0; i < 24; i++) {
+    const r = await sendNative({ op: "download_state", id });
+    const v = handoffVerdict(r.ok ? r.data : null, expectedSize);
+    if (v !== "wait") return v === "ok";
+    await sleep(250);
+  }
+  return true;
+}
+
+/** Yakalama kararı ve devir (L02, L03, L10, L11, B16). Akış aldıysa `true`. */
+async function takeOver(item) {
+  const url = item.finalUrl || item.url;
+  const name = item.filename ? item.filename.split(/[\\/]/).pop() : null;
+  const label = name || url;
+  const cfg = await getConfig();
   const decision = shouldCaptureDownload({
-    config: cachedConfig,
+    config: cfg,
     browserId: BROWSER_ID,
     url: item.url,
     finalUrl: item.finalUrl,
-    redirectChain: chain,
-    filename: item.filename || "",
-    fileSize: item.totalBytes ?? item.fileSize ?? -1,
-    altBypass,
-    en,
+    redirectChain: redirectChains.get(item.url) || [],
+    filename: name || "",
+    fileSize: item.totalBytes ?? -1,
+    altBypass: Date.now() < altBypassUntil,
+    en: isEn(),
   });
-
   if (!decision.capture) {
-    logEvent(`${item.filename || item.url}: ${decision.reason}`);
-    api.action.setBadgeText({ text: "" }).catch(() => {});
-    return;
-  }
-
-  const allUrls = [item.url, item.finalUrl, ...chain].filter(Boolean);
-  const { header: cookies } = await collectCookiesForChain(allUrls, item.incognito ? undefined : "0");
-  const proxy = await resolveProxyForUrl(item.finalUrl || item.url);
-  const extraHeaders = postHeaders.get(item.url) || [];
-
-  const resp = await dispatchAddDownload({
-    url: item.finalUrl || item.url,
-    referrer: item.referrer || null,
-    user_agent: navigator.userAgent || null,
-    cookies,
-    headers: extraHeaders,
-    filename: item.filename ? item.filename.split(/[\\/]/).pop() : null,
-    proxy,
-    incognito: Boolean(item.incognito),
-    queue: false,
-  });
-
-  if (resp.ok) {
-    // L03: Tarayıcının kendi kopyasını iptal edip listesinden kaldır.
-    try {
-      await api.downloads.cancel(item.id);
-      await api.downloads.erase({ id: item.id });
-    } catch {
-      // yok say
-    }
-    logEvent(`${item.filename || item.url}: ${tr(en, "Akış'a devredildi", "Handed off to Akış")}`);
-    api.action.setBadgeText({ text: "✓" }).catch(() => {});
-    setTimeout(() => api.action.setBadgeText({ text: "" }).catch(() => {}), 2500);
-  } else {
-    // L11: Ulaşılamazsa indirme tarayıcıda kalır.
-    logEvent(`${item.filename || item.url}: ${resp.error || tr(en, "Akış yanıt vermedi; tarayıcıda kaldı", "Akış unreachable; left in browser")}`);
-    api.action.setBadgeText({ text: "!" }).catch(() => {});
-  }
-});
-
-/** İsteğe bağlı `webRequest` izni verilmişse yönlendirme zincirini, medya akışlarını (L06) ve satır içi PDF/medyayı (L04) izle. */
-function attachOptionalWebRequest() {
-  if (!api.webRequest) return;
-  try {
-    api.webRequest.onBeforeRedirect.addListener(
-      (d) => {
-        const list = redirectChains.get(d.redirectUrl) || redirectChains.get(d.url) || [];
-        list.push(d.url);
-        redirectChains.set(d.redirectUrl, list.slice(-12));
-      },
-      { urls: ["http://*/*", "https://*/*"] },
-    );
-    api.webRequest.onHeadersReceived.addListener(
-      (d) => {
-        const hdr = (name) => (d.responseHeaders || []).find((h) => h.name.toLowerCase() === name)?.value || "";
-        const ct = hdr("content-type");
-        const cd = hdr("content-disposition");
-        const media = classifyMedia({ url: d.url, mime: ct });
-        if (media && d.tabId >= 0) {
-          const set = tabMedia.get(d.tabId) || new Map();
-          set.set(media.url, media);
-          tabMedia.set(d.tabId, set);
-        }
-        if (
-          d.type === "main_frame" ||
-          d.type === "sub_frame"
-        ) {
-          if (shouldCaptureInline({ config: cachedConfig, url: d.url, pageUrl: d.initiator || d.originUrl || "", contentType: ct, contentDisposition: cd })) {
-            void sendNative({ op: "add_download", url: d.url, user_agent: navigator.userAgent || null });
-          }
-        }
-      },
-      { urls: ["http://*/*", "https://*/*"] },
-      ["responseHeaders"],
-    );
-  } catch {
-    // İzin henüz verilmemişse sessizce geç (§10).
-  }
-}
-
-/** L08: Sağ tık menüleri (bağlantı / seçili bağlantılar / tüm bağlantılar — 1 MB parçalarla). */
-function installContextMenus() {
-  const en = isEn();
-  api.contextMenus.removeAll(() => {
-    api.contextMenus.create({
-      id: "akis-link",
-      title: tr(en, "Akış ile indir", "Download with Akış"),
-      contexts: ["link", "image", "video", "audio"],
-    });
-    api.contextMenus.create({
-      id: "akis-selection",
-      title: tr(en, "Seçili bağlantıları Akış ile indir", "Download selected links with Akış"),
-      contexts: ["selection"],
-    });
-    api.contextMenus.create({
-      id: "akis-all",
-      title: tr(en, "Sayfadaki tüm bağlantıları Akış ile indir", "Download all links on page with Akış"),
-      contexts: ["page"],
-    });
-  });
-}
-
-api.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === "akis-link") {
-    const u = info.linkUrl || info.srcUrl;
-    if (!u) return;
-    await sendNative({
-      op: "add_download",
-      url: u,
-      referrer: info.pageUrl || tab?.url || null,
-      user_agent: navigator.userAgent || null,
-      incognito: Boolean(tab?.incognito),
-    });
-    return;
-  }
-  if ((info.menuItemId === "akis-selection" || info.menuItemId === "akis-all") && tab?.id != null) {
-    let urls = [];
-    if (api.scripting) {
-      try {
-        const [{ result }] = await api.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: (onlySelection) => {
-            const set = new Set();
-            const sel = window.getSelection();
-            if (onlySelection && sel && !sel.isCollapsed) {
-              const range = sel.getRangeAt(0);
-              const frag = range.cloneContents();
-              frag.querySelectorAll("a[href]").forEach((a) => set.add(a.href));
-              for (const m of sel.toString().matchAll(/https?:\/\/[^\s"'<>]+/gi)) set.add(m[0]);
-            } else {
-              document.querySelectorAll("a[href]").forEach((a) => {
-                if (/^https?:\/\//i.test(a.href)) set.add(a.href);
-              });
-            }
-            return [...set];
-          },
-          args: [info.menuItemId === "akis-selection"],
-        });
-        urls = result || [];
-      } catch {
-        // İzin yoksa metinden ayıkla
-      }
-    }
-    if (urls.length === 0 && info.selectionText) {
-      urls = [...info.selectionText.matchAll(/https?:\/\/[^\s"'<>]+/gi)].map((m) => m[0]);
-    }
-    if (urls.length > 0) {
-      const batchId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      for (const frame of chunkBatch(urls, batchId)) {
-        await sendNative(frame);
-      }
-    }
-  }
-});
-
-/** İzin verilen sitelere `content.js` enjekte et (§10: yalnız kullanıcının izin verdiği sitelerde). */
-async function ensureContentOnTab(tabId, tabUrl) {
-  if (!api.scripting || !tabUrl || !/^https?:\/\//i.test(tabUrl)) return false;
-  const origin = new URL(tabUrl).origin + "/*";
-  const ok = await new Promise((res) =>
-    api.permissions.contains({ permissions: ["scripting"], origins: [origin] }, (v) => res(Boolean(v))),
-  );
-  if (!ok) return false;
-  try {
-    await api.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
-    return true;
-  } catch {
+    void logEvent(`${label}: ${decision.reason}`);
     return false;
   }
+  if (posted.has(item.url)) {
+    void logEvent(`${label}: ${t("form ile istenen dosya; tarayıcıda kaldı", "requested by a form; left in the browser")}`);
+    return false;
+  }
+  const incognito = Boolean(item.incognito);
+  const resp = await addDownload({ url, referrer: item.referrer || null, filename: name, incognito, trialSize: Math.max(0, item.totalBytes ?? 0) });
+  if (!resp.ok) {
+    const why = resp.fallback || !resp.error ? t("Akış'a ulaşılamadı", "Akış not reachable") : resp.error;
+    void logEvent(`${label}: ${t("tarayıcıda kaldı", "left in the browser")} (${why})`);
+    badgeBad();
+    return false;
+  }
+  const id = resp.data?.id;
+  const { enabled: isRemote } = await getRemote();
+  if (!isRemote && id != null && !(await reallyStarted(id, item.totalBytes ?? -1))) {
+    // Kullanıcının önceden eklediği kayıt silinmez.
+    if (!resp.data.existing) await sendNative({ op: "action", kind: "discard", id });
+    void logEvent(`${label}: ${t("site dosyayı yalnızca tarayıcıya veriyor; tarayıcıda kaldı", "the site only serves it to the browser; left in the browser")}`);
+    return false;
+  }
+  void logEvent(`${label}: ${t("Akış'a verildi", "handed to Akış")}`);
+  badgeOk();
+  return true;
 }
 
-api.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === "complete" && tab?.url) {
-    void ensureContentOnTab(tabId, tab.url);
+async function dropFromBrowser(id) {
+  await api.downloads.cancel(id).catch(() => {});
+  await api.downloads.erase({ id }).catch(() => {});
+}
+
+async function guarded(item) {
+  handoffs++;
+  try {
+    return await takeOver(item);
+  } catch (e) {
+    void logEvent(String(e));
+    return false;
+  } finally {
+    handoffs--;
   }
-});
+}
 
-api.tabs?.onRemoved?.addListener((tabId) => {
-  tabMedia.delete(tabId);
-});
+if (api.downloads?.onDeterminingFilename) {
+  // Chromium: dosyanın gerçek adı ancak burada bellidir (`/download?id=5` gibi adresler) ve tarayıcı
+  // yanıtı beklerken dosyayı kaydetmez.
+  api.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    void guarded(item).then(async (taken) => {
+      if (taken) await dropFromBrowser(item.id);
+      try {
+        suggest();
+      } catch {
+        // Tarayıcı beklemeyi bırakmış; indirme zaten sürüyor ya da iptal edildi.
+      }
+    });
+    return true;
+  });
+} else {
+  api.downloads?.onCreated?.addListener((item) => {
+    void guarded(item).then((taken) => taken && dropFromBrowser(item.id));
+  });
+}
 
-/** Popup ve content.js ile mesajlaşma. */
-api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  (async () => {
-    switch (msg?.type) {
-      case "alt_bypass":
-        altBypassUntil = Date.now() + 4000;
-        return { ok: true };
-      case "status": {
-        await syncConfig();
-        if (remoteTarget.enabled) {
-          const r = await callRemote("/api/downloads");
-          return {
-            connected: Boolean(r.ok),
-            version: remoteTarget.name || "Uzak Akış",
-            remote: { enabled: true, url: remoteTarget.url, name: remoteTarget.name },
-            error: r.ok ? null : r.error,
-            config: cachedConfig,
-            browserId: BROWSER_ID,
-            logs: recentLogs.slice(0, 15),
-          };
-        }
-        const ping = await sendNative({ op: "ping", browser: BROWSER_ID, ext_version: "0.8.0" });
-        return {
-          connected: Boolean(ping.ok),
-          version: ping.data?.version || null,
-          remote: { enabled: false, url: remoteTarget.url, name: remoteTarget.name, hasToken: Boolean(remoteTarget.token) },
-          error: ping.ok ? null : ping.error || lastStatus.error,
-          config: cachedConfig,
-          browserId: BROWSER_ID,
-          logs: recentLogs.slice(0, 15),
-        };
+/* ---------- İsteğe bağlı webRequest: yönlendirme, form istekleri, akışlar (L04, L06) ---------- */
+
+function remember(map, key, value) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > 200) map.delete(map.keys().next().value);
+}
+
+let mediaWrite = Promise.resolve();
+/** Sekmenin medya listesi oturum deposunda; yazmalar sıraya girer, birbirini ezmez. */
+function changeMedia(tabId, change) {
+  const key = `media:${tabId}`;
+  mediaWrite = mediaWrite
+    .then(async () => {
+      const cur = (await api.storage.session.get(key))[key] || [];
+      const next = change(cur);
+      if (next !== cur) await api.storage.session.set({ [key]: next });
+    })
+    .catch(() => {});
+}
+async function tabMedia(tabId) {
+  await mediaWrite;
+  const key = `media:${tabId}`;
+  return (await api.storage.session.get(key).catch(() => ({})))[key] || [];
+}
+
+let watching = false;
+function watchRequests() {
+  if (watching || !api.webRequest) return;
+  try {
+    const filter = { urls: ALL_SITES };
+    api.webRequest.onBeforeRequest.addListener((d) => {
+      if (d.method === "POST" && (d.type === "main_frame" || d.type === "sub_frame")) remember(posted, d.url, true);
+      else if (d.type === "main_frame") {
+        posted.delete(d.url);
+        if (d.tabId >= 0) changeMedia(d.tabId, (l) => (l.length ? [] : l));
       }
-      case "list_recent":
-        await loadRemoteTarget();
-        if (remoteTarget.enabled) {
-          const r = await callRemote("/api/downloads");
-          if (!r.ok) return r;
-          return { ok: true, data: splitRemoteDownloads(r.data) };
-        }
-        return await sendNative({ op: "list_recent", limit: 25 });
-      case "action":
-        await loadRemoteTarget();
-        if (remoteTarget.enabled && ["pause", "resume", "remove"].includes(msg.kind) && msg.id != null) {
-          return await callRemote(`/api/downloads/${msg.id}/${msg.kind}`, { method: "POST" });
-        }
-        return await sendNative({ op: "action", kind: msg.kind, id: msg.id });
-      case "add_url":
-        return await dispatchAddDownload({
-          url: msg.url,
-          filename: msg.filename || null,
-          referrer: msg.referrer || sender?.tab?.url || null,
-          user_agent: navigator.userAgent || null,
-          incognito: Boolean(sender?.tab?.incognito),
-        });
-      case "remote_pair": {
-        const clean = normalizeRemoteTarget({ url: msg.url, token: "x", enabled: true });
-        if (!clean.url) return { ok: false, error: "Geçersiz sunucu adresi" };
-        try {
-          const resp = await fetch(`${clean.url}/api/pair`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code: String(msg.code || "").trim(), name: `Tarayıcı (${BROWSER_ID})` }),
+    }, filter);
+    api.webRequest.onBeforeRedirect.addListener((d) => {
+      remember(redirectChains, d.redirectUrl, [...(redirectChains.get(d.url) || []), d.url].slice(-12));
+    }, filter);
+    api.webRequest.onHeadersReceived.addListener(
+      (d) => {
+        const hdr = (n) => (d.responseHeaders || []).find((h) => h.name.toLowerCase() === n)?.value || "";
+        const mime = hdr("content-type");
+        const media = d.tabId >= 0 && d.statusCode < 400 && !isSegment(d.url, mime) ? classifyMedia({ url: d.url, mime }) : null;
+        if (media) changeMedia(d.tabId, (l) => (l.length >= 40 || l.some((m) => m.url === media.url) ? l : [...l, media]));
+        if (d.type === "main_frame" || d.type === "sub_frame") {
+          void getConfig().then((config) => {
+            const pageUrl = d.initiator || d.originUrl || "";
+            if (shouldCaptureInline({ config, url: d.url, pageUrl, contentType: mime, contentDisposition: hdr("content-disposition") })) {
+              void addDownload({ url: d.url, referrer: pageUrl || null, incognito: Boolean(d.incognito) });
+            }
           });
-          const data = await resp.json().catch(() => ({}));
-          if (!resp.ok || !data.token) return { ok: false, error: data.error || `HTTP ${resp.status}` };
-          const saved = await saveRemoteTarget({
-            enabled: true,
-            url: clean.url,
-            token: data.token,
-            name: data.device_name || clean.url,
-          });
-          return { ok: true, remote: { enabled: saved.enabled, url: saved.url, name: saved.name } };
-        } catch (e) {
-          return { ok: false, error: String(e) };
         }
-      }
-      case "remote_toggle": {
-        await loadRemoteTarget();
-        const saved = await saveRemoteTarget({ ...remoteTarget, enabled: Boolean(msg.enabled) });
-        return { ok: true, remote: { enabled: saved.enabled, url: saved.url, name: saved.name } };
-      }
-      case "remote_forget": {
-        await loadRemoteTarget();
-        if (remoteTarget.enabled) {
-          await callRemote("/api/forget-self", { method: "POST" }).catch(() => {});
-        }
-        await saveRemoteTarget(null);
-        return { ok: true };
-      }
-      case "add_batch": {
-        const batchId = `p-${Date.now()}`;
-        let last = { ok: false };
-        for (const frame of chunkBatch(msg.items || [], batchId)) {
-          last = await sendNative(frame);
-        }
-        return last;
-      }
-      case "exclude_site": {
-        const r = await sendNative({ op: "exclude_site", host: msg.host, add: Boolean(msg.add) });
-        if (r.ok && r.data?.config) cachedConfig = { ...DEFAULT_CONFIG, ...r.data.config };
-        return r;
-      }
-      case "set_paused": {
-        const r = await sendNative({ op: "set_browser_paused", browser: BROWSER_ID, paused: Boolean(msg.paused) });
-        if (r.ok && r.data?.config) cachedConfig = { ...DEFAULT_CONFIG, ...r.data.config };
-        return r;
-      }
-      case "update_settings": {
-        const r = await sendNative({ op: "update_settings", ...msg.patch });
-        if (r.ok && r.data?.config) cachedConfig = { ...DEFAULT_CONFIG, ...r.data.config };
-        return r;
-      }
-      case "get_tab_media": {
-        const list = [...(tabMedia.get(msg.tabId)?.values() || [])];
-        return { ok: true, items: list };
-      }
-      case "inject_tab": {
-        const injected = await ensureContentOnTab(msg.tabId, msg.url);
-        return { ok: injected };
-      }
-      case "get_config":
-        return { ok: true, config: cachedConfig };
-      default:
-        return { ok: false, error: "unknown message" };
+      },
+      filter,
+      ["responseHeaders"],
+    );
+    watching = true;
+  } catch {
+    // İzin yok.
+  }
+}
+api.tabs?.onRemoved?.addListener((id) => void api.storage.session.remove(`media:${id}`).catch(() => {}));
+
+/* ---------- Video düğmesi: yalnızca izin verilen sitelerde (L09, §10) ---------- */
+
+let buttonSync = Promise.resolve();
+/** Aynı anda gelen olaylar (kurulum, izin, uyanma) birbirinin kaydını silmesin diye sırayla. */
+function syncVideoButton(alsoOpenTabs = false) {
+  buttonSync = buttonSync.then(() => registerVideoButton(alsoOpenTabs)).catch((e) => logEvent(String(e)));
+  return buttonSync;
+}
+
+async function registerVideoButton(alsoOpenTabs) {
+  if (!api.scripting?.registerContentScripts) return;
+  const origins = ((await api.permissions.getAll()).origins || []).filter((o) => /^(\*|https?):/.test(o)).sort();
+  const [now] = await api.scripting.getRegisteredContentScripts({ ids: ["akis-video"] });
+  if (String([...(now?.matches || [])].sort()) !== String(origins)) {
+    if (now) await api.scripting.unregisterContentScripts({ ids: ["akis-video"] });
+    if (origins.length) {
+      await api.scripting.registerContentScripts([
+        { id: "akis-video", js: ["content.js"], matches: origins, allFrames: true, runAt: "document_idle", persistAcrossSessions: true },
+      ]);
     }
-  })().then(sendResponse);
+  }
+  if (!alsoOpenTabs || !origins.length) return;
+  for (const tab of await api.tabs.query({ url: origins }).catch(() => [])) {
+    void api.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] }).catch(() => {});
+  }
+}
+api.permissions.onAdded?.addListener(() => {
+  watchRequests();
+  void syncVideoButton(true);
+});
+api.permissions.onRemoved?.addListener(() => void syncVideoButton());
+
+/** Sayfayı bir kez tarar; çerçevelerdekiler birleştirilir. */
+async function scanTab(tabId) {
+  const run = (allFrames) => api.scripting.executeScript({ target: { tabId, allFrames }, files: ["scan.js"] });
+  const frames = (await run(true).catch(() => run(false).catch(() => []))).map((f) => f.result).filter(Boolean);
+  if (!frames.length) return null;
+  const merge = (k, id = (x) => x.url) => [...new Map(frames.flatMap((f) => f[k]).map((x) => [id(x), x])).values()];
+  const same = (x) => x;
+  return {
+    title: frames[0].title,
+    player: frames.map((f) => f.player).find(Boolean) || null,
+    media: merge("media"),
+    images: merge("images"),
+    links: merge("links", same),
+    selected: merge("selected", same),
+  };
+}
+
+async function sendBatch(items) {
+  if (!items.length) return { ok: false, error: t("Bağlantı bulunamadı", "No links found") };
+  const id = `b-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let last = { ok: false };
+  for (const frame of chunkBatch(items, id)) {
+    last = await sendNative(frame);
+    if (!last.ok) break;
+  }
+  return last;
+}
+
+/* ---------- Sağ tık (L08) ---------- */
+
+function installMenus() {
+  api.contextMenus.removeAll(() => {
+    const add = (id, title, contexts) => api.contextMenus.create({ id, title, contexts });
+    add("akis-link", t("Akış ile indir", "Download with Akış"), ["link", "image", "video", "audio"]);
+    add("akis-selection", t("Seçili bağlantıları Akış ile indir", "Download selected links with Akış"), ["selection"]);
+    add("akis-video", t("Bu sayfadaki videoyu indir…", "Download the video on this page…"), ["page", "video"]);
+    add("akis-all", t("Sayfadaki bağlantılardan seç…", "Pick from the links on this page…"), ["page"]);
+  });
+}
+
+async function onMenu(info, tab) {
+  const page = info.pageUrl || tab?.url || null;
+  if (info.menuItemId === "akis-video") return sendNative({ op: "open_video", url: info.frameUrl && !videoPage(page).single ? info.frameUrl : page });
+  if (info.menuItemId === "akis-link") {
+    const url = info.linkUrl || info.srcUrl || "";
+    // Oynatıcının `blob:` adresi dosya değildir; sayfadaki video çözülür.
+    if (!/^(https?|ftps?|magnet):/i.test(url)) return page ? sendNative({ op: "open_video", url: page }) : { ok: false };
+    return addDownload({ url, referrer: page, incognito: Boolean(tab?.incognito) });
+  }
+  const scan = tab?.id != null ? await scanTab(tab.id) : null;
+  let urls = info.menuItemId === "akis-selection" ? scan?.selected : scan?.links;
+  if (!urls?.length && info.selectionText) urls = [...info.selectionText.matchAll(/https?:\/\/[^\s"'<>]+/gi)].map((m) => m[0]);
+  return sendBatch(urls || []);
+}
+api.contextMenus?.onClicked.addListener((info, tab) => {
+  void onMenu(info, tab).then((r) => {
+    if (r.ok) return badgeOk();
+    badgeBad();
+    void logEvent(r.error || t("Akış'a ulaşılamadı", "Akış not reachable"));
+  });
+});
+
+/* ---------- Panel ve sayfa betiğinin istekleri ---------- */
+
+const HANDLERS = {
+  alt_bypass() {
+    altBypassUntil = Date.now() + 4000;
+    return { ok: true };
+  },
+  async get_config({ url }) {
+    const config = await getConfig();
+    const rules = [...config.video_site_rules];
+    return { ok: true, config, button_off: Boolean(url && rules.some((r) => matchesPattern(r, url))) };
+  },
+  async status() {
+    const [remote, session] = await Promise.all([getRemote(), api.storage.session.get("logs").catch(() => ({}))]);
+    const base = { browserId: BROWSER_ID, logs: session.logs || [], remote: { ...remote, token: undefined, paired: Boolean(remote.token) } };
+    if (remote.enabled) {
+      const r = await callRemote(remote, "/api/downloads");
+      return { ...base, connected: r.ok, error: r.error, config: await getConfig() };
+    }
+    const ping = await sendNative({ op: "ping", ...HELLO });
+    const config = (ping.ok && (await syncConfig())) || (await getConfig());
+    // "host not found": Akış bu tarayıcıya hiç bağlanmamış; öbür hatalarda yalnızca kapalıdır.
+    return { ...base, connected: ping.ok, unlinked: /not found|forbidden|No such native/i.test(ping.error || ""), error: ping.error, config };
+  },
+  async list_recent() {
+    const remote = await getRemote();
+    if (!remote.enabled) return sendNative({ op: "list_recent", limit: 12 });
+    const r = await callRemote(remote, "/api/downloads");
+    return r.ok ? { ok: true, data: splitRemoteDownloads(r.data) } : r;
+  },
+  async action({ kind, id }) {
+    const remote = await getRemote();
+    if (remote.enabled && ["pause", "resume", "remove"].includes(kind)) return callRemote(remote, `/api/downloads/${id}/${kind}`, { method: "POST" });
+    return sendNative({ op: "action", kind, id });
+  },
+  add_url: ({ url, filename, referrer }, sender) =>
+    addDownload({ url, filename: filename || null, referrer: referrer || sender.tab?.url || null, incognito: Boolean(sender.tab?.incognito) }),
+  add_batch: ({ items }) => sendBatch(items || []),
+  async scan({ tabId, url }) {
+    const [page, streams] = await Promise.all([scanTab(tabId), tabMedia(tabId)]);
+    const seen = new Set((page?.media || []).map((m) => m.url));
+    const media = [...(page?.media || []), ...streams.filter((m) => !seen.has(m.url))];
+    // Akış listesi varken yanındaki tek tek video parçaları gösterilmez.
+    const hasStream = media.some((m) => m.kind === "hls" || m.kind === "dash");
+    const { single } = videoPage(url);
+    const target = page?.player || single ? videoTarget({ pageUrl: url, src: page?.player?.src, streams }) : null;
+    return {
+      ok: Boolean(page),
+      title: page?.title || "",
+      drm: Boolean(page?.player?.drm),
+      target,
+      media: media.filter((m) => m.url !== target?.url && (!hasStream || m.kind !== "video")),
+      images: filterImages(page?.images || [], { minWidth: 100, minHeight: 100 }),
+      links: page?.links || [],
+    };
+  },
+  video_page: ({ url }) => ({ ok: true, ...videoPage(url) }),
+  async video_target({ pageUrl, src }, sender) {
+    return { ok: true, target: videoTarget({ pageUrl, src, streams: sender.tab ? await tabMedia(sender.tab.id) : [] }) };
+  },
+  video_info: ({ url }) => sendNative({ op: "video_info", url }),
+  video_open: ({ url }) => sendNative({ op: "open_video", url }),
+  video_get: ({ target, height, audio, title }) =>
+    sendNative({ op: "add_video", url: target.url, referrer: target.referrer || null, max_height: height || null, audio: Boolean(audio), title: title || null }),
+  exclude_site: ({ host, add }) => changeConfig({ op: "exclude_site", host, add: Boolean(add) }),
+  set_paused: ({ paused }) => changeConfig({ op: "set_browser_paused", browser: BROWSER_ID, paused: Boolean(paused) }),
+  update_settings: ({ patch }) => changeConfig({ op: "update_settings", ...patch }),
+  async remote_pair({ url, code }) {
+    const clean = normalizeRemoteTarget({ url, token: "x", enabled: true });
+    if (!clean.url) return { ok: false, error: t("Geçersiz sunucu adresi", "Invalid server address") };
+    try {
+      const resp = await fetch(`${clean.url}/api/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: String(code || "").trim(), name: `Tarayıcı (${BROWSER_ID})` }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.token) return { ok: false, error: data.error || `HTTP ${resp.status}` };
+      await setRemote({ enabled: true, url: clean.url, token: data.token, name: data.device_name || clean.url });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  },
+  async remote_toggle({ enabled }) {
+    await setRemote({ ...(await getRemote()), enabled: Boolean(enabled) });
+    return { ok: true };
+  },
+  async remote_forget() {
+    const remote = await getRemote();
+    if (remote.enabled) await callRemote(remote, "/api/forget-self", { method: "POST" });
+    await setRemote(null);
+    return { ok: true };
+  },
+};
+/** Web sayfasına yerleşen betiğin isteyebildikleri; ayar ve silme işleri yalnızca panelden gelir. */
+const FROM_PAGE = new Set(["alt_bypass", "get_config", "add_url", "video_page", "video_target", "video_info", "video_open", "video_get"]);
+
+api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const run = Object.hasOwn(HANDLERS, msg?.type) ? HANDLERS[msg.type] : null;
+  const isPanel = sender.id === api.runtime.id && (sender.url || "").startsWith(api.runtime.getURL(""));
+  if (!run || (!isPanel && !FROM_PAGE.has(msg.type))) {
+    sendResponse({ ok: false, error: "unknown message" });
+    return false;
+  }
+  Promise.resolve()
+    .then(() => run(msg, sender))
+    .catch((e) => ({ ok: false, error: String(e) }))
+    .then(sendResponse);
   return true;
 });
 
 api.runtime.onInstalled.addListener(() => {
-  installContextMenus();
-  attachOptionalWebRequest();
-  void syncConfig();
+  installMenus();
+  void syncVideoButton(true);
 });
-
-api.runtime.onStartup?.addListener(() => {
-  installContextMenus();
-  attachOptionalWebRequest();
-  void syncConfig();
-});
-
-// 45 saniyede bir Akış ayarlarını tazele (L02: ≤ 1 dk).
-setInterval(() => void syncConfig(), 45_000);
-attachOptionalWebRequest();
+api.runtime.onStartup?.addListener(installMenus);
+watchRequests();
+// Tarayıcı çökerse ya da zorla kapanırsa kayıt kaybolabilir; betik her uyandığında bakılır.
+void syncVideoButton();
 void syncConfig();

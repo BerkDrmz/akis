@@ -1,35 +1,47 @@
 {
   "manifest_version": 3,
   "name": "Akış",
-  "version": "0.8.0",
-  "description": "Akış indirme yöneticisi tarayıcı entegrasyonu (en az ayrıcalıklı izinler).",
+  "version": "0.9.0",
+  "description": "Tarayıcıdaki indirmeleri ve videoları Akış indirme yöneticisine gönderir.",
   "browser_specific_settings": {
     "gecko": {
       "id": "akis@local.akis.downloads",
       "strict_min_version": "140.0"
     }
   },
-  "permissions": ["downloads", "nativeMessaging", "storage", "contextMenus"],
-  "optional_permissions": ["cookies", "webRequest", "scripting", "tabs", "proxy"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "downloads",
+    "nativeMessaging",
+    "scripting",
+    "storage"
+  ],
+  "optional_permissions": [
+    "cookies",
+    "webRequest",
+    "proxy"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "background": {
-    "scripts": ["background.js"],
+    "scripts": [
+      "background.js"
+    ],
     "type": "module"
   },
   "action": {
     "default_title": "Akış",
     "default_popup": "popup.html",
     "default_icon": {
-      "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
-      "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
     }
   },
   "icons": {
-    "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
-    "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   }
 }

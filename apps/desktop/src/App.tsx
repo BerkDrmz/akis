@@ -315,9 +315,16 @@ export default function App() {
     });
     const offDropState = engine.onDropTargetState(setDropTargetOpen);
     const offMiniState = engine.onMiniState(setMiniOpen);
-    const offBrowserBatch = engine.onBrowserBatch((urls) => {
-      if (urls.length > 0) setGrabber({ initial: urls.join("\n") });
-    });
+    // Uzantı Akış kapalıyken de iş gönderebilir: pencere açılırken bekleyenler alınır.
+    const takeBrowserInbox = () =>
+      void engine.browserInboxTake().then((items) => {
+        for (const it of items) {
+          if (it.kind === "video") setVideoDialog({ url: it.url, tab: "video" });
+          else if (it.urls.length > 0) setGrabber({ initial: it.urls.join("\n") });
+        }
+      });
+    const offBrowserInbox = engine.onBrowserInbox(takeBrowserInbox);
+    takeBrowserInbox();
     const offCnlReq = engine.onCnlRequest((sub) => setCnlQueue((q) => (q.some((x) => x.id === sub.id) ? q : [...q, sub])));
     const offCnlOpen = engine.onCnlOpen((sub) => setGrabber({ cnl: sub }));
     const off = engine.onEvent((e: EngineEvent) => {
@@ -382,7 +389,7 @@ export default function App() {
       offDrop.then((f) => f());
       offDropState.then((f) => f());
       offMiniState.then((f) => f());
-      offBrowserBatch.then((f) => f());
+      offBrowserInbox.then((f) => f());
       offCnlReq.then((f) => f());
       offCnlOpen.then((f) => f());
     };
@@ -1693,7 +1700,7 @@ export default function App() {
               { id: "remote", label: t("Uzaktan kontrol ve Cihaza Gönder", "Remote control & Send to device"), group: t("Ağ", "Network"), keywords: "lan qr pair docker", run: () => setRemoteDialog({}) },
               { id: "automation", label: t("Otomasyon API, aria2 ve MCP", "Automation API, aria2 & MCP"), group: t("Otomasyon", "Automation"), keywords: "rpc token mcp", run: () => setSettings("automation") },
               { id: "accounts", label: t("Hesaplar, Debrid ve site girişleri", "Accounts, Debrid & site logins"), group: t("Ayarlar", "Settings"), run: () => setSettings("accounts") },
-              { id: "browsers", label: t("Tarayıcı entegrasyonu", "Browser integration"), group: t("Ayarlar", "Settings"), run: () => setSettings("browsers") },
+              { id: "browsers", label: t("Tarayıcı uzantısı", "Browser extension"), group: t("Ayarlar", "Settings"), run: () => setSettings("browsers") },
               { id: "connections", label: t("Bağlantılar ve site kuralları", "Connections & site rules"), group: t("Ayarlar", "Settings"), run: () => setSettings("connections") },
               { id: "network", label: t("Ağ, proxy ve DNS ayarları", "Network, proxy & DNS"), group: t("Ayarlar", "Settings"), run: () => setSettings("network") },
               { id: "general", label: t("Genel ayarlar ve temalar", "General settings & themes"), group: t("Ayarlar", "Settings"), hint: `${modKey},`, run: () => setSettings("general") },

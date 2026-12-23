@@ -8,29 +8,18 @@
   </head>
   <body>
     <header class="top">
-      <div class="brand">
-        <span class="dot" id="status-dot" aria-hidden="true"></span>
-        <h1>Akış</h1>
-        <span class="status-text" id="status-text">…</span>
-      </div>
-      <div class="top-actions">
-        <button type="button" id="btn-launch" class="btn-sm" hidden></button>
-        <button type="button" id="btn-fix" class="btn-sm" hidden></button>
-      </div>
+      <img src="icons/icon-32.png" width="20" height="20" alt="" />
+      <h1>Akış</h1>
+      <span class="status" id="status" role="status"></span>
+      <button type="button" id="open" class="btn" hidden></button>
     </header>
-
-    <div id="fix-panel" class="fix-panel" hidden></div>
-
+    <section id="notice" class="notice" hidden></section>
     <nav class="tabs" role="tablist" aria-label="Akış">
-      <button type="button" role="tab" aria-selected="true" data-tab="downloads" id="tab-downloads"></button>
-      <button type="button" role="tab" aria-selected="false" data-tab="page" id="tab-page"></button>
-      <button type="button" role="tab" aria-selected="false" data-tab="settings" id="tab-settings"></button>
+      <button type="button" role="tab" data-tab="page" id="tab-page" aria-controls="panel"></button>
+      <button type="button" role="tab" data-tab="downloads" id="tab-downloads" aria-controls="panel"></button>
+      <button type="button" role="tab" data-tab="settings" id="tab-settings" aria-controls="panel"></button>
     </nav>
-
-    <main id="panel-downloads" class="panel"></main>
-    <main id="panel-page" class="panel" hidden></main>
-    <main id="panel-settings" class="panel" hidden></main>
-
+    <main id="panel" class="panel" role="tabpanel"></main>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

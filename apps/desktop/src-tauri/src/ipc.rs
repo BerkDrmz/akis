@@ -5,12 +5,17 @@
 //! - Windows: yalnızca mevcut kullanıcıya erişilebilir named pipe.
 //! - Çerçeve biçimi: 4 bayt little-endian uzunluk + UTF-8 JSON (en çok 1,5 MiB).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use akis_core::manager::tools::ToolKind;
+use akis_core::manager::video::{AudioOutputFormat, VideoDownloadRequest, VideoFormat, VideoInfo};
 use akis_core::rules::RuleProxy;
-use akis_core::{AddRequest, DownloadId, DownloadSettings, Record, Status};
+use akis_core::{
+    AddRequest, DownloadId, DownloadSettings, DuplicatePolicy, ManagerError, Record, Status,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter as _, Manager as _};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -21,13 +26,127 @@ use crate::browsers::{BrowserConfig, BrowserState, VideoBtnSize};
 pub const PROTOCOL_VERSION: u32 = 1;
 /// Tek IPC çerçevesinin üst sınırı (1,5 MiB — 1 MiB parçalı toplu listeler için yeterli, L08).
 pub const MAX_FRAME: usize = 1_500_000;
-const BATCH_EVENT: &str = "akis://browser-batch";
+/// Tarayıcıdan arayüze iş geldi; arayüz `browser_inbox_take` ile alır.
+const INBOX_EVENT: &str = "akis://browser-inbox";
+
+/// Uzantının pencerede açılmasını istediği işler. Akış o anda yeni açılıyorsa olay kaybolurdu;
+/// kutuda bekler, pencere hazır olunca alır.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InboxItem {
+    Batch { urls: Vec<String> },
+    Video { url: String },
+}
+
+static INBOX: Mutex<Vec<InboxItem>> = Mutex::new(Vec::new());
+
+fn find(mgr: &Mgr, id: DownloadId) -> Result<Record, String> {
+    let all = mgr.list().map_err(|e| e.to_string())?;
+    all.into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| "indirme bulunamadı".to_string())
+}
+
+/// Tarayıcının kendi kopyasını bırakmadan denettiği indirmeler: başlangıç ve beklenen boy.
+static TRIALS: Mutex<BTreeMap<DownloadId, (Instant, u64)>> = Mutex::new(BTreeMap::new());
+/// `background.js` `reallyStarted` ~6 sn bakar; sonrası olağan bir indirmedir.
+const TRIAL: Duration = Duration::from_secs(8);
+
+fn begin_trial(id: DownloadId, size: u64) {
+    let mut t = TRIALS.lock().unwrap();
+    t.retain(|_, (at, _)| at.elapsed() < TRIAL);
+    t.insert(id, (Instant::now(), size));
+}
+
+/// Site dosyayı yalnızca tarayıcıya veriyorsa indirme orada sürer, uzantı buradaki kaydı atar.
+/// Kullanıcı için bir şey başarısız olmadığından bildirim, pencere ve bitiş işleri de çalışmaz.
+pub fn rejected_trial(rec: &Record) -> bool {
+    let trial = TRIALS.lock().unwrap().get(&rec.id).copied();
+    trial.is_some_and(|(at, size)| {
+        at.elapsed() < TRIAL
+            && match rec.status {
+                Status::Failed => true,
+                Status::Done => size > 0 && rec.size.is_some_and(|s| s != size),
+                _ => false,
+            }
+    })
+}
+
+/// Aynı bağlantıya yeniden tıklayan kullanıcı dosyayı istiyordur; tarayıcıda soracak pencere yok.
+/// "Sor" ayarında yarım kalan sürdürülür, bitmiş olan numaralı adla yeniden iner. İkinci değer:
+/// kayıt önceden vardı (uzantı onu silmemeli).
+fn add_from_browser(mgr: &Mgr, req: AddRequest) -> Result<(Record, bool), ManagerError> {
+    let old = match mgr.add(req.clone()) {
+        Err(ManagerError::Duplicate(old)) => old,
+        r => return r.map(|rec| (rec, false)),
+    };
+    let policy = match mgr.preferences().duplicates {
+        DuplicatePolicy::Ask if old.status == Status::Done => DuplicatePolicy::Number,
+        DuplicatePolicy::Ask => DuplicatePolicy::Reuse,
+        p => p,
+    };
+    let rec = mgr.add(AddRequest {
+        on_duplicate: Some(policy),
+        ..req
+    })?;
+    let existing = rec.id == old.id;
+    Ok((rec, existing))
+}
+
+fn deliver(app: &AppHandle, item: InboxItem) {
+    {
+        let mut inbox = INBOX.lock().unwrap();
+        if inbox.len() < 16 {
+            inbox.push(item);
+        }
+    }
+    crate::shell::show_main(app);
+    let _ = app.emit(INBOX_EVENT, ());
+}
+
+#[tauri::command]
+pub fn browser_inbox_take() -> Vec<InboxItem> {
+    std::mem::take(&mut *INBOX.lock().unwrap())
+}
+
+/// Uzantının kendini tanıttığı alanlar.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Hello {
+    #[serde(default)]
+    browser: String,
+    #[serde(default)]
+    ext_version: String,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum IpcRequest {
-    Ping,
-    GetConfig,
+    Ping(Hello),
+    GetConfig(Hello),
+    /// İndirmenin gerçekten başlayıp başlamadığı; tarayıcı kendi kopyasını buna göre bırakır.
+    DownloadState {
+        id: DownloadId,
+    },
+    /// Sayfadaki videonun sunduğu kaliteler.
+    VideoInfo {
+        url: String,
+    },
+    AddVideo {
+        url: String,
+        #[serde(default)]
+        title: Option<String>,
+        /// Yoksa en iyisi.
+        #[serde(default)]
+        max_height: Option<u32>,
+        #[serde(default)]
+        audio: bool,
+        #[serde(default)]
+        referrer: Option<String>,
+    },
+    /// Akış'ın video penceresini bu adresle açar.
+    OpenVideo {
+        url: String,
+    },
     ListRecent {
         #[serde(default)]
         limit: Option<usize>,
@@ -52,6 +171,9 @@ pub enum IpcRequest {
         queue: bool,
         #[serde(default)]
         note: Option<String>,
+        /// Tarayıcının kendi kopyası hâlâ duruyor (bkz. [`rejected_trial`]); bildirdiği boy, yoksa 0.
+        #[serde(default)]
+        trial_size: Option<u64>,
     },
     AddBatch {
         items: Vec<BatchItem>,
@@ -341,7 +463,7 @@ async fn serve_unix(app: AppHandle, batches: Arc<Mutex<BatchBuffer>>) -> std::io
         let batches2 = batches.clone();
         tokio::spawn(async move {
             while let Ok(Some(bytes)) = read_frame(&mut stream).await {
-                let resp = handle_bytes(&app2, &batches2, &bytes);
+                let resp = handle_bytes(&app2, &batches2, &bytes).await;
                 let Ok(out) = serde_json::to_vec(&resp) else {
                     break;
                 };
@@ -371,7 +493,7 @@ async fn serve_windows(app: AppHandle, batches: Arc<Mutex<BatchBuffer>>) -> std:
         let batches2 = batches.clone();
         tokio::spawn(async move {
             while let Ok(Some(bytes)) = read_frame(&mut conn).await {
-                let resp = handle_bytes(&app2, &batches2, &bytes);
+                let resp = handle_bytes(&app2, &batches2, &bytes).await;
                 let Ok(out) = serde_json::to_vec(&resp) else {
                     break;
                 };
@@ -426,12 +548,114 @@ pub async fn send_once(payload: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-fn handle_bytes(app: &AppHandle, batches: &Mutex<BatchBuffer>, bytes: &[u8]) -> IpcResponse {
+async fn handle_bytes(app: &AppHandle, batches: &Mutex<BatchBuffer>, bytes: &[u8]) -> IpcResponse {
     let req: IpcRequest = match serde_json::from_slice(bytes) {
         Ok(r) => r,
         Err(e) => return IpcResponse::err(format!("geçersiz istek: {e}"), false),
     };
+    if let IpcRequest::VideoInfo { url } = req {
+        return video_info(app, &url).await;
+    }
     dispatch(app, batches, req)
+}
+
+/// Uzantı menüsündeki bir kalite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct Quality {
+    height: u32,
+    size: Option<u64>,
+}
+
+/// Dikey videoda da "1080p" kısa kenardır.
+fn short_side(f: &VideoFormat) -> u32 {
+    match (f.width, f.height) {
+        (Some(w), Some(h)) => w.min(h),
+        (_, h) => h.unwrap_or(0),
+    }
+}
+
+/// Videonun kaliteleri (büyükten küçüğe) ve yalnızca sesin boyutu. Sıra arayüzdeki
+/// `lib/video.ts` ile aynıdır: kare hızı, H.264, doğrudan dosya, bit hızı.
+fn qualities(info: &VideoInfo, can_merge: bool) -> (Vec<Quality>, Option<u64>) {
+    let audio = info
+        .formats
+        .iter()
+        .filter(|f| f.audio_only)
+        .max_by_key(|f| {
+            (
+                f.audio_channels.unwrap_or(2) <= 2,
+                f.ext == "m4a",
+                f.tbr_kbps.unwrap_or(0.0) as u64,
+            )
+        })
+        .and_then(|f| f.filesize);
+    let mut best: std::collections::BTreeMap<u32, &VideoFormat> = Default::default();
+    let rank = |f: &VideoFormat| {
+        (
+            f.fps.unwrap_or(0.0) as u64,
+            f.vcodec.as_deref().is_some_and(|v| v.starts_with("avc1")),
+            !f.protocol.contains("m3u8"),
+            f.tbr_kbps.unwrap_or(0.0) as u64,
+        )
+    };
+    for f in info.formats.iter().filter(|f| !f.audio_only) {
+        let h = short_side(f);
+        if h < 144 || (f.video_only && !can_merge) {
+            continue;
+        }
+        if best.get(&h).is_none_or(|b| rank(f) > rank(b)) {
+            best.insert(h, f);
+        }
+    }
+    let list = best
+        .into_iter()
+        .rev()
+        .map(|(height, f)| Quality {
+            height,
+            size: f
+                .filesize
+                .map(|s| s + if f.video_only { audio.unwrap_or(0) } else { 0 }),
+        })
+        .collect();
+    (list, audio)
+}
+
+fn has_tool(mgr: &Mgr, kind: ToolKind) -> bool {
+    mgr.present_tools()
+        .iter()
+        .any(|t| t.kind == kind && t.path.is_some())
+}
+
+async fn video_info(app: &AppHandle, url: &str) -> IpcResponse {
+    let Some(mgr) = app.try_state::<Mgr>().map(|m| m.inner().clone()) else {
+        return IpcResponse::err("Akış henüz hazır değil", true);
+    };
+    let merge = has_tool(&mgr, ToolKind::Ffmpeg);
+    if !has_tool(&mgr, ToolKind::YtDlp) {
+        return IpcResponse::ok(serde_json::json!({ "setup": true }));
+    }
+    match mgr.probe_video(url, None, None, None).await {
+        Ok(info) => {
+            let (list, audio) = qualities(&info, merge);
+            IpcResponse::ok(serde_json::json!({
+                "setup": !merge,
+                "title": info.title,
+                "duration": info.duration_secs,
+                "live": info.is_live,
+                "drm": info.drm_protected,
+                "qualities": list,
+                "audio_size": audio,
+            }))
+        }
+        Err(e) => IpcResponse::err(e.to_string(), false),
+    }
+}
+
+/// Uzantının sesini kaydeder; yeni bağlandıysa açık olan ayar penceresi hemen görsün.
+fn heard(app: &AppHandle, bstate: &BrowserState, hello: &Hello) {
+    if crate::extension::saw(&hello.browser, &hello.ext_version) {
+        let _ = app.emit(crate::browsers::CONFIG_EVENT, bstate.get());
+    }
 }
 
 fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> IpcResponse {
@@ -442,16 +666,60 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
         return IpcResponse::err("Tarayıcı durumu hazır değil", true);
     };
     match req {
-        IpcRequest::Ping => IpcResponse::ok(serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "protocol": PROTOCOL_VERSION,
-            "running": true,
-        })),
-        IpcRequest::GetConfig => {
+        IpcRequest::Ping(hello) => {
+            heard(app, &bstate, &hello);
+            IpcResponse::ok(serde_json::json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "protocol": PROTOCOL_VERSION,
+                "running": true,
+            }))
+        }
+        IpcRequest::DownloadState { id } => match find(&mgr, id) {
+            Ok(r) => IpcResponse::ok(serde_json::json!({
+                "status": r.status,
+                "downloaded": r.downloaded,
+                "size": r.size,
+                "error": r.error,
+            })),
+            Err(e) => IpcResponse::err(e, false),
+        },
+        IpcRequest::VideoInfo { .. } => IpcResponse::err("beklenmeyen istek", false),
+        IpcRequest::OpenVideo { url } => {
+            deliver(app, InboxItem::Video { url });
+            IpcResponse::ok(serde_json::json!({ "shown": true }))
+        }
+        IpcRequest::AddVideo {
+            url,
+            title,
+            max_height,
+            audio,
+            referrer,
+        } => {
+            // Araçlar eksikse hata yerine kurulum düğmesinin olduğu pencere açılır.
+            if !has_tool(&mgr, ToolKind::YtDlp) || !has_tool(&mgr, ToolKind::Ffmpeg) {
+                deliver(app, InboxItem::Video { url });
+                return IpcResponse::ok(serde_json::json!({ "setup": true }));
+            }
+            let req = VideoDownloadRequest {
+                url,
+                max_height,
+                audio_only: audio.then_some(AudioOutputFormat::Mp3Vbr),
+                embed_thumbnail: true,
+                referrer,
+                ..Default::default()
+            };
+            match mgr.add_video(&req, title.as_deref(), None) {
+                Ok(r) => IpcResponse::ok(serde_json::json!({ "id": r.id, "name": r.name })),
+                Err(e) => IpcResponse::err(e.to_string(), false),
+            }
+        }
+        IpcRequest::GetConfig(hello) => {
+            heard(app, &bstate, &hello);
             let cfg: BrowserConfig = bstate.get();
             IpcResponse::ok(serde_json::json!({
                 "config": cfg,
                 "language": mgr.preferences().language,
+                "extension_version": crate::extension::version(),
             }))
         }
         IpcRequest::ListRecent { limit } => {
@@ -490,17 +758,22 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
             incognito,
             queue,
             note,
+            trial_size,
         } => {
             let cfg = bstate.get();
             if let Some(ref r) = referrer
                 && !r.trim().is_empty()
-                && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("referer"))
+                && !headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("referer"))
             {
                 headers.push(("Referer".into(), r.trim().to_string()));
             }
             if let Some(c) = cookies
                 && !c.trim().is_empty()
-                && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+                && !headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("cookie"))
             {
                 headers.push(("Cookie".into(), c.trim().to_string()));
             }
@@ -528,14 +801,23 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                 settings,
                 queue,
                 note,
+                on_duplicate: Some(DuplicatePolicy::Ask),
                 ..Default::default()
             };
-            match mgr.add(add_req) {
-                Ok(rec) => IpcResponse::ok(serde_json::json!({
-                    "id": rec.id,
-                    "status": rec.status,
-                    "name": rec.name,
-                })),
+            match add_from_browser(&mgr, add_req) {
+                Ok((rec, existing)) => {
+                    if let Some(size) = trial_size
+                        && !existing
+                    {
+                        begin_trial(rec.id, size);
+                    }
+                    IpcResponse::ok(serde_json::json!({
+                        "id": rec.id,
+                        "status": rec.status,
+                        "name": rec.name,
+                        "existing": existing,
+                    }))
+                }
                 Err(e) => IpcResponse::err(e.to_string(), false),
             }
         }
@@ -552,8 +834,7 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
             if let Some(all) = complete {
                 let count = all.len();
                 let urls: Vec<String> = all.into_iter().map(|i| i.url).collect();
-                crate::shell::show_main(app);
-                let _ = app.emit(BATCH_EVENT, urls);
+                deliver(app, InboxItem::Batch { urls });
                 IpcResponse::ok(serde_json::json!({ "accepted": count, "complete": true }))
             } else {
                 IpcResponse::ok(serde_json::json!({ "complete": false }))
@@ -656,6 +937,22 @@ fn handle_action(app: &AppHandle, mgr: &Mgr, kind: &str, id: Option<DownloadId>)
             .delete(&[need_id()?], false)
             .map(|n| serde_json::json!({ "removed": n }))
             .map_err(|e| e.to_string()),
+        // Tarayıcıda kalan indirmenin buradaki yanlış kopyası (ör. oturum sayfası).
+        "discard" => (|| {
+            let id = need_id()?;
+            let rec = find(mgr, id)?;
+            if !rejected_trial(&rec) && rec.status == Status::Done {
+                return Err("bu indirme atılamaz".to_string());
+            }
+            if rec.status == Status::Done
+                && let Some(p) = &rec.path
+            {
+                std::fs::remove_file(p).map_err(|e| e.to_string())?;
+            }
+            mgr.delete(&[id], rec.status != Status::Done)
+                .map(|n| serde_json::json!({ "removed": n }))
+                .map_err(|e| e.to_string())
+        })(),
         "delete" => mgr
             .delete(&[need_id()?], true)
             .map(|n| serde_json::json!({ "deleted": n }))
@@ -716,6 +1013,56 @@ mod tests {
         assert_eq!(done.len(), 2);
         assert_eq!(done[0].url, "https://a/1");
         assert_eq!(done[1].url, "https://a/2");
+    }
+
+    #[test]
+    fn hello_fields_are_optional() {
+        let p = |s: &str| serde_json::from_str::<IpcRequest>(s).unwrap();
+        assert!(matches!(p(r#"{"op":"ping"}"#), IpcRequest::Ping(h) if h.browser.is_empty()));
+        assert!(matches!(
+            p(r#"{"op":"get_config","browser":"chrome","ext_version":"1"}"#),
+            IpcRequest::GetConfig(h) if h.browser == "chrome"
+        ));
+    }
+
+    #[test]
+    fn qualities_are_grouped_with_their_sound() {
+        let f = |id: &str, w: u32, h: u32, codec: &str, size: u64, audio: bool| {
+            serde_json::json!({
+                "format_id": id, "ext": if audio { "m4a" } else { "mp4" },
+                "width": (!audio).then_some(w), "height": (!audio).then_some(h),
+                "fps": 30.0, "vcodec": codec, "acodec": null, "hdr": false,
+                "filesize": size, "filesize_estimated": false, "language": null,
+                "tbr_kbps": 100.0, "audio_channels": 2, "protocol": "https",
+                "direct_url": null, "compatible_h264_aac": false,
+                "audio_only": audio, "video_only": !audio,
+            })
+        };
+        let info: VideoInfo = serde_json::from_value(serde_json::json!({
+            "id": "a", "url": "https://v/a", "title": "A", "safe_title": "A", "uploader": null,
+            "duration_secs": 10.0, "thumbnail": null, "is_live": false, "drm_protected": false,
+            "formats": [
+                f("1", 1920, 1080, "vp9", 90, false),
+                f("2", 1920, 1080, "avc1.64", 100, false),
+                f("3", 720, 1280, "avc1.64", 50, false),
+                f("4", 0, 0, "none", 7, true),
+            ],
+            "audio_languages": [], "subtitles": [], "subtitle_count_warning": false,
+            "chapters": [], "used_ua": null,
+        }))
+        .unwrap();
+        let (list, audio) = qualities(&info, true);
+        let got: Vec<_> = list.iter().map(|q| (q.height, q.size)).collect();
+        assert_eq!(
+            got,
+            [(1080, Some(107)), (720, Some(57))],
+            "dikey video 720p sayılır"
+        );
+        assert_eq!(audio, Some(7));
+        assert!(
+            qualities(&info, false).0.is_empty(),
+            "birleştirici yoksa ayrı izler sunulmaz"
+        );
     }
 
     #[tokio::test]

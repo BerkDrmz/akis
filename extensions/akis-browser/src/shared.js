@@ -10,9 +10,11 @@ export const DEFAULT_CONFIG = {
   enabled: true,
   paused_browsers: [],
   extensions: [
-    "zip", "rar", "7z", "tar", "gz", "xz", "bz2", "zst", "iso", "img", "dmg", "pkg",
-    "exe", "msi", "msix", "deb", "rpm", "appimage", "apk", "pdf", "epub", "mp3",
-    "flac", "wav", "m4a", "ogg", "mp4", "mkv", "webm", "mov", "avi", "bin", "torrent",
+    "zip", "zipx", "rar", "7z", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz2", "zst",
+    "iso", "img", "dmg", "pkg", "exe", "msi", "msix", "deb", "rpm", "appimage", "apk",
+    "jar", "bin", "torrent", "pdf", "epub", "mobi", "azw3", "doc", "docx", "xls",
+    "xlsx", "ppt", "pptx", "odt", "ods", "odp", "psd", "mp3", "flac", "wav", "m4a",
+    "aac", "ogg", "opus", "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv",
     "safetensors", "gguf", "onnx",
   ],
   min_size_kb: 0,
@@ -174,6 +176,82 @@ export function shouldCaptureInline({ config, url, pageUrl = "", contentType = "
   return ct === "application/pdf" || ct.startsWith("audio/") || ct.startsWith("video/");
 }
 
+/** Video siteleri (`video.rs` `looks_like_video_url` ile aynı liste). */
+export const VIDEO_HOSTS = [
+  "youtube.com", "youtu.be", "vimeo.com", "twitch.tv", "dailymotion.com", "tiktok.com", "bilibili.com",
+  "soundcloud.com", "bandcamp.com", "rumble.com", "odysee.com", "kick.com", "x.com", "twitter.com",
+  "instagram.com", "facebook.com", "fb.watch", "reddit.com", "ted.com", "loom.com", "streamable.com",
+  "vk.com", "ok.ru", "bsky.app", "threads.net", "threads.com", "9gag.com", "coub.com", "vidyard.com",
+  "wistia.com", "puhutv.com", "trtizle.com", "ntv.com.tr", "izlesene.com",
+];
+
+/** Akışlarında çok video olan sitelerde tek bir videoyu gösteren adresler. */
+const SINGLE_VIDEO = [
+  ["youtube.com", /^\/(watch|shorts\/|live\/|embed\/|clip\/)/],
+  ["x.com", /\/status\/\d+/],
+  ["twitter.com", /\/status\/\d+/],
+  ["instagram.com", /\/(p|reel|reels|tv)\/[^/]+/],
+  ["tiktok.com", /\/video\/\d+/],
+  ["reddit.com", /\/comments\//],
+  ["facebook.com", /\/(watch|reel|videos|share)\b/],
+  ["bsky.app", /\/post\//],
+];
+
+function hostMatches(host, h) {
+  return host === h || host.endsWith("." + h);
+}
+
+/** `site`: bilinen video sitesi; `single`: adres tek bir videoyu gösteriyor. */
+export function videoPage(rawUrl) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return { site: false, single: false };
+  }
+  const host = u.hostname.toLowerCase();
+  const site = /^https?:$/.test(u.protocol) && VIDEO_HOSTS.some((h) => hostMatches(host, h));
+  if (!site) return { site: false, single: false };
+  const rule = SINGLE_VIDEO.find(([h]) => hostMatches(host, h));
+  return { site: true, single: rule ? rule[1].test(u.pathname) : u.pathname.length > 1 };
+}
+
+const MANIFEST = /\.(m3u8|mpd)(\?|#|$)/i;
+
+/**
+ * Bir videonun nereden indirileceği. YouTube gibi siteler oynatıcıya `blob:` adresi verir; onlarda
+ * sayfanın adresi gönderilir, Akış videoyu oradan çözer.
+ */
+export function videoTarget({ pageUrl, src = "", streams = [] }) {
+  const page = videoPage(pageUrl);
+  if (page.single) return { kind: "video", url: pageUrl };
+  // Akış sayfasında (ana sayfa, zaman tüneli) hangi videonun istendiği adresten bilinemez.
+  if (page.site) return null;
+  if (/^https?:/i.test(src)) {
+    return MANIFEST.test(src) ? { kind: "video", url: src, referrer: pageUrl } : { kind: "file", url: src, referrer: pageUrl };
+  }
+  const stream = streams.find((m) => !m.drm && (m.kind === "hls" || m.kind === "dash"));
+  if (stream) return { kind: "video", url: stream.url, referrer: pageUrl };
+  return /^https?:/i.test(pageUrl) ? { kind: "video", url: pageUrl } : null;
+}
+
+/** Akışın birkaç saniyelik parçaları; listede gösterilmez. */
+export function isSegment(url, mime = "") {
+  return /mp2t|iso\.segment/i.test(mime) || /\.(ts|m4s|cmfv|cmfa)(\?|#|$)/i.test(url) || /\.googlevideo\.com\//i.test(url);
+}
+
+/**
+ * Tarayıcı kendi kopyasını bırakmadan önce Akış'taki indirmeye bakar.
+ * `ok`: gerçekten iniyor, `bad`: tarayıcıda kalsın, `wait`: henüz belli değil.
+ */
+export function handoffVerdict(state, expectedSize = -1) {
+  if (!state) return "bad";
+  if (state.status === "failed") return "bad";
+  if (expectedSize > 0 && state.size > 0 && state.size !== expectedSize) return "bad";
+  if (state.status === "done" || state.status === "queued") return "ok";
+  return state.status === "running" && state.downloaded > 0 ? "ok" : "wait";
+}
+
 /** L06: Akış/medya türünü uzantı, MIME veya ilk birkaç KB içerikten (HLS/DASH) tanır. */
 export function classifyMedia({ url, mime = "", headBytes = "", title = "", drm = false }) {
   const u = (url || "").toLowerCase();
@@ -251,6 +329,8 @@ export function filterImages(images, { minWidth = 0, minHeight = 0, types = [] }
   return out;
 }
 
+const utf8 = new TextEncoder();
+
 /** L08: Bağlantı listesini ≤ 1 MB parçalar halinde native messaging çerçevelerine böler. */
 export function chunkBatch(items, batchId, maxBytes = MAX_CHUNK_BYTES) {
   const chunks = [];
@@ -258,7 +338,7 @@ export function chunkBatch(items, batchId, maxBytes = MAX_CHUNK_BYTES) {
   let curSize = 64;
   for (const item of items) {
     const entry = typeof item === "string" ? { url: item } : item;
-    const est = Buffer.byteLength ? new TextEncoder().encode(JSON.stringify(entry)).length + 2 : JSON.stringify(entry).length * 2;
+    const est = utf8.encode(JSON.stringify(entry)).length + 2;
     if (cur.length > 0 && curSize + est > maxBytes) {
       chunks.push(cur);
       cur = [];

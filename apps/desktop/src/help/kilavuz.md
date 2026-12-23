@@ -173,7 +173,9 @@ Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 
 ## Tarayıcı uzantısı, video ve BitTorrent {#medya}
 
-- **Tarayıcı uzantısı**: **Ayarlar** (⌘,) → **Tarayıcı ve video** → **Tarayıcı uzantısı** sayfasından Chrome, Firefox, Edge, Brave, Safari veya Vivaldi köprüsünü tek tıkla kurabilirsiniz. Gizli sekmeden gelen indirmelerin çerezleri diske yazılmaz.
+- **Tarayıcı uzantısı**: **Ayarlar** (⌘,) → **Tarayıcı ve video** → **Tarayıcı uzantısı** sayfasında tarayıcınızın yanındaki **Bağla**'ya basıp ekrandaki üç adımı yapın; bitince satırda **Bağlı** yazar. Chrome, Edge, Brave, Opera, Vivaldi ve öbür Chromium tarayıcılarında kalıcıdır. Firefox uzantıyı yalnızca kapanana kadar tutar; Safari için uzantı henüz yoktur.
+- **Tarayıcıdaki dosyalar**: uzantı dosyayı Akış'a verir, Akış gerçekten indirmeye başlayınca tarayıcıdaki kopyayı kaldırır. Site dosyayı yalnızca tarayıcıya veriyorsa (tek kullanımlık adres, form) indirme tarayıcıda sürer. **Alt/Option** basılıyken tıklarsanız Akış karışmaz.
+- **Videolardaki İndir düğmesi**: uzantı panelinde **Ayarlar → Videoların yanında İndir düğmesi**'ni açın. YouTube'da beğen düğmesinin yanında, öbür sitelerde videonun köşesinde çıkar; tıklayınca kaliteler ve boyutları gelir.
 - **Video indirme**: Video sayfasının adresini üst çubuğa yapıştırın (ya da **Araçlar → Video indir**). Akış başlığı, kapağı ve kaliteleri gösterir; kaliteyi seçip **İndir**'e basın. Video listeye girer: ilerlemesi görünür, duraklatılıp sürdürülür, sıraya konur. İlk kullanımda pencere gereken ücretsiz araçları (yt-dlp, FFmpeg, Deno) tek düğmeyle resmî kaynaklarından kurar. Altyazı, bir bölümünü indirme, ses dili ve oturum isteyen videolar **Daha fazla seçenek**tedir.
 - **Oynatma listesi, canlı yayın ve galeriler**: Aynı pencerenin sekmelerinde. Seçilen videolar ana kuyruğa eklenip sırayla iner; canlı yayın siz durdurana kadar kaydedilir; resim galerileri için `gallery-dl` gerekir.
 - **BitTorrent ve Magnet**: Üst çubuktaki **Araçlar → BitTorrent, Magnet ve RSS** ile `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.

@@ -46,7 +46,7 @@ fn should_auto_launch(raw_json: &[u8]) -> bool {
     };
     matches!(
         val.get("op").and_then(|v| v.as_str()),
-        Some("add_download" | "add_batch" | "launch")
+        Some("add_download" | "add_batch" | "add_video" | "open_video" | "launch")
     ) || (val.get("op").and_then(|v| v.as_str()) == Some("action")
         && val.get("kind").and_then(|v| v.as_str()) == Some("open_main"))
 }
@@ -124,8 +124,7 @@ async fn forward_with_launch(req_bytes: &[u8]) -> Vec<u8> {
         return resp;
     }
     if !should_auto_launch(req_bytes) {
-        return serde_json::to_vec(&IpcResponse::err("Akış çalışmıyor", false))
-            .unwrap_or_default();
+        return serde_json::to_vec(&IpcResponse::err("Akış çalışmıyor", false)).unwrap_or_default();
     }
     launch_akis_background();
     let deadline = Instant::now() + LAUNCH_WAIT;
@@ -198,9 +197,17 @@ mod tests {
 
     #[test]
     fn auto_launch_policy_skips_background_polls() {
-        assert!(should_auto_launch(br#"{"op":"add_download","url":"https://a/b"}"#));
+        assert!(should_auto_launch(
+            br#"{"op":"add_download","url":"https://a/b"}"#
+        ));
         assert!(should_auto_launch(br#"{"op":"add_batch","items":[]}"#));
         assert!(should_auto_launch(br#"{"op":"action","kind":"open_main"}"#));
+        assert!(should_auto_launch(
+            br#"{"op":"add_video","url":"https://a/b"}"#
+        ));
+        assert!(!should_auto_launch(
+            br#"{"op":"video_info","url":"https://a/b"}"#
+        ));
         assert!(!should_auto_launch(br#"{"op":"ping"}"#));
         assert!(!should_auto_launch(br#"{"op":"get_config"}"#));
         assert!(!should_auto_launch(br#"{"op":"list_recent"}"#));

@@ -563,7 +563,9 @@ pub fn on_event(app: &AppHandle, m: &Manager, e: &Event) {
             shell.bps.lock().unwrap().remove(&record.id);
             shell.progress.lock().unwrap().remove(&record.id);
             crate::progress::on_status(app, record);
-            if !shell.running.lock().unwrap().remove(&record.id) {
+            if !shell.running.lock().unwrap().remove(&record.id)
+                || crate::ipc::rejected_trial(record)
+            {
                 return;
             }
             let prefs = m.preferences();

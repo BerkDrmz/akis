@@ -1,11 +1,25 @@
 {
   "manifest_version": 3,
   "name": "Akış",
-  "version": "0.8.0",
-  "description": "Akış indirme yöneticisi tarayıcı entegrasyonu (en az ayrıcalıklı izinler).",
-  "permissions": ["downloads", "nativeMessaging", "storage", "contextMenus"],
-  "optional_permissions": ["cookies", "webRequest", "scripting", "tabs"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "version": "0.9.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlOeEG28P1FWcZ8qAOhv/8Tj25TBKavUEtTzF+XdCE4TEJJVcK+40ZM2dfWMDMx+oQaklhd2R1+qKzVTKAZmx7LLgbB0YumviT154lnZ8VsL4V8za+HtolhkN0fcZpljh8P8frJEmMJXWkjjEOq6UKxaqZUo33BntvE05yxpIcyqZ+cNRjHPRjeo9PG2KdyiMoswil6W9TDiJ0CDxu34WMxcGxPwQpcg98rgWbz0rSoQCtntu3l9nJMqnr8MJ0gL974GRvL1xXnEgkxLw8kmE/sjKkKM5wNov0q6tdXMS9bLqBexOMg72cjMooJNZ1z0C9FXDdr+Xs3OeZ2dxqsNcbQIDAQAB",
+  "description": "Tarayıcıdaki indirmeleri ve videoları Akış indirme yöneticisine gönderir.",
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "downloads",
+    "nativeMessaging",
+    "scripting",
+    "storage"
+  ],
+  "optional_permissions": [
+    "cookies",
+    "webRequest"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -14,16 +28,13 @@
     "default_title": "Akış",
     "default_popup": "popup.html",
     "default_icon": {
-      "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
-      "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
     }
   },
   "icons": {
-    "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
-    "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
-  }
+  },
+  "minimum_chrome_version": "116"
 }

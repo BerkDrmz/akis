@@ -80,6 +80,8 @@ pub struct VideoSpec {
     pub cookie_browser: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cookie_profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub referrer: Option<String>,
 }
 
 fn filled(s: &Option<String>) -> Option<String> {
@@ -112,6 +114,8 @@ impl From<&VideoDownloadRequest> for VideoSpec {
             clip_exact: clip_ms.is_some() && r.clip_mode == Some(ClipMode::ExactReencode),
             cookie_browser: filled(&r.cookie_browser),
             cookie_profile: filled(&r.cookie_profile),
+            referrer: filled(&r.referrer)
+                .filter(|u| u.starts_with("http") && !u.contains(char::is_control)),
         }
     }
 }
@@ -619,6 +623,9 @@ fn run_once(
         job.spec.cookie_profile.as_deref(),
         job.cookie_header.as_deref(),
     );
+    if let Some(r) = &job.spec.referrer {
+        cmd.arg("--add-header").arg(format!("Referer: {r}"));
+    }
     cmd.args([
         "--no-playlist",
         "--playlist-items",

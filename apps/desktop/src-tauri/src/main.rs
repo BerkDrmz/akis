@@ -13,6 +13,7 @@ mod crash;
 mod done;
 mod drop_target;
 mod explain;
+mod extension;
 mod extract_ui;
 mod files;
 mod fullscreen;
@@ -953,6 +954,9 @@ fn main() {
             browsers::browser_uninstall,
             browsers::browser_diagnose,
             browsers::browser_repair,
+            browsers::browser_open_extensions,
+            browsers::browser_reveal_extension,
+            ipc::browser_inbox_take,
             cnl::cnl_status,
             cnl::cnl_set_enabled,
             cnl::cnl_pending,

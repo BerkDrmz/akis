@@ -1078,7 +1078,14 @@ export interface BrowserStatus {
   installed: boolean;
   manifest_path: string | null;
   sandbox_note: string | null;
+  /** Uzantı bu tarayıcıdan ses verdiyse sürümü. */
+  linked: string | null;
+  /** Uzantının yükleneceği tarayıcı sayfası ve klasör. */
+  extensions_page: string | null;
+  extension_dir: string | null;
 }
+/** Uzantının pencerede açılmasını istediği iş (`ipc.rs` `InboxItem`). */
+export type BrowserInboxItem = { kind: "batch"; urls: string[] } | { kind: "video"; url: string };
 export interface DiagCheck {
   id: string;
   label: string;
@@ -1358,6 +1365,9 @@ export const engine = {
   browserUninstall: (id: string) => invoke<BrowserStatus>("browser_uninstall", { id }),
   browserDiagnose: () => invoke<BrowserDiagnostic>("browser_diagnose"),
   browserRepair: () => invoke<number>("browser_repair"),
+  browserOpenExtensions: (id: string) => invoke<void>("browser_open_extensions", { id }),
+  browserRevealExtension: (id: string) => invoke<void>("browser_reveal_extension", { id }),
+  onBrowsersChanged: (cb: () => void): Promise<UnlistenFn> => listen("akis://browsers-changed", () => cb()),
   cnlStatus: () => invoke<CnlStatus>("cnl_status"),
   cnlSetEnabled: (enabled: boolean) => invoke<CnlStatus>("cnl_set_enabled", { enabled }),
   cnlPending: () => invoke<CnlSubmission[]>("cnl_pending"),
@@ -1496,7 +1506,8 @@ export const engine = {
     listen<CnlSubmission>("akis://cnl-request", (m) => cb(m.payload)),
   onCnlOpen: (cb: (sub: CnlSubmission) => void): Promise<UnlistenFn> =>
     listen<CnlSubmission>("akis://cnl-open", (m) => cb(m.payload)),
-  onBrowserBatch: (cb: (urls: string[]) => void): Promise<UnlistenFn> => listen<string[]>("akis://browser-batch", (m) => cb(m.payload)),
+  browserInboxTake: () => invoke<BrowserInboxItem[]>("browser_inbox_take"),
+  onBrowserInbox: (cb: () => void): Promise<UnlistenFn> => listen("akis://browser-inbox", () => cb()),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (value: Appearance) => invoke<Appearance>("set_appearance", { value }),
   onAppearance: (cb: (a: Appearance) => void): Promise<UnlistenFn> => listen<Appearance>("akis://appearance", (m) => cb(m.payload)),

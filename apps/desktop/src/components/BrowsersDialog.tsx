@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, Globe, Loader2, RefreshCw, ShieldCheck, Sliders, Stethoscope, Trash2, TriangleAlert, Wrench } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Globe, Loader2, RefreshCw, Sliders, Stethoscope, TriangleAlert, Wrench } from "lucide-react";
 import { BrowserLogo } from "@/components/BrowserLogo";
 import { Button } from "@/components/ui/button";
 import { area, Dialog, field } from "@/components/ui/dialog";
@@ -23,6 +23,82 @@ const BTN_SIZES: { id: VideoBtnSize; label: string }[] = [
   { id: "large", label: "%120" },
   { id: "auto", label: t("Otomatik", "Auto") },
 ];
+
+/** Tarayıcıda yapılacak üç adım; uzantı ilk kez ses verince satır kendiliğinden "Bağlı" olur. */
+function ExtensionSteps({ b, run }: { b: BrowserStatus; run: (job: Promise<void>) => void }) {
+  const firefox = b.family === "firefox";
+  const page = b.extensions_page ?? "";
+  const dir = b.extension_dir ?? "";
+  const steps: { text: string; hint?: string; copy?: string; action?: { label: string; go: () => void } }[] = [
+    {
+      text: t(`${b.name} içinde uzantılar sayfasını aç`, `Open the extensions page in ${b.name}`),
+      hint: t("Sayfa açılmazsa bu adresi adres çubuğuna yapıştır:", "If the page doesn't open, paste this into the address bar:"),
+      copy: page,
+      action: { label: t("Sayfayı aç", "Open page"), go: () => run(engine.browserOpenExtensions(b.id)) },
+    },
+    firefox
+      ? { text: t("“Geçici Eklenti Yükle…” düğmesine bas", "Press “Load Temporary Add-on…”") }
+      : { text: t("Sayfadaki “Geliştirici modu” anahtarını aç", "Turn on “Developer mode” on that page") },
+    {
+      text: firefox
+        ? t("Klasördeki manifest.json dosyasını seç", "Choose manifest.json in the folder")
+        : t("Klasörü o sayfanın üstüne sürükleyip bırak", "Drag the folder onto that page"),
+      copy: dir,
+      action: { label: t("Klasörü göster", "Show folder"), go: () => run(engine.browserRevealExtension(b.id)) },
+    },
+  ];
+  return (
+    <div className="flex flex-col gap-3 rounded-lg bg-muted/50 p-3">
+      <ol className="flex flex-col gap-3">
+        {steps.map((s, i) => (
+          <li key={i} className="flex items-start gap-2.5">
+            <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full bg-background text-11 font-semibold tabular-nums" aria-hidden>
+              {i + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm">{s.text}</p>
+              {s.hint && <p className="text-xs text-muted-foreground">{s.hint}</p>}
+              {s.copy && <CopyLine text={s.copy} run={run} />}
+            </div>
+            {s.action && (
+              <Button size="sm" variant="secondary" onClick={s.action.go}>
+                {s.action.label}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ol>
+      {firefox && (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            "Firefox imzasız eklentileri yalnızca geçici yükler: Firefox kapanınca eklenti gider ve son iki adımı yinelemen gerekir.",
+            "Firefox only loads unsigned add-ons temporarily: it is removed when Firefox closes, and you repeat the last two steps.",
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CopyLine({ text, run }: { text: string; run: (job: Promise<void>) => void }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(id);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      title={text}
+      onClick={() => run(engine.clipboardWrite(text).then(() => setCopied(true)))}
+      className="mt-0.5 flex max-w-full items-center gap-1.5 rounded text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {copied ? <Check className="size-3 shrink-0 text-success" aria-hidden /> : <Copy className="size-3 shrink-0" aria-hidden />}
+      <span className="truncate font-mono">{copied ? t("Kopyalandı", "Copied") : text}</span>
+    </button>
+  );
+}
 
 /**
  * Ayarlar → Tarayıcılar (M3: L01, L02, L04, L09, L12, L13, D02, §2.18).
@@ -74,6 +150,9 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     void load();
+    // Uzantı bağlanınca açık pencere yenilenir; yazılmakta olan ayarlar ezilmesin diye yalnızca liste.
+    const off = engine.onBrowsersChanged(() => void engine.browserList().then(setList));
+    return () => void off.then((f) => f());
   }, [load]);
 
   const saveCfg = async (next: BrowserConfig) => {
@@ -101,8 +180,8 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
       setList((cur) => cur.map((x) => (x.id === updated.id ? updated : x)));
       setNotice(
         updated.installed
-          ? t(`${updated.name} için köprü kuruldu.`, `Installed bridge for ${updated.name}.`)
-          : t(`${updated.name} köprüsü kaldırıldı.`, `Removed bridge for ${updated.name}.`),
+          ? null
+          : t(`${updated.name} bağlantısı kesildi. Uzantıyı tarayıcıdan da kaldırabilirsin.`, `Disconnected ${updated.name}. You can remove the extension from the browser too.`),
       );
     } catch (e) {
       setError(errorText(e));
@@ -152,52 +231,44 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
   const detected = list.filter((b) => b.detected || b.installed);
   const others = list.filter((b) => !b.detected && !b.installed);
 
-  const renderBrowserRow = (b: BrowserStatus) => (
-    <li key={b.id} className="grid gap-1 px-3 py-2.5">
-      <div className="flex items-center gap-2.5">
-        <BrowserLogo id={b.id} className="size-5" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-medium">{b.name}</span>
-            <span className="rounded bg-muted px-1.5 py-0.5 text-10h text-muted-foreground capitalize">{b.family}</span>
-            {b.installed && (
-              <span className="inline-flex items-center gap-0.5 text-11 text-success">
-                <CheckCircle2 className="size-3" aria-hidden /> {t("Kurulu", "Installed")}
-              </span>
-            )}
-          </div>
-          {b.manifest_path && (
-            <p className="truncate font-mono text-10h text-muted-foreground" title={b.manifest_path}>
-              {b.manifest_path}
+  const run = (job: Promise<void>) => {
+    setError(null);
+    job.catch((e) => setError(errorText(e)));
+  };
+
+  const renderBrowserRow = (b: BrowserStatus) => {
+    const linked = b.installed && b.linked !== null;
+    const state = linked
+      ? t("Bağlı", "Connected")
+      : b.installed
+        ? t("Uzantı bekleniyor", "Waiting for the extension")
+        : (b.sandbox_note ?? t("Bağlı değil", "Not connected"));
+    return (
+      <li key={b.id} className="flex flex-col gap-3 px-3 py-3">
+        <div className="flex items-center gap-3">
+          <BrowserLogo id={b.id} className="size-6" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">{b.name}</p>
+            <p className={cn("flex items-center gap-1 text-xs", linked ? "text-success" : "text-muted-foreground")} role="status">
+              {linked && <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />}
+              {state}
             </p>
+          </div>
+          {b.family !== "safari" && (
+            <Button size="sm" variant={b.installed ? "ghost" : "default"} disabled={busyId === b.id} onClick={() => void toggleInstall(b)}>
+              {busyId === b.id && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+              {b.installed ? t("Bağlantıyı kes", "Disconnect") : t("Bağla", "Connect")}
+            </Button>
           )}
         </div>
-        {b.family !== "safari" && (
-          <Button
-            size="sm"
-            variant={b.installed ? "ghost" : "secondary"}
-            disabled={busyId === b.id}
-            onClick={() => void toggleInstall(b)}
-            className={b.installed ? "text-destructive hover:text-destructive" : undefined}
-          >
-            {busyId === b.id ? (
-              <Loader2 className="size-3.5 animate-spin" aria-hidden />
-            ) : b.installed ? (
-              <>
-                <Trash2 className="size-3.5" aria-hidden /> {t("Kaldır", "Remove")}
-              </>
-            ) : (
-              t("Kur", "Install")
-            )}
-          </Button>
-        )}
-      </div>
-      {b.sandbox_note && <p className="pl-7 text-xs text-muted-foreground">{b.sandbox_note}</p>}
-    </li>
-  );
+        {b.installed && !linked && <ExtensionSteps b={b} run={run} />}
+        {b.installed && b.sandbox_note && <p className="text-xs text-muted-foreground">{b.sandbox_note}</p>}
+      </li>
+    );
+  };
 
   return (
-    <Dialog title={t("Tarayıcı entegrasyonu", "Browser integration")} onClose={onClose} className="max-w-2xl">
+    <Dialog title={t("Tarayıcı uzantısı", "Browser extension")} onClose={onClose} className="max-w-2xl">
       <div role="tablist" aria-label={t("Tarayıcı ayar sekmeleri", "Browser settings tabs")} className="mb-4 flex gap-1 border-b border-border pb-2">
         {(
           [
@@ -228,21 +299,18 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
 
       <div className="max-h-[min(520px,calc(100vh-14rem))] overflow-y-auto pr-1">
         {tab === "browsers" && (
-          <div className="grid gap-3">
-            <p className="flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-              <span>
-                {t(
-                  "Akış hiçbir tarayıcıya sorulmadan dosya yazmaz. Kur dediğinizde yalnızca seçtiğiniz tarayıcının Native Messaging manifesti yazılır ve tek tıkla kaldırılabilir.",
-                  "Akış never writes to browsers silently. Clicking Install writes only the chosen browser's Native Messaging manifest, and you can remove it in one click.",
-                )}
-              </span>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "Bağlayınca tarayıcıdaki indirmeler Akış'a gelir, videoların yanında İndir düğmesi çıkar.",
+                "Once connected, browser downloads go to Akış and videos get a Download button.",
+              )}
             </p>
             {detected.length > 0 ? (
               <ul className="divide-y divide-border rounded-lg border border-border">{detected.map(renderBrowserRow)}</ul>
             ) : (
               <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                {t("Bilinen bir tarayıcı algılanmadı. Aşağıdan elle seçip kurabilirsiniz.", "No known browser detected. Expand below to install manually.")}
+                {t("Bilinen bir tarayıcı algılanmadı. Aşağıdan elle seçebilirsin.", "No known browser detected. Expand below to pick one.")}
               </p>
             )}
             {others.length > 0 && (
@@ -253,7 +321,7 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
                   className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
                 >
                   {showOther ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
-                  {t(`Diğer desteklenen tarayıcılar (${others.length})`, `Other supported browsers (${others.length})`)}
+                  {t(`Diğer tarayıcılar (${others.length})`, `Other browsers (${others.length})`)}
                 </button>
                 {showOther && <ul className="mt-2 divide-y divide-border rounded-lg border border-border">{others.map(renderBrowserRow)}</ul>}
               </div>

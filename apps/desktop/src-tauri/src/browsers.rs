@@ -17,11 +17,10 @@ use crate::lang::{self, t};
 
 pub const HOST_NAME: &str = "local.akis.downloads";
 pub const GECKO_ID: &str = "akis@local.akis.downloads";
-/// Varsayılan Chromium uzantı kimlikleri (mağaza + geliştirici anahtarı); kullanıcı özel kimlik
-/// ekleyebilir.
-pub const DEFAULT_CHROMIUM_IDS: &[&str] = &["akismdmextensionidplaceholder0001"];
+/// Akış'la gelen uzantının kimliği; kullanıcı özel kimlik ekleyebilir.
+pub const DEFAULT_CHROMIUM_IDS: &[&str] = &[crate::extension::CHROMIUM_ID];
 const CONFIG_FILE: &str = "tarayici.json";
-const CONFIG_EVENT: &str = "akis://browsers-changed";
+pub const CONFIG_EVENT: &str = "akis://browsers-changed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -74,10 +73,64 @@ impl Default for BrowserConfig {
             enabled: true,
             paused_browsers: Vec::new(),
             extensions: [
-                "zip", "rar", "7z", "tar", "gz", "xz", "bz2", "zst", "iso", "img", "dmg", "pkg",
-                "exe", "msi", "msix", "deb", "rpm", "appimage", "apk", "pdf", "epub", "mp3",
-                "flac", "wav", "m4a", "ogg", "mp4", "mkv", "webm", "mov", "avi", "bin", "torrent",
-                "safetensors", "gguf", "onnx",
+                "zip",
+                "zipx",
+                "rar",
+                "7z",
+                "tar",
+                "gz",
+                "tgz",
+                "xz",
+                "txz",
+                "bz2",
+                "tbz2",
+                "zst",
+                "iso",
+                "img",
+                "dmg",
+                "pkg",
+                "exe",
+                "msi",
+                "msix",
+                "deb",
+                "rpm",
+                "appimage",
+                "apk",
+                "jar",
+                "bin",
+                "torrent",
+                "pdf",
+                "epub",
+                "mobi",
+                "azw3",
+                "doc",
+                "docx",
+                "xls",
+                "xlsx",
+                "ppt",
+                "pptx",
+                "odt",
+                "ods",
+                "odp",
+                "psd",
+                "mp3",
+                "flac",
+                "wav",
+                "m4a",
+                "aac",
+                "ogg",
+                "opus",
+                "mp4",
+                "m4v",
+                "mkv",
+                "webm",
+                "mov",
+                "avi",
+                "wmv",
+                "flv",
+                "safetensors",
+                "gguf",
+                "onnx",
             ]
             .into_iter()
             .map(String::from)
@@ -211,6 +264,7 @@ fn save_config(cfg: &BrowserConfig) -> Result<(), String> {
 
 pub fn restore(app: &AppHandle) {
     app.manage(BrowserState(Mutex::new(load_config())));
+    crate::extension::refresh_unpacked();
 }
 
 /// Desteklenen tarayıcı tanımı (L01).
@@ -423,6 +477,11 @@ pub struct BrowserStatus {
     pub installed: bool,
     pub manifest_path: Option<String>,
     pub sandbox_note: Option<String>,
+    /// Uzantı bu tarayıcıdan ses verdiyse sürümü (`extension::linked`).
+    pub linked: Option<String>,
+    /// Uzantının yüklendiği sayfa ve klasör; Safari'de yok.
+    pub extensions_page: Option<&'static str>,
+    pub extension_dir: Option<String>,
 }
 
 /// "Tarayıcı entegrasyonunu test et" teşhis adımı (L12).
@@ -464,7 +523,10 @@ fn manifest_path_for(spec: &Spec) -> Option<PathBuf> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let h = home_dir()?;
-        Some(h.join(spec.linux_host_dir).join(format!("{HOST_NAME}.json")))
+        Some(
+            h.join(spec.linux_host_dir)
+                .join(format!("{HOST_NAME}.json")),
+        )
     }
     #[cfg(windows)]
     {
@@ -516,7 +578,10 @@ pub fn ensure_host_launcher() -> Result<PathBuf, String> {
     #[cfg(not(windows))]
     let script = {
         let escaped = exe.to_string_lossy().replace('\'', "'\\''");
-        format!("#!/bin/sh\nexec '{escaped}' {} \"$@\"\n", crate::nmhost::SWITCH)
+        format!(
+            "#!/bin/sh\nexec '{escaped}' {} \"$@\"\n",
+            crate::nmhost::SWITCH
+        )
     };
     write_private(&launcher, script.as_bytes(), true).map_err(|e| e.to_string())?;
     Ok(launcher)
@@ -586,8 +651,8 @@ fn sandbox_note(spec: &Spec, en: bool) -> Option<String> {
         return Some(
             t(
                 en,
-                "Safari uzantısı Safari Ayarlar → Uzantılar içinden etkinleştirilir (Developer ID imzası yayın derlemesinde eklenir).",
-                "Enable the Safari extension in Safari Settings → Extensions (Developer ID signing is added for release builds).",
+                "Safari için uzantı henüz yok.",
+                "There is no extension for Safari yet.",
             )
             .into(),
         );
@@ -608,16 +673,14 @@ fn sandbox_note(spec: &Spec, en: bool) -> Option<String> {
             }
             let flatpak_dir = h.join(".var/app");
             if flatpak_dir.is_dir()
-                && std::fs::read_dir(&flatpak_dir)
-                    .ok()
-                    .is_some_and(|rd| {
-                        rd.flatten().any(|e| {
-                            e.file_name()
-                                .to_string_lossy()
-                                .to_ascii_lowercase()
-                                .contains(spec.id)
-                        })
+                && std::fs::read_dir(&flatpak_dir).ok().is_some_and(|rd| {
+                    rd.flatten().any(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .to_ascii_lowercase()
+                            .contains(spec.id)
                     })
+                })
             {
                 return Some(
                     t(
@@ -674,23 +737,33 @@ fn unregister_windows_host(subkey: &str) {
         .status();
 }
 
+/// Uzantıların yönetildiği sayfa; Chromium kökenlilerin hepsi `chrome://` adresini tanır.
+fn extensions_page(family: BrowserFamily) -> Option<&'static str> {
+    match family {
+        BrowserFamily::Chromium => Some("chrome://extensions"),
+        BrowserFamily::Firefox => Some("about:debugging#/runtime/this-firefox"),
+        BrowserFamily::Safari => None,
+    }
+}
+
+fn status_of(s: &Spec, en: bool) -> BrowserStatus {
+    let mp = manifest_path_for(s);
+    BrowserStatus {
+        id: s.id.into(),
+        name: s.name.into(),
+        family: s.family,
+        detected: is_detected(s),
+        installed: mp.as_deref().is_some_and(manifest_installed),
+        manifest_path: mp.map(|p| p.to_string_lossy().into_owned()),
+        sandbox_note: sandbox_note(s, en),
+        linked: crate::extension::linked(s.id),
+        extensions_page: extensions_page(s.family),
+        extension_dir: crate::extension::folder(s.family).map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
 pub fn list_statuses(en: bool) -> Vec<BrowserStatus> {
-    SPECS
-        .iter()
-        .map(|s| {
-            let mp = manifest_path_for(s);
-            let installed = mp.as_deref().is_some_and(manifest_installed);
-            BrowserStatus {
-                id: s.id.into(),
-                name: s.name.into(),
-                family: s.family,
-                detected: is_detected(s),
-                installed,
-                manifest_path: mp.map(|p| p.to_string_lossy().into_owned()),
-                sandbox_note: sandbox_note(s, en),
-            }
-        })
-        .collect()
+    SPECS.iter().map(|s| status_of(s, en)).collect()
 }
 
 pub fn install_for(id: &str, cfg: &BrowserConfig, en: bool) -> Result<BrowserStatus, String> {
@@ -701,13 +774,18 @@ pub fn install_for(id: &str, cfg: &BrowserConfig, en: bool) -> Result<BrowserSta
     if spec.family == BrowserFamily::Safari {
         return Err(t(
             en,
-            "Safari uzantısı Safari Ayarlar → Uzantılar'dan etkinleştirilir.",
-            "Enable Safari integration from Safari Settings → Extensions.",
+            "Safari için uzantı henüz yok.",
+            "There is no extension for Safari yet.",
         )
         .into());
     }
     let path = manifest_path_for(spec).ok_or_else(|| {
-        t(en, "Manifest konumu belirlenemedi.", "Could not determine manifest path.").to_string()
+        t(
+            en,
+            "Manifest konumu belirlenemedi.",
+            "Could not determine manifest path.",
+        )
+        .to_string()
     })?;
     let launcher = ensure_host_launcher()?;
     if let Some(parent) = path.parent() {
@@ -717,15 +795,9 @@ pub fn install_for(id: &str, cfg: &BrowserConfig, en: bool) -> Result<BrowserSta
     write_private(&path, json.as_bytes(), false).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     register_windows_host(spec.win_reg_subkey, &path)?;
-    Ok(BrowserStatus {
-        id: spec.id.into(),
-        name: spec.name.into(),
-        family: spec.family,
-        detected: is_detected(spec),
-        installed: true,
-        manifest_path: Some(path.to_string_lossy().into_owned()),
-        sandbox_note: sandbox_note(spec, en),
-    })
+    // Uzantının kendisi de hazır olsun; tarayıcı onu bu klasörden yükler.
+    crate::extension::unpack(spec.family)?;
+    Ok(status_of(spec, en))
 }
 
 pub fn uninstall_for(id: &str, en: bool) -> Result<BrowserStatus, String> {
@@ -734,6 +806,7 @@ pub fn uninstall_for(id: &str, en: bool) -> Result<BrowserStatus, String> {
         .find(|s| s.id == id)
         .ok_or_else(|| t(en, "Bilinmeyen tarayıcı.", "Unknown browser.").to_string())?;
     let path = manifest_path_for(spec);
+    crate::extension::forget(spec.id);
     if let Some(p) = &path
         && p.exists()
     {
@@ -743,15 +816,7 @@ pub fn uninstall_for(id: &str, en: bool) -> Result<BrowserStatus, String> {
     if !spec.win_reg_subkey.is_empty() {
         unregister_windows_host(spec.win_reg_subkey);
     }
-    Ok(BrowserStatus {
-        id: spec.id.into(),
-        name: spec.name.into(),
-        family: spec.family,
-        detected: is_detected(spec),
-        installed: false,
-        manifest_path: path.map(|p| p.to_string_lossy().into_owned()),
-        sandbox_note: sandbox_note(spec, en),
-    })
+    Ok(status_of(spec, en))
 }
 
 /// Kurulu tüm tarayıcı manifestlerini güncel yol ve uzantı kimlikleriyle yeniler (L12 onarım).
@@ -925,7 +990,28 @@ pub async fn browser_diagnose(
         },
     });
 
-    // 4) Uçtan uca native host üzerinden ping testi.
+    // 4) Uzantının kendisi bir tarayıcıdan ses verdi mi?
+    let linked: Vec<String> = statuses
+        .iter()
+        .filter_map(|s| Some(format!("{} ({})", s.name, s.linked.as_ref()?)))
+        .collect();
+    checks.push(DiagCheck {
+        id: "extension".into(),
+        label: t(en, "Tarayıcıdaki uzantı", "Extension in the browser").into(),
+        ok: !linked.is_empty(),
+        detail: if linked.is_empty() {
+            t(
+                en,
+                "Hiçbir tarayıcıdaki uzantı Akış'a ulaşmadı. Tarayıcılar sekmesindeki adımları tamamla.",
+                "No browser extension has reached Akış yet. Finish the steps in the Browsers tab.",
+            )
+            .into()
+        } else {
+            linked.join(", ")
+        },
+    });
+
+    // 5) Uçtan uca native host üzerinden ping testi.
     let roundtrip = if host_ok && ping_ok {
         crate::nmhost::self_test_host(launcher.as_deref().unwrap(), &cfg)
     } else {
@@ -938,7 +1024,12 @@ pub async fn browser_diagnose(
     };
     checks.push(DiagCheck {
         id: "roundtrip".into(),
-        label: t(en, "Native messaging uçtan uca sınama", "End-to-end native messaging test").into(),
+        label: t(
+            en,
+            "Native messaging uçtan uca sınama",
+            "End-to-end native messaging test",
+        )
+        .into(),
         ok: roundtrip.is_ok(),
         detail: match roundtrip {
             Ok(ver) => format!(
@@ -955,6 +1046,51 @@ pub async fn browser_diagnose(
         host_path: host_str,
         socket_path: sock_path,
     })
+}
+
+fn spec_by_id(id: &str, en: bool) -> Result<&'static Spec, String> {
+    SPECS
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| t(en, "Bilinmeyen tarayıcı.", "Unknown browser.").to_string())
+}
+
+/// Tarayıcının uzantılar sayfasını açar. Açılamazsa arayüz adresi kopyalamayı önerir.
+#[tauri::command(async)]
+pub fn browser_open_extensions(app: AppHandle, id: String) -> Result<(), String> {
+    let en = lang::is_en(&app);
+    let spec = spec_by_id(&id, en)?;
+    let missing = || t(en, "Tarayıcı açılamadı.", "Could not open the browser.").to_string();
+    let page = extensions_page(spec.family).ok_or_else(missing)?;
+    #[cfg(target_os = "macos")]
+    let done = spec.mac_apps.iter().any(|a| {
+        std::process::Command::new("open")
+            .args(["-a", a, page])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    #[cfg(windows)]
+    let done = ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|r| spec.win_exes.iter().map(move |e| PathBuf::from(&r).join(e)))
+        .find(|p| p.is_file())
+        .is_some_and(|p| std::process::Command::new(p).arg(page).spawn().is_ok());
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let done = spec
+        .linux_bins
+        .iter()
+        .any(|b| std::process::Command::new(b).arg(page).spawn().is_ok());
+    if done { Ok(()) } else { Err(missing()) }
+}
+
+/// Uzantı klasörünü dosya yöneticisinde seçili gösterir (tarayıcı sayfasına sürüklemek için).
+#[tauri::command(async)]
+pub fn browser_reveal_extension(app: AppHandle, id: String) -> Result<(), String> {
+    let spec = spec_by_id(&id, lang::is_en(&app))?;
+    let dir = crate::extension::unpack(spec.family)?;
+    crate::reveal(&dir).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

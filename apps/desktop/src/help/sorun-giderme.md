@@ -65,12 +65,12 @@ Sunucudaki dosyanın yalnızca tarihi değişip içeriği aynı kalıyorsa (baz�
 
 ## Tarayıcıdaki indirmeleri yakalamıyor {#tarayici}
 
-Akış, Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox, Zen, LibreWolf, Safari ve diğer desteklenen tarayıcılar için en az ayrıcalıklı yerel uzantı sunar. Yakalama çalışmıyorsa:
+Uzantı Chromium tarayıcılarında (Chrome, Edge, Brave, Opera, Vivaldi…) ve Firefox'ta çalışır. Yakalama çalışmıyorsa:
 
-1. **Ayarlar → Tarayıcı ve video → Tarayıcı uzantısı** sayfasını açıp tarayıcınız için **Kur** düğmesine bastığınızdan emin olun; ardından **Test ve Onarım** sekmesinden 4 adımlı teşhisi çalıştırın.
-2. Uzantının araç çubuğu panelinde "Bu tarayıcıdan yakalamayı duraklat" veya "Bu siteden asla alma" seçeneğinin açık olmadığını kontrol edin.
+1. **Ayarlar → Tarayıcı ve video → Tarayıcı uzantısı** sayfasında tarayıcınızın yanında **Bağlı** yazdığına bakın. **Uzantı bekleniyor** yazıyorsa ekrandaki adımları tamamlayın; sorun sürerse **Test ve Onarım** sekmesindeki denetimi çalıştırın.
+2. Uzantı panelinde **Ayarlar → Dosyaları Akış indirsin** ve **Bu sayfa** altındaki site anahtarının açık olduğunu kontrol edin.
 3. Dosya uzantısı yakalama listesinde değilse, boyut en küçük sınırın altındaysa ya da tıklarken **Alt/Option** basılı tuttuysanız Akış indirmeyi bilinçli olarak tarayıcıda bırakır (nedeni uzantı panelindeki **Son kararlar**da yazar).
-4. Oturum gerektiren sitelerde uzantı ayarlarından isteğe bağlı **Çerez izni**ni verin veya Akış'ta **Hesaplar ve site girişleri**ni kullanın.
+4. Oturum açılan sitelerdeki dosyalar tarayıcıda kalıyorsa uzantı panelinde **Ayarlar → Oturum açtığım sitelerden de indir**'i açın.
 5. Linux'ta Snap/Flatpak tarayıcıları sanal alan kısıtı nedeniyle yerel sokete erişemeyebilir; bu durumda **Genel → Panoyu izle** veya sürükle-bırak kullanabilirsiniz.
 
 [Genel ayarlar](akis:general)

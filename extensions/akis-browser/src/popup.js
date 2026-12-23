@@ -1,449 +1,335 @@
-/**
- * Akış tarayıcı açılır paneli (L05, L06, L07, L09, §10):
- * - Bağlantı durumu + Nasıl düzeltilir
- * - İndirmeler: aç, klasörde göster, duraklat/sürdür, adresi kopyala, yeniden indir, kaldır, sil, bitenleri temizle, Akış'ı aç
- * - Bu sayfa: medya (HLS/DASH/DRM), resimler (boyut/tür filtresi), "bu siteden asla alma", bu siteye izin ver
- * - Ayarlar: bu tarayıcıyı duraklat, proxy paylaşımı (D02), tam ekranda video düğmesini gizle, boyut, çerez/site izinleri
- */
+/** Araç çubuğu paneli (L05–L07, D02, N04): bu sayfa, indirmeler ve az sayıda ayar. */
 
-import { filterImages, isEn, tr } from "./shared.js";
+import { isEn, tr } from "./shared.js";
 
 const api = typeof browser !== "undefined" ? browser : chrome;
 const en = isEn();
 const t = (a, b) => tr(en, a, b);
-
 const $ = (id) => document.getElementById(id);
-const send = (msg) => new Promise((res) => api.runtime.sendMessage(msg, (r) => res(r || { ok: false })));
+const send = (msg) =>
+  new Promise((res) =>
+    api.runtime.sendMessage(msg, (r) => {
+      void api.runtime.lastError;
+      res(r || { ok: false });
+    }),
+  );
+const ALL_SITES = ["http://*/*", "https://*/*"];
 
-let state = { status: null, tab: null, pageData: null };
-
-$("tab-downloads").textContent = t("İndirmeler", "Downloads");
-$("tab-page").textContent = t("Bu sayfa", "This page");
-$("tab-settings").textContent = t("Ayarlar", "Settings");
-$("btn-launch").textContent = t("Akış'ı başlat", "Launch Akış");
-$("btn-fix").textContent = t("Nasıl düzeltilir?", "How to fix?");
-
-function switchTab(name) {
-  for (const btn of document.querySelectorAll(".tabs button")) {
-    const on = btn.dataset.tab === name;
-    btn.setAttribute("aria-selected", String(on));
+/** Küçük eleman kurucu: metin her zaman metin olarak yazılır. */
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== "list") el[k] = v;
+    else el.setAttribute(k, v);
   }
-  for (const id of ["downloads", "page", "settings"]) {
-    $(`panel-${id}`).hidden = id !== name;
-  }
-  if (name === "page") void renderPage();
-  if (name === "settings") renderSettings();
+  el.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
+  return el;
 }
+const btn = (text, onclick, cls = "") => h("button", { type: "button", className: `btn ${cls}`.trim(), onclick }, text);
 
-for (const btn of document.querySelectorAll(".tabs button")) {
-  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-}
-
-$("btn-launch").addEventListener("click", async () => {
-  await send({ type: "action", kind: "open_main" });
-  setTimeout(() => void refreshAll(), 600);
-});
-
-$("btn-fix").addEventListener("click", () => {
-  const panel = $("fix-panel");
-  panel.hidden = !panel.hidden;
-  if (!panel.hidden) {
-    panel.innerHTML = "";
-    const p = document.createElement("p");
-    p.style.margin = "0";
-    p.textContent = t(
-      "Akış'ı açın → Ayarlar → Tarayıcı entegrasyonu → bu tarayıcı için Kur ve ardından 'Test ve Onarım' sekmesinden sınayın.",
-      "Open Akış → Settings → Browser integration → click Install for this browser, then run Test & Repair.",
-    );
-    panel.appendChild(p);
-  }
-});
-
-function fmtBytes(n) {
+function bytes(n) {
   if (!n || n <= 0) return "";
-  const u = ["B", "KB", "MB", "GB"];
-  let v = n;
+  const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
-  while (v >= 1000 && i < u.length - 1) {
-    v /= 1000;
+  while (n >= 1000 && i < u.length - 1) {
+    n /= 1000;
     i++;
   }
-  return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+  const s = `${n.toFixed(i < 2 || n >= 100 ? 0 : 1)} ${u[i]}`;
+  return en ? s : s.replace(".", ",");
 }
 
-async function renderDownloads() {
-  const host = $("panel-downloads");
-  host.innerHTML = "";
-  if (!state.status?.connected) {
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    empty.textContent = t("Akış şu an çalışmıyor ya da köprü kurulu değil.", "Akış is not running or the bridge is not installed.");
-    host.appendChild(empty);
+let status = null;
+let tab = null;
+let current = "";
+
+/** Düğmeye basınca sonucu düğmenin üstünde gösterir. */
+async function press(button, run, done = t("Eklendi ✓", "Added ✓")) {
+  const old = [...button.childNodes];
+  button.disabled = true;
+  const r = await run();
+  button.replaceChildren(r.ok ? (r.data?.setup ? t("Akış'ta aç", "Open in Akış") : done) : t("Olmadı", "Failed"));
+  if (!r.ok && r.error) button.title = r.error;
+  setTimeout(() => {
+    button.disabled = false;
+    button.replaceChildren(...old);
+  }, 1800);
+}
+
+/* ---------- Bu sayfa ---------- */
+
+function qualityGrid(target, info) {
+  const get = (e, height, audio) => press(e.currentTarget, () => send({ type: "video_get", target, height, audio, title: (target.referrer && tab.title) || info?.title }));
+  const cell = (label, size, run) => h("button", { type: "button", className: "q", onclick: run }, h("b", {}, label), h("small", {}, bytes(size)));
+  const live = info?.qualities?.length ? info.qualities.filter((q) => q.height >= 240).slice(0, 7) : null;
+  return h(
+    "div",
+    { className: "qualities" },
+    cell(t("En iyi", "Best"), live?.[0]?.size, (e) => get(e, null, false)),
+    (live || [{ height: 1080 }, { height: 720 }, { height: 480 }]).map((q) => cell(`${q.height}p`, q.size, (e) => get(e, q.height, false))),
+    cell(t("Ses (MP3)", "Audio (MP3)"), info?.audio_size, (e) => get(e, null, true)),
+  );
+}
+
+async function videoCard(host, page) {
+  const { target } = page;
+  const title = h("p", { className: "video-title" }, page.title || tab.url);
+  const body = h("div", { className: "stack" });
+  host.append(h("section", { className: "stack" }, title, body));
+  if (page.drm) return void body.append(h("p", { className: "dim" }, t("Bu video korumalı (DRM), indirilemez.", "This video is protected (DRM) and can't be downloaded.")));
+  if (target.kind === "file") {
+    return void body.append(btn(t("Videoyu indir", "Download video"), (e) => press(e.currentTarget, () => send({ type: "add_url", url: target.url, referrer: tab.url })), "primary wide"));
+  }
+  const options = h("button", { type: "button", className: "text-btn", onclick: () => void send({ type: "video_open", url: target.url }).then(() => window.close()) }, t("Altyazı, kesim ve diğer seçenekler", "Subtitles, trimming and more"));
+  const note = h("p", { className: "dim" }, t("Kaliteler alınıyor…", "Getting qualities…"));
+  let grid = qualityGrid(target, null);
+  body.append(grid, note, options);
+  const r = await send({ type: "video_info", url: target.url });
+  if (!body.isConnected) return;
+  if (r.ok && r.data?.setup) {
+    grid.replaceWith(btn(t("Video indirmeyi kur", "Set up video downloads"), () => void send({ type: "video_open", url: target.url }).then(() => window.close()), "primary wide"));
+    note.textContent = t("Bir kereliktir; Akış gereken araçları kendisi indirir.", "One time only; Akış downloads the tools it needs.");
     return;
   }
-  const resp = await send({ type: "list_recent" });
-  const active = resp.data?.active || [];
-  const recent = resp.data?.recent || [];
-
-  const bar = document.createElement("div");
-  bar.className = "row-actions";
-  const openBtn = mkBtn(t("Akış'ı aç", "Open Akış"), () => send({ type: "action", kind: "open_main" }), "primary");
-  const clearBtn = mkBtn(t("Bitenleri temizle", "Clear finished"), async () => {
-    await send({ type: "action", kind: "clear_done" });
-    void renderDownloads();
-  });
-  bar.append(openBtn, clearBtn);
-  host.appendChild(bar);
-
-  if (active.length === 0 && recent.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    empty.textContent = t("Henüz indirme yok.", "No downloads yet.");
-    host.appendChild(empty);
-    return;
+  if (r.ok) {
+    if (r.data.title && !target.referrer) title.textContent = r.data.title;
+    const next = qualityGrid(target, r.data);
+    grid.replaceWith(next);
+    grid = next;
+    note.remove();
+  } else {
+    note.textContent = t("Kaliteler alınamadı; yine de deneyebilirsin.", "Could not get qualities; you can still try.");
+    note.title = r.error || "";
   }
+}
 
-  const renderGroup = (title, items) => {
-    if (!items.length) return;
-    const h = document.createElement("div");
-    h.className = "sec-title";
-    h.textContent = title;
-    host.appendChild(h);
-    for (const r of items) {
-      const card = document.createElement("div");
-      card.className = "row";
-      const head = document.createElement("div");
-      head.className = "row-head";
-      const nm = document.createElement("span");
-      nm.className = "row-name";
-      nm.textContent = (r.private ? "🕶 " : "") + r.name;
-      nm.title = r.url;
-      head.appendChild(nm);
-      card.appendChild(head);
+async function renderPage(panel) {
+  if (!tab?.url || !/^https?:/i.test(tab.url)) return void panel.append(h("p", { className: "empty" }, t("Bu sekme bir web sayfası değil.", "This tab is not a web page.")));
+  const host = new URL(tab.url).hostname.toLowerCase();
+  const wait = h("p", { className: "empty" }, t("Sayfaya bakılıyor…", "Looking at the page…"));
+  panel.append(wait);
+  const page = await send({ type: "scan", tabId: tab.id, url: tab.url });
+  if (!wait.isConnected) return;
+  wait.remove();
+  if (!page.ok) return void panel.append(h("p", { className: "empty" }, t("Tarayıcı bu sayfaya erişime izin vermiyor.", "The browser doesn't allow access to this page.")));
 
-      const meta = document.createElement("div");
-      meta.className = "row-meta";
-      const pct = r.size && r.size > 0 ? Math.min(100, Math.round((r.downloaded / r.size) * 100)) : null;
-      meta.textContent = [r.status, fmtBytes(r.size || r.downloaded), pct !== null && r.status !== "done" ? `%${pct}` : ""].filter(Boolean).join(" · ");
-      card.appendChild(meta);
+  if (page.target) void videoCard(panel, page);
+  if (page.media.length) {
+    const kinds = { hls: t("Yayın akışı", "Stream"), dash: t("Yayın akışı", "Stream"), video: "Video", audio: t("Ses", "Audio") };
+    panel.append(
+      h(
+        "section",
+        { className: "stack" },
+        h("h2", {}, t("Sayfadaki diğer medya", "Other media on this page")),
+        h(
+          "ul",
+          { className: "list" },
+          page.media.slice(0, 12).map((m) => {
+            const get = () =>
+              m.kind === "hls" || m.kind === "dash"
+                ? send({ type: "video_get", target: { url: m.url, referrer: tab.url }, title: page.title })
+                : send({ type: "add_url", url: m.url, referrer: tab.url });
+            const name = m.name || decodeURIComponent(m.url.split(/[?#]/)[0].split("/").pop() || "") || page.title;
+            return h(
+              "li",
+              {},
+              h("div", { className: "grow" }, h("div", { className: "name", title: m.url }, name), h("p", { className: "dim" }, m.drm ? t("Korumalı", "Protected") : kinds[m.kind])),
+              !m.drm && btn(t("İndir", "Download"), (e) => press(e.currentTarget, get)),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+  const many = (count, text, items) => count > 0 && btn(text, (e) => press(e.currentTarget, () => send({ type: "add_batch", items }), t("Akış'ta açıldı", "Opened in Akış")), "wide");
+  const picks = [
+    many(page.links.length, t(`${page.links.length} bağlantı`, `${page.links.length} links`), page.links.map((url) => ({ url, referrer: tab.url }))),
+    many(page.images.length, t(`${page.images.length} resim`, `${page.images.length} images`), page.images.map((i) => ({ url: i.url, referrer: tab.url }))),
+  ].filter(Boolean);
+  if (picks.length) panel.append(h("section", { className: "stack" }, h("h2", {}, t("Akış'ta seçip indir", "Pick in Akış and download")), h("div", { className: "split" }, picks)));
+  if (!page.target && !page.media.length && !picks.length) panel.append(h("p", { className: "empty" }, t("Bu sayfada indirilecek bir şey bulunamadı.", "Nothing to download on this page.")));
 
-      if (pct !== null && r.status !== "done") {
-        const pb = document.createElement("div");
-        pb.className = "bar";
-        const inner = document.createElement("i");
-        inner.style.width = `${pct}%`;
-        pb.appendChild(inner);
-        card.appendChild(pb);
-      }
+  const off = (status?.config?.excluded_sites || []).includes(host);
+  panel.append(
+    toggle(t(`${host} indirmelerini Akış alsın`, `Akış handles downloads from ${host}`), null, !off, (v) => send({ type: "exclude_site", host, add: !v })),
+  );
+}
 
-      const acts = document.createElement("div");
-      acts.className = "row-actions";
-      if (r.status === "running") {
-        acts.appendChild(mkBtn(t("Duraklat", "Pause"), () => actAndRefresh("pause", r.id)));
-      } else if (r.status === "paused" || r.status === "failed" || r.status === "queued") {
-        acts.appendChild(mkBtn(t("Sürdür", "Resume"), () => actAndRefresh("resume", r.id), "primary"));
-      }
-      if (r.status === "done" && r.exists) {
-        acts.appendChild(mkBtn(t("Aç", "Open"), () => send({ type: "action", kind: "open", id: r.id }), "primary"));
-        acts.appendChild(mkBtn(t("Klasör", "Folder"), () => send({ type: "action", kind: "reveal", id: r.id })));
-      }
-      acts.appendChild(
-        mkBtn(t("Bağlantıyı kopyala", "Copy link"), () => {
-          navigator.clipboard?.writeText(r.url).catch(() => {});
-        }),
-      );
-      if (r.status !== "running") {
-        acts.appendChild(mkBtn(t("Yeniden indir", "Redownload"), () => actAndRefresh("redownload", r.id)));
-      }
-      acts.appendChild(mkBtn(t("Kaldır", "Remove"), () => actAndRefresh("remove", r.id)));
-      if (r.status === "done" && r.exists) {
-        acts.appendChild(mkBtn(t("Dosyayı sil", "Delete file"), () => actAndRefresh("delete", r.id), "danger"));
-      }
-      card.appendChild(acts);
-      host.appendChild(card);
-    }
+/* ---------- İndirmeler ---------- */
+
+const STATUS = {
+  running: t("İniyor", "Downloading"),
+  queued: t("Sırada", "Queued"),
+  paused: t("Duraklatıldı", "Paused"),
+  failed: t("Başarısız", "Failed"),
+  done: t("Tamamlandı", "Completed"),
+};
+
+async function renderDownloads(panel) {
+  const r = await send({ type: "list_recent" });
+  if (current !== "downloads") return;
+  const items = [...(r.data?.active || []), ...(r.data?.recent || [])];
+  const act = (kind, id) => async () => {
+    await send({ type: "action", kind, id });
+    setTimeout(() => current === "downloads" && void renderDownloads(panel), 250);
   };
-
-  renderGroup(t("Etkin", "Active"), active);
-  renderGroup(t("Son indirmeler", "Recent"), recent);
-}
-
-async function actAndRefresh(kind, id) {
-  await send({ type: "action", kind, id });
-  setTimeout(() => void renderDownloads(), 250);
-}
-
-async function renderPage() {
-  const host = $("panel-page");
-  host.innerHTML = "";
-  const tabs = api.tabs ? await api.tabs.query({ active: true, currentWindow: true }).catch(() => []) : [];
-  const tab = tabs[0];
-  state.tab = tab;
-  if (!tab?.url || !/^https?:\/\//i.test(tab.url)) {
-    const e = document.createElement("div");
-    e.className = "empty";
-    e.textContent = t("Bu sekme bir web sayfası değil.", "This tab is not a web page.");
-    host.appendChild(e);
-    return;
-  }
-  const hostname = new URL(tab.url).hostname.toLowerCase();
-  const originPattern = new URL(tab.url).origin + "/*";
-  const excluded = (state.status?.config?.excluded_sites || []).includes(hostname);
-
-  const siteRow = document.createElement("div");
-  siteRow.className = "row";
-  const siteActions = document.createElement("div");
-  siteActions.className = "row-actions";
-  siteActions.appendChild(
-    mkBtn(
-      excluded ? t(`"${hostname}" engelini kaldır`, `Allow "${hostname}" again`) : t(`"${hostname}" sitesinden asla alma`, `Never capture from "${hostname}"`),
-      async () => {
-        await send({ type: "exclude_site", host: hostname, add: !excluded });
-        await refreshStatus();
-        void renderPage();
-      },
-      excluded ? "" : "danger",
+  if (!items.length) return void panel.replaceChildren(h("p", { className: "empty" }, r.ok ? t("Henüz indirme yok.", "No downloads yet.") : t("Akış'a ulaşılamadı.", "Akış not reachable.")));
+  panel.replaceChildren(
+    h(
+      "ul",
+      { className: "list" },
+      items.map((x) => {
+        const pct = x.size > 0 ? Math.min(100, Math.floor((x.downloaded / x.size) * 100)) : null;
+        const open = x.status !== "done";
+        const meta = [x.status === "done" && !x.exists ? t("Dosya yerinde değil", "File is missing") : STATUS[x.status] || x.status, open && pct !== null ? (en ? `${pct}%` : `%${pct}`) : "", bytes(x.size || x.downloaded)];
+        return h(
+          "li",
+          {},
+          h("div", { className: "grow" }, h("div", { className: "name", title: x.name }, x.name), h("p", { className: "dim" }, meta.filter(Boolean).join(" · ")), open && pct !== null && h("div", { className: "bar" }, h("i", { style: `width:${pct}%` }))),
+          x.status === "running" && btn(t("Duraklat", "Pause"), act("pause", x.id)),
+          (x.status === "paused" || x.status === "queued") && btn(t("Başlat", "Start"), act("resume", x.id)),
+          x.status === "failed" && btn(t("Yeniden dene", "Retry"), act("resume", x.id)),
+          x.status === "done" && x.exists && btn(t("Aç", "Open"), act("open", x.id)),
+          x.status === "done" && x.exists && btn(t("Klasör", "Folder"), act("reveal", x.id)),
+          x.status === "done" && !x.exists && btn(t("Yeniden indir", "Redownload"), act("redownload", x.id)),
+        );
+      }),
     ),
   );
-  siteActions.appendChild(
-    mkBtn(t("Bu sitede etkinleştir", "Enable on this site"), async () => {
-      api.permissions.request({ permissions: ["scripting"], origins: [originPattern] }, async (granted) => {
-        if (granted) {
-          await send({ type: "inject_tab", tabId: tab.id, url: tab.url });
-          void renderPage();
-        }
-      });
-    }, "primary"),
-  );
-  siteRow.appendChild(siteActions);
-  host.appendChild(siteRow);
-
-  // Medya (background webRequest + content DOM)
-  const bgMedia = (await send({ type: "get_tab_media", tabId: tab.id })).items || [];
-  let pageScan = null;
-  if (tab.id != null) {
-    pageScan = await new Promise((res) =>
-      api.tabs.sendMessage(tab.id, { type: "scan_page" }, (r) => {
-        void api.runtime.lastError;
-        res(r || null);
-      }),
-    );
-  }
-  const allMedia = [...bgMedia, ...(pageScan?.media || [])];
-  const uniqueMedia = [];
-  const seen = new Set();
-  for (const m of allMedia) {
-    if (!seen.has(m.url)) {
-      seen.add(m.url);
-      uniqueMedia.push(m);
-    }
-  }
-
-  const mh = document.createElement("div");
-  mh.className = "sec-title";
-  mh.textContent = `${t("Bu sayfadaki medya", "Media on this page")} (${uniqueMedia.length})`;
-  host.appendChild(mh);
-
-  if (uniqueMedia.length === 0) {
-    const mEmpty = document.createElement("div");
-    mEmpty.className = "row-meta";
-    mEmpty.textContent = pageScan
-      ? t("Bu sayfada indirilebilir video veya ses bulunamadı.", "No downloadable video or audio found on this page.")
-      : t("Sayfayı taramak için yukarıdan 'Bu sitede etkinleştir'e basın.", "Click 'Enable on this site' above to scan this page.");
-    host.appendChild(mEmpty);
-  } else {
-    for (const m of uniqueMedia) {
-      const row = document.createElement("div");
-      row.className = "row";
-      const nm = document.createElement("div");
-      nm.className = "row-name";
-      nm.textContent = m.name;
-      const meta = document.createElement("div");
-      meta.className = "row-meta";
-      meta.textContent = [m.kind.toUpperCase(), m.drm ? t("Korumalı (DRM)", "Protected (DRM)") : ""].filter(Boolean).join(" · ");
-      row.append(nm, meta);
-      if (!m.drm) {
-        const acts = document.createElement("div");
-        acts.className = "row-actions";
-        acts.appendChild(mkBtn(t("Akış ile indir", "Download with Akış"), () => send({ type: "add_url", url: m.url, filename: m.name, referrer: tab.url }), "primary"));
-        row.appendChild(acts);
-      }
-      host.appendChild(row);
-    }
-  }
-
-  // Resimler (L07)
-  const imgs = filterImages(pageScan?.images || [], { minWidth: 100, minHeight: 100 });
-  const ih = document.createElement("div");
-  ih.className = "sec-title";
-  ih.textContent = `${t("Bu sayfadaki resimler", "Images on this page")} (${imgs.length})`;
-  host.appendChild(ih);
-  if (imgs.length > 0) {
-    const sendAll = mkBtn(
-      t(`Tüm ${imgs.length} resmi Akış'a gönder`, `Send all ${imgs.length} images to Akış`),
-      () => send({ type: "add_batch", items: imgs.map((i) => ({ url: i.url, referrer: tab.url })) }),
-      "primary",
-    );
-    host.appendChild(sendAll);
-  }
 }
 
-function renderSettings() {
-  const host = $("panel-settings");
-  host.innerHTML = "";
-  const cfg = state.status?.config;
-  const bid = state.status?.browserId || "chrome";
-  if (!cfg) return;
+/* ---------- Ayarlar ---------- */
 
-  const paused = (cfg.paused_browsers || []).includes(bid);
-  host.appendChild(
-    mkCheck(t("Bu tarayıcıdan yakalamayı duraklat", "Pause capture for this browser"), paused, async (v) => {
-      await send({ type: "set_paused", paused: v });
-      await refreshStatus();
-      renderSettings();
-    }),
-  );
-  host.appendChild(
-    mkCheck(t("Tarayıcı proxy'sini paylaş (VPN dahil)", "Share browser proxy (including VPN)"), Boolean(cfg.use_browser_proxy), async (v) => {
-      await send({ type: "update_settings", patch: { use_browser_proxy: v } });
-      await refreshStatus();
-    }),
-  );
-  host.appendChild(
-    mkCheck(t("Tam ekranda video düğmesini gizle", "Hide video button in fullscreen"), Boolean(cfg.hide_video_fullscreen), async (v) => {
-      await send({ type: "update_settings", patch: { hide_video_fullscreen: v } });
-      await refreshStatus();
-    }),
+function toggle(label, hint, checked, change) {
+  const input = h("input", { type: "checkbox", checked: Boolean(checked), role: "switch" });
+  input.addEventListener("change", async () => {
+    const want = input.checked;
+    const r = await change(want);
+    if (r === false || r?.ok === false) input.checked = !want;
+    status = await send({ type: "status" });
+  });
+  return h("label", { className: "check" }, h("span", {}, label), input, hint && h("p", { className: "dim" }, hint));
+}
+
+/** İzin penceresi yalnızca kullanıcı tıklamasının içinde açılır; önünde `await` olmamalı. */
+const permit = (want) => (on) => (on ? api.permissions.request(want) : api.permissions.remove(want)).catch(() => false);
+
+async function renderSettings(panel) {
+  const cfg = status?.config || {};
+  const everywhere = { origins: ALL_SITES, permissions: ["webRequest"] };
+  const [sites, cookies] = await Promise.all([api.permissions.contains({ origins: ALL_SITES }), api.permissions.contains({ permissions: ["cookies"], origins: ALL_SITES })]);
+  if (current !== "settings") return;
+  const setting = (key) => (v) => send({ type: "update_settings", patch: { [key]: v } });
+  panel.append(
+    toggle(t("Dosyaları Akış indirsin", "Let Akış download files"), t("Kapatınca indirmeler tarayıcıda kalır.", "When off, downloads stay in the browser."), !(cfg.paused_browsers || []).includes(status?.browserId), (v) => send({ type: "set_paused", paused: !v })),
+    toggle(t("Videoların yanında İndir düğmesi", "Download button next to videos"), t("Bütün sitelere erişim izni ister.", "Asks for access to all sites."), sites, permit(everywhere)),
+    toggle(t("Oturum açtığım sitelerden de indir", "Also download from sites I'm signed in to"), t("Çerezler yalnızca bu bilgisayardaki Akış'a verilir.", "Cookies go only to Akış on this computer."), cookies, (on) => permit(on ? { permissions: ["cookies"], origins: ALL_SITES } : { permissions: ["cookies"] })(on)),
+    toggle(t("Tarayıcıda açılan PDF ve medyayı da al", "Also take PDFs and media the browser opens"), sites ? null : t("Önce yukarıdaki site izni gerekir.", "Needs the site permission above first."), cfg.capture_inline, setting("capture_inline")),
   );
 
-  const permTitle = document.createElement("div");
-  permTitle.className = "sec-title";
-  permTitle.textContent = t("İsteğe bağlı izinler (gizlilik)", "Optional permissions (privacy)");
-  host.appendChild(permTitle);
-
-  const permRow = document.createElement("div");
-  permRow.className = "row-actions";
-  permRow.appendChild(
-    mkBtn(t("Çerez izni ver (oturum gerektiren siteler)", "Grant cookies (signed-in sites)"), () => {
-      api.permissions.request({ permissions: ["cookies"] }, () => {});
-    }),
-  );
-  permRow.appendChild(
-    mkBtn(t("Tüm sitelerde etkinleştir", "Enable on all sites"), () => {
-      api.permissions.request({ permissions: ["scripting", "webRequest"], origins: ["http://*/*", "https://*/*"] }, () => {});
-    }),
-  );
-  host.appendChild(permRow);
-
-  // N04: Eşleşmiş uzak sunucuya gönderme ve listesini görme
-  const remTitle = document.createElement("div");
-  remTitle.className = "sec-title";
-  remTitle.textContent = t("Uzak Akış sunucusu (N04)", "Remote Akış server (N04)");
-  host.appendChild(remTitle);
-
-  const rem = state.status?.remote || {};
-  if (rem.url && (rem.enabled || rem.hasToken)) {
-    host.appendChild(
-      mkCheck(
-        t(`İndirmeleri uzak sunucuya gönder (${rem.name || rem.url})`, `Send downloads to remote server (${rem.name || rem.url})`),
-        Boolean(rem.enabled),
-        async (v) => {
-          await send({ type: "remote_toggle", enabled: v });
-          await refreshAll();
-          renderSettings();
-        },
+  const logs = status?.logs || [];
+  const remote = status?.remote || {};
+  const error = h("p", { className: "error" });
+  const addr = h("input", { className: "field", placeholder: "https://sunucu:8463", "aria-label": t("Sunucu adresi", "Server address") });
+  const code = h("input", { className: "field", placeholder: t("6 haneli kod", "6-digit code"), inputMode: "numeric", "aria-label": t("Eşleştirme kodu", "Pairing code") });
+  const reload = async () => {
+    status = await send({ type: "status" });
+    show("settings");
+  };
+  const pair = async () => {
+    let origin;
+    try {
+      origin = `${new URL(addr.value.trim()).origin}/*`;
+    } catch {
+      return void (error.textContent = t("Geçersiz sunucu adresi", "Invalid server address"));
+    }
+    if (!(await api.permissions.request({ origins: [origin.replace(/:\d+(?=\/)/, "")] }).catch(() => false))) return;
+    const r = await send({ type: "remote_pair", url: addr.value, code: code.value });
+    if (r.ok) await reload();
+    else error.textContent = r.error || t("Eşleşme başarısız", "Pairing failed");
+  };
+  panel.append(
+    h(
+      "details",
+      {},
+      h("summary", {}, t("Gelişmiş", "Advanced")),
+      h(
+        "div",
+        { className: "stack" },
+        toggle(t("Tam ekranda video düğmesini gizle", "Hide the video button in full screen"), null, cfg.hide_video_fullscreen, setting("hide_video_fullscreen")),
+        typeof browser !== "undefined" && toggle(t("Tarayıcının proxy'sini kullan", "Use the browser's proxy"), null, cfg.use_browser_proxy, setting("use_browser_proxy")),
+        h("h2", {}, t("Başka bir bilgisayardaki Akış", "Akış on another computer")),
+        remote.paired
+          ? [
+              toggle(t(`İndirmeleri oraya gönder (${remote.name})`, `Send downloads there (${remote.name})`), null, remote.enabled, async (v) => {
+                await send({ type: "remote_toggle", enabled: v });
+                await reload();
+              }),
+              h("button", { type: "button", className: "text-btn danger", onclick: () => void send({ type: "remote_forget" }).then(reload) }, t("Eşleşmeyi kaldır", "Remove pairing")),
+            ]
+          : [h("div", { className: "split" }, addr, code), btn(t("Eşleştir", "Pair"), () => void pair(), "wide"), error],
+        h("h2", {}, t("Son kararlar", "Recent decisions")),
+        logs.length ? logs.slice(0, 8).map((l) => h("p", { className: "dim" }, l.msg)) : h("p", { className: "dim" }, t("Henüz yok.", "None yet.")),
       ),
-    );
-    const forgetRow = document.createElement("div");
-    forgetRow.className = "row-actions";
-    forgetRow.appendChild(
-      mkBtn(
-        t("Uzak sunucu eşleşmesini unut", "Forget remote server"),
-        async () => {
-          await send({ type: "remote_forget" });
-          await refreshAll();
-          renderSettings();
-        },
-        "danger",
-      ),
-    );
-    host.appendChild(forgetRow);
-  } else {
-    const pairRow = document.createElement("div");
-    pairRow.className = "row";
-    const urlInput = document.createElement("input");
-    urlInput.placeholder = "http://192.168.1.10:8463";
-    urlInput.style.width = "100%";
-    urlInput.style.marginBottom = "4px";
-    const codeInput = document.createElement("input");
-    codeInput.placeholder = t("6 haneli eşleştirme kodu", "6-digit pairing code");
-    codeInput.style.width = "100%";
-    codeInput.style.marginBottom = "6px";
-    const pairBtn = mkBtn(
-      t("Sunucuyla eşleş", "Pair with server"),
-      async () => {
-        const res = await send({ type: "remote_pair", url: urlInput.value, code: codeInput.value });
-        if (res.ok) {
-          await refreshAll();
-          renderSettings();
-        }
-      },
-      "primary",
-    );
-    pairRow.append(urlInput, codeInput, pairBtn);
-    host.appendChild(pairRow);
+    ),
+  );
+}
+
+/* ---------- İskelet ---------- */
+
+const TABS = { page: [t("Bu sayfa", "This page"), renderPage], downloads: [t("İndirmeler", "Downloads"), renderDownloads], settings: [t("Ayarlar", "Settings"), renderSettings] };
+
+function show(name) {
+  current = name;
+  for (const b of document.querySelectorAll("[data-tab]")) {
+    const on = b.dataset.tab === name;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
   }
-
-  if (state.status?.logs?.length) {
-    const lh = document.createElement("div");
-    lh.className = "sec-title";
-    lh.textContent = t("Son kararlar", "Recent decisions");
-    host.appendChild(lh);
-    for (const entry of state.status.logs.slice(0, 6)) {
-      const p = document.createElement("div");
-      p.className = "row-meta";
-      p.textContent = entry.msg;
-      host.appendChild(p);
-    }
-  }
+  $("panel").replaceChildren();
+  $("panel").setAttribute("aria-labelledby", `tab-${name}`);
+  void TABS[name][1]($("panel"));
 }
 
-function mkBtn(label, onClick, cls = "") {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = `btn ${cls}`.trim();
-  b.textContent = label;
-  b.addEventListener("click", onClick);
-  return b;
+function renderStatus() {
+  const on = Boolean(status?.connected);
+  $("status").dataset.on = String(on);
+  $("status").textContent = on ? (status.remote?.enabled ? status.remote.name : t("Bağlı", "Connected")) : status?.unlinked ? t("Bağlı değil", "Not linked") : t("Akış kapalı", "Akış is closed");
+  $("open").hidden = Boolean(status?.unlinked);
+  $("open").textContent = on ? t("Akış'ı aç", "Open Akış") : t("Akış'ı başlat", "Start Akış");
+  $("notice").hidden = !status?.unlinked;
+  $("notice").replaceChildren(
+    h("p", {}, t("Bu tarayıcı Akış'a henüz bağlanmamış:", "This browser isn't linked to Akış yet:")),
+    h("ol", {}, h("li", {}, t("Akış'ı aç, Ayarlar → Tarayıcı uzantısı'na git.", "Open Akış and go to Settings → Browser extension.")), h("li", {}, t("Tarayıcının yanındaki Bağla'ya bas.", "Press Connect next to this browser."))),
+  );
 }
 
-function mkCheck(label, checked, onChange) {
-  const wrap = document.createElement("label");
-  wrap.className = "check";
-  const cb = document.createElement("input");
-  cb.type = "checkbox";
-  cb.checked = checked;
-  cb.addEventListener("change", () => onChange(cb.checked));
-  const span = document.createElement("span");
-  span.textContent = label;
-  wrap.append(cb, span);
-  return wrap;
+for (const b of document.querySelectorAll("[data-tab]")) {
+  b.textContent = TABS[b.dataset.tab][0];
+  b.addEventListener("click", () => show(b.dataset.tab));
+  b.addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const names = Object.keys(TABS);
+    const next = names[(names.indexOf(current) + step + names.length) % names.length];
+    show(next);
+    $(`tab-${next}`).focus();
+  });
 }
+$("open").addEventListener("click", async () => {
+  $("open").disabled = true;
+  await send({ type: "action", kind: "open_main" });
+  status = await send({ type: "status" });
+  $("open").disabled = false;
+  renderStatus();
+});
 
-async function refreshStatus() {
-  state.status = await send({ type: "status" });
-  const ok = Boolean(state.status?.connected);
-  $("status-dot").className = `dot ${ok ? "ok" : "err"}`;
-  $("status-text").textContent = ok
-    ? t(`Bağlı (${state.status.version || "Akış"})`, `Connected (${state.status.version || "Akış"})`)
-    : t("Bağlı değil", "Disconnected");
-  $("btn-launch").hidden = ok;
-  $("btn-fix").hidden = ok;
-}
-
-async function refreshAll() {
-  await refreshStatus();
-  await renderDownloads();
-}
-
-void refreshAll();
+document.documentElement.lang = en ? "en" : "tr";
+[tab] = await api.tabs.query({ active: true, currentWindow: true });
+const ask = send({ type: "status" });
+show("page");
+status = await ask;
+renderStatus();
+if (current === "settings") show("settings");
