@@ -495,14 +495,14 @@ mod tests {
             "https://ornek.com/İndirme sayfası",
             long.as_str(),
         ];
-        let path = std::env::temp_dir().join(format!("akis-plist-{}.plist", std::process::id()));
+        let fixture = crate::test_support::fixture("plist");
+        let path = fixture.path().join("veri.plist");
         fs::write(&path, binary_plist_strings(&items)).unwrap();
         let out = std::process::Command::new("plutil")
             .args(["-convert", "json", "-o", "-"])
             .arg(&path)
             .output()
             .unwrap();
-        let _ = fs::remove_file(&path);
         assert!(
             out.status.success(),
             "{}",
@@ -515,7 +515,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn published_file_carries_quarantine_and_where_froms() {
-        let dir = std::env::temp_dir().join(format!("akis-origin-{}", std::process::id()));
+        let fixture = crate::test_support::fixture("origin");
+        let dir = fixture.path().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
         let part = dir.join("x.bin.akis.part");
         fs::write(&part, b"veri").unwrap();
@@ -542,7 +543,6 @@ mod tests {
             hex,
             hex::encode(binary_plist_strings(&["https://ornek.com/x.bin"]))
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -556,12 +556,12 @@ mod tests {
 
     #[test]
     fn free_name_numbers_duplicates() {
-        let dir = std::env::temp_dir().join(format!("akis-name-{}", std::process::id()));
+        let fixture = crate::test_support::fixture("name");
+        let dir = fixture.path().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a.zip"), b"x").unwrap();
         fs::write(dir.join("a (1).zip"), b"x").unwrap();
         assert_eq!(free_name(&dir, "a.zip"), dir.join("a (2).zip"));
         assert_eq!(free_name(&dir, "b"), dir.join("b"));
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

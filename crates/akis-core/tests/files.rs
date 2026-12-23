@@ -13,12 +13,7 @@ use akis_lab::{Faults, content, start};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast::Receiver;
 
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-files-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 fn manager(dir: &Path) -> Arc<Manager> {
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.to_path_buf()).unwrap();
@@ -87,7 +82,8 @@ async fn finished(m: &Arc<Manager>, url: String) -> Record {
 #[tokio::test(flavor = "multi_thread")]
 async fn done_file_moves_and_renames_without_overwriting() {
     let lab = start(content(50_000), Faults::default()).await;
-    let dir = tmp("move");
+    let fixture = support::fixture("files-move");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let r = finished(&m, lab.url("rapor.bin")).await;
     let other = dir.join("arsiv/2026");
@@ -135,7 +131,8 @@ async fn paused_partial_moves_and_resumes_intact() {
         },
     )
     .await;
-    let dir = tmp("partial");
+    let fixture = support::fixture("files-partial");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -186,7 +183,8 @@ async fn name_given_while_running_is_applied_at_the_end() {
         },
     )
     .await;
-    let dir = tmp("pending");
+    let fixture = support::fixture("files-pending");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     std::fs::write(dir.join("hedef.bin"), b"var olan").unwrap();
     let mut rx = m.subscribe();
@@ -229,7 +227,8 @@ async fn redownload_replaces_old_file_only_after_success() {
         },
     )
     .await;
-    let dir = tmp("redl");
+    let fixture = support::fixture("files-redl");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let bin = fake_trash(&m, &dir);
     let r = finished(&m, lab.url("kurulum.dmg")).await;
@@ -282,7 +281,8 @@ async fn server_digests_are_checked_and_mismatch_warns() {
         },
     )
     .await;
-    let dir = tmp("digest");
+    let fixture = support::fixture("files-digest");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let r = finished(&m, lab.url("ozetli.iso")).await;
     assert_eq!(r.checks.len(), 2, "{:?}", r.checks);
@@ -302,7 +302,8 @@ async fn server_digests_are_checked_and_mismatch_warns() {
 async fn pasted_checksum_is_verified() {
     let body = content(40_000);
     let lab = start(body.clone(), Faults::default()).await;
-    let dir = tmp("paste");
+    let fixture = support::fixture("files-paste");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let r = finished(&m, lab.url("belge.pdf")).await;
 

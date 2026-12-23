@@ -298,8 +298,8 @@ mod tests {
 
     #[test]
     fn log_rotates_and_tail_reads_across_files() {
-        let dir = std::env::temp_dir().join(format!("akis-gunluk-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let fixture = crate::test_support::fixture("gunluk");
+        let dir = fixture.path().to_path_buf();
         let l = Logger::new(&dir).unwrap();
         let big = "x".repeat(200 * 1024);
         for i in 0..12 {
@@ -335,13 +335,10 @@ mod tests {
         assert!(t.lines().last().unwrap().ends_with("akis: son satır"));
         assert!(t.contains("satır 11"));
         // Kısa dosyada önceki dosyadan sırayla tamamlanır.
-        let small = std::env::temp_dir().join(format!("akis-gunluk-k-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&small);
+        let small = dir.join("kucuk");
         std::fs::create_dir_all(&small).unwrap();
         std::fs::write(small.join("akis.log.1"), "a\nb\nc\n").unwrap();
         std::fs::write(small.join("akis.log"), "d\ne\n").unwrap();
         assert_eq!(tail(&small, 4), "b\nc\nd\ne");
-        let _ = std::fs::remove_dir_all(&small);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,22 +10,17 @@ use sha2::{Digest, Sha256};
 
 const MB: u64 = 1 << 20;
 
-fn tmpdir(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-test-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 async fn get(
-    tag: &str,
+    dir: &std::path::Path,
     size: u64,
     faults: Faults,
     conns: usize,
 ) -> (akis_core::Outcome, u64, Vec<u8>) {
     let body = content(size);
     let lab = start(body.clone(), faults).await;
-    let mut o = DownloadOptions::new(lab.url("dosya.bin"), tmpdir(tag));
+    let mut o = DownloadOptions::new(lab.url("dosya.bin"), dir);
     o.allow_insecure_http = true;
     o.connections = conns;
     o.expected_sha256 = Some(hex::encode(Sha256::digest(&body)));
@@ -42,7 +37,8 @@ fn overfetch(sent: u64, size: u64) -> f64 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn fast_link_is_exact_and_verified() {
-    let (out, sent, body) = get("fast", 64 * MB, Faults::default(), 8).await;
+    let fixture = support::fixture("engine-fast");
+    let (out, sent, body) = get(fixture.path(), 64 * MB, Faults::default(), 8).await;
     assert_eq!(std::fs::read(&out.path).unwrap(), body);
     assert!(
         overfetch(sent, 64 * MB) <= 0.01,
@@ -60,7 +56,8 @@ async fn uneven_speeds_stay_within_overfetch_budget() {
         slow_rate: 128 * 1024,
         ..Default::default()
     };
-    let (out, sent, _) = get("slow", 32 * MB, f, 8).await;
+    let fixture = support::fixture("engine-slow");
+    let (out, sent, _) = get(fixture.path(), 32 * MB, f, 8).await;
     assert_eq!(out.size, 32 * MB);
     assert!(
         overfetch(sent, 32 * MB) <= 0.01,
@@ -78,7 +75,8 @@ async fn recovers_from_dropped_connections() {
         drop_after: 2 * MB,
         ..Default::default()
     };
-    let (out, _, body) = get("drops", 24 * MB, f, 8).await;
+    let fixture = support::fixture("engine-drops");
+    let (out, _, body) = get(fixture.path(), 24 * MB, f, 8).await;
     assert_eq!(std::fs::read(&out.path).unwrap(), body);
 }
 
@@ -90,7 +88,8 @@ async fn latency_with_rate_cap() {
         latency: Duration::from_millis(150),
         ..Default::default()
     };
-    let (out, sent, _) = get("latency", 32 * MB, f, 8).await;
+    let fixture = support::fixture("engine-latency");
+    let (out, sent, _) = get(fixture.path(), 32 * MB, f, 8).await;
     assert_eq!(out.size, 32 * MB);
     assert!(
         overfetch(sent, 32 * MB) <= 0.01,
@@ -105,7 +104,8 @@ async fn server_without_ranges_falls_back_to_one_stream() {
         ignore_ranges: true,
         ..Default::default()
     };
-    let (out, sent, body) = get("noranges", 3 * MB, f, 8).await;
+    let fixture = support::fixture("engine-noranges");
+    let (out, sent, body) = get(fixture.path(), 3 * MB, f, 8).await;
     assert_eq!(std::fs::read(&out.path).unwrap(), body);
     // Yoklama yanıtı atılmaz, dosya ondan okunur: ikinci istek yok.
     assert_eq!(sent, 3 * MB);
@@ -113,7 +113,8 @@ async fn server_without_ranges_falls_back_to_one_stream() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn small_file() {
-    let (out, _, body) = get("small", 256 * 1024, Faults::default(), 8).await;
+    let fixture = support::fixture("engine-small");
+    let (out, _, body) = get(fixture.path(), 256 * 1024, Faults::default(), 8).await;
     assert_eq!(std::fs::read(&out.path).unwrap(), body);
 }
 
@@ -121,7 +122,8 @@ async fn small_file() {
 async fn wrong_checksum_is_rejected_and_not_published() {
     let body = content(MB);
     let lab = start(body, Faults::default()).await;
-    let dir = tmpdir("badsum");
+    let fixture = support::fixture("engine-badsum");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(lab.url("x.bin"), &dir);
     o.allow_insecure_http = true;
     o.expected_sha256 = Some("00".repeat(32));
@@ -134,7 +136,8 @@ async fn wrong_checksum_is_rejected_and_not_published() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn plain_http_is_refused_by_default() {
-    let o = DownloadOptions::new("http://127.0.0.1:9/x", tmpdir("insecure"));
+    let fixture = support::fixture("engine-insecure");
+    let o = DownloadOptions::new("http://127.0.0.1:9/x", fixture.path());
     let err = download::run(o, None, Arc::new(AtomicBool::new(false)))
         .await
         .unwrap_err();
@@ -153,7 +156,8 @@ async fn pause_then_resume_continues_where_it_left() {
         },
     )
     .await;
-    let dir = tmpdir("resume");
+    let fixture = support::fixture("engine-resume");
+    let dir = fixture.path().to_path_buf();
     let sum = hex::encode(Sha256::digest(&body));
     let opts = || {
         let mut o = DownloadOptions::new(lab.url("devam.bin"), &dir);

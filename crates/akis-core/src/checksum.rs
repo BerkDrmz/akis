@@ -273,7 +273,8 @@ mod tests {
 
     #[test]
     fn hashes_known_values_in_one_pass() {
-        let p = std::env::temp_dir().join(format!("akis-sum-{}", std::process::id()));
+        let fixture = crate::test_support::fixture("sum");
+        let p = fixture.path().join("veri.bin");
         std::fs::write(&p, b"abc").unwrap();
         let r = hash_file(&p, &Algo::ALL, None).unwrap();
         let get = |a| r.iter().find(|(x, _)| *x == a).unwrap().1.clone();
@@ -285,14 +286,14 @@ mod tests {
         );
         assert!(get(Algo::Sha512).starts_with("ddaf35a193617aba"));
         assert_eq!(get(Algo::Crc32), "352441c2");
-        let _ = std::fs::remove_file(p);
     }
 
     /// Okuma iş parçacığı ve dönen arabellekler: birkaç arabellek dolusu, tam katı olmayan boyut.
     #[test]
     fn large_file_matches_reference_and_stops() {
         use sha2::{Sha256, Sha512};
-        let p = std::env::temp_dir().join(format!("akis-sum-big-{}", std::process::id()));
+        let fixture = crate::test_support::fixture("sum-big");
+        let p = fixture.path().join("veri.bin");
         let body: Vec<u8> = (0..(7 << 20) + 12_345u32)
             .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
             .collect();
@@ -304,7 +305,6 @@ mod tests {
         let stop = std::sync::atomic::AtomicBool::new(true);
         let e = hash_file(&p, &[Algo::Sha256], Some(&stop)).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::Interrupted);
-        let _ = std::fs::remove_file(p);
     }
 
     #[test]

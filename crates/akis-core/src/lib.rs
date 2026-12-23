@@ -23,6 +23,10 @@ pub mod storage;
 pub mod tcp;
 pub mod zip;
 
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
+
 pub use categories::Category;
 pub use download::{DownloadError, DownloadOptions, Outcome, Progress, run};
 pub use manager::{

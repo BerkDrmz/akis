@@ -11,15 +11,11 @@ use akis_lab::{Faults, content, http_proxy, socks5_proxy, start};
 
 const MB: u64 = 1 << 20;
 
-fn tmp(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-net-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 async fn fetch(url: String, tag: &str, cfg: NetworkConfig) -> Result<Vec<u8>, DownloadError> {
-    let mut o = DownloadOptions::new(url, tmp(tag));
+    let fixture = support::fixture(tag);
+    let mut o = DownloadOptions::new(url, fixture.path());
     o.allow_insecure_http = true;
     o.network = Network::new(cfg).unwrap();
     let out = download::run(o, None, Arc::new(AtomicBool::new(false))).await?;
@@ -159,7 +155,8 @@ async fn interface_binding_acts_as_kill_switch() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn manager_persists_network_settings() {
-    let dir = tmp("persist");
+    let fixture = support::fixture("network-persist");
+    let dir = fixture.path().to_path_buf();
     let db = dir.join("akis.db");
     let cfg = NetworkConfig {
         proxy: Proxy::Manual {

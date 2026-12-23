@@ -11,12 +11,7 @@ use akis_core::{AddRequest, Event, Manager, NetworkConfig, Proxy, Record, Status
 use akis_lab::{Faults, content, start, start_tls};
 use tokio::sync::broadcast::Receiver;
 
-fn tmp(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-explain-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 fn manager(dir: &std::path::Path) -> Arc<Manager> {
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.to_path_buf()).unwrap();
@@ -69,7 +64,8 @@ async fn failure_keeps_its_code_and_success_clears_it() {
         },
     )
     .await;
-    let m = manager(&tmp("code"));
+    let fixture = support::fixture("explain-code");
+    let m = manager(fixture.path());
     let mut rx = m.subscribe();
     let rec = m
         .add(AddRequest {
@@ -95,7 +91,8 @@ async fn failure_keeps_its_code_and_success_clears_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn diagnosis_of_a_working_link_passes_every_step() {
     let lab = start(content(5_000), Faults::default()).await;
-    let m = manager(&tmp("ok"));
+    let fixture = support::fixture("explain-ok");
+    let m = manager(fixture.path());
     let steps = diagnose(&m, &lab.url("a.bin")).await;
     assert_eq!(steps.len(), 8, "{steps:?}");
     assert_eq!(state(&steps, "route"), StepState::Skip); // yerel adres
@@ -109,7 +106,8 @@ async fn diagnosis_of_a_working_link_passes_every_step() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn diagnosis_names_the_failing_step_and_its_fix() {
-    let m = manager(&tmp("fail"));
+    let fixture = support::fixture("explain-fail");
+    let m = manager(fixture.path());
 
     // Kapalı kapı: TCP adımı reddedilir, sonrakiler atlanır.
     let closed = {
@@ -167,7 +165,8 @@ async fn diagnosis_names_the_failing_step_and_its_fix() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn diagnosis_stops_at_a_dead_proxy() {
-    let m = manager(&tmp("proxy"));
+    let fixture = support::fixture("explain-proxy");
+    let m = manager(fixture.path());
     let closed = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().port()

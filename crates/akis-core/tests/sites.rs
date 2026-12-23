@@ -16,12 +16,7 @@ use tokio::sync::broadcast::Receiver;
 
 const MB: u64 = 1 << 20;
 
-fn tmp(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-site-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 fn manager(dir: &std::path::Path) -> Arc<Manager> {
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.to_path_buf()).unwrap();
@@ -68,7 +63,8 @@ fn host_of(lab: &Lab) -> String {
 async fn site_rule_sets_user_agent_and_headers_and_own_settings_win() {
     let body = content(2 * MB);
     let lab = start(body.clone(), Faults::default()).await;
-    let dir = tmp("rule");
+    let fixture = support::fixture("sites-rule");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     m.set_site_rules(vec![
         SiteRule {
@@ -132,7 +128,8 @@ async fn rule_proxy_direct_bypasses_global_proxy() {
     let body = content(MB);
     let lab = start(body.clone(), Faults::default()).await;
     let proxy = akis_lab::http_proxy().await;
-    let dir = tmp("direct");
+    let fixture = support::fixture("sites-direct");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     m.set_network(akis_core::NetworkConfig {
         proxy: akis_core::Proxy::Manual {
@@ -171,7 +168,8 @@ async fn server_connection_limit_is_learned_and_respected_next_time() {
         },
     )
     .await;
-    let dir = tmp("limit");
+    let fixture = support::fixture("sites-limit");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -230,7 +228,8 @@ async fn early_429s_retire_extra_connections_and_finish() {
         },
     )
     .await;
-    let dir = tmp("limit429");
+    let fixture = support::fixture("sites-limit429");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     // Kademeli açılış 4 bağlantıyla başlar: sınır 2 olduğu için ikisi hemen 429 alır.
@@ -265,7 +264,8 @@ async fn hanging_extra_connections_retire_and_finish() {
         },
     )
     .await;
-    let dir = tmp("limithang");
+    let fixture = support::fixture("sites-limithang");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -301,7 +301,8 @@ async fn ramp_reaches_full_connections_quickly() {
         },
     )
     .await;
-    let dir = tmp("ramp");
+    let fixture = support::fixture("sites-ramp");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let mut times = Vec::new();
@@ -335,7 +336,8 @@ async fn ramp_reaches_full_connections_quickly() {
 async fn probe_brings_the_start_of_the_file() {
     let small = content(300 << 10);
     let lab = start(small.clone(), Faults::default()).await;
-    let dir = tmp("head");
+    let fixture = support::fixture("sites-head");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -390,7 +392,8 @@ async fn ramp_backs_off_when_more_connections_slow_down() {
         },
     )
     .await;
-    let dir = tmp("crowd");
+    let fixture = support::fixture("sites-crowd");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     for name in ["c1.bin", "c2.bin"] {
@@ -432,7 +435,8 @@ async fn good_mirror_shares_the_work_and_gets_no_site_headers() {
         },
     )
     .await;
-    let dir = tmp("mirror");
+    let fixture = support::fixture("sites-mirror");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(main.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     o.connections = 4;
@@ -488,7 +492,8 @@ async fn mirror_with_same_size_but_other_bytes_is_refused() {
     other[(2 * MB) as usize] ^= 0xff;
     let main = start(body.clone(), Faults::default()).await;
     let fake = start(other, Faults::default()).await;
-    let dir = tmp("fake");
+    let fixture = support::fixture("sites-fake");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(main.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     o.mirrors = vec![fake.url("a.bin")];
@@ -530,7 +535,8 @@ async fn breaking_mirror_is_dropped_and_download_finishes() {
         },
     )
     .await;
-    let dir = tmp("flaky");
+    let fixture = support::fixture("sites-flaky");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(main.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     o.connections = 4;
@@ -572,7 +578,8 @@ async fn quiet_connection_near_the_end_is_taken_over() {
         },
     )
     .await;
-    let dir = tmp("stall");
+    let fixture = support::fixture("sites-stall");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(lab.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     o.connections = 4;
@@ -610,7 +617,8 @@ async fn far_slower_connection_is_reopened() {
         },
     )
     .await;
-    let dir = tmp("slow");
+    let fixture = support::fixture("sites-slow");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(lab.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     o.connections = 4;
@@ -640,7 +648,8 @@ async fn retry_after_is_honoured() {
         },
     )
     .await;
-    let dir = tmp("retry");
+    let fixture = support::fixture("sites-retry");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(lab.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     let report = o.report.clone();
@@ -670,7 +679,8 @@ async fn too_long_retry_after_stops_at_once() {
         },
     )
     .await;
-    let dir = tmp("longwait");
+    let fixture = support::fixture("sites-longwait");
+    let dir = fixture.path().to_path_buf();
     let mut o = DownloadOptions::new(lab.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     let t = Instant::now();
@@ -700,7 +710,8 @@ async fn refusing_site_is_rested_before_the_next_download() {
         },
     )
     .await;
-    let dir = tmp("rest");
+    let fixture = support::fixture("sites-rest");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let a = m
@@ -758,7 +769,8 @@ async fn expired_link_waits_and_continues_from_a_verified_new_one() {
         },
     )
     .await;
-    let dir = tmp("expired");
+    let fixture = support::fixture("sites-expired");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -806,20 +818,33 @@ async fn changed_file_stops_resume_unless_only_mtime_differs_and_that_is_ignored
         ..Default::default()
     };
     let first = start(body.clone(), slow).await;
-    let dir = tmp("changed");
+    let fixture = support::fixture("sites-changed");
+    let dir = fixture.path().to_path_buf();
     let cancel = Arc::new(AtomicBool::new(false));
     let mut o = DownloadOptions::new(first.url("a.bin"), &dir);
     o.allow_insecure_http = true;
     o.connections = 2;
-    let c = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(800)).await;
-        c.store(true, Ordering::SeqCst);
-    });
-    assert!(matches!(
-        download::run(o, None, cancel).await,
-        Err(DownloadError::Paused)
-    ));
+    let (progress, mut observed) = tokio::sync::watch::channel(akis_core::Progress::default());
+    let pause_after_progress = async {
+        // İki doğrulama yoklaması da sunucunun gönderilen bayt sayacına girer.
+        // Kalan veri ve yoklamaların toplamını ölçmek için yeterince ilerle.
+        if observed
+            .wait_for(|p| p.downloaded >= size * 3 / 4)
+            .await
+            .is_ok()
+        {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    };
+    let (paused, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(
+            download::run(o, Some(progress), cancel.clone()),
+            pause_after_progress
+        )
+    })
+    .await
+    .expect("indirme ilerleyip duraklamalı");
+    assert!(matches!(paused, Err(DownloadError::Paused)));
 
     // Aynı içerik, yeni değişiklik tarihi (ör. sunucuya yeniden yüklenmiş).
     let touched = start(
@@ -853,7 +878,8 @@ async fn self_signed_certificate_is_refused_until_its_fingerprint_is_trusted() {
     let lab = start_tls(body.clone(), Faults::default()).await;
     let fp = sha(&lab.cert_der);
     let url = lab.url("a.bin");
-    let dir = tmp("cert");
+    let fixture = support::fixture("sites-cert");
+    let dir = fixture.path().to_path_buf();
 
     let o = DownloadOptions::new(url.clone(), &dir);
     let e = download::run(o, None, Arc::default()).await.unwrap_err();
@@ -892,7 +918,8 @@ async fn self_signed_certificate_is_refused_until_its_fingerprint_is_trusted() {
 async fn queued_downloads_wait_until_the_queue_starts() {
     let body = content(MB);
     let lab = start(body.clone(), Faults::default()).await;
-    let dir = tmp("queue");
+    let fixture = support::fixture("sites-queue");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -922,7 +949,8 @@ async fn stopped_download_takes_new_settings_when_it_goes_on() {
         },
     )
     .await;
-    let dir = tmp("settings");
+    let fixture = support::fixture("sites-settings");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -976,7 +1004,8 @@ async fn server_time_and_origin_mark_follow_preferences() {
         },
     )
     .await;
-    let dir = tmp("times");
+    let fixture = support::fixture("sites-times");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let get = async |m: &Arc<Manager>, rx: &mut Receiver<Event>, name: &str| {
@@ -1012,7 +1041,6 @@ async fn server_time_and_origin_mark_follow_preferences() {
         assert_eq!(meta.created().unwrap(), want);
         assert!(!has_quarantine(&b));
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(target_os = "macos")]
@@ -1041,7 +1069,8 @@ async fn endless_stream_is_stopped_and_kept() {
         },
     )
     .await;
-    let dir = tmp("endless");
+    let fixture = support::fixture("sites-endless");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -1097,18 +1126,18 @@ async fn endless_stream_is_stopped_and_kept() {
     assert!(m.pause(rec2.id));
     let paused = until(&mut rx, rec2.id, &[Status::Paused]).await;
     assert_eq!(paused.status, Status::Paused);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Aynı klasöre aynı anda başlayan, aynı adı alan (sunucu ad vermiyor: "indirme") üç farklı
 /// indirme ayrı geçici dosyaya yazar; üçü de kendi içeriğiyle, ayrı adla biter.
 #[tokio::test(flavor = "multi_thread")]
 async fn same_name_downloads_at_once_do_not_share_a_part_file() {
-    let dir = tmp("samename");
+    let fixture = support::fixture("sites-samename");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let mut labs = Vec::new();
-    let mut ids = Vec::new();
+    let mut pending = std::collections::HashSet::new();
     for i in 0..3u64 {
         let body = content(2 * MB + i * 4096);
         let lab = start(
@@ -1129,18 +1158,29 @@ async fn same_name_downloads_at_once_do_not_share_a_part_file() {
                 ..Default::default()
             })
             .unwrap();
-        ids.push(rec.id);
+        pending.insert(rec.id);
     }
-    let mut paths = Vec::new();
-    for id in ids {
-        let done = finished(&mut rx, id).await;
-        assert_eq!(done.status, Status::Done, "{:?}", done.error);
-        paths.push(done.path.unwrap());
-    }
+    let mut paths = tokio::time::timeout(Duration::from_secs(60), async {
+        let mut paths = Vec::new();
+        while !pending.is_empty() {
+            if let Event::Updated { record } = rx.recv().await.expect("indirme olayı")
+                && matches!(
+                    record.status,
+                    Status::Done | Status::Failed | Status::Paused
+                )
+                && pending.remove(&record.id)
+            {
+                assert_eq!(record.status, Status::Done, "{:?}", record.error);
+                paths.push(record.path.unwrap());
+            }
+        }
+        paths
+    })
+    .await
+    .expect("üç indirme de bitmeli");
     paths.sort();
     paths.dedup();
     assert_eq!(paths.len(), 3, "{paths:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Test için küçük ZIP: `(yol, içerik, deflate mi)`.
@@ -1205,7 +1245,8 @@ async fn zip_preview_lists_and_extracts_only_chosen_files() {
         ("../kacak.txt", b"dikkat", true),
     ]);
     let lab = start(zip.clone(), Faults::default()).await;
-    let dir = tmp("zip");
+    let fixture = support::fixture("sites-zip");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let url = lab.url("arsiv.zip");
 
@@ -1301,5 +1342,4 @@ async fn zip_preview_lists_and_extracts_only_chosen_files() {
     .await;
     let err = m.zip_list(&plain.url("a.zip")).await.unwrap_err();
     assert!(err.to_string().contains("aralık"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

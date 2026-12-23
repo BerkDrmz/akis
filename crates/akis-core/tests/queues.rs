@@ -16,12 +16,7 @@ use tokio::sync::broadcast::Receiver;
 
 const MB: u64 = 1 << 20;
 
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-queue-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 fn manager(dir: &Path) -> Arc<Manager> {
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.to_path_buf()).unwrap();
@@ -116,7 +111,8 @@ async fn queue_runs_in_order_and_never_more_than_its_limit() {
         },
     )
     .await;
-    let dir = tmp("limit");
+    let fixture = support::fixture("queues-limit");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let q = m.queues().unwrap();
     assert_eq!(q.len(), 2, "ana kuyruk ve senkronizasyon yerleşik");
@@ -139,7 +135,8 @@ async fn queue_runs_in_order_and_never_more_than_its_limit() {
 #[tokio::test(flavor = "multi_thread")]
 async fn reordered_queue_starts_in_the_new_order() {
     let lab = start(content(256 * 1024), Faults::default()).await;
-    let dir = tmp("order");
+    let fixture = support::fixture("queues-order");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     m.update_queue(MAIN_QUEUE, "Ana kuyruk", 1).unwrap();
     let ids: Vec<i64> = (0..4)
@@ -164,7 +161,8 @@ async fn stopped_queue_puts_its_downloads_back_and_goes_on_later() {
         },
     )
     .await;
-    let dir = tmp("stop");
+    let fixture = support::fixture("queues-stop");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     m.update_queue(MAIN_QUEUE, "Ana kuyruk", 2).unwrap();
     let ids: Vec<i64> = (0..3)
@@ -218,7 +216,8 @@ async fn stopped_queue_puts_its_downloads_back_and_goes_on_later() {
 #[tokio::test(flavor = "multi_thread")]
 async fn user_queue_can_be_created_moved_into_and_deleted() {
     let lab = start(content(256 * 1024), Faults::default()).await;
-    let dir = tmp("userq");
+    let fixture = support::fixture("queues-userq");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let q = m.create_queue("  Gece  ", 1).unwrap();
     assert_eq!(q.name, "Gece");
@@ -238,7 +237,8 @@ async fn user_queue_can_be_created_moved_into_and_deleted() {
 #[tokio::test(flavor = "multi_thread")]
 async fn duplicate_link_policies() {
     let lab = start(content(256 * 1024), Faults::default()).await;
-    let dir = tmp("dup");
+    let fixture = support::fixture("queues-dup");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let bin = fake_trash(&m, &dir, Duration::from_millis(100));
     let url = lab.url("ayni.bin");
@@ -299,7 +299,8 @@ async fn duplicate_link_policies() {
 #[tokio::test(flavor = "multi_thread")]
 async fn delete_can_be_undone_then_moves_the_file_to_the_trash() {
     let lab = start(content(256 * 1024), Faults::default()).await;
-    let dir = tmp("trash");
+    let fixture = support::fixture("queues-trash");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let bin = fake_trash(&m, &dir, Duration::from_millis(400));
     let a = done(&m, lab.url("sil.bin")).await;
@@ -343,7 +344,8 @@ async fn running_download_is_stopped_and_its_partial_removed_after_delete() {
         },
     )
     .await;
-    let dir = tmp("trash-running");
+    let fixture = support::fixture("queues-trash-running");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     fake_trash(&m, &dir, Duration::from_millis(300));
     let mut rx = m.subscribe();
@@ -374,7 +376,8 @@ async fn running_download_is_stopped_and_its_partial_removed_after_delete() {
 #[tokio::test(flavor = "multi_thread")]
 async fn categories_choose_the_folder() {
     let lab = start(content(64 * 1024), Faults::default()).await;
-    let dir = tmp("cat");
+    let fixture = support::fixture("queues-cat");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let zips = dir.join("arsivler");
     let mut cats = m.categories();
@@ -443,7 +446,8 @@ async fn queue_done(rx: &mut Receiver<Event>, q: i64) -> (usize, AfterQueue) {
 
 #[tokio::test]
 async fn scheduled_start_and_stop() {
-    let dir = tmp("sched");
+    let fixture = support::fixture("queues-sched");
+    let dir = fixture.path().to_path_buf();
     let lab = start(
         content(4 * MB),
         Faults {
@@ -513,7 +517,8 @@ async fn scheduled_start_and_stop() {
 
 #[tokio::test]
 async fn empty_queue_reports_nothing_launched() {
-    let dir = tmp("empty");
+    let fixture = support::fixture("queues-empty");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     m.start_queue(MAIN_QUEUE).unwrap();
@@ -523,7 +528,8 @@ async fn empty_queue_reports_nothing_launched() {
 
 #[tokio::test]
 async fn failed_file_is_retried_at_the_end_of_the_queue() {
-    let dir = tmp("retry");
+    let fixture = support::fixture("queues-retry");
+    let dir = fixture.path().to_path_buf();
     let lab = start(content(MB), Faults::default()).await;
     lab.revoke("kotu.bin");
     let m = manager(&dir);
@@ -577,7 +583,8 @@ async fn failed_file_is_retried_at_the_end_of_the_queue() {
 
 #[test]
 fn bad_schedule_is_refused() {
-    let dir = tmp("badsched");
+    let fixture = support::fixture("queues-badsched");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let err = m
         .set_queue_schedule(

@@ -11,12 +11,7 @@ use tokio::sync::broadcast::Receiver;
 
 const MB: u64 = 1 << 20;
 
-fn tmp(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-mgr-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 /// `id` için sonuç (çalışmıyor durumu) gelene kadar bekler.
 async fn settle(rx: &mut Receiver<Event>, id: i64) -> Record {
@@ -44,7 +39,8 @@ fn manager(dir: &std::path::Path, db: &std::path::Path) -> Arc<Manager> {
 async fn completed_download_is_recorded_with_history() {
     let body = content(4 * MB);
     let lab = start(body.clone(), Faults::default()).await;
-    let dir = tmp("done");
+    let fixture = support::fixture("manager-done");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir, &dir.join("akis.db"));
     let mut rx = m.subscribe();
     let rec = m
@@ -84,7 +80,8 @@ async fn pause_survives_restart_and_resumes_from_part_file() {
         },
     )
     .await;
-    let dir = tmp("restart");
+    let fixture = support::fixture("manager-restart");
+    let dir = fixture.path().to_path_buf();
     let db = dir.join("akis.db");
 
     let id = {
@@ -132,7 +129,8 @@ async fn pause_survives_restart_and_resumes_from_part_file() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn crash_leaves_running_record_paused_on_next_open() {
-    let dir = tmp("crash");
+    let fixture = support::fixture("manager-crash");
+    let dir = fixture.path().to_path_buf();
     let db = dir.join("akis.db");
     {
         let s = Store::open(&db).unwrap();
@@ -155,7 +153,8 @@ async fn crash_leaves_running_record_paused_on_next_open() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn failures_are_recorded_and_insecure_refused() {
-    let dir = tmp("fail");
+    let fixture = support::fixture("manager-fail");
+    let dir = fixture.path().to_path_buf();
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
     assert!(matches!(
         m.add(AddRequest {
@@ -194,7 +193,8 @@ async fn failures_are_recorded_and_insecure_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn second_process_does_not_pause_owners_downloads() {
-    let dir = tmp("owner");
+    let fixture = support::fixture("manager-owner");
+    let dir = fixture.path().to_path_buf();
     let db = dir.join("akis.db");
     let first = manager(&dir, &db);
     assert!(first.is_owner());
@@ -232,7 +232,8 @@ async fn second_process_does_not_pause_owners_downloads() {
 #[test]
 fn delete_confirmation_defaults_to_files_and_persists() {
     use akis_core::{ConfirmDelete, Preferences};
-    let dir = tmp("confirm");
+    let fixture = support::fixture("manager-confirm");
+    let dir = fixture.path().to_path_buf();
     let db = dir.join("akis.db");
     {
         let store = Store::open(&db).unwrap();
@@ -251,7 +252,6 @@ fn delete_confirmation_defaults_to_files_and_persists() {
     drop(m);
     let m = manager(&dir, &db);
     assert_eq!(m.preferences().confirm_delete, ConfirmDelete::Never);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// P03: dışa aktarılan metinde sır yok; başka bir kurulumda içe aktarınca ayarlar gelir, yerel
@@ -260,7 +260,8 @@ fn delete_confirmation_defaults_to_files_and_persists() {
 fn settings_round_trip_without_secrets() {
     use akis_core::{NetworkConfig, Preferences, Proxy, SiteRule};
     let fp = "ab".repeat(32);
-    let dir = tmp("settings");
+    let fixture = support::fixture("manager-settings");
+    let dir = fixture.path().to_path_buf();
     let a = manager(&dir, &dir.join("a.db"));
     a.set_preferences(Preferences {
         connections: 6,
@@ -373,5 +374,4 @@ fn settings_round_trip_without_secrets() {
     assert!(b.import_settings(&bad).is_err());
     assert_eq!(b.preferences().connections, 6);
     assert!(b.import_settings("merhaba").is_err());
-    let _ = std::fs::remove_dir_all(&dir);
 }

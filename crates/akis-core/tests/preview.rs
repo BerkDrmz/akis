@@ -1,7 +1,7 @@
 //! İndirilirken önizleme (MDM B07): sıralı indirme, kesintisiz başın kopyası, sürerken kipi
 //! değiştirme. Yerel test sunucusuyla.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -11,12 +11,7 @@ use akis_core::{AddRequest, DownloadSettings, Event, Manager, Record, Status, St
 use akis_lab::{Faults, content, start};
 use tokio::sync::broadcast::Receiver;
 
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-preview-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 fn manager(dir: &Path) -> Arc<Manager> {
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.to_path_buf()).unwrap();
@@ -69,7 +64,8 @@ async fn sequential_download_grows_a_playable_prefix() {
         },
     )
     .await;
-    let dir = tmp("seq");
+    let fixture = support::fixture("preview-seq");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -117,7 +113,8 @@ async fn switching_to_sequential_while_running_relaunches() {
         },
     )
     .await;
-    let dir = tmp("switch");
+    let fixture = support::fixture("preview-switch");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let mut rx = m.subscribe();
     let rec = m
@@ -144,7 +141,8 @@ async fn switching_to_sequential_while_running_relaunches() {
 #[tokio::test(flavor = "multi_thread")]
 async fn preview_needs_some_data_first() {
     let lab = start(content(100_000), Faults::default()).await;
-    let dir = tmp("early");
+    let fixture = support::fixture("preview-early");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let q = m
         .add(AddRequest {

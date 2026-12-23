@@ -10,12 +10,7 @@ use akis_core::{DownloadSettings, Manager, ManagerError, Preferences, Store};
 use akis_lab::{Faults, content, start, start_tls};
 use sha2::{Digest, Sha256};
 
-fn tmp(tag: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("akis-add-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+mod support;
 
 fn manager(dir: &std::path::Path) -> Arc<Manager> {
     let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.to_path_buf()).unwrap();
@@ -34,7 +29,8 @@ async fn inspect_reports_name_size_type_and_folder() {
         },
     )
     .await;
-    let dir = tmp("inspect");
+    let fixture = support::fixture("adding-inspect");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let i = m
         .inspect(&lab.url("dl?id=7"), DownloadSettings::default(), None)
@@ -85,7 +81,8 @@ async fn login_is_asked_saved_and_sent_only_to_its_site() {
         },
     )
     .await;
-    let dir = tmp("login");
+    let fixture = support::fixture("adding-login");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     m.trust_certificate("127.0.0.1", &hex::encode(Sha256::digest(&lab.cert_der)))
         .unwrap();
@@ -135,7 +132,8 @@ async fn login_is_asked_saved_and_sent_only_to_its_site() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn recent_lists_keep_twenty_newest_first() {
-    let dir = tmp("recent");
+    let fixture = support::fixture("adding-recent");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     for i in 0..25 {
         m.remember_recent(
@@ -164,7 +162,8 @@ async fn recent_lists_keep_twenty_newest_first() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn clipboard_keeps_only_file_links() {
-    let m = manager(&tmp("clip"));
+    let fixture = support::fixture("adding-clip");
+    let m = manager(fixture.path());
     let text = "bak: https://a.example/haber.html ve https://a.example/setup.dmg, https://a.example/ \
                 https://a.example/Film.MKV?x=1 https://a.example/arsiv.tar.gz";
     assert_eq!(
@@ -180,7 +179,8 @@ async fn clipboard_keeps_only_file_links() {
 #[tokio::test(flavor = "multi_thread")]
 async fn user_agent_follows_the_preference() {
     let lab = start(content(1000), Faults::default()).await;
-    let m = manager(&tmp("ua"));
+    let fixture = support::fixture("adding-ua");
+    let m = manager(fixture.path());
     let ua = |lab: &akis_lab::Lab| {
         lab.requests()
             .last()
@@ -222,7 +222,8 @@ async fn user_agent_follows_the_preference() {
 #[tokio::test(flavor = "multi_thread")]
 async fn list_import_export_and_bulk_add() {
     let lab = start(content(2000), Faults::default()).await;
-    let dir = tmp("bulk");
+    let fixture = support::fixture("adding-bulk");
+    let dir = fixture.path().to_path_buf();
     let m = manager(&dir);
     let ef2 = format!(
         "<\r\n{}\r\nreferer: https://site.example/\r\ncookie: oturum=1\r\nfilename: bir.bin\r\n>\r\n<\r\n{}\r\n>\r\n<\r\nmagnet:?xt=urn:btih:abc\r\n>\r\n",
@@ -266,7 +267,11 @@ async fn list_import_export_and_bulk_add() {
 
     // Düz metin listesinden ayıklama.
     let plain = akis_core::read_list(
-        format!("şunlar:\n{}\nve ftp://x.example/a magnet:?xt=urn:btih:abc", lab.url("3.bin")).as_bytes(),
+        format!(
+            "şunlar:\n{}\nve ftp://x.example/a magnet:?xt=urn:btih:abc",
+            lab.url("3.bin")
+        )
+        .as_bytes(),
     );
     assert_eq!(plain.entries.len(), 2, "ftp de alınır");
     assert_eq!(plain.unsupported.len(), 1);
@@ -281,7 +286,8 @@ fn column_layout_is_sanitized_and_persisted() {
         visible,
         width,
     };
-    let dir = tmp("columns");
+    let fixture = support::fixture("adding-columns");
+    let dir = fixture.path().to_path_buf();
     let store = Arc::new(Store::in_memory().unwrap());
     let m = Manager::new(store.clone(), dir.clone()).unwrap();
     m.set_preferences(Preferences {

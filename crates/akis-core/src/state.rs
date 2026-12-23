@@ -1207,8 +1207,8 @@ mod tests {
 
     #[test]
     fn portable_dir_is_found_next_to_the_program() {
-        let root = std::env::temp_dir().join(format!("akis-portable-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let fixture = crate::test_support::fixture("portable");
+        let root = fixture.path().to_path_buf();
         let mac = root.join("Akış.app/Contents/MacOS");
         std::fs::create_dir_all(&mac).unwrap();
         assert_eq!(portable_dir_for(&mac.join("akis-desktop")), None);
@@ -1224,7 +1224,6 @@ mod tests {
         );
         // Paketin içindeki klasör sayılmaz.
         assert_eq!(portable_dir_for(&root.join("baska/akis")), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn new(url: &str) -> NewDownload {
@@ -1238,8 +1237,8 @@ mod tests {
 
     #[test]
     fn pages_follow_the_full_list_order() {
-        let path = std::env::temp_dir().join(format!("akis-pages-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = crate::test_support::fixture("pages");
+        let path = fixture.path().join("veri.db");
         let s = Store::open(&path).unwrap();
         for i in 0..23 {
             s.insert(&new(&format!("https://a/{i}")), Status::Done)
@@ -1270,13 +1269,12 @@ mod tests {
         }
         assert_eq!(full.len(), 22);
         assert_eq!(paged, full);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn panel_lists_running_first_and_latest_settled() {
-        let path = std::env::temp_dir().join(format!("akis-panel-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = crate::test_support::fixture("panel");
+        let path = fixture.path().join("veri.db");
         let s = Store::open(&path).unwrap();
         let q = s.insert(&new("https://a/q"), Status::Queued).unwrap().id;
         let r = s.insert(&new("https://a/r"), Status::Running).unwrap().id;
@@ -1300,13 +1298,12 @@ mod tests {
         let settled: Vec<_> = s.settled(2).unwrap().into_iter().map(|r| r.id).collect();
         assert_eq!(settled, [d2, f]);
         assert!(!settled.contains(&d1));
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn migrates_and_reopens_without_reapplying() {
-        let path = std::env::temp_dir().join(format!("akis-store-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = crate::test_support::fixture("store");
+        let path = fixture.path().join("veri.db");
         {
             let s = Store::open(&path).unwrap();
             assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
@@ -1326,15 +1323,14 @@ mod tests {
 
     #[test]
     fn refuses_newer_schema() {
-        let path = std::env::temp_dir().join(format!("akis-store-new-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = crate::test_support::fixture("store-new");
+        let path = fixture.path().join("veri.db");
         {
             let c = Connection::open(&path).unwrap();
             c.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
                 .unwrap();
         }
         assert!(matches!(Store::open(&path), Err(StoreError::TooNew { .. })));
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -1461,8 +1457,8 @@ mod tests {
 
     #[test]
     fn old_schema_two_database_upgrades_in_place() {
-        let path = std::env::temp_dir().join(format!("akis-store-v2-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = crate::test_support::fixture("store-v2");
+        let path = fixture.path().join("veri.db");
         {
             let mut c = Connection::open(&path).unwrap();
             for (i, sql) in MIGRATIONS.iter().take(2).enumerate() {
@@ -1490,8 +1486,8 @@ mod tests {
 
     #[test]
     fn schema_three_upgrades_queued_items_into_the_main_queue() {
-        let path = std::env::temp_dir().join(format!("akis-store-v3-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = crate::test_support::fixture("store-v3");
+        let path = fixture.path().join("veri.db");
         {
             let mut c = Connection::open(&path).unwrap();
             for (i, sql) in MIGRATIONS.iter().take(3).enumerate() {
