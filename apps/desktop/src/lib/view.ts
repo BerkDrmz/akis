@@ -1,4 +1,4 @@
-import type { Queue, Record } from "@/lib/engine";
+import type { Queue, Record, Stage } from "@/lib/engine";
 import { formatBytes, formatEta } from "@/lib/utils";
 import { sortValue, type ColumnId, type Ctx } from "@/lib/columns";
 import { explanationOf } from "@/lib/explain";
@@ -8,6 +8,8 @@ import { locale, t } from "@/lib/i18n";
 export interface Item extends Record {
   bps: number;
   live: number;
+  /** Video işinin adımı (birleştirme, dönüştürme). */
+  stage?: Stage;
   /** BitTorrent isteğe bağlı canlı sütun verileri (B01). */
   up_bps?: number;
   peers?: number;
@@ -20,6 +22,7 @@ export const toItem = (r: Record, prev?: Item): Item =>
   Object.assign(r as Item, {
     bps: r.status === "running" ? (prev?.bps ?? 0) : 0,
     live: r.status === "running" ? (prev?.live ?? 0) : 0,
+    stage: r.status === "running" ? prev?.stage : undefined,
   });
 
 /** Kenar çubuğunda seçili düğüm (B04). */
@@ -115,8 +118,25 @@ export function statusText(it: Item): string {
   if (it.status === "queued") return it.error_code ? t("Yeniden denenecek", "Will retry") : isQuotaWait(it) ? t("Veri kotası doldu", "Data quota reached") : it.error ? t("Site dinleniyor", "Site cooling down") : it.downloaded ? `${t("Sırada", "Queued")} · ${sizeText}` : t("Sırada", "Queued");
   if (it.status === "paused") return `${it.error ? t("Yarıda kaldı", "Interrupted") : t("Duraklatıldı", "Paused")} · ${sizeText}`;
   if (it.status === "failed") return explanationOf(it.error_code)?.title ?? it.error ?? t("Hata", "Error");
-  return sizeText;
+  return busyText(it.stage) ?? sizeText;
 }
+
+/** Aktarım dışındaki adımın adı: yüzde ilerlemezken ne yapıldığı görünsün. */
+export function stageText(s: Stage): string {
+  switch (s) {
+    case "preparing":
+      return t("Hazırlanıyor…", "Preparing…");
+    case "merging":
+      return t("Birleştiriliyor…", "Joining…");
+    case "converting":
+      return t("Tamamlanıyor…", "Finishing…");
+    default:
+      return t("İndiriliyor", "Downloading");
+  }
+}
+
+/** Yüzdenin ilerlemediği adımda satırda görünecek yazı; düz aktarımda yok. */
+export const busyText = (s: Stage | undefined) => (s && s !== "downloading" ? stageText(s) : null);
 
 export const etaText = (it: Item) => (it.status === "running" ? formatEta(remaining(it)) : "");
 

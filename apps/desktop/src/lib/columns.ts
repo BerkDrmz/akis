@@ -84,6 +84,23 @@ export const toPrefs = (cols: Col[]): ColumnPref[] => cols.map((c) => ({ id: c.i
 /** Grid şablonu: ad sütunu boş yeri doldurur (en az kendi genişliği), diğerleri sabit. */
 export const gridTemplate = (cols: Col[]) => cols.map((c) => (c.id === "name" ? `minmax(${c.w}px,1fr)` : `${c.w}px`)).join(" ");
 
+/** Dar pencerede okunur kalan en küçük genişlikler. */
+const TIGHT: { [k in ColumnId]?: number } = { name: 160, status: 150, eta: 60, speed: 76 };
+
+/**
+ * Pencereye sığmayan listede sütunlar orantılı daralır; elle boyutlandırılanlar olduğu gibi
+ * kalır. Yine sığmazsa liste yana kayar.
+ */
+export function fitCols(cols: Col[], avail: number): Col[] {
+  const over = totalWidth(cols) - avail;
+  if (avail <= 0 || over <= 0) return cols;
+  const slack = (c: Col) => (c.w === DEF[c.id].width ? Math.max(0, c.w - (TIGHT[c.id] ?? c.w)) : 0);
+  const total = cols.reduce((n, c) => n + slack(c), 0);
+  if (total === 0) return cols;
+  const k = Math.min(1, over / total);
+  return cols.map((c) => ({ ...c, w: Math.floor(c.w - slack(c) * k) }));
+}
+
 export const totalWidth = (cols: Col[]) => cols.reduce((n, c) => n + c.w, 0);
 
 /** Geçen indirme süresi (ms): biten denemeler + sürenin şu ana kadarki kısmı. */

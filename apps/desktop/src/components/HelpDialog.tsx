@@ -18,7 +18,7 @@ const parsed: Partial<Record<HelpDoc, Guide>> = {};
 const getGuide = (doc: HelpDoc) => (parsed[doc] ??= parseGuide(SOURCES[doc]));
 
 /** Rehberdeki `akis:` eylemleri; `help-<konu>` sorun giderme rehberinin o konusunu açar. */
-export type HelpAction = "diagnose" | "logs" | "connections" | "network" | "general" | "clock" | "add" | "categories" | "throttle" | "queue" | `help-${string}`;
+export type HelpAction = "diagnose" | "logs" | "connections" | "network" | "general" | "clock" | "add" | "categories" | "throttle" | "queue" | "tools" | `help-${string}`;
 
 /** `onAction`: `akis:` eylemi ya da `#konu` (başında `#`). */
 function Text({ inl, onAction }: { inl: Inline[]; onAction: (a: string) => void }) {

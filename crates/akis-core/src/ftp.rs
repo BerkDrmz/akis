@@ -1056,6 +1056,7 @@ pub(crate) async fn run(
         connections: 0,
         name: Some(file_name.clone()),
         detail: Some(LiveDetail {
+            stage: None,
             resumable: resumable && size.is_some(),
             protocol: proto.clone(),
             done_ranges: resume.clone(),
@@ -1157,6 +1158,7 @@ pub(crate) async fn run(
                                 connections: active,
                                 name: Some(name.clone()),
                                 detail: Some(LiveDetail {
+                                    stage: None,
                                     resumable: true,
                                     protocol: protocol.clone(),
                                     done_ranges: ranges.clone(),
@@ -1270,6 +1272,7 @@ pub(crate) async fn run(
                         connections: 1,
                         name: Some(file_name.clone()),
                         detail: Some(LiveDetail {
+                            stage: None,
                             resumable: false,
                             protocol: proto.clone(),
                             done_ranges: if pos > 0 { vec![(0, pos)] } else { Vec::new() },
@@ -1331,6 +1334,7 @@ pub(crate) async fn run(
         connections: 0,
         name: Some(file_name),
         detail: Some(LiveDetail {
+            stage: None,
             resumable,
             protocol: proto,
             done_ranges: if size > 0 {

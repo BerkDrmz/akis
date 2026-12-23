@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CheckCircle2, Columns3, Clock, File, FileQuestion, Filter as FilterIcon, HatGlasses, Link2, Pause, ShieldAlert, TriangleAlert, ArrowDownToLine } from "lucide-react";
 import { ICONS } from "@/components/add/parts";
-import { cellText, DEF, gridTemplate, shortDir, totalWidth, type Col, type ColumnId, type Ctx } from "@/lib/columns";
+import { cellText, DEF, fitCols, gridTemplate, shortDir, totalWidth, type Col, type ColumnId, type Ctx } from "@/lib/columns";
 import { isActive, type Filters } from "@/lib/filters";
 import { displayName, statusText, type Item, type Sort } from "@/lib/view";
 import { dragOut } from "@/lib/drag";
@@ -120,6 +120,7 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
   const clickGuard = useRef(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
+  const [width, setWidth] = useState(0);
   const anchor = useRef<number | null>(null);
   const typed = useRef({ text: "", at: 0 });
   const [dropBefore, setDropBefore] = useState<number | null | undefined>(undefined);
@@ -127,7 +128,7 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const measure = () => setHeight(el.clientHeight);
+    const measure = () => (setHeight(el.clientHeight), setWidth(el.clientWidth));
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     measure();
@@ -292,7 +293,9 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
     e.preventDefault();
   }
 
-  const cols = (live ?? columns).filter((c) => c.visible);
+  // Sürüklerken gerçek genişlikler görünür.
+  const shown = (live ?? columns).filter((c) => c.visible);
+  const cols = live ? shown : fitCols(shown, width - PAD);
   const all = live ?? columns;
   const GRID = gridTemplate(cols);
   const minWidth = totalWidth(cols) + PAD;

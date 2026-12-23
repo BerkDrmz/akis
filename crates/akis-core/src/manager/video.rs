@@ -15,19 +15,24 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
-use super::tools::{ToolKind, ToolUseGuard, find_tool, safe_tool_command};
-use super::{Manager, ManagerError};
+use super::tools::{ToolKind, ToolUseGuard};
+use super::{Manager, ManagerError, video_run};
+use crate::download::DownloadError;
+use crate::explain::Code;
 
 pub const VIDEO_PREFS_KEY: &str = "video_prefs";
 pub const SITE_UA_MEMORY_KEY: &str = "video_site_ua";
 pub const SUBTITLE_WARN_THRESHOLD: usize = 20;
 pub const PLAYLIST_PAGE_SIZE: usize = 50;
+/// Çözümleme en çok bu kadar sürer; sonra durdurulup nedeni söylenir.
+const PROBE_LIMIT: Duration = Duration::from_secs(75);
 
 /// I13: Güncel tarayıcı UA listesi (yalnızca UA metni; TLS parmak izi taklidi yok §4.3).
 pub const ROTATING_USER_AGENTS: &[&str] = &[
@@ -42,27 +47,20 @@ pub const COOKIE_BROWSERS: &[&str] = &[
     "firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "whale", "safari",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoPreferences {
     pub default_audio_lang: Option<String>,
+    /// Dili kullanıcı seçti. Eski sürüm "tr"yi kendisi yazıyordu ve videoların yapay dublajını
+    /// seçtiriyordu; seçilmemişse özgün ses iner.
+    pub audio_lang_chosen: bool,
     pub prefer_compatible_h264: bool,
     pub cookie_browser: Option<String>,
     pub cookie_profile: Option<String>,
+    /// Son seçilen kalite (`best`, `1080`, `audio`); pencere onunla açılır.
+    pub quality: Option<String>,
     /// I13: UA listesinin son günlük doğrulama zamanı (unix sn).
     pub ua_verified_at: i64,
-}
-
-impl Default for VideoPreferences {
-    fn default() -> Self {
-        Self {
-            default_audio_lang: Some("tr".into()),
-            prefer_compatible_h264: false,
-            cookie_browser: None,
-            cookie_profile: None,
-            ua_verified_at: 0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +97,7 @@ pub struct VideoFormat {
     pub filesize_estimated: bool,
     pub language: Option<String>,
     pub tbr_kbps: Option<f64>,
+    pub audio_channels: Option<u32>,
     pub protocol: String,
     pub direct_url: Option<String>,
     pub compatible_h264_aac: bool,
@@ -167,6 +166,10 @@ pub struct PlaylistPage {
 pub struct VideoDownloadRequest {
     pub url: String,
     pub dir: Option<PathBuf>,
+    /// En çok bu yükseklik (1080 gibi); `format_id` verilmişse o geçerlidir.
+    pub max_height: Option<u32>,
+    /// "En uyumlu": H.264 + AAC varsa yalnızca o.
+    pub compatible: bool,
     pub format_id: Option<String>,
     pub audio_only: Option<AudioOutputFormat>,
     pub audio_lang: Option<String>,
@@ -214,10 +217,32 @@ pub fn looks_like_video_url(raw: &str) -> bool {
         "ted.com",
         "loom.com",
         "streamable.com",
+        "vk.com",
+        "ok.ru",
+        "bsky.app",
+        "threads.net",
+        "threads.com",
+        "9gag.com",
+        "coub.com",
+        "vidyard.com",
+        "wistia.com",
+        "puhutv.com",
+        "trtizle.com",
+        "ntv.com.tr",
+        "izlesene.com",
     ];
+    if is_stream_manifest(&u) {
+        return true;
+    }
     video_hosts
         .iter()
         .any(|h| host == *h || host.ends_with(&format!(".{h}")))
+}
+
+/// HLS/DASH akış listesi: dosya olarak indirilirse elde yalnızca küçük bir metin kalır.
+pub fn is_stream_manifest(u: &Url) -> bool {
+    let p = u.path().to_ascii_lowercase();
+    matches!(u.scheme(), "http" | "https") && (p.ends_with(".m3u8") || p.ends_with(".mpd"))
 }
 
 /// I14: Uzun video başlığını işletim sistemi yol sınırına (en fazla `max_bytes` UTF-8 bayt)
@@ -329,6 +354,28 @@ fn normalize_srt_timing_line(line: &str) -> String {
     format!("{} --> {}", pad(a), pad(b))
 }
 
+/// Kodeği bildirilmeyen ama yalnızca ses olan biçim (`resolution: "audio only"`).
+fn known_audio(f: &Value) -> bool {
+    f.get("vcodec").and_then(Value::as_str) == Some("none")
+        && f.get("resolution").and_then(Value::as_str) == Some("audio only")
+}
+
+/// Birden çok videolu gönderi (ör. X, Instagram) liste olarak gelir: ilk videosu alınır.
+/// İkinci değer yanıtın kendisinin tek video olduğudur.
+fn first_video(val: Value) -> (Value, bool) {
+    if val.get("_type").and_then(Value::as_str) != Some("playlist") {
+        return (val, true);
+    }
+    match val
+        .get("entries")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|e| e.is_object()))
+    {
+        Some(e) => (e.clone(), false),
+        None => (val, true),
+    }
+}
+
 /// `yt-dlp --dump-single-json` çıktısını `VideoInfo` modeline çözümler (I02, I03, I05, I06, I14).
 pub fn parse_ytdlp_json(
     val: &Value,
@@ -379,10 +426,12 @@ pub fn parse_ytdlp_json(
 
     let mut formats = Vec::new();
     let mut audio_languages = Vec::new();
+    let mut drm_formats = 0usize;
     if let Some(arr) = val.get("formats").and_then(|v| v.as_array()) {
         for f in arr {
             if f.get("has_drm").and_then(|v| v.as_bool()) == Some(true) {
-                drm_protected = true;
+                drm_formats += 1;
+                continue;
             }
             let Some(fid) = f.get("format_id").and_then(|v| v.as_str()) else {
                 continue;
@@ -402,7 +451,13 @@ pub fn parse_ytdlp_json(
                 .and_then(|v| v.as_str())
                 .filter(|&s| s != "none" && !s.is_empty())
                 .map(String::from);
-            let audio_only = vcodec.is_none() && acodec.is_some();
+            // YouTube'un önizleme kareleri (storyboard, `mhtml`) indirilebilir video değildir;
+            // listede kalırlarsa ilk sırada olduklarından yanlışlıkla seçiliyorlardı.
+            let none = |k: &str| f.get(k).and_then(Value::as_str) == Some("none");
+            if ext == "mhtml" || (none("vcodec") && none("acodec")) {
+                continue;
+            }
+            let audio_only = vcodec.is_none() && (acodec.is_some() || known_audio(f));
             let video_only = vcodec.is_some() && acodec.is_none();
             let dyn_range = f
                 .get("dynamic_range")
@@ -457,6 +512,10 @@ pub fn parse_ytdlp_json(
                 filesize_estimated,
                 language: lang,
                 tbr_kbps: tbr,
+                audio_channels: f
+                    .get("audio_channels")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as u32),
                 protocol: f
                     .get("protocol")
                     .and_then(|v| v.as_str())
@@ -468,6 +527,11 @@ pub fn parse_ytdlp_json(
                 video_only,
             });
         }
+    }
+
+    // Bazı siteler korumalı biçimlerin yanında açık olanları da verir.
+    if formats.is_empty() && drm_formats > 0 {
+        drm_protected = true;
     }
 
     // I05: Altyazılar (yükleyici + otomatik)
@@ -540,28 +604,6 @@ pub fn parse_ytdlp_json(
         chapters,
         used_ua,
     })
-}
-
-/// I02: "En uyumlu (H.264 + AAC)" veya seçili ses/kalite için `yt-dlp -f` seçicisi üretir.
-pub fn build_format_selector(req: &VideoDownloadRequest) -> String {
-    if req.audio_only.is_some() {
-        return match &req.audio_lang {
-            Some(lang) if !lang.trim().is_empty() => {
-                format!("bestaudio[language={lang}]/bestaudio/best")
-            }
-            _ => "bestaudio/best".into(),
-        };
-    }
-    if let Some(fid) = req.format_id.as_deref().filter(|s| !s.trim().is_empty()) {
-        if fid == "compatible_h264" {
-            return "bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[ext=mp4]/best".into();
-        }
-        if let Some(lang) = req.audio_lang.as_deref().filter(|s| !s.trim().is_empty()) {
-            return format!("{fid}+bestaudio[language={lang}]/{fid}+bestaudio/{fid}");
-        }
-        return format!("{fid}+bestaudio/{fid}");
-    }
-    "bestvideo+bestaudio/best".into()
 }
 
 /// I06: Kayıpsız anahtar kare bölümleme için FFmpeg argümanları üretir.
@@ -665,8 +707,10 @@ impl Manager {
     }
 
     /// I01, I12, I13, I14: `yt-dlp` ile video üst verisi sorgular.
-    /// - Site başına hatırlanan UA ile başlar; reddedilirse güncel UA listesini dener (I13).
-    /// - 403 alınırsa çerezsiz bir kez daha dener (I12). Çerezler asla günlüğe yazılmaz.
+    /// - Site başına hatırlanan tarayıcı kimliğiyle başlar; yalnızca site geri çevirirse (403)
+    ///   başka kimlik dener (I13). Kaldırılmış video, ağ sorunu gibi hatalarda hemen durur.
+    /// - Çerezle 403 alınırsa çerezsiz dener (I12). Çerezler asla günlüğe yazılmaz.
+    /// - Yeni bir çözümleme ya da `cancel_probe` süreni durdurur.
     pub async fn probe_video(
         &self,
         url: &str,
@@ -674,25 +718,19 @@ impl Manager {
         cookie_browser: Option<&str>,
         cookie_profile: Option<&str>,
     ) -> Result<VideoInfo, ManagerError> {
-        let tools_cfg = self.tools_config();
-        let mdir = self.tools_managed_dir();
-        let (ytdlp, _) = find_tool(ToolKind::YtDlp, &tools_cfg, Some(&mdir)).ok_or_else(|| {
-            ManagerError::Refused(
-                "yt-dlp bulunamadı; Ayarlar veya İlk Kurulum'dan yt-dlp yolunu seçin.".into(),
-            )
-        })?;
+        let tools = self
+            .video_tools()
+            .ok_or_else(|| ManagerError::Refused(video_run::NO_YTDLP.into()))?;
         let host = Url::parse(url.trim())
             .ok()
             .and_then(|u| u.host_str().map(|s| s.to_ascii_lowercase()))
             .unwrap_or_default();
-
-        // Aday UA sırası: önce bu site için işe yaramış olan, sonra güncel liste (I13).
-        let mut uas: Vec<Option<String>> = Vec::new();
-        if let Some(saved) = self.site_ua_map().get(&host) {
-            uas.push(Some(saved.clone()));
+        let saved = self.site_ua_map().get(&host).cloned();
+        let mut uas: Vec<Option<String>> = vec![saved.clone()];
+        if saved.is_some() {
+            uas.push(None);
         }
-        uas.push(None);
-        for &ua in ROTATING_USER_AGENTS {
+        for &ua in ROTATING_USER_AGENTS.iter().take(2) {
             if !uas.iter().any(|x| x.as_deref() == Some(ua)) {
                 uas.push(Some(ua.to_string()));
             }
@@ -701,70 +739,84 @@ impl Manager {
         let url_owned = url.trim().to_string();
         let default_dir = self.default_dir();
         let cookie_hdr = cookie_header.map(String::from);
-        let cookie_br = cookie_browser.map(String::from);
+        let cookie_br = cookie_browser
+            .filter(|b| !b.trim().is_empty())
+            .map(String::from);
         let cookie_pr = cookie_profile.map(String::from);
-        let ytdlp_cfg = tools_cfg.yt_dlp_config_path.clone();
+        let network = self.network().config().clone();
+        let turn = self.probe_turn.clone();
+        let mine = turn.fetch_add(1, Ordering::SeqCst) + 1;
 
-        let (info, winning_ua) =
-            tokio::task::spawn_blocking(move || -> Result<(VideoInfo, Option<String>), String> {
+        let (info, winning_ua) = tokio::task::spawn_blocking(
+            move || -> Result<(VideoInfo, Option<String>), DownloadError> {
                 let _guard = ToolUseGuard::acquire(ToolKind::YtDlp);
-                let mut last_err = String::new();
-                let mut try_cookies = true;
-
-                for ua in uas {
-                    let mut cmd = safe_tool_command(&ytdlp, &default_dir);
-                    cmd.args(["--dump-single-json", "--no-playlist", "--no-warnings"]);
-                    if let Some(ref cfg_file) = ytdlp_cfg
-                        && Path::new(cfg_file).is_file()
-                    {
-                        cmd.arg("--config-locations").arg(cfg_file);
-                    }
-                    if let Some(ref u) = ua {
+                let has_cookies = cookie_br.is_some() || cookie_hdr.is_some();
+                let mut with_cookies = has_cookies;
+                let mut queue = std::collections::VecDeque::from(uas);
+                let mut last = DownloadError::Paused;
+                while let Some(ua) = queue.pop_front() {
+                    let mut cmd = video_run::base_command(
+                        &tools,
+                        &std::env::temp_dir(),
+                        &network,
+                        cookie_br.as_deref().filter(|_| with_cookies),
+                        cookie_pr.as_deref(),
+                        cookie_hdr.as_deref().filter(|_| with_cookies),
+                    );
+                    cmd.args([
+                        "--dump-single-json",
+                        "--no-playlist",
+                        "--playlist-items",
+                        "1",
+                        "--no-warnings",
+                    ]);
+                    if let Some(u) = &ua {
                         cmd.arg("--user-agent").arg(u);
                     }
-                    if try_cookies {
-                        if let Some(ref br) = cookie_br
-                            && COOKIE_BROWSERS.contains(&br.as_str())
-                        {
-                            let spec = match &cookie_pr {
-                                Some(p) if !p.trim().is_empty() => format!("{br}:{}", p.trim()),
-                                _ => br.clone(),
-                            };
-                            cmd.arg("--cookies-from-browser").arg(spec);
-                        } else if let Some(ref ch) = cookie_hdr
-                            && !ch.trim().is_empty()
-                        {
-                            cmd.arg("--add-header")
-                                .arg(format!("Cookie: {}", ch.trim()));
-                        }
-                    }
                     cmd.arg("--").arg(&url_owned);
-
-                    let out = cmd
-                        .output()
-                        .map_err(|e| format!("yt-dlp çalıştırılamadı: {e}"))?;
-                    if out.status.success() {
-                        let val: Value = serde_json::from_slice(&out.stdout)
-                            .map_err(|e| format!("yt-dlp JSON ayrıştırılamadı: {e}"))?;
-                        let info = parse_ytdlp_json(&val, &default_dir, ua.clone())?;
+                    let mut json = String::new();
+                    let run = video_run::run_tool(
+                        cmd,
+                        &|| turn.load(Ordering::SeqCst) != mine,
+                        Some(PROBE_LIMIT),
+                        &mut |line| {
+                            if line.starts_with('{') {
+                                json = line.to_string();
+                            }
+                            false
+                        },
+                    )?;
+                    if run.ok {
+                        let val: Value = serde_json::from_str(&json).map_err(|_| {
+                            DownloadError::Unreachable(
+                                Code::VideoFailed,
+                                "yt-dlp'nin yanıtı okunamadı.".into(),
+                            )
+                        })?;
+                        let (val, single) = first_video(val);
+                        let info = parse_ytdlp_json(&val, &default_dir, ua.clone())
+                            .map_err(|e| DownloadError::Unreachable(Code::VideoFailed, e))?;
+                        if single && !with_cookies {
+                            video_run::remember_info(&url_owned, json.as_bytes());
+                        }
                         return Ok((info, ua));
                     }
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    // I12: 403 alınırsa çerezsiz bir kez daha dene!
-                    if try_cookies && stderr.contains("403") {
-                        try_cookies = false;
+                    last = video_run::classify(&run.stderr, tools.ffmpeg.is_some());
+                    if !run.stderr.contains("403") {
+                        break;
                     }
-                    last_err = stderr;
+                    // I12: çerezle geri çevrildiyse aynı kimlikle bir de çerezsiz.
+                    if with_cookies {
+                        with_cookies = false;
+                        queue.push_front(ua);
+                    }
                 }
-                Err(if last_err.is_empty() {
-                    "Video bilgisi alınamadı.".into()
-                } else {
-                    last_err
-                })
-            })
-            .await
-            .map_err(|e| ManagerError::Refused(e.to_string()))?
-            .map_err(ManagerError::Refused)?;
+                Err(last)
+            },
+        )
+        .await
+        .map_err(|e| ManagerError::Refused(e.to_string()))?
+        .map_err(ManagerError::Download)?;
 
         if let Some(ua) = winning_ua
             && !host.is_empty()
@@ -774,6 +826,37 @@ impl Manager {
         Ok(info)
     }
 
+    /// Süren çözümlemeyi durdurur (pencere kapandı).
+    pub fn cancel_probe(&self) {
+        self.probe_turn.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Video kapağını `data:` adresi olarak getirir (en çok 3 MB).
+    pub async fn video_thumbnail(&self, url: &str) -> Option<String> {
+        use std::fmt::Write as _;
+        let u = Url::parse(url).ok().filter(|u| u.scheme() == "https")?;
+        let client = self.network().client_with(false, &[], None).ok()?;
+        let body = super::tools::fetch_limited(&client, u, 3 * 1024 * 1024)
+            .await
+            .ok()?;
+        let mime = match body.as_slice() {
+            [0xFF, 0xD8, ..] => "image/jpeg",
+            [0x89, b'P', b'N', b'G', ..] => "image/png",
+            b if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" => "image/webp",
+            _ => return None,
+        };
+        let mut out = String::with_capacity(body.len() * 3 + 32);
+        let _ = write!(out, "data:{mime},");
+        for b in &body {
+            if b.is_ascii_alphanumeric() {
+                out.push(*b as char);
+            } else {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+        Some(out)
+    }
+
     /// I08: Oynatma listesi / kanalı 50'şerli sayfalar halinde listeler.
     pub async fn probe_playlist(
         &self,
@@ -781,37 +864,50 @@ impl Manager {
         start_index: usize,
         page_size: usize,
     ) -> Result<PlaylistPage, ManagerError> {
-        let tools_cfg = self.tools_config();
-        let mdir = self.tools_managed_dir();
-        let (ytdlp, _) = find_tool(ToolKind::YtDlp, &tools_cfg, Some(&mdir))
-            .ok_or_else(|| ManagerError::Refused("yt-dlp bulunamadı.".into()))?;
+        let tools = self
+            .video_tools()
+            .ok_or_else(|| ManagerError::Refused(video_run::NO_YTDLP.into()))?;
+        let network = self.network().config().clone();
         let start = start_index.max(1);
         let size = page_size.clamp(1, PLAYLIST_PAGE_SIZE);
         let end = start + size - 1;
         let url_owned = url.trim().to_string();
-        let work_dir = self.default_dir();
+        let work_dir = std::env::temp_dir();
+        let turn = self.probe_turn.clone();
+        let mine = turn.fetch_add(1, Ordering::SeqCst) + 1;
 
-        tokio::task::spawn_blocking(move || -> Result<PlaylistPage, String> {
+        tokio::task::spawn_blocking(move || -> Result<PlaylistPage, DownloadError> {
             let _guard = ToolUseGuard::acquire(ToolKind::YtDlp);
-            let out = safe_tool_command(&ytdlp, &work_dir)
-                .args([
-                    "--dump-single-json",
-                    "--flat-playlist",
-                    "--no-warnings",
-                    "--playlist-start",
-                    &start.to_string(),
-                    "--playlist-end",
-                    &end.to_string(),
-                    "--",
-                    &url_owned,
-                ])
-                .output()
-                .map_err(|e| format!("yt-dlp çalıştırılamadı: {e}"))?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            let mut cmd = video_run::base_command(&tools, &work_dir, &network, None, None, None);
+            cmd.args([
+                "--dump-single-json",
+                "--flat-playlist",
+                "--no-warnings",
+                "--playlist-start",
+                &start.to_string(),
+                "--playlist-end",
+                &end.to_string(),
+                "--",
+                &url_owned,
+            ]);
+            let mut json = String::new();
+            let run = video_run::run_tool(
+                cmd,
+                &|| turn.load(Ordering::SeqCst) != mine,
+                Some(PROBE_LIMIT),
+                &mut |line| {
+                    if line.starts_with('{') {
+                        json = line.to_string();
+                    }
+                    false
+                },
+            )?;
+            if !run.ok {
+                return Err(video_run::classify(&run.stderr, tools.ffmpeg.is_some()));
             }
-            let val: Value =
-                serde_json::from_slice(&out.stdout).map_err(|e| format!("JSON hatası: {e}"))?;
+            let val: Value = serde_json::from_str(&json).map_err(|_| {
+                DownloadError::Unreachable(Code::VideoFailed, "yt-dlp'nin yanıtı okunamadı.".into())
+            })?;
             let title = val
                 .get("title")
                 .and_then(|v| v.as_str())
@@ -861,127 +957,7 @@ impl Manager {
         })
         .await
         .map_err(|e| ManagerError::Refused(e.to_string()))?
-        .map_err(ManagerError::Refused)
-    }
-
-    /// I02–I07, I14: Video/ses indirmeyi yt-dlp + FFmpeg (veya DRM ise ret) üzerinden çalıştırır.
-    pub async fn download_video(&self, req: VideoDownloadRequest) -> Result<PathBuf, ManagerError> {
-        let info = self
-            .probe_video(
-                &req.url,
-                req.cookies_header.as_deref(),
-                req.cookie_browser.as_deref(),
-                req.cookie_profile.as_deref(),
-            )
-            .await?;
-        if info.drm_protected {
-            return Err(ManagerError::Refused(
-                "Bu içerik DRM ile korumalı; Akış korumalı içerikleri indirmez (I14).".into(),
-            ));
-        }
-
-        let tools_cfg = self.tools_config();
-        let mdir = self.tools_managed_dir();
-        let (ytdlp, _) = find_tool(ToolKind::YtDlp, &tools_cfg, Some(&mdir))
-            .ok_or_else(|| ManagerError::Refused("yt-dlp bulunamadı.".into()))?;
-        let ffmpeg = find_tool(ToolKind::Ffmpeg, &tools_cfg, Some(&mdir)).map(|(p, _)| p);
-        let dir = req.dir.clone().unwrap_or_else(|| self.default_dir());
-        let _ = fs::create_dir_all(&dir);
-
-        let ext = match req.audio_only {
-            Some(
-                AudioOutputFormat::Mp3Vbr
-                | AudioOutputFormat::Mp3_320
-                | AudioOutputFormat::Mp3_256
-                | AudioOutputFormat::Mp3_192
-                | AudioOutputFormat::Mp3_128,
-            ) => "mp3",
-            Some(AudioOutputFormat::OpusCopy) => "opus",
-            Some(AudioOutputFormat::Flac) => "flac",
-            Some(AudioOutputFormat::Original) => "m4a",
-            None => "mp4",
-        };
-        let mut base = shorten_title_for_path(&info.title, &dir, ext);
-        if let (Some(s), Some(e)) = (req.clip_start_secs, req.clip_end_secs) {
-            base.push_str(&clip_filename_suffix(s, e));
-        }
-        let template = dir.join(format!("{base}.%(ext)s"));
-        let selector = build_format_selector(&req);
-
-        tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
-            let _g = ToolUseGuard::acquire(ToolKind::YtDlp);
-            let mut cmd = safe_tool_command(&ytdlp, &dir);
-            cmd.args(["--no-playlist", "-f", &selector, "-o"])
-                .arg(&template);
-            if let Some(ff) = &ffmpeg {
-                cmd.arg("--ffmpeg-location").arg(ff);
-            }
-            if let Some(fmt) = req.audio_only {
-                cmd.arg("-x");
-                match fmt {
-                    AudioOutputFormat::Original => {}
-                    AudioOutputFormat::Mp3Vbr => {
-                        cmd.args(["--audio-format", "mp3", "--audio-quality", "0"]);
-                    }
-                    AudioOutputFormat::Mp3_320 => {
-                        cmd.args(["--audio-format", "mp3", "--audio-quality", "320K"]);
-                    }
-                    AudioOutputFormat::Mp3_256 => {
-                        cmd.args(["--audio-format", "mp3", "--audio-quality", "256K"]);
-                    }
-                    AudioOutputFormat::Mp3_192 => {
-                        cmd.args(["--audio-format", "mp3", "--audio-quality", "192K"]);
-                    }
-                    AudioOutputFormat::Mp3_128 => {
-                        cmd.args(["--audio-format", "mp3", "--audio-quality", "128K"]);
-                    }
-                    AudioOutputFormat::OpusCopy => {
-                        cmd.args(["--audio-format", "opus"]);
-                    }
-                    AudioOutputFormat::Flac => {
-                        cmd.args(["--audio-format", "flac"]);
-                    }
-                }
-            }
-            if req.embed_thumbnail {
-                cmd.arg("--embed-thumbnail");
-            }
-            if !req.subtitle_langs.is_empty() {
-                cmd.args([
-                    "--write-subs",
-                    "--write-auto-subs",
-                    "--convert-subs",
-                    "srt",
-                    "--sub-langs",
-                ]);
-                cmd.arg(req.subtitle_langs.join(","));
-                if req.embed_subtitles {
-                    cmd.arg("--embed-subs");
-                }
-            }
-            if req.embed_chapters {
-                cmd.arg("--embed-chapters");
-            }
-            if req.split_chapters {
-                cmd.arg("--split-chapters");
-            }
-            if let (Some(s), Some(e)) = (req.clip_start_secs, req.clip_end_secs) {
-                cmd.arg("--download-sections")
-                    .arg(format!("*{s:.2}-{e:.2}"));
-                if req.clip_mode == Some(ClipMode::ExactReencode) {
-                    cmd.arg("--force-keyframes-at-cuts");
-                }
-            }
-            cmd.arg("--").arg(&req.url);
-            let out = cmd.output().map_err(|e| format!("yt-dlp hatası: {e}"))?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-            }
-            Ok(dir.join(format!("{base}.{ext}")))
-        })
-        .await
-        .map_err(|e| ManagerError::Refused(e.to_string()))?
-        .map_err(ManagerError::Refused)
+        .map_err(ManagerError::Download)
     }
 
     /// §13 #23: Video veya ses indirmeden yalnızca seçilen altyazıları indirip SRT'ye çevirir.
@@ -991,10 +967,10 @@ impl Manager {
         langs: &[String],
         dir: Option<PathBuf>,
     ) -> Result<PathBuf, ManagerError> {
-        let tools_cfg = self.tools_config();
-        let mdir = self.tools_managed_dir();
-        let (ytdlp, _) = find_tool(ToolKind::YtDlp, &tools_cfg, Some(&mdir))
-            .ok_or_else(|| ManagerError::Refused("yt-dlp bulunamadı.".into()))?;
+        let tools = self
+            .video_tools()
+            .ok_or_else(|| ManagerError::Refused(video_run::NO_YTDLP.into()))?;
+        let network = self.network().config().clone();
         let out_dir = dir.unwrap_or_else(|| self.default_dir());
         let _ = fs::create_dir_all(&out_dir);
         let url_owned = url.trim().to_string();
@@ -1004,33 +980,31 @@ impl Manager {
             langs.join(",")
         };
         let template = out_dir.join("%(title).120s.%(ext)s");
-        tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+        tokio::task::spawn_blocking(move || -> Result<PathBuf, DownloadError> {
             let _g = ToolUseGuard::acquire(ToolKind::YtDlp);
-            let out = safe_tool_command(&ytdlp, &out_dir)
-                .args([
-                    "--skip-download",
-                    "--no-playlist",
-                    "--write-subs",
-                    "--write-auto-subs",
-                    "--convert-subs",
-                    "srt",
-                    "--sub-langs",
-                    &lang_arg,
-                    "-o",
-                ])
-                .arg(&template)
-                .arg("--")
-                .arg(&url_owned)
-                .output()
-                .map_err(|e| format!("yt-dlp hatası: {e}"))?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            let mut cmd = video_run::base_command(&tools, &out_dir, &network, None, None, None);
+            cmd.args([
+                "--skip-download",
+                "--no-playlist",
+                "--write-subs",
+                "--write-auto-subs",
+                "--sub-langs",
+                &lang_arg,
+            ]);
+            // SRT'ye çeviren FFmpeg'dir; yoksa altyazı geldiği biçimde (VTT) kalır.
+            if tools.ffmpeg.is_some() {
+                cmd.args(["--convert-subs", "srt"]);
+            }
+            cmd.arg("-o").arg(&template).arg("--").arg(&url_owned);
+            let run = video_run::run_tool(cmd, &|| false, Some(PROBE_LIMIT * 3), &mut |_| false)?;
+            if !run.ok {
+                return Err(video_run::classify(&run.stderr, tools.ffmpeg.is_some()));
             }
             Ok(out_dir)
         })
         .await
         .map_err(|e| ManagerError::Refused(e.to_string()))?
-        .map_err(ManagerError::Refused)
+        .map_err(ManagerError::Download)
     }
 }
 

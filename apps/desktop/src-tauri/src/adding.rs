@@ -134,7 +134,7 @@ impl From<ManagerError> for InspectError {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn check_target(
     m: State<'_, Mgr>,
     dir: PathBuf,
@@ -386,7 +386,7 @@ fn list_extensions(m: &akis_core::Manager) -> Vec<String> {
 }
 
 /// Dosya seçici ile pencereye bırakma aynı uzantıları kabul etsin diye arayüze verilir.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_file_extensions(m: State<'_, Mgr>) -> Vec<String> {
     list_extensions(&m)
 }
@@ -413,7 +413,7 @@ pub async fn import_list(
 }
 
 /// Pencereye bırakılan dosyayı okur.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_list_file(
     app: AppHandle,
     m: State<'_, Mgr>,

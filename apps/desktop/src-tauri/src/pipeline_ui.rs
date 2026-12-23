@@ -195,7 +195,7 @@ pub async fn pipeline_dry_run(
     Ok(m.run_pipeline_for_record(&rec, true, None).await)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn integrity_find_duplicates(
     m: State<'_, Mgr>,
     id: DownloadId,
@@ -235,7 +235,7 @@ pub async fn integrity_verify_sidecar(
         .map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stats_summary(m: State<'_, Mgr>, window: StatsWindow) -> Result<StatsSummary, String> {
     m.stats_summary(window).map_err(err)
 }
@@ -475,7 +475,7 @@ pub async fn import_manager_file(
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_status(m: State<'_, Mgr>) -> SyncStatus {
     m.sync_status()
 }
@@ -596,7 +596,7 @@ pub fn quota_status(m: State<'_, Mgr>) -> QuotaStatus {
     m.quota_status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn network_detect_system_proxy() -> SystemProxyInfo {
     detect_system_proxy()
 }
@@ -747,7 +747,7 @@ pub fn power_plan_wake(unix_secs: i64) -> Result<akis_core::power::WakeScheduleP
     akis_core::power::plan_wake_schedule(unix_secs)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn power_list_wakes() -> Vec<String> {
     akis_core::power::list_scheduled_wakes()
 }

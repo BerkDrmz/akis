@@ -121,7 +121,8 @@ fn default_download_dir(app: AppHandle) -> PathBuf {
     downloads_dir(&app)
 }
 
-#[tauri::command]
+// `async`: her biten dosyanın yerinde durup durmadığına bakar; uyuyan bir diskte bu sürer.
+#[tauri::command(async)]
 fn list_downloads(
     m: State<'_, Mgr>,
     after: Option<(i64, i64)>,
@@ -1003,6 +1004,7 @@ fn main() {
             automation::automation_list_scoped_tokens,
             automation::automation_issue_scoped_token,
             automation::automation_revoke_scoped_token,
+            video_ui::tools_present,
             video_ui::tools_inspect,
             video_ui::tools_config_get,
             video_ui::tools_config_set,
@@ -1017,7 +1019,9 @@ fn main() {
             video_ui::video_clip_estimate,
             video_ui::video_probe,
             video_ui::video_probe_playlist,
-            video_ui::video_download,
+            video_ui::video_probe_cancel,
+            video_ui::video_thumbnail,
+            video_ui::video_add,
             video_ui::video_download_hls,
             video_ui::video_live_list,
             video_ui::video_live_start,

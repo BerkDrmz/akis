@@ -57,6 +57,7 @@ pub mod torrent_watch;
 mod transfer;
 mod trash;
 pub mod video;
+pub mod video_run;
 pub mod wasm_vm;
 pub mod zsync;
 
@@ -436,6 +437,8 @@ pub struct Manager {
     quota_meter: Arc<throttle::QuotaMeter>,
     /// BitTorrent motoru (K01–K08).
     bt: bt_engine::BtEngine,
+    /// Son video çözümlemesinin sırası; sayı ilerleyince süren çözümleme durur.
+    probe_turn: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Manager {
@@ -537,6 +540,7 @@ impl Manager {
             limiters: Mutex::default(),
             quota_meter: Arc::default(),
             bt: bt_engine::BtEngine::default(),
+            probe_turn: Arc::default(),
         });
         if owns {
             me.purge_deleted(i64::MAX);
@@ -700,6 +704,7 @@ impl Manager {
         let name = rec.name.as_deref()?;
         let done_ranges = download::saved_ranges(&rec.dir, name)?;
         Some(download::LiveDetail {
+            stage: None,
             resumable: true,
             protocol: String::new(),
             done_ranges,
@@ -879,6 +884,13 @@ impl Manager {
         if req.connections.is_some() {
             settings.connections = req.connections;
         }
+        // Video sayfası dosya değildir: düz indirilirse elde yalnızca web sayfası kalır.
+        if settings.video.is_none() && video_run::is_video_page(&url) {
+            settings.video = Some(video_run::VideoSpec {
+                max_height: Some(1080),
+                ..Default::default()
+            });
+        }
         settings.validate()?;
         let prefs = self.preferences();
         let mut name = req.name.as_deref().and_then(crate::name::sanitize);
@@ -1041,6 +1053,10 @@ impl Manager {
         settings.validate()?;
         if rec.settings.private {
             settings.private = true;
+        }
+        // Bağlantı ayarları penceresi video seçimlerini taşımaz; kaybolmasın.
+        if settings.video.is_none() {
+            settings.video = rec.settings.video.clone();
         }
         let transient_cookies = if settings.private {
             settings.strip_cookies()
@@ -1407,7 +1423,13 @@ impl Manager {
                 })
             };
             let report = opts.report.clone();
-            let result = download::run(opts, Some(tx), cancel).await;
+            let result = match &rec.settings.video {
+                Some(spec) => {
+                    let net = opts.network.config().clone();
+                    me.run_video(&rec, spec, net, init_bps, tx, cancel).await
+                }
+                None => download::run(opts, Some(tx), cancel).await,
+            };
             // `tx` run ile düştü; son ilerleme sonuçtan önce işlenir.
             let mut progressed = had_progress;
             if let Ok(Some(p)) = fwd.await {
@@ -1661,6 +1683,10 @@ impl Manager {
 }
 
 fn delete_partial(rec: &Record) {
+    if rec.settings.video.is_some() {
+        let _ = std::fs::remove_dir_all(video_run::work_dir(&rec.dir, rec.id));
+        return;
+    }
     if let Some(name) = &rec.name {
         let part = rec.dir.join(format!("{name}{PART_SUFFIX}"));
         let _ = std::fs::remove_file(part.with_extension("part.json"));

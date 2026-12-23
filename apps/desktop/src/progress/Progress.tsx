@@ -16,7 +16,7 @@ import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain"
 import { throttleApi, type QuotaStatus, type ThrottleConfig } from "@/lib/engineExtra";
 import { plural, t } from "@/lib/i18n";
 import { cn, formatBytes, formatEta, formatSpeed, mbpsInput, parseMbps } from "@/lib/utils";
-import { canKeep, canPause, canResume, displayName, hostOf, isQuotaWait, toItem } from "@/lib/view";
+import { busyText, canKeep, canPause, canResume, displayName, hostOf, isQuotaWait, toItem } from "@/lib/view";
 
 function protocolLabel(proto: string): string {
   switch (proto.toLowerCase()) {
@@ -185,7 +185,7 @@ export function Progress() {
   const statusPill = (() => {
     switch (record.status) {
       case "running":
-        return { text: t("İniyor", "Downloading"), cls: "bg-primary/12 text-primary" };
+        return { text: busyText(detail?.stage) ?? t("İniyor", "Downloading"), cls: "bg-primary/12 text-primary" };
       case "paused":
         return { text: t("Duraklatıldı", "Paused"), cls: "bg-muted text-muted-foreground" };
       case "queued":
@@ -263,7 +263,7 @@ export function Progress() {
               {hostOf(record.url)}
             </span>
             {details && detail?.protocol && (
-              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-10 text-foreground/80">
+              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-10h text-foreground/80">
                 {protocolLabel(detail.protocol)}
               </span>
             )}
@@ -294,7 +294,7 @@ export function Progress() {
       {/* Özet ölçütler + Sunucu konumu (C03) */}
       <section className={cn("grid grid-cols-3 gap-2 border-b border-border bg-muted/20 px-4 py-2.5", details && "grid-cols-2 sm:grid-cols-4")}>
         <div className="min-w-0">
-          <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("İnen", "Downloaded")}</p>
+          <p className="text-10h tracking-wide text-muted-foreground uppercase">{t("İnen", "Downloaded")}</p>
           <p className="truncate text-xs font-medium tabular-nums">
             {formatBytes(record.downloaded)}
             {total ? ` / ${formatBytes(total)}` : ""}
@@ -306,7 +306,7 @@ export function Progress() {
           )}
         </div>
         <div className="min-w-0">
-          <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("Hız", "Speed")}</p>
+          <p className="text-10h tracking-wide text-muted-foreground uppercase">{t("Hız", "Speed")}</p>
           <p className="truncate text-xs font-medium tabular-nums">{speedText(bps)}</p>
           <p className="text-11 text-muted-foreground tabular-nums">
             {!details ? null : running
@@ -315,7 +315,7 @@ export function Progress() {
           </p>
         </div>
         <div className="min-w-0">
-          <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("Kalan süre", "Time left")}</p>
+          <p className="text-10h tracking-wide text-muted-foreground uppercase">{t("Kalan süre", "Time left")}</p>
           <p className="truncate text-xs font-medium tabular-nums">{eta}</p>
           <p className="truncate text-11 text-muted-foreground" title={record.dir}>
             {record.dir.split(/[\\/]/).filter(Boolean).pop() ?? record.dir}
@@ -323,7 +323,7 @@ export function Progress() {
         </div>
         {details && (
           <div className="min-w-0">
-            <p className="text-10 tracking-wide text-muted-foreground uppercase">{t("Sunucu", "Server")}</p>
+            <p className="text-10h tracking-wide text-muted-foreground uppercase">{t("Sunucu", "Server")}</p>
             <div className="mt-0.5 text-xs">
               <ServerPlace id={record.id} url={record.url} />
             </div>
@@ -370,7 +370,7 @@ export function Progress() {
               >
                 {t("Bağlantılar", "Connections")}
                 {conns.length > 0 && (
-                  <span className="rounded-full bg-muted px-1.5 text-10 tabular-nums text-muted-foreground">
+                  <span className="rounded-full bg-muted px-1.5 text-10h tabular-nums text-muted-foreground">
                     {conns.length}
                   </span>
                 )}

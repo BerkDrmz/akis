@@ -65,9 +65,9 @@ export function AutomationDialog({ onClose }: { onClose: () => void }) {
         <div role="tablist" className="flex gap-1 rounded-lg bg-muted p-1">
           {(
             [
-              ["api", t("Yerel API (M03)", "Local API (M03)"), Webhook],
-              ["aria2", "aria2 JSON-RPC (M04)", Terminal],
-              ["mcp", "MCP (M05)", Bot],
+              ["api", t("Yerel API", "Local API"), Webhook],
+              ["aria2", "aria2 JSON-RPC", Terminal],
+              ["mcp", "MCP", Bot],
             ] as const
           ).map(([id, label, Icon]) => (
             <button

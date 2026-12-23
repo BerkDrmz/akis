@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use akis_core::explain::{Code, explain_in};
+use akis_core::manager::ManagerError;
 use akis_core::manager::gallery::{
     GalleryRecord, GalleryRunOutcome, GalleryStartRequest, looks_like_gallery_url,
 };
@@ -16,6 +18,7 @@ use akis_core::manager::video::{
     PlaylistPage, VideoDownloadRequest, VideoInfo, VideoPreferences, estimate_clip_size,
     looks_like_video_url, shorten_title_for_path,
 };
+use akis_core::{QueueId, Record};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager as _, State};
 use tauri_plugin_dialog::DialogExt;
@@ -51,7 +54,14 @@ pub struct LiveFinishedEvent {
     pub error: Option<String>,
 }
 
-#[tauri::command]
+/// Araçlar kurulu mu; sürüm sorulmaz, hemen döner.
+#[tauri::command(async)]
+pub fn tools_present(m: State<'_, Mgr>) -> Vec<ToolStatus> {
+    m.present_tools()
+}
+
+/// Araçların sürümünü sormak birkaç saniye sürebilir: ana iş parçacığında çalışırsa pencere donar.
+#[tauri::command(async)]
 pub fn tools_inspect(m: State<'_, Mgr>) -> Vec<ToolStatus> {
     m.inspect_tools()
 }
@@ -135,7 +145,7 @@ fn tool_update_error(msg: &str, kind: ToolKind, en: bool) -> String {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn tools_rollback(m: State<'_, Mgr>, kind: ToolKind) -> Result<String, String> {
     let p = rollback_binary(kind, &m.tools_managed_dir())?;
     Ok(p.to_string_lossy().into_owned())
@@ -175,13 +185,59 @@ pub fn video_clip_estimate(
     estimate_clip_size(total_bytes, duration_secs, tbr_kbps, start_secs, end_secs)
 }
 
+/// Video hatası, arayüz dilinde: kısa başlık, ne yapılacağı ve ham ayrıntı.
+#[derive(Debug, Serialize)]
+pub struct VideoError {
+    message: String,
+    code: Option<Code>,
+    title: String,
+    why: String,
+    raw: Option<String>,
+}
+
+fn video_error(app: &AppHandle, e: ManagerError) -> VideoError {
+    let raw = e.to_string();
+    match &e {
+        ManagerError::Download(d) => {
+            let x = explain_in(d.code(), lang::is_en(app));
+            VideoError {
+                message: format!("{}. {}", x.title, x.why),
+                code: Some(d.code()),
+                title: x.title.to_string(),
+                why: x.why.to_string(),
+                raw: Some(raw),
+            }
+        }
+        _ => VideoError {
+            message: raw.clone(),
+            code: None,
+            title: raw,
+            why: String::new(),
+            raw: None,
+        },
+    }
+}
+
+/// Süren çözümlemeyi durdurur (Vazgeç ya da pencere kapandı).
+#[tauri::command]
+pub fn video_probe_cancel(m: State<'_, Mgr>) {
+    m.cancel_probe();
+}
+
+/// Video kapağı, `data:` adresi olarak (arayüz dış adreslere bağlanmaz).
+#[tauri::command]
+pub async fn video_thumbnail(m: State<'_, Mgr>, url: String) -> Result<Option<String>, String> {
+    Ok(m.video_thumbnail(&url).await)
+}
+
 #[tauri::command]
 pub async fn video_probe(
+    app: AppHandle,
     m: State<'_, Mgr>,
     url: String,
     cookie_browser: Option<String>,
     cookie_profile: Option<String>,
-) -> Result<VideoInfo, String> {
+) -> Result<VideoInfo, VideoError> {
     m.probe_video(
         &url,
         None,
@@ -189,32 +245,33 @@ pub async fn video_probe(
         cookie_profile.as_deref(),
     )
     .await
-    .map_err(err)
+    .map_err(|e| video_error(&app, e))
 }
 
 #[tauri::command]
 pub async fn video_probe_playlist(
+    app: AppHandle,
     m: State<'_, Mgr>,
     url: String,
     start_index: usize,
     page_size: Option<usize>,
-) -> Result<PlaylistPage, String> {
+) -> Result<PlaylistPage, VideoError> {
     m.probe_playlist(&url, start_index, page_size.unwrap_or(50))
         .await
-        .map_err(err)
+        .map_err(|e| video_error(&app, e))
 }
 
+/// Videoyu ana listeye ekler; ilerleme, duraklatma ve hata orada görünür.
 #[tauri::command]
-pub async fn video_download(
+pub async fn video_add(
     app: AppHandle,
     m: State<'_, Mgr>,
-    mut req: VideoDownloadRequest,
-) -> Result<String, String> {
-    if req.dir.is_none() {
-        req.dir = Some(downloads_dir(&app));
-    }
-    let out = m.download_video(req).await.map_err(err)?;
-    Ok(out.to_string_lossy().into_owned())
+    req: VideoDownloadRequest,
+    title: Option<String>,
+    queue_id: Option<QueueId>,
+) -> Result<Record, VideoError> {
+    m.add_video(&req, title.as_deref(), queue_id)
+        .map_err(|e| video_error(&app, e))
 }
 
 #[tauri::command]
@@ -228,7 +285,9 @@ pub async fn video_download_hls(
 ) -> Result<StreamDownloadOutcome, String> {
     let base_dir = dir.unwrap_or_else(|| downloads_dir(&app));
     let safe = shorten_title_for_path(
-        name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("akis-stream"),
+        name.as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("akis-stream"),
         &base_dir,
         "ts",
     );

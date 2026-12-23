@@ -1111,7 +1111,7 @@ fn dirs() -> Result<(PathBuf, PathBuf), String> {
 
 const SEEN: &str = ".son-bakış";
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn crash_reports() -> Result<Reports, String> {
     let (dir, logs_dir) = dirs()?;
     let seen = fs::read_to_string(dir.join(SEEN)).unwrap_or_default();
@@ -1204,7 +1204,7 @@ pub fn reveal_logs() -> Result<(), String> {
 
 /// "Sorun bildir" (P12): sistem bilgisi ve son günlük satırları, kullanıcı kopyalasın diye.
 /// Günlük `logs::redact`'tan geçer; hiçbir yere gönderilmez.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn problem_report() -> String {
     let tail = dirs()
         .map(|(_, logs)| logs::redact(&logs::tail(&logs, 200)))

@@ -5,6 +5,7 @@ import type { AddTab } from "@/components/add/AddDialog";
 import type { SettingsPage } from "@/components/SettingsDialog";
 import type { PaletteCommand } from "@/components/CommandPalette";
 import type { MediaDialogTab } from "@/components/VideoDialog";
+import { isPlaylistUrl } from "@/lib/video";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
 import type { PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable, fitWidth } from "@/components/DownloadTable";
@@ -128,7 +129,7 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; withFile: boolean; names: string[] } | null>(null);
 
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string; file?: string } | null>(null);
-  const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab } | null>(null);
+  const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab; queueId?: number | null } | null>(null);
   const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
   const [showStats, setShowStats] = useState(false);
   // Tek Ayarlar penceresi (Sadeleştirme 2): açıksa hangi sayfada.
@@ -371,7 +372,7 @@ export default function App() {
           setItems((l) =>
             l.map((x) =>
               // Sonuçtan sonra gelen gecikmiş ilerleme durumu geri almasın.
-              x.id !== e.id || x.status !== "running" ? x : { ...x, downloaded: e.downloaded, size: e.total ?? x.size, bps: e.bps, live: e.connections, name: e.name ?? x.name },
+              x.id !== e.id || x.status !== "running" ? x : { ...x, downloaded: e.downloaded, size: e.total ?? x.size, bps: e.bps, live: e.connections, name: e.name ?? x.name, stage: e.detail?.stage },
             ),
           );
       }
@@ -553,7 +554,7 @@ export default function App() {
       }
       if (kind === "video") {
         setUrl("");
-        setVideoDialog({ url: links[0], tab: "video" });
+        setVideoDialog({ url: links[0], tab: isPlaylistUrl(links[0]) ? "playlist" : "video", queueId: target === "now" ? null : Number(target) });
         return;
       }
       if (kind === "web_page") {
@@ -896,6 +897,10 @@ export default function App() {
         }
         return act(engine.allowHttpSite(host).then(() => engine.resume(it.id)));
       }
+      case "video_tools":
+        return setVideoDialog({ tab: "tools" });
+      case "video_options":
+        return setVideoDialog({ url: it.url, tab: "video" });
     }
   }
 
@@ -1503,10 +1508,15 @@ export default function App() {
               {emptyReason === "none" && (
                 <>
                   <p className="text-sm font-medium text-foreground/85">{t("Henüz indirme yok", "No downloads yet")}</p>
-                  <p className="max-w-sm text-xs">{t(`Yukarıya bir bağlantı yapıştırın (${modKey}L), toplu ekleyin (${modKey}N) ya da pencereye bağlantı veya .ef2/.txt dosyası sürükleyin.`, `Paste a link above (${modKey}L), bulk add (${modKey}N), or drop links or an .ef2/.txt file into this window.`)}</p>
-                  <Button size="sm" variant="secondary" onClick={() => setAdding({})}>
-                    <ListPlus className="size-3.5" aria-hidden /> {t("Bağlantı ekle", "Add links")}
-                  </Button>
+                  <p className="max-w-sm text-xs">{t("Yukarıya bir dosya ya da video adresi yapıştırın, isterseniz bağlantıyı bu pencereye sürükleyin.", "Paste a file or video address above, or drag a link into this window.")}</p>
+                  <div className="mt-1 flex gap-2">
+                    <Button size="sm" onClick={() => setAdding({})}>
+                      <ListPlus className="size-3.5" aria-hidden /> {t("Bağlantı ekle", "Add links")}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => setVideoDialog({ tab: "video" })}>
+                      <Film className="size-3.5" aria-hidden /> {t("Video indir", "Download video")}
+                    </Button>
+                  </div>
                 </>
               )}
               {emptyReason === "filter" && (
@@ -1581,17 +1591,17 @@ export default function App() {
           )}
 
           <footer role="status" className="flex items-center gap-3 border-t border-border px-4 py-1.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
-            <span>
+            <span className="shrink-0 whitespace-nowrap">
               {t(`${visible.length} gösteriliyor`, `${visible.length} shown`)}{selectedItems.length ? t(` · ${selectedItems.length} seçili`, ` · ${selectedItems.length} selected`) : ""}
               {!sameView(view, { kind: "all" }) || search.trim() ? t(` · toplam ${items.length}`, ` · ${items.length} total`) : ""}
             </span>
             {totals.missing > 0 && (
-              <button type="button" className="underline-offset-2 hover:underline" onClick={() => act(engine.deleteMissing())}>
+              <button type="button" className="shrink-0 whitespace-nowrap underline-offset-2 hover:underline" onClick={() => act(engine.deleteMissing())}>
                 {t(`${totals.missing} dosya diskte yok · listeden temizle`, `${totals.missing} ${plural(totals.missing, "", "file", "files")} missing from disk · remove from list`)}
               </button>
             )}
-            {info && <span className="text-foreground">{info}</span>}
-            <span className={cn("ml-auto", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatSpeed(totals.bps)}`, `${totals.active} active · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
+            {info && <span className="min-w-0 truncate text-foreground" title={info}>{info}</span>}
+            <span className={cn("ml-auto shrink-0 whitespace-nowrap", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatSpeed(totals.bps)}`, `${totals.active} active · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
             <SpeedLimitButton refreshKey={settings} onMore={() => setSettings("throttle")} />
           </footer>
         </main>
@@ -1621,7 +1631,21 @@ export default function App() {
         {torrentDialog && <TorrentDialog initialMagnet={torrentDialog.magnet} initialFile={torrentDialog.file} onClose={() => (setTorrentDialog(null), refreshAdvanced())} />}
       </AnimatePresence>
       <AnimatePresence>
-        {videoDialog && <VideoDialog initialUrl={videoDialog.url} initialTab={videoDialog.tab} onClose={() => setVideoDialog(null)} />}
+        {videoDialog && <VideoDialog
+            key={`${videoDialog.tab ?? ""}${videoDialog.url ?? ""}`}
+            initialUrl={videoDialog.url}
+            initialTab={videoDialog.tab}
+            queueId={videoDialog.queueId}
+            onAdded={(text, id) => {
+              setVideoDialog(null);
+              setError(null);
+              setInfo(text);
+              if (id === undefined) return;
+              setSelected(new Set([id]));
+              setFocus(id);
+            }}
+            onClose={() => setVideoDialog(null)}
+          />}
       </AnimatePresence>
       <AnimatePresence>
         {remoteDialog && <RemoteDialog initialTarget={remoteDialog.target} onClose={() => (setRemoteDialog(null), refreshAdvanced())} />}
@@ -1661,7 +1685,7 @@ export default function App() {
             commands={([
               { id: "add", label: t("Yeni indirme / Toplu ekle", "New download / Bulk add"), group: t("Ekle", "Add"), hint: `${modKey}N`, run: () => setAdding({}) },
               { id: "grab", label: t("Bağlantı toplayıcı", "Link grabber"), group: t("Araçlar", "Tools"), hint: isMac ? "⇧⌘G" : "Ctrl+Shift+G", run: () => setGrabber({}) },
-              { id: "video", label: t("Video, ses ve canlı yayın", "Video, audio & live streams"), group: t("Medya", "Media"), keywords: "yt-dlp hls dash", run: () => setVideoDialog({ tab: "video" }) },
+              { id: "video", label: t("Video indir", "Download video"), group: t("Medya", "Media"), keywords: "yt-dlp hls dash youtube ses canlı audio live", run: () => setVideoDialog({ tab: "video" }) },
               { id: "gallery", label: t("Resim galerisi indir", "Download image gallery"), group: t("Medya", "Media"), keywords: "gallery-dl flickr imgur pixiv", run: () => setVideoDialog({ tab: "gallery" }) },
               { id: "torrent", label: t("BitTorrent, Magnet ve RSS", "BitTorrent, Magnet & RSS"), group: t("Araçlar", "Tools"), keywords: "magnet torrent rss", run: () => setTorrentDialog({}) },
               { id: "stats", label: t("İstatistikler (Gün/Hafta/Ay)", "Statistics dashboard"), group: t("Görünüm", "View"), keywords: "speed hosts success rate", run: () => setShowStats(true) },
@@ -1887,7 +1911,7 @@ export default function App() {
           entries={[
             { label: t("Toplu ekle, şablon, liste dosyası…", "Bulk add, pattern, list file…"), icon: ListPlus, hint: `${modKey}N`, onSelect: () => setAdding({}) },
             { label: t("Bağlantı toplayıcı…", "Link grabber…"), icon: Package, hint: isMac ? "⇧⌘G" : "Ctrl+Shift+G", onSelect: () => setGrabber({}) },
-            { label: t("Video, ses ve canlı yayın…", "Video, audio & live…"), icon: Film, onSelect: () => setVideoDialog({}) },
+            { label: t("Video indir…", "Download video…"), icon: Film, onSelect: () => setVideoDialog({}) },
             ...(advanced("torrent") ? [{ label: t("BitTorrent, Magnet ve RSS…", "BitTorrent, Magnet & RSS…"), icon: Magnet, onSelect: () => setTorrentDialog({}) }] : []),
             "sep",
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
@@ -1982,6 +2006,7 @@ export default function App() {
               else if (a === "general") setSettings("general");
               else if (a === "connections") setSettings("connections");
               else if (a === "throttle") setSettings("throttle");
+              else if (a === "tools") setVideoDialog({ tab: "tools" });
               else if (a === "queue") setEditQueue(queues.find((q) => q.id === MAIN_QUEUE) ?? queues[0] ?? null);
             }}
           />

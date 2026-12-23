@@ -773,7 +773,7 @@ pub fn repair_installed(cfg: &BrowserConfig, en: bool) -> Result<usize, String> 
     Ok(repaired)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn browser_list(app: AppHandle) -> Vec<BrowserStatus> {
     list_statuses(lang::is_en(&app))
 }

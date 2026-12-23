@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, Clock, LifeBuoy, FileWarning, Globe, HardDrive, KeyRound, Link2Off, ServerCrash, ShieldAlert, Unplug, type LucideIcon } from "lucide-react";
+import { ChevronRight, Clock, LifeBuoy, FileWarning, Globe, HardDrive, KeyRound, Link2Off, ServerCrash, ShieldAlert, Unplug, VideoOff, Wrench, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ErrorCode, Explanation, FixKind } from "@/lib/engine";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,11 @@ const ICON: { [k in ErrorCode]: LucideIcon } = {
   permission: HardDrive,
   bad_path: HardDrive,
   disk: HardDrive,
+  video_tool: Wrench,
+  video_login: KeyRound,
+  video_unavailable: VideoOff,
+  video_unsupported: VideoOff,
+  video_failed: VideoOff,
   unknown: FileWarning,
 };
 

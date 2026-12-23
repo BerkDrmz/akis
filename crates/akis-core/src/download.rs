@@ -335,8 +335,21 @@ pub struct LiveConn {
 }
 
 /// Canlı indirme ayrıntısı (C01): devam edilebilirlik, tamamlanan aralıklar ve etkin bağlantılar.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Aktarım dışında sürebilen adımlar (video: bilgi alma, birleştirme, dönüştürme).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Preparing,
+    Downloading,
+    Merging,
+    Converting,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiveDetail {
+    /// Yalnızca adım adım yürüyen işlerde (video); düz indirmede yok.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
     pub resumable: bool,
     pub protocol: String,
     /// Tamamlanmış bayt aralıkları `[başlangıç, bitiş)` (sıralı, kesişmez).
@@ -955,6 +968,7 @@ pub async fn run(
         connections: 0,
         name: Some(file_name.clone()),
         detail: Some(LiveDetail {
+            stage: None,
             resumable: probe.ranges && probe.size.is_some(),
             protocol: probe.protocol.clone(),
             done_ranges: resume.clone(),
@@ -1061,6 +1075,7 @@ pub async fn run(
                                 connections: active,
                                 name: Some(name.clone()),
                                 detail: Some(LiveDetail {
+                                    stage: None,
                                     resumable: true,
                                     protocol: protocol.clone(),
                                     done_ranges: ranges.clone(),
@@ -1190,6 +1205,7 @@ pub async fn run(
         connections: 0,
         name: Some(file_name),
         detail: Some(LiveDetail {
+            stage: None,
             resumable: probe.ranges,
             protocol: probe.protocol.clone(),
             done_ranges: if size > 0 {
@@ -2666,6 +2682,7 @@ async fn single_stream(
                 connections: 1,
                 name: None,
                 detail: Some(LiveDetail {
+                    stage: None,
                     resumable: false,
                     protocol: probe.protocol.clone(),
                     done_ranges: vec![(0, offset)],

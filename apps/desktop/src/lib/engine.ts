@@ -36,6 +36,7 @@ import type {
   VideoDownloadRequest,
   VideoInfo,
   VideoPreferences,
+  VideoSpec,
 } from "@/lib/mediaTypes";
 export * from "@/lib/mediaTypes";
 
@@ -49,10 +50,11 @@ export type ErrorCode =
   | "bad_url" | "insecure" | "auth" | "forbidden" | "not_found" | "proxy_auth" | "rate_limited" | "server" | "http"
   | "bad_range" | "changed" | "link_mismatch" | "link_expired" | "checksum" | "cert" | "cert_time" | "proxy" | "interface"
   | "dns" | "dns_temp" | "timeout" | "conn_refused" | "conn_reset" | "offline" | "stalled" | "network"
-  | "disk_full" | "permission" | "bad_path" | "disk" | "unknown";
+  | "disk_full" | "permission" | "bad_path" | "disk"
+  | "video_tool" | "video_login" | "video_unavailable" | "video_unsupported" | "video_failed" | "unknown";
 
 /** `akis_core::explain::Fix`: arayüz her birini bir eyleme bağlar. */
-export type FixKind = "retry" | "new_link" | "sign_in" | "connection_settings" | "certificate" | "clock" | "network_settings" | "restart" | "relocate" | "reveal_folder" | "diagnose" | "allow_site";
+export type FixKind = "retry" | "new_link" | "sign_in" | "connection_settings" | "certificate" | "clock" | "network_settings" | "restart" | "relocate" | "reveal_folder" | "diagnose" | "allow_site" | "video_tools" | "video_options";
 
 export interface FixAction {
   kind: FixKind;
@@ -250,6 +252,8 @@ export interface DownloadSettings {
   headers: [string, string][];
   proxy: RuleProxy;
   mirrors: string[];
+  /** Video sayfası: yt-dlp ile bu seçimlerle iner. */
+  video?: VideoSpec;
   /** Baştan sona sırayla indir (indirilirken önizleme için). */
   sequential?: boolean;
   /** FTP'de pasif kip kapalı: veri bağlantısını sunucu açar (proxy ile çalışmaz). */
@@ -1020,7 +1024,10 @@ export interface LiveConn {
 }
 
 /** Canlı indirme ayrıntısı (`akis_core::download::LiveDetail`, C01). */
+export type Stage = "preparing" | "downloading" | "merging" | "converting";
 export interface LiveDetail {
+  /** Video işinin adımı; düz indirmede yok. */
+  stage?: Stage;
   resumable: boolean;
   protocol: string;
   done_ranges: [number, number][];
@@ -1404,6 +1411,8 @@ export const engine = {
   automationSetAria2: (config: Aria2Config) => invoke<AutomationStatus>("automation_set_aria2", { config }),
   automationRotateAria2Secret: () => invoke<AutomationStatus>("automation_rotate_aria2_secret"),
   automationSchemaJson: () => invoke<string>("automation_schema_json"),
+  /** Araçlar kurulu mu; sürüm sorulmadan hemen döner. */
+  toolsPresent: () => invoke<ToolStatus[]>("tools_present"),
   toolsInspect: () => invoke<ToolStatus[]>("tools_inspect"),
   toolsConfig: () => invoke<ToolsConfig>("tools_config_get"),
   setToolsConfig: (config: ToolsConfig) => invoke<ToolsConfig>("tools_config_set", { config }),
@@ -1426,7 +1435,12 @@ export const engine = {
     invoke<VideoInfo>("video_probe", { url, cookieBrowser: cookieBrowser ?? null, cookieProfile: cookieProfile ?? null }),
   videoProbePlaylist: (url: string, startIndex: number, pageSize = 50) =>
     invoke<PlaylistPage>("video_probe_playlist", { url, startIndex, pageSize }),
-  videoDownload: (req: VideoDownloadRequest) => invoke<string>("video_download", { req }),
+  videoProbeCancel: () => invoke<void>("video_probe_cancel"),
+  /** Kapak resmi, `data:` adresi. */
+  videoThumbnail: (url: string) => invoke<string | null>("video_thumbnail", { url }),
+  /** Videoyu ana listeye ekler; `queueId` verilirse sıraya koyar. */
+  videoAdd: (req: VideoDownloadRequest, title?: string | null, queueId?: number | null) =>
+    invoke<Record>("video_add", { req, title: title ?? null, queueId: queueId ?? null }),
   videoDownloadHls: (url: string, name?: string | null, dir?: string | null, concurrency = 4) =>
     invoke<StreamDownloadOutcome>("video_download_hls", { url, name: name ?? null, dir: dir ?? null, concurrency }),
   videoLiveList: () => invoke<ActiveLiveRecording[]>("video_live_list"),

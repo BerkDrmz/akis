@@ -226,7 +226,7 @@ export function SettingsDialog({
       case "browsers":
         return <BrowsersDialog onClose={onClose} />;
       case "tools":
-        return <VideoDialog initialTab="tools" onClose={onClose} />;
+        return <VideoDialog toolsOnly onClose={onClose} />;
       case "network":
         return <NetworkSettings onClose={onClose} onDiagnose={onDiagnose} />;
       case "connections":

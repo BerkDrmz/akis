@@ -95,7 +95,7 @@ export function GalleryTab({
 
       <div className="grid grid-cols-3 gap-2">
         <label className="grid gap-1">
-          <span className="text-muted-foreground">{t("En fazla N dosya (J02)", "At most N files (J02)")}</span>
+          <span className="text-muted-foreground">{t("En fazla N dosya", "At most N files")}</span>
           <input
             type="number"
             min={1}

@@ -20,6 +20,16 @@ Akış çöktüğünde, kendi içinde bir hataya düştüğünde ya da 8 saniye 
 
 [Genel ayarlar](akis:general)
 
+## Video inmiyor {#video}
+
+1. **Araçları güncelleyin.** Video siteleri sık değişir; eski yt-dlp çalışmaz olur. **Video araçları**nda **Hepsini güncelle**'ye basıp yeniden deneyin.
+2. **Site oturum istiyorsa** (gizli, yaş sınırlı ya da üyelere özel video, "bot olmadığınızı doğrulayın" uyarısı) indirmede **Video seçenekleri**ni açın ve o sitede oturumunuzun açık olduğu tarayıcıyı seçin. Çerezler yalnızca indirirken okunur, Akış'ta saklanmaz.
+3. **Yalnızca düşük kalite görünüyorsa** FFmpeg ya da Deno eksiktir: siteler yüksek kalitede görüntüyle sesi ayrı verir, FFmpeg bunları birleştirir.
+4. **Video açık değil** yazıyorsa sayfayı tarayıcıda açın. Orada da oynamıyorsa video kaldırılmış ya da bulunduğunuz yerde kapatılmıştır.
+5. DRM ile korunan içerikler (Netflix, Disney+ gibi) indirilmez.
+
+[Video araçları](akis:tools)
+
 ## İnen dosya bozuk ya da açılmıyor {#hasarli}
 
 1. Dosyanın üzerinde sağ tıklayıp **Sağlamayı doğrula…** seçin. Sunucu bir özet (MD5, SHA-256…) bildirdiyse Akış indirme bitince kendiliğinden karşılaştırır; **Özet uyuşmuyor** yazıyorsa dosya bozuk inmiştir. Sitede yayımlanan özeti de oraya yapıştırıp karşılaştırabilirsiniz.

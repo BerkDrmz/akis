@@ -14,6 +14,8 @@ const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
 /** Ayrıntı panelinin başındaki önizleme (B05, B07, B08): küçük resim, diskte mi, sürükleme, indirilirken önizleme. */
 export function PreviewCard({ it, act }: { it: Item; act: (p: Promise<unknown>) => void }) {
   if (it.status === "done") return it.missing ? <Missing it={it} act={act} /> : <Finished it={it} act={act} />;
+  // Videonun yarısı açılamaz (görüntü ve ses ayrı iner); sıralı indirme de ona göre değil.
+  if (it.settings.video) return null;
   return <Unfinished it={it} />;
 }
 

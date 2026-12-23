@@ -425,6 +425,7 @@ pub(crate) async fn run(
                 connections: 1,
                 name: Some(file_name.clone()),
                 detail: Some(LiveDetail {
+                    stage: None,
                     resumable: true,
                     protocol: "sftp".into(),
                     done_ranges: if pos > 0 { vec![(0, pos)] } else { Vec::new() },

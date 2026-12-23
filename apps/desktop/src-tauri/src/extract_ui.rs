@@ -172,7 +172,7 @@ pub fn archive_settings_set(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archive_detect_7zip(st: State<'_, ArchiveState>) -> Option<String> {
     let custom = st.0.lock().unwrap().seven_zip_path.clone();
     extract::detect_7zip(custom.as_deref()).map(|p| p.to_string_lossy().into_owned())

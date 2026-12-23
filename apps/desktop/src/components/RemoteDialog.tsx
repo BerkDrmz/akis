@@ -101,8 +101,8 @@ export function RemoteDialog({
         <div role="tablist" className="flex gap-1 rounded-lg bg-muted p-1">
           {(
             [
-              ["control", t("Uzaktan Kontrol (N01)", "Remote Control (N01)"), Smartphone],
-              ["send", t("Cihaza Gönder (N03)", "Send to Device (N03)"), Send],
+              ["control", t("Uzaktan Kontrol", "Remote Control"), Smartphone],
+              ["send", t("Cihaza Gönder", "Send to Device"), Send],
             ] as const
           ).map(([id, label, Icon]) => (
             <button

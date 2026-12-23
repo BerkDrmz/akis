@@ -20,6 +20,16 @@ When Akış crashes, hits an internal error, or doesn't respond for 8 seconds, i
 
 [General settings](akis:general)
 
+## A video won't download {#video}
+
+1. **Update the tools.** Video sites change often and an outdated yt-dlp stops working. Press **Update all** in **Video tools** and try again.
+2. **If the site wants you to sign in** (private, age-restricted or members-only video, or a "confirm you're not a bot" message), open **Video options** on the download and choose the browser where you are signed in to that site. Cookies are read only while downloading and are never stored in Akış.
+3. **If only low quality is offered**, FFmpeg or Deno is missing: sites serve high-quality picture and sound separately, and FFmpeg joins them.
+4. **If it says the video is not available**, open the page in your browser. If it doesn't play there either, the video was removed or is closed in your region.
+5. DRM-protected content (such as Netflix or Disney+) is not downloaded.
+
+[Video tools](akis:tools)
+
 ## The downloaded file is corrupt or won't open {#hasarli}
 
 1. Right-click the file and choose **Verify integrity…**. If the server reported a checksum (MD5, SHA-256…), Akış compares it automatically when the download finishes; if it says **Checksum doesn't match**, the file was downloaded corrupted. You can also paste the checksum published on the site there and compare.

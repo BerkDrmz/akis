@@ -81,6 +81,9 @@ pub struct DownloadSettings {
     /// Gizli pencereden geldi (B16): listede kalır, çerezleri diske yazılmaz, satırda simge görünür.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    /// Dosya değil video sayfası: yt-dlp ile bu seçimlerle iner (`manager::video_run`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<crate::manager::video_run::VideoSpec>,
 }
 
 impl DownloadSettings {

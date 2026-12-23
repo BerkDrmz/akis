@@ -35,6 +35,12 @@ export function topicFor(code: ErrorCode): string {
     case "timeout":
     case "rate_limited":
       return "yavas";
+    case "video_tool":
+    case "video_login":
+    case "video_unavailable":
+    case "video_unsupported":
+    case "video_failed":
+      return "video";
     default:
       return "hata";
   }

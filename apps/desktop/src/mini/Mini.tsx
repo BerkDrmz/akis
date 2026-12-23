@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, Pause, Play, X } from "lucide-react";
-import { engine, type MiniSnapshot, type Record, type TorrentBrief } from "@/lib/engine";
-import { displayName } from "@/lib/view";
+import { engine, type MiniSnapshot, type Record, type Stage, type TorrentBrief } from "@/lib/engine";
+import { busyText, displayName } from "@/lib/view";
 import { cn, formatBytes, formatEta, formatSpeed } from "@/lib/utils";
 import { plural, t } from "@/lib/i18n";
 
-type Live = { downloaded: number; total: number | null; bps: number };
+type Live = { downloaded: number; total: number | null; bps: number; stage?: Stage };
 
 /** İndirme ile torrent aynı satırda gösterilir. */
 type Item = {
@@ -16,6 +16,7 @@ type Item = {
   done: number;
   total: number | null;
   bps: number;
+  stage?: Stage;
   toggle: () => Promise<unknown>;
 };
 
@@ -29,6 +30,7 @@ function fromRecord(r: Record, live?: Live): Item {
     state: running ? "running" : r.status === "queued" ? "queued" : "paused",
     done: (running ? live?.downloaded : undefined) ?? r.downloaded,
     total: live?.total ?? r.size,
+    stage: running ? live?.stage : undefined,
     bps: running ? (live?.bps ?? 0) : 0,
     toggle: () => (running ? engine.pause(r.id) : engine.resume(r.id)),
   };
@@ -92,7 +94,7 @@ export function Mini() {
     const sub = engine.onEvent((e) => {
       if (e.kind === "progress") {
         if (!known.current.has(e.id)) return reload();
-        setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps }));
+        setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage }));
       } else if (e.kind === "updated" || e.kind === "removed" || e.kind === "resync") {
         reload();
       }
@@ -203,7 +205,7 @@ function Row({ x, onToggle }: { x: Item; onToggle: () => void }) {
   const running = x.state === "running";
   const left = running && x.bps > 0 && x.total ? (x.total - x.done) / x.bps : 0;
   const meta = running
-    ? [x.total ? formatBytes(x.total) : formatBytes(x.done), x.bps > 0 && formatSpeed(x.bps), left >= 1 && formatEta(left)].filter(Boolean).join(" · ")
+    ? busyText(x.stage) ?? [x.total ? formatBytes(x.total) : formatBytes(x.done), x.bps > 0 && formatSpeed(x.bps), left >= 1 && formatEta(left)].filter(Boolean).join(" · ")
     : [x.state === "queued" ? t("Sırada", "Queued") : t("Duraklatıldı", "Paused"), x.total && formatBytes(x.total)].filter(Boolean).join(" · ");
   const label = running ? t(`${x.name}: duraklat`, `${x.name}: pause`) : x.state === "queued" ? t(`${x.name}: şimdi başlat`, `${x.name}: start now`) : t(`${x.name}: sürdür`, `${x.name}: resume`);
   return (

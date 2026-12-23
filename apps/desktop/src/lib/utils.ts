@@ -1,6 +1,14 @@
 import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
 import { locale, t } from "@/lib/i18n";
+
+/**
+ * `index.css`teki ara yazı boyutları. Tanıtılmazsa birleştirici `text-13`ü renk sanır ve
+ * `text-primary` ile yan yana gelince siler.
+ */
+const twMerge = extendTailwindMerge({
+  extend: { classGroups: { "font-size": [{ text: ["10h", "11", "11h", "12", "12h", "13", "15", "17", "22", "26"] }] } },
+});
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));

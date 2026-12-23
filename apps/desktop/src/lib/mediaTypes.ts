@@ -17,7 +17,7 @@ export interface ToolStatus {
   version: string | null;
   can_rollback: boolean;
   in_use: boolean;
-  /** Akış bu aracı resmî kaynağından indirip güncelleyebilir (yt-dlp, Deno). */
+  /** Akış bu aracı resmî kaynağından indirip güncelleyebilir (yt-dlp, Deno, FFmpeg). */
   updatable: boolean;
   /** Resmî kaynak yoksa önerilen kurulum komutu. */
   hint: string | null;
@@ -48,6 +48,10 @@ export interface VideoPreferences {
   prefer_compatible_h264: boolean;
   cookie_browser: string | null;
   cookie_profile: string | null;
+  /** Ses dilini kullanıcı seçti (yoksa özgün ses iner). */
+  audio_lang_chosen: boolean;
+  /** Son seçilen kalite: `best`, yükseklik (`1080`) ya da `audio`. */
+  quality: string | null;
   ua_verified_at: number;
 }
 
@@ -64,6 +68,7 @@ export interface VideoFormat {
   filesize_estimated: boolean;
   language: string | null;
   tbr_kbps: number | null;
+  audio_channels: number | null;
   protocol: string;
   direct_url: string | null;
   compatible_h264_aac: boolean;
@@ -124,6 +129,8 @@ export interface PlaylistPage {
 export interface VideoDownloadRequest {
   url: string;
   dir?: string | null;
+  max_height?: number | null;
+  compatible?: boolean;
   format_id?: string | null;
   audio_only?: AudioOutputFormat | null;
   audio_lang?: string | null;
@@ -138,6 +145,22 @@ export interface VideoDownloadRequest {
   cookies_header?: string | null;
   cookie_browser?: string | null;
   cookie_profile?: string | null;
+}
+
+/** İndirme kaydındaki video seçimleri (`video_run::VideoSpec`). */
+export interface VideoSpec {
+  max_height?: number;
+  format_id?: string;
+  audio_only?: AudioOutputFormat;
+}
+
+/** Video komutlarının hatası: arayüz dilinde başlık ve açıklama, altında ham ayrıntı. */
+export interface VideoError {
+  message: string;
+  code: string | null;
+  title: string;
+  why: string;
+  raw: string | null;
 }
 
 export interface StreamDownloadOutcome {

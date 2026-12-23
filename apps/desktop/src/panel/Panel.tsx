@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, ArrowDownToLine, CheckCircle2, FileQuestion, FolderOpen, Pause, Play, RotateCw, TriangleAlert } from "lucide-react";
-import { engine, type PanelSnapshot, type Record } from "@/lib/engine";
+import { engine, type PanelSnapshot, type Record, type Stage } from "@/lib/engine";
 import { FileGlyph } from "@/components/add/parts";
-import { displayName } from "@/lib/view";
+import { busyText, displayName } from "@/lib/view";
 import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain";
 import { cn, formatBytes, formatEta, formatSpeed } from "@/lib/utils";
 import { t, plural, locale } from "@/lib/i18n";
 
 /** Canlı ilerleme: kayıt saniyede bir değişmez, olaylardan gelir. */
-type Live = { downloaded: number; total: number | null; bps: number };
+type Live = { downloaded: number; total: number | null; bps: number; stage?: Stage };
 
 const EMPTY: PanelSnapshot = { active: [], active_total: 0, recent: [] };
 
@@ -73,7 +73,7 @@ export function Panel() {
         if (e.kind === "progress") {
           if (!known.current.has(e.id)) return reload();
           if (document.hidden) return;
-          setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps }));
+          setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage }));
         } else if (e.kind === "updated" || e.kind === "removed" || e.kind === "resync") {
           reload();
         }
@@ -280,7 +280,7 @@ function ActiveRow({ r, live }: { r: Record; live?: Live }) {
     ? total
       ? t(`Sırada · ${formatBytes(total)}`, `Queued · ${formatBytes(total)}`)
       : t("Sırada", "Queued")
-    : [
+    : busyText(live?.stage) ?? [
         total ? `${formatBytes(downloaded)} / ${formatBytes(total)}` : formatBytes(downloaded),
         live && live.bps > 0 ? formatSpeed(live.bps) : null,
         live && live.bps > 0 && total && (total - downloaded) / live.bps >= 1 ? formatEta((total - downloaded) / live.bps) : null,

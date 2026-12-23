@@ -140,7 +140,7 @@ pub fn torrent_rename_file(
         .map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn torrent_recheck(m: State<'_, Mgr>, id: u64) -> Result<TorrentRecord, String> {
     m.recheck_torrent(id).map_err(err)
 }

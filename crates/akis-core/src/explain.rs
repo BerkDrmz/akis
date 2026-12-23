@@ -49,6 +49,16 @@ pub enum Code {
     Permission,
     BadPath,
     Disk,
+    /// Video için gereken araç (yt-dlp, FFmpeg) yok ya da çalışmıyor.
+    VideoTool,
+    /// Video sitesi oturum istiyor.
+    VideoLogin,
+    /// Video kaldırılmış, bölgeye kapalı ya da korumalı.
+    VideoUnavailable,
+    /// Sayfada indirilebilir video yok.
+    VideoUnsupported,
+    /// Site geri çevirdi ya da yt-dlp eskidi.
+    VideoFailed,
     Unknown,
 }
 
@@ -85,11 +95,16 @@ impl Code {
             Code::Permission => "permission",
             Code::BadPath => "bad_path",
             Code::Disk => "disk",
+            Code::VideoTool => "video_tool",
+            Code::VideoLogin => "video_login",
+            Code::VideoUnavailable => "video_unavailable",
+            Code::VideoUnsupported => "video_unsupported",
+            Code::VideoFailed => "video_failed",
             Code::Unknown => "unknown",
         }
     }
 
-    pub const ALL: [Code; 31] = [
+    pub const ALL: [Code; 36] = [
         Code::BadUrl,
         Code::Insecure,
         Code::Auth,
@@ -120,6 +135,11 @@ impl Code {
         Code::Permission,
         Code::BadPath,
         Code::Disk,
+        Code::VideoTool,
+        Code::VideoLogin,
+        Code::VideoUnavailable,
+        Code::VideoUnsupported,
+        Code::VideoFailed,
         Code::Unknown,
     ];
 
@@ -186,6 +206,10 @@ pub enum Fix {
     Diagnose,
     /// Yalnızca bu sitede şifresiz HTTP'ye izin ver (site kuralı).
     AllowSite,
+    /// Video araçlarını kur ya da güncelle, sonra yeniden dene.
+    VideoTools,
+    /// Video penceresini bu adresle aç (kalite, tarayıcı oturumu).
+    VideoOptions,
 }
 
 impl Fix {
@@ -208,6 +232,8 @@ impl Fix {
                 Fix::RevealFolder => "Show folder",
                 Fix::Diagnose => "Test connection",
                 Fix::AllowSite => "Allow this site",
+                Fix::VideoTools => "Update video tools",
+                Fix::VideoOptions => "Video options",
             }
         } else {
             match self {
@@ -223,6 +249,8 @@ impl Fix {
                 Fix::RevealFolder => "Klasörü göster",
                 Fix::Diagnose => "Bağlantıyı sına",
                 Fix::AllowSite => "Bu siteye izin ver",
+                Fix::VideoTools => "Video araçlarını güncelle",
+                Fix::VideoOptions => "Video seçenekleri",
             }
         }
     }
@@ -639,6 +667,71 @@ pub fn explain_in(code: Code, en: bool) -> Explanation {
                 "Dosya yazılırken disk bir hata bildirdi. Disk çıkarılmış ya da bağlantısı kopmuş olabilir; yeniden deneyin ya da başka bir klasöre taşıyın."
             },
             &[Retry, Relocate],
+        ),
+        Code::VideoTool => (
+            if en {
+                "Video tools needed"
+            } else {
+                "Video araçları gerekiyor"
+            },
+            if en {
+                "Downloading from video sites needs yt-dlp, and joining picture with sound needs FFmpeg. Akış can install both from their official sources with one click."
+            } else {
+                "Video sitelerinden indirmek için yt-dlp, görüntüyle sesi birleştirmek için FFmpeg gerekiyor. Akış ikisini de resmî kaynağından tek tıkla kurar."
+            },
+            &[VideoTools, Retry],
+        ),
+        Code::VideoLogin => (
+            if en {
+                "Site wants you to sign in"
+            } else {
+                "Site oturum açmanızı istiyor"
+            },
+            if en {
+                "This video is only shown to signed-in visitors, or the site is checking for bots. In the video options, choose the browser where you are signed in and try again."
+            } else {
+                "Bu video yalnızca giriş yapanlara açık ya da site sizi bot sanıyor. Video seçeneklerinden oturumunuzun açık olduğu tarayıcıyı seçip yeniden deneyin."
+            },
+            &[VideoOptions, Retry],
+        ),
+        Code::VideoUnavailable => (
+            if en {
+                "Video is not available"
+            } else {
+                "Video açık değil"
+            },
+            if en {
+                "The video was removed, is protected, or is closed in your region. Check whether it plays in your browser."
+            } else {
+                "Video kaldırılmış, korumalı ya da bulunduğunuz yerde kapalı. Tarayıcıda açılıp açılmadığına bakın."
+            },
+            &[Retry, VideoOptions],
+        ),
+        Code::VideoUnsupported => (
+            if en {
+                "No video found on this page"
+            } else {
+                "Bu sayfada video bulunamadı"
+            },
+            if en {
+                "The address may point to a profile or a list. Open the video itself and copy the address of that page."
+            } else {
+                "Adres bir profile ya da listeye ait olabilir. Videonun kendisini açıp o sayfanın adresini kopyalayın."
+            },
+            &[VideoOptions, Retry],
+        ),
+        Code::VideoFailed => (
+            if en {
+                "Video could not be downloaded"
+            } else {
+                "Video indirilemedi"
+            },
+            if en {
+                "Video sites change often and an outdated yt-dlp stops working. Update the video tools and try again."
+            } else {
+                "Video siteleri sık değişir ve eski yt-dlp çalışmaz olur. Video araçlarını güncelleyip yeniden deneyin."
+            },
+            &[VideoTools, Retry],
         ),
         Code::Unknown => (
             if en {

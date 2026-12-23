@@ -105,7 +105,13 @@ fn zip_with(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         central.extend_from_slice(&20u16.to_le_bytes()); // yapan sürüm
         common(&mut central);
         central.extend_from_slice(&[0; 6]); // yorum, disk, iç öznitelik
-        central.extend_from_slice(&0u32.to_le_bytes()); // dış öznitelik
+        // Dış öznitelik: "@" ile biten adlar sembolik bağlantı, diğerleri çalıştırılabilir dosya.
+        let mode: u32 = if name.ends_with('@') {
+            0o120_777
+        } else {
+            0o100_755
+        };
+        central.extend_from_slice(&(mode << 16).to_le_bytes());
         central.extend_from_slice(&off.to_le_bytes());
         central.extend_from_slice(name.as_bytes());
     }
@@ -162,7 +168,8 @@ fn sums_lists_in_every_published_format() {
 #[test]
 fn official_sources_are_https_release_assets() {
     let y = official_source_for(ToolKind::YtDlp, "macos", "aarch64").unwrap();
-    assert_eq!(y.sums_name, "yt-dlp_macos");
+    assert_eq!(y.sums_name, "yt-dlp_macos.zip");
+    assert!(y.zip_dir && y.zip_member.as_deref() == Some("yt-dlp_macos"));
     assert!(
         y.url
             .starts_with("https://github.com/yt-dlp/yt-dlp/releases/latest/download/")
@@ -182,9 +189,11 @@ fn official_sources_are_https_release_assets() {
     );
     let d = official_source_for(ToolKind::JsRuntime, "macos", "aarch64").unwrap();
     assert_eq!(d.zip_member.as_deref(), Some("deno"));
-    for k in [ToolKind::Ffmpeg, ToolKind::Ffprobe, ToolKind::GalleryDl] {
-        assert!(official_source_for(k, "macos", "aarch64").is_none());
-    }
+    let f = official_source_for(ToolKind::Ffmpeg, "macos", "aarch64").unwrap();
+    assert!(f.follow_latest && f.url.starts_with("https://") && f.url.contains("/macos/arm64/"));
+    assert_eq!(f.sums_name, "ffmpeg.zip");
+    assert!(official_source_for(ToolKind::Ffmpeg, "windows", "x86_64").is_none());
+    assert!(official_source_for(ToolKind::GalleryDl, "macos", "aarch64").is_none());
     assert!(official_source_for(ToolKind::YtDlp, "plan9", "mips").is_none());
 }
 
@@ -233,7 +242,7 @@ async fn update_tool_installs_verifies_skips_current_and_restores_on_failure() {
         url: format!("{base}/yt-dlp_macos"),
         sums_url: format!("{base}/SHA2-256SUMS"),
         sums_name: "yt-dlp_macos".into(),
-        zip_member: None,
+        ..Default::default()
     };
     let publish = |body: &[u8]| {
         set("/yt-dlp_macos", body);
@@ -266,7 +275,8 @@ async fn update_tool_installs_verifies_skips_current_and_restores_on_failure() {
     assert_eq!(yt.source, "managed");
     assert!(yt.updatable);
     let ff = status.iter().find(|t| t.kind == ToolKind::Ffmpeg).unwrap();
-    assert!(!ff.updatable && ff.hint.is_some());
+    assert!(ff.hint.is_some());
+    assert_eq!(ff.updatable, !cfg!(windows));
 
     // 2. Kaynak değişmediyse yalnızca özet listesi alınır.
     let u = m.update_tool_from(ToolKind::YtDlp, &src).await.unwrap();
@@ -345,6 +355,7 @@ async fn update_tool_installs_verifies_skips_current_and_restores_on_failure() {
         sums_url: format!("{base}/deno-aarch64-apple-darwin.zip.sha256sum"),
         sums_name: "deno-aarch64-apple-darwin.zip".into(),
         zip_member: Some("deno".into()),
+        ..Default::default()
     };
     let u = m
         .update_tool_from(ToolKind::JsRuntime, &dsrc)
@@ -358,6 +369,99 @@ async fn update_tool_installs_verifies_skips_current_and_restores_on_failure() {
         .await
         .unwrap();
     assert_eq!(u.outcome, UpdateOutcome::UpToDate);
+
+    // 11. "Son sürüm" adresi: özet, dosyanın yanındaki `.sha256`'dan okunur (FFmpeg).
+    let ff = b"#!/bin/sh\necho ffmpeg version 9.1\n";
+    let z = zip_with(&[("ffmpeg", ff, true)]);
+    set("/latest/ffmpeg.zip", &z);
+    set(
+        "/latest/ffmpeg.zip.sha256",
+        format!("{}  ffmpeg.zip\n", sha(&z)).as_bytes(),
+    );
+    let fsrc = ToolSource {
+        url: format!("{base}/latest/ffmpeg.zip"),
+        sums_name: "ffmpeg.zip".into(),
+        zip_member: Some("ffmpeg".into()),
+        follow_latest: true,
+        ..Default::default()
+    };
+    let u = m.update_tool_from(ToolKind::Ffmpeg, &fsrc).await.unwrap();
+    assert_eq!(u.outcome, UpdateOutcome::Installed);
+    assert_eq!(fs::read(mdir.join("ffmpeg")).unwrap(), ff);
+
+    // 12. Klasör sürümü: tek dosyalık kopyanın yerine geçer, geri alınabilir, eski klasör kalmaz.
+    let folder = |v: &str| {
+        let main = format!(
+            "#!/bin/sh\ncat \"$(dirname \"$(readlink -f \"$0\")\")/_internal/surum\"\n# {v}\n"
+        );
+        zip_with(&[
+            ("yt-dlp_macos", main.as_bytes(), true),
+            ("_internal/surum", format!("{v}\n").as_bytes(), true),
+            ("_internal/bag@", b"surum", false),
+        ])
+    };
+    let zsrc = ToolSource {
+        url: format!("{base}/yt-dlp_macos.zip"),
+        sums_url: format!("{base}/ZSUMS"),
+        sums_name: "yt-dlp_macos.zip".into(),
+        zip_member: Some("yt-dlp_macos".into()),
+        zip_dir: true,
+        ..Default::default()
+    };
+    let folders = || {
+        fs::read_dir(&mdir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_type().unwrap().is_dir())
+            .count()
+    };
+    for (i, v) in ["2027.01.01", "2027.01.02", "2027.01.03"]
+        .iter()
+        .enumerate()
+    {
+        let z = folder(v);
+        set("/yt-dlp_macos.zip", &z);
+        set(
+            "/ZSUMS",
+            format!("{}  yt-dlp_macos.zip\n", sha(&z)).as_bytes(),
+        );
+        let u = m.update_tool_from(ToolKind::YtDlp, &zsrc).await.unwrap();
+        assert_eq!(u.version.as_deref(), Some(*v));
+        assert!(bin.is_symlink());
+        assert_eq!(
+            folders(),
+            (i + 1).min(2),
+            "yalnızca etkin ve önceki sürüm durur"
+        );
+    }
+    let inner = fs::canonicalize(&bin).unwrap();
+    let inner = inner.parent().unwrap().join("_internal");
+    assert_eq!(fs::read(inner.join("bag@")).unwrap(), b"2027.01.03\n");
+    rollback_binary(ToolKind::YtDlp, &mdir).unwrap();
+    let st = m.inspect_tools();
+    let yt = st.iter().find(|t| t.kind == ToolKind::YtDlp).unwrap();
+    assert_eq!(yt.version.as_deref(), Some("2027.01.02"));
+
+    // 13. Klasörden çıkan yol ya da dışarıyı gösteren bağlantı: hiçbir şey kurulmaz.
+    for bad in [
+        zip_with(&[("yt-dlp_macos", b"x", false), ("../disari", b"x", false)]),
+        zip_with(&[
+            ("yt-dlp_macos", b"x", false),
+            ("a@", b"../../disari", false),
+        ]),
+        zip_with(&[("yt-dlp_macos", b"x", false), ("a@", b"/etc/hosts", false)]),
+    ] {
+        set("/yt-dlp_macos.zip", &bad);
+        set(
+            "/ZSUMS",
+            format!("{}  yt-dlp_macos.zip\n", sha(&bad)).as_bytes(),
+        );
+        assert!(m.update_tool_from(ToolKind::YtDlp, &zsrc).await.is_err());
+        assert!(!data.join("disari").exists() && !mdir.join("disari").exists());
+    }
+    let st = m.inspect_tools();
+    let yt = st.iter().find(|t| t.kind == ToolKind::YtDlp).unwrap();
+    assert_eq!(yt.version.as_deref(), Some("2027.01.02"));
 
     let _ = fs::remove_dir_all(&tmp);
 }
