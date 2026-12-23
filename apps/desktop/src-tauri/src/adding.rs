@@ -374,6 +374,23 @@ fn read_list_path(
     m.read_list_file(path).map_err(err)
 }
 
+/// Liste olarak okunan uzantılar: yerleşikler ve açık içe aktarıcı eklentilerinkiler (#29).
+fn list_extensions(m: &akis_core::Manager) -> Vec<String> {
+    let mut exts: Vec<String> = ["ef2", "txt", "lst", "csv"].map(String::from).to_vec();
+    for e in m.importer_extensions() {
+        if !exts.contains(&e) {
+            exts.push(e);
+        }
+    }
+    exts
+}
+
+/// Dosya seçici ile pencereye bırakma aynı uzantıları kabul etsin diye arayüze verilir.
+#[tauri::command]
+pub fn list_file_extensions(m: State<'_, Mgr>) -> Vec<String> {
+    list_extensions(&m)
+}
+
 /// `.ef2` / metin listesi seçtirip okur.
 #[tauri::command]
 pub async fn import_list(
@@ -381,12 +398,7 @@ pub async fn import_list(
     m: State<'_, Mgr>,
 ) -> Result<Option<ImportedList>, String> {
     let en = lang::is_en(&app);
-    let mut exts: Vec<String> = ["ef2", "txt", "lst", "csv"].map(String::from).to_vec();
-    for e in m.importer_extensions() {
-        if !exts.contains(&e) {
-            exts.push(e);
-        }
-    }
+    let exts = list_extensions(&m);
     let exts: Vec<&str> = exts.iter().map(String::as_str).collect();
     let picked = app
         .dialog()

@@ -98,7 +98,6 @@ async function dropPoint(pos: { x: number; y: number }): Promise<[number, number
   return [pos.x, pos.y - bar];
 }
 
-const LIST_FILE = /\.(ef2|txt|lst)$/i;
 const ARCHIVE_FILE = /\.(zip|tar|tar\.gz|tgz|tar\.xz|txz|gz|xz|7z|rar|r\d{2}|001)$/i;
 
 export default function App() {
@@ -621,12 +620,12 @@ export default function App() {
           else if (p.type === "leave") setDropping(false);
           else if (p.type === "drop") {
             setDropping(false);
-            const file = p.paths.find((x) => LIST_FILE.test(x));
-            if (file)
-              engine
-                .readListFile(file)
-                .then((list) => setAdding({ list, tab: "file" }))
-                .catch((e) => setError(errorText(e)));
+            engine
+              .findListFile(p.paths)
+              .then(async (file) => {
+                if (file) setAdding({ list: await engine.readListFile(file), tab: "file" });
+              })
+              .catch((e) => setError(errorText(e)));
           }
         })
         .then((f) => (off = f)),

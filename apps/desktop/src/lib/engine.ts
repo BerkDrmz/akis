@@ -1496,6 +1496,11 @@ export const engine = {
   browserUserAgent: () => invoke<string>("browser_user_agent"),
   pickFolder: (start: string | null) => invoke<string | null>("pick_folder", { start }),
   importList: () => invoke<ImportedList | null>("import_list"),
+  /** Bırakılan dosyalardan liste olarak okunabilen ilki (içe aktarıcı eklentilerin uzantıları dahil). */
+  findListFile: async (paths: string[]) => {
+    const exts = await invoke<string[]>("list_file_extensions");
+    return paths.find((p) => exts.some((e) => p.toLowerCase().endsWith(`.${e}`))) ?? null;
+  },
   readListFile: (path: string) => invoke<ImportedList>("read_list_file", { path }),
   exportList: (ids: number[], ef2: boolean, cookies: boolean) => invoke<string | null>("export_list", { ids, ef2, cookies }),
   clipboardLinks: () => invoke<Extracted>("clipboard_links"),

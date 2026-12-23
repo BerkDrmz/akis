@@ -4,11 +4,9 @@ import { engine } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-const LIST_FILE = /\.(ef2|txt|lst)$/i;
-
 /**
  * Yüzen bırakma hedefi penceresi (A10): her zaman üstte durur; tarayıcıdan sürüklenen
- * bağlantıları ya da .ef2/.txt/.lst liste dosyalarını kabul edip ana pencereye aktarır.
+ * bağlantıları ya da liste dosyalarını (.ef2/.txt/.lst/.csv ve eklentilerinkiler) kabul edip ana pencereye aktarır.
  */
 export function DropTarget() {
   const [over, setOver] = useState(false);
@@ -24,12 +22,12 @@ export function DropTarget() {
           else if (p.type === "leave") setOver(false);
           else if (p.type === "drop") {
             setOver(false);
-            const file = p.paths.find((x) => LIST_FILE.test(x));
-            if (file) {
+            void engine.findListFile(p.paths).then((file) => {
+              if (!file) return;
               setFlash(true);
               setTimeout(() => setFlash(false), 900);
               void engine.dropTargetSubmit(null, file);
-            }
+            });
           }
         })
         .then((f) => (off = f)),

@@ -858,6 +858,7 @@ fn main() {
             archive::zip_extract,
             archive::cancel_zip,
             adding::import_list,
+            adding::list_file_extensions,
             adding::read_list_file,
             adding::export_list,
             adding::clipboard_links,
