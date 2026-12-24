@@ -459,6 +459,14 @@ export function TorrentDialog({
               ) : (
                 list.map((tor) => {
                   const pct = tor.total_size > 0 ? Math.round((tor.downloaded_bytes / tor.total_size) * 100) : 0;
+                  const down = tor.down_bps ?? 0;
+                  const up = tor.up_bps ?? 0;
+                  // Hız ayrı satırda: dar sütunda durum yazısına yapışıp taşıyordu. Aktarım sürerken
+                  // satır 0'da da durur, liste zıplamaz.
+                  const speeds = [
+                    (down > 0 || tor.state === "downloading") && `↓ ${formatSpeed(down)}`,
+                    (up > 0 || tor.state === "seeding") && `↑ ${formatSpeed(up)}`,
+                  ].filter(Boolean);
                   return (
                     <button
                       key={tor.id}
@@ -473,14 +481,15 @@ export function TorrentDialog({
                       )}
                     >
                       <div className="truncate font-medium">{tor.name}</div>
-                      <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span className={cn(tor.state === "error" && "text-destructive")}>{stateText(tor)}</span>
-                        <span className="font-mono tabular-nums">
-                          {(tor.down_bps ?? 0) > 0 && `↓ ${formatSpeed(tor.down_bps ?? 0)} · `}
-                          {(tor.up_bps ?? 0) > 0 && `↑ ${formatSpeed(tor.up_bps ?? 0)} · `}
+                      <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span className={cn("truncate", tor.state === "error" && "text-destructive")}>{stateText(tor)}</span>
+                        <span className="shrink-0 font-mono tabular-nums">
                           {pct}% · {tor.total_size > 0 ? formatBytes(tor.total_size) : "—"}
                         </span>
                       </div>
+                      {speeds.length > 0 && (
+                        <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-muted-foreground">{speeds.join(" · ")}</div>
+                      )}
                     </button>
                   );
                 })
@@ -595,7 +604,7 @@ export function TorrentDialog({
                   ))}
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto text-xs">
+                <div className="min-h-0 flex-1 overflow-y-auto pr-3 text-xs">
                   {detailTab === "files" && (
                     <div className="divide-y divide-border/50">
                       {active.files.length === 0 ? (
