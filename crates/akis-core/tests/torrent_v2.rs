@@ -535,6 +535,86 @@ async fn pad_files_are_not_requested_from_the_web_seed() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// İnternetteki gerçek eşlerden v2 magnet'i; yalnızca elle ve ortam değişkenleriyle çalışır:
+/// `AKIS_REAL_MAGNET`, `AKIS_REAL_DIR` (kayıt klasörü), `AKIS_REAL_FILES` (dosya sıraları, `2,9`),
+/// `AKIS_REAL_SECS` (varsayılan 90). Dosya listesi gelene kadar hız 512 KB/sn ile sınırlıdır.
+/// Dosyalar bağımsız denetim için bırakılır; eş adresleri yazılmaz.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "internete çıkar; elle çalıştırılır"]
+async fn real_v2_magnet_smoke() {
+    use akis_core::manager::throttle::ThrottleConfig;
+    let env = |k: &str| std::env::var(k).ok();
+    let (Some(magnet), Some(dir)) = (env("AKIS_REAL_MAGNET"), env("AKIS_REAL_DIR")) else {
+        eprintln!("AKIS_REAL_MAGNET ve AKIS_REAL_DIR verilmedi; atlandı");
+        return;
+    };
+    let pick: Vec<usize> = env("AKIS_REAL_FILES")
+        .expect("AKIS_REAL_FILES")
+        .split(',')
+        .map(|n| n.trim().parse().unwrap())
+        .collect();
+    let secs = env("AKIS_REAL_SECS").map_or(90, |s| s.parse().unwrap());
+    let m = Manager::new(Arc::new(Store::in_memory().unwrap()), PathBuf::from(dir)).unwrap();
+    m.set_torrent_settings(TorrentSettings {
+        public_trackers: Vec::new(),
+        dht_enabled: true,
+        incoming_enabled: false,
+        upnp_enabled: false,
+        seed_after_finish: false,
+        global_upload_limit_kib: Some(16),
+        ..Default::default()
+    })
+    .unwrap();
+    let limit = |bps: u64| {
+        m.set_throttle_config(ThrottleConfig {
+            enabled: bps > 0,
+            global_bps: bps,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    limit(512 * 1024);
+    let id = m
+        .add_magnet(&magnet, TorrentAddOptions::default())
+        .unwrap()
+        .id;
+    m.run_torrent_engine();
+    let t0 = Instant::now();
+    let mut clients = std::collections::BTreeSet::new();
+    let mut listed = false;
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let r = m.list_torrents().into_iter().find(|t| t.id == id).unwrap();
+        for p in r.peers.iter().filter(|p| !p.transport.is_empty()) {
+            clients.insert(format!("{} ({})", p.client, p.transport));
+        }
+        if !listed && r.piece_count > 0 {
+            listed = true;
+            m.set_torrent_files(id, &pick).unwrap();
+            eprintln!(
+                "GERCEK {:.1}s: üst veri ve katmanlar tamam, {} dosya, {} parça",
+                t0.elapsed().as_secs_f32(),
+                r.files.len(),
+                r.piece_count
+            );
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            limit(0);
+        }
+        let done = r.state == TorrentState::Done;
+        if done || r.state == TorrentState::Error || t0.elapsed().as_secs() >= secs {
+            eprintln!(
+                "GERCEK {:.1}s: {:?} {:?}, {} bayt, istemciler {clients:?}",
+                t0.elapsed().as_secs_f32(),
+                r.state,
+                r.error,
+                r.downloaded_bytes
+            );
+            assert!(done, "bitmedi");
+            break;
+        }
+    }
+}
+
 /// Uydurma boyutlu torrent parça haritası için dev bellek ayırtmaz.
 #[test]
 fn absurd_v1_size_is_refused() {
