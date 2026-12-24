@@ -82,10 +82,12 @@ impl LayerTree {
 
     /// İsteğin yanıtı: istenen özetler, ardından köke doğru kanıtlar. Parça katmanı dışındaki
     /// ya da ağacın dışına taşan istek yanıtlanmaz (`None`: reddedilir).
+    /// BEP 52 en az iki özet der; libtorrent sondaki tek parçanın özetini tek başına istediği ve
+    /// kendisi de yanıtladığı için tek özet kabul edilir.
     pub fn answer(&self, r: &HashReq) -> Option<Vec<Hash>> {
         let height = self.levels.len() as u32 - 1;
         if r.base != self.base
-            || !(2..=MAX_HASHES).contains(&r.length)
+            || !(1..=MAX_HASHES).contains(&r.length)
             || !r.length.is_power_of_two()
             || !r.index.is_multiple_of(r.length)
             || r.proof >= height.max(1)
@@ -486,5 +488,27 @@ mod tests {
         t.extend_from_slice(&b);
         t.push(b'e');
         assert!(crate::manager::bencode::parse_torrent(&t).is_err());
+    }
+
+    /// libtorrent (qBittorrent) parça sayısı 512'nin katından bir fazlaysa son özeti tek başına
+    /// ister ve reddedilince durmadan yineler; kanıt, komşu özetten başlar.
+    #[test]
+    fn single_hash_request_is_answered_with_its_sibling_first() {
+        for (n, index) in [(2, 1), (513, 512), (4097, 4096), (4097, 3)] {
+            let l = layer(n);
+            let tree = LayerTree::new(&l, PL);
+            let height = tree.levels.len() as u32 - 1;
+            let r = HashReq {
+                root: tree.root(),
+                base: tree.base,
+                index,
+                length: 1,
+                proof: height - 1,
+            };
+            let h = tree.answer(&r).expect("tek özetlik istek yanıtlanmalı");
+            assert_eq!(h.len(), 1 + height as usize);
+            assert_eq!(h[0], l[index as usize]);
+            assert!(proves(&r, &h, height), "{n} özet, sıra {index}");
+        }
     }
 }

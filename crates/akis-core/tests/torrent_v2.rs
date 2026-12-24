@@ -615,6 +615,60 @@ async fn real_v2_magnet_smoke() {
     }
 }
 
+/// Bu bilgisayardaki gerçek bir istemciyle (ör. libtorrent) büyük v2 dosyaları; elle çalışır.
+/// İndirme: `AKIS_REAL_MAGNET`, `AKIS_REAL_DIR`, `AKIS_REAL_PEER` (`127.0.0.1:port`).
+/// Paylaşma: `AKIS_REAL_TORRENT`, `AKIS_REAL_DIR` (içeriğin klasörü), `AKIS_REAL_SECS`; dinlenen
+/// adres `DINLENEN` satırında yazılır.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "yanında gerçek istemci ister; elle çalıştırılır"]
+async fn real_client_big_v2() {
+    let env = |k: &str| std::env::var(k).ok();
+    let Some(dir) = env("AKIS_REAL_DIR").map(PathBuf::from) else {
+        eprintln!("AKIS_REAL_DIR verilmedi; atlandı");
+        return;
+    };
+    let t0 = Instant::now();
+    if let Some(torrent) = env("AKIS_REAL_TORRENT") {
+        let m = manager(&dir, true);
+        let r = m
+            .add_torrent_bytes(
+                &fs::read(torrent).unwrap(),
+                TorrentAddOptions {
+                    save_dir: Some(dir.clone()),
+                    use_existing_files: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(r.state, TorrentState::Seeding);
+        m.run_torrent_engine();
+        while m.torrent_listen_addr().is_none() {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        eprintln!("DINLENEN {}", m.torrent_listen_addr().unwrap());
+        let secs = env("AKIS_REAL_SECS").map_or(30, |s| s.parse().unwrap());
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        return;
+    }
+    let m = manager(&dir, false);
+    let magnet = env("AKIS_REAL_MAGNET").expect("AKIS_REAL_MAGNET");
+    let peer = env("AKIS_REAL_PEER").expect("AKIS_REAL_PEER");
+    let id = m
+        .add_magnet(&magnet, TorrentAddOptions::default())
+        .unwrap()
+        .id;
+    m.run_torrent_engine();
+    add_peer(&m, id, peer.parse().unwrap()).await;
+    let done = wait_done(&m, id, 60).await;
+    eprintln!(
+        "GERCEK {:.1}s: {} parça, {} bayt",
+        t0.elapsed().as_secs_f32(),
+        done.piece_count,
+        done.downloaded_bytes
+    );
+}
+
 /// Uydurma boyutlu torrent parça haritası için dev bellek ayırtmaz.
 #[test]
 fn absurd_v1_size_is_refused() {
