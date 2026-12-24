@@ -58,6 +58,8 @@ pub struct Faults {
     pub redirect_to: Option<String>,
     /// Content-Disposition ile verilen ad.
     pub disposition: Option<String>,
+    /// `Content-Type`; yoksa `application/octet-stream`.
+    pub content_type: Option<String>,
     /// Her yanıta eklenen başlıklar (ör. `Repr-Digest`).
     pub extra_headers: Vec<(String, String)>,
     /// Sonu olmayan akış (canlı radyo gibi): boyut ve aralık yok, gövde `rate` hızında
@@ -248,6 +250,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let (body, f, sent) = (&sh.body, &sh.faults, &sh.sent);
     loop {
         let mut range = None;
+        let mut if_range = None;
         let mut line = String::new();
         if r.read_line(&mut line).await? == 0 {
             return Ok(());
@@ -261,6 +264,11 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             }
             if let Some((k, v)) = h.trim_end().split_once(':') {
                 headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+            }
+            if let Some((k, v)) = h.split_once(':')
+                && k.eq_ignore_ascii_case("if-range")
+            {
+                if_range = Some(v.trim().to_string());
             }
             if let Some(v) = h.to_ascii_lowercase().strip_prefix("range: bytes=") {
                 let v = v.trim();
@@ -345,6 +353,14 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             }
         }
         let size = body.len() as u64;
+        // RFC 9110: `If-Range` tırnaklı ETag'le ya da tarihle birebir tutmazsa tüm dosya gider.
+        let tag = f.etag.as_deref().unwrap_or("\"lab-1\"");
+        let range = range.filter(|_| {
+            if_range.is_none_or(|v: String| {
+                (!f.no_etag && tag.starts_with('"') && v == tag)
+                    || f.last_modified.as_ref() == Some(&v)
+            })
+        });
         let (start, end, head) = match range {
             Some((a, b)) if !f.ignore_ranges && a < size => {
                 let end = b.map(|b| b + 1).unwrap_or(size).min(size);
@@ -361,7 +377,6 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         };
         let mut validators = String::new();
         if !f.no_etag {
-            let tag = f.etag.as_deref().unwrap_or("\"lab-1\"");
             validators.push_str(&format!("ETag: {tag}\r\n"));
         }
         if let Some(lm) = &f.last_modified {
@@ -375,8 +390,12 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         for (k, v) in &f.extra_headers {
             validators.push_str(&format!("{k}: {v}\r\n"));
         }
+        let ctype = f
+            .content_type
+            .as_deref()
+            .unwrap_or("application/octet-stream");
         let head = format!(
-            "{head}Content-Length: {}\r\nAccept-Ranges: bytes\r\n{validators}Content-Type: application/octet-stream\r\n\r\n",
+            "{head}Content-Length: {}\r\nAccept-Ranges: bytes\r\n{validators}Content-Type: {ctype}\r\n\r\n",
             end - start
         );
         w.write_all(head.as_bytes()).await?;

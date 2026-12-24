@@ -191,3 +191,20 @@ async fn pause_then_resume_continues_where_it_left() {
     );
     assert!(!dir.join("devam.bin.akis.part.json").exists());
 }
+
+/// Wikimedia ETag'i tırnaksız gönderir. O değer `If-Range` olarak geri giderse sunucu tüm dosyayı
+/// yollar ve indirme "dosya değişti" diye dururdu; tarihle sorulunca parçalar gelir.
+#[tokio::test(flavor = "multi_thread")]
+async fn unquoted_etag_does_not_look_like_a_changed_file() {
+    for last_modified in [Some("Fri, 04 Oct 2013 23:20:24 GMT".to_string()), None] {
+        let f = Faults {
+            etag: Some("ebd50fbf1bfef599ed3e37b9a51750e0".into()),
+            last_modified,
+            ..Default::default()
+        };
+        let fixture = support::fixture("engine-bare-etag");
+        let (out, sent, body) = get(fixture.path(), 16 * MB, f, 8).await;
+        assert_eq!(std::fs::read(&out.path).unwrap(), body);
+        assert!(overfetch(sent, 16 * MB) <= 0.01);
+    }
+}

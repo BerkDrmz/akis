@@ -616,7 +616,7 @@ struct Probe {
 
 impl Probe {
     fn if_range(&self, ignore_mtime: bool) -> Option<String> {
-        let strong = self.etag.clone().filter(|e| !e.starts_with("W/"));
+        let strong = self.etag.clone().filter(|e| usable_in_if_range(e));
         if ignore_mtime {
             strong
         } else {
@@ -629,6 +629,30 @@ impl Probe {
             .as_deref()
             .is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html"))
     }
+
+    /// Dosyanın adı: seçilen ad → sunucunun verdiği → adresin sonu. Kullanıcının seçtiği ada
+    /// dokunulmaz; kendiliğinden bulunan ad uzantısızsa türünden tamamlanır. Kayıttaki ad
+    /// adresten gelmişse (`images (12)`) o da kendiliğinden bulunmuş sayılır.
+    fn file_name(&self, chosen: Option<&str>) -> String {
+        let found = self.name.clone().or_else(|| name::from_url(&self.url));
+        let chosen = chosen.and_then(name::sanitize);
+        if let Some(c) = &chosen
+            && ![c, name::without_number(c)].contains(&found.as_deref().unwrap_or_default())
+        {
+            return c.clone();
+        }
+        name::with_type_extension(
+            chosen.or(found).unwrap_or_else(|| "indirme".into()),
+            self.content_type.as_deref(),
+        )
+    }
+}
+
+/// `If-Range` yalnızca tırnaklı ve güçlü ETag kabul eder (RFC 9110 §13.1.5). Wikimedia gibi
+/// tırnaksız gönderen sunucular aynı değeri geri alınca eşleştiremeyip tüm dosyayı yollar; dosya
+/// değişmiş sanılmasın diye orada tarih kullanılır.
+fn usable_in_if_range(etag: &str) -> bool {
+    etag.len() > 2 && etag.starts_with('"') && etag.ends_with('"')
 }
 
 /// İndirmeden önce bağlantının bilgisi (dosya bilgisi penceresi, A04).
@@ -679,13 +703,7 @@ pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> 
         DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
     })??;
     let ttfb_ms = t0.elapsed().as_millis() as u64;
-    let name = opts
-        .name
-        .as_deref()
-        .and_then(name::sanitize)
-        .or(p.name.clone())
-        .or_else(|| name::from_url(&p.url))
-        .unwrap_or_else(|| "indirme".into());
+    let name = p.file_name(opts.name.as_deref());
     Ok(LinkInfo {
         url: p.url.to_string(),
         name,
@@ -915,13 +933,17 @@ pub async fn run(
         r.cdn = probe.cdn.map(str::to_string);
         r.alt_svc = probe.alt_svc.clone();
     }
+    // Yarım kalan dosya hangi adla başladıysa onunla sürer.
     let wanted = opts
         .name
         .as_deref()
         .and_then(name::sanitize)
-        .or(probe.name.clone())
-        .or_else(|| name::from_url(&probe.url))
-        .unwrap_or_else(|| "indirme".into());
+        .filter(|n| {
+            opts.dir
+                .join(format!("{n}{}", storage::PART_SUFFIX))
+                .exists()
+        })
+        .unwrap_or_else(|| probe.file_name(opts.name.as_deref()));
     std::fs::create_dir_all(&opts.dir)?;
     // Aynı klasörde aynı adı süren başka indirme varsa numaralı ad (geçici dosya paylaşılmaz).
     // Seçilen ad ilk ilerlemeyle yöneticiye gider; devam ederken aynı dosya bulunur.
@@ -1742,7 +1764,7 @@ async fn check_mirror(
             .map(str::to_string)
     };
     let if_range = text(header::ETAG)
-        .filter(|e| !e.starts_with("W/"))
+        .filter(|e| usable_in_if_range(e))
         .or(text(header::LAST_MODIFIED));
     let final_url = resp.url().clone();
     drop(resp);

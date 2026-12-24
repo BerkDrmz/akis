@@ -72,9 +72,92 @@ pub fn from_url(url: &url::Url) -> Option<String> {
     sanitize(&percent_decode_str(last).decode_utf8_lossy())
 }
 
+/// Sunucunun bildirdiği türün uzantısı. Yalnızca türü kesin söyleyenler: `text/plain`,
+/// `text/html` ve `application/octet-stream` çoğu sunucuda "bilmiyorum" demektir.
+fn extension_for(content_type: &str) -> Option<&'static str> {
+    let t = content_type.split(';').next()?.trim().to_ascii_lowercase();
+    Some(match t.as_str() {
+        "image/jpeg" | "image/jpg" | "image/pjpeg" => "jpg",
+        "image/png" => "png",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/avif" => "avif",
+        "image/heic" => "heic",
+        "image/svg+xml" => "svg",
+        "image/bmp" | "image/x-ms-bmp" => "bmp",
+        "image/tiff" => "tiff",
+        "image/x-icon" | "image/vnd.microsoft.icon" => "ico",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        "video/quicktime" => "mov",
+        "video/x-matroska" => "mkv",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
+        "audio/ogg" => "ogg",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
+        "audio/flac" | "audio/x-flac" => "flac",
+        "application/pdf" => "pdf",
+        "application/epub+zip" => "epub",
+        "application/zip" | "application/x-zip-compressed" => "zip",
+        "application/x-7z-compressed" => "7z",
+        "application/vnd.rar" | "application/x-rar-compressed" => "rar",
+        _ => return None,
+    })
+}
+
+/// Son noktadan sonrası uzantıya benziyor mu (`2024` ya da `0 (3)` uzantı değildir).
+fn has_extension(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty()
+            && ext.len() <= 10
+            && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            && ext.chars().any(|c| c.is_ascii_alphabetic())
+    })
+}
+
+/// Uzantısız ada sunucunun bildirdiği türün uzantısını ekler (`images` → `images.jpg`).
+pub fn with_type_extension(name: String, content_type: Option<&str>) -> String {
+    if has_extension(&name) {
+        return name;
+    }
+    match content_type.and_then(extension_for) {
+        Some(ext) => sanitize(&format!("{name}.{ext}")).unwrap_or(name),
+        None => name,
+    }
+}
+
+/// `ad (3)` → `ad`; numara yoksa olduğu gibi.
+pub fn without_number(name: &str) -> &str {
+    name.strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(name, |(stem, _)| stem)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adds_extension_from_type_only_when_missing() {
+        let f = |n: &str, t: &str| with_type_extension(n.into(), Some(t));
+        assert_eq!(f("images", "image/jpeg"), "images.jpg");
+        assert_eq!(f("images (12)", "Image/PNG; charset=x"), "images (12).png");
+        assert_eq!(f("rapor.2024", "application/pdf"), "rapor.2024.pdf");
+        assert_eq!(f("foto.png", "image/webp"), "foto.png");
+        assert_eq!(f("LICENSE", "text/plain"), "LICENSE");
+        assert_eq!(f("veri", "application/octet-stream"), "veri");
+        assert_eq!(with_type_extension("veri".into(), None), "veri");
+        let long = f(&"ş".repeat(100), "image/jpeg");
+        assert!(long.len() <= MAX_NAME_BYTES && long.ends_with(".jpg"));
+    }
+
+    #[test]
+    fn strips_duplicate_number() {
+        assert_eq!(without_number("images (12)"), "images");
+        assert_eq!(without_number("images"), "images");
+        assert_eq!(without_number("film (son)"), "film (son)");
+    }
 
     #[test]
     fn strips_paths_and_traversal() {

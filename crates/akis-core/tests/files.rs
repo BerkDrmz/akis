@@ -330,3 +330,69 @@ async fn pasted_checksum_is_verified() {
         .unwrap();
     assert!(m.checksums(q.id, &[Algo::Md5], None).is_err());
 }
+
+/// Google görselleri gibi: adres `images` ile bitiyor, dosyanın türünü yalnızca sunucu söylüyor.
+#[tokio::test(flavor = "multi_thread")]
+async fn extensionless_link_gets_extension_from_server_type() {
+    let faults = Faults {
+        content_type: Some("image/jpeg".into()),
+        ..Default::default()
+    };
+    let lab = start(content(30_000), faults).await;
+    let fixture = support::fixture("files-type-ext");
+    let dir = fixture.path().to_path_buf();
+    let m = manager(&dir);
+    let a = finished(&m, lab.url("images?q=1")).await;
+    let b = finished(&m, lab.url("images?q=2")).await;
+    assert_eq!(a.name.as_deref(), Some("images.jpg"));
+    assert_eq!(b.name.as_deref(), Some("images (1).jpg"));
+    assert!(dir.join("images.jpg").is_file() && dir.join("images (1).jpg").is_file());
+
+    // Kullanıcının verdiği ad olduğu gibi kalır.
+    let mut rx = m.subscribe();
+    let c = m
+        .add(AddRequest {
+            url: lab.url("images?q=3"),
+            name: Some("kapak".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let c = until(&mut rx, c.id, &[Status::Done, Status::Failed]).await;
+    assert_eq!(c.name.as_deref(), Some("kapak"));
+
+    // Eskiden uzantısız inmiş dosya yeniden indirilince düzelir.
+    let old = dir.join("images (12)");
+    std::fs::rename(b.path.as_deref().unwrap(), &old).unwrap();
+    m.store()
+        .set_location(b.id, &dir, Some("images (12)"), Some(&old))
+        .unwrap();
+    fake_trash(&m, &dir);
+    m.redownload(b.id).unwrap();
+    let b = until(&mut rx, b.id, &[Status::Done, Status::Failed]).await;
+    assert_eq!(b.name.as_deref(), Some("images (12).jpg"));
+    assert!(dir.join("images (12).jpg").is_file() && !old.exists());
+}
+
+/// Uzantısız adla yarım kalmış indirme aynı dosyadan sürer, baştan başlamaz.
+#[tokio::test(flavor = "multi_thread")]
+async fn half_done_extensionless_download_keeps_its_name() {
+    let faults = Faults {
+        content_type: Some("image/jpeg".into()),
+        ..Default::default()
+    };
+    let lab = start(content(30_000), faults).await;
+    let fixture = support::fixture("files-type-ext-half");
+    let dir = fixture.path().to_path_buf();
+    std::fs::write(dir.join("images.akis.part"), b"").unwrap();
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let r = m
+        .add(AddRequest {
+            url: lab.url("images"),
+            name: Some("images".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let r = until(&mut rx, r.id, &[Status::Done, Status::Failed]).await;
+    assert_eq!(r.name.as_deref(), Some("images"));
+}

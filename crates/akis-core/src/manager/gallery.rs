@@ -224,6 +224,13 @@ fn title_of(meta: &Value) -> Option<String> {
     if set.is_some() {
         return set;
     }
+    // Viki kategorisinde `title` ilk resmin adıdır; kategorinin adı `page`'dedir.
+    if sub == "category"
+        && let Some(p) = text_at(meta, &["page"])
+    {
+        let name = p.split_once(':').map_or(p.as_str(), |(_, n)| n);
+        return Some(name.replace('_', " ").trim().to_string());
+    }
     const PEOPLE: &[&str] = &[
         "user", "artist", "artworks", "gallery", "timeline", "media", "posts", "profile", "blog",
         "favorite", "likes",
@@ -331,6 +338,12 @@ mod tests {
         assert_eq!(
             title(r#"[2,{"subcategory":"album","title":"Tek resim","album":{"title":"Boğaz"}}]"#),
             "Boğaz"
+        );
+        assert_eq!(
+            title(
+                r#"[2,{"subcategory":"category","page":"Category:Van_Gölü","title":"File:A.jpg"}]"#
+            ),
+            "Van Gölü"
         );
         assert_eq!(
             title(r#"[2,{"subcategory":"user","title":"Bir gönderi","user":{"name":"Deniz"}}]"#),
