@@ -16,7 +16,7 @@ import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain"
 import { throttleApi, type QuotaStatus, type ThrottleConfig } from "@/lib/engineExtra";
 import { plural, t } from "@/lib/i18n";
 import { cn, formatBytes, formatEta, formatSpeed, mbpsInput, parseMbps } from "@/lib/utils";
-import { busyText, canKeep, canPause, canResume, displayName, hostOf, isQuotaWait, toItem } from "@/lib/view";
+import { busyText, itemsText, canKeep, canPause, canResume, displayName, hostOf, isQuotaWait, toItem } from "@/lib/view";
 
 function protocolLabel(proto: string): string {
   switch (proto.toLowerCase()) {
@@ -310,7 +310,7 @@ export function Progress() {
           <p className="truncate text-xs font-medium tabular-nums">{speedText(bps)}</p>
           <p className="text-11 text-muted-foreground tabular-nums">
             {!details ? null : running
-              ? plural(connsCount, `${connsCount} bağlantı`, `${connsCount} connection`, `${connsCount} connections`)
+              ? itemsText(detail?.items) ?? plural(connsCount, `${connsCount} bağlantı`, `${connsCount} connection`, `${connsCount} connections`)
               : "—"}
           </p>
         </div>

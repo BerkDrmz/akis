@@ -7,8 +7,7 @@ import type {
   AvScanReport,
   ContentDuplicate,
   DiscoveryState,
-  GalleryRecord,
-  GalleryRunOutcome,
+  GallerySpec,
   GalleryStartRequest,
   LiveFinishedEvent,
   ManagerImportReport,
@@ -52,10 +51,11 @@ export type ErrorCode =
   | "bad_range" | "changed" | "link_mismatch" | "link_expired" | "checksum" | "cert" | "cert_time" | "proxy" | "interface"
   | "dns" | "dns_temp" | "timeout" | "conn_refused" | "conn_reset" | "offline" | "stalled" | "network"
   | "disk_full" | "permission" | "bad_path" | "disk"
-  | "video_tool" | "video_login" | "video_unavailable" | "video_unsupported" | "video_failed" | "unknown";
+  | "video_tool" | "video_login" | "video_unavailable" | "video_unsupported" | "video_failed"
+  | "gallery_tool" | "gallery_login" | "gallery_empty" | "gallery_partial" | "gallery_failed" | "unknown";
 
 /** `akis_core::explain::Fix`: arayüz her birini bir eyleme bağlar. */
-export type FixKind = "retry" | "new_link" | "sign_in" | "connection_settings" | "certificate" | "clock" | "network_settings" | "restart" | "relocate" | "reveal_folder" | "diagnose" | "allow_site" | "video_tools" | "video_options";
+export type FixKind = "retry" | "new_link" | "sign_in" | "connection_settings" | "certificate" | "clock" | "network_settings" | "restart" | "relocate" | "reveal_folder" | "diagnose" | "allow_site" | "video_tools" | "video_options" | "gallery_options";
 
 export interface FixAction {
   kind: FixKind;
@@ -255,6 +255,8 @@ export interface DownloadSettings {
   mirrors: string[];
   /** Video sayfası: yt-dlp ile bu seçimlerle iner. */
   video?: VideoSpec;
+  /** Resim galerisi: gallery-dl listeler, resimler kendi klasörüne iner. */
+  gallery?: GallerySpec;
   /** Baştan sona sırayla indir (indirilirken önizleme için). */
   sequential?: boolean;
   /** FTP'de pasif kip kapalı: veri bağlantısını sunucu açar (proxy ile çalışmaz). */
@@ -1029,6 +1031,8 @@ export type Stage = "preparing" | "downloading" | "merging" | "converting";
 export interface LiveDetail {
   /** Video işinin adımı; düz indirmede yok. */
   stage?: Stage;
+  /** Galeride inen ve bulunan resim sayısı. */
+  items?: [number, number];
   resumable: boolean;
   protocol: string;
   done_ranges: [number, number][];
@@ -1461,11 +1465,9 @@ export const engine = {
   videoLiveStop: (id: number) => invoke<boolean>("video_live_stop", { id }),
   onLiveFinished: (cb: (ev: LiveFinishedEvent) => void): Promise<UnlistenFn> =>
     listen<LiveFinishedEvent>("akis://live-finished", (m) => cb(m.payload)),
-  galleryList: () => invoke<GalleryRecord[]>("gallery_list"),
   galleryLooksLikeUrl: (url: string) => invoke<boolean>("gallery_looks_like_url", { url }),
-  galleryStart: (req: GalleryStartRequest) => invoke<GalleryRunOutcome>("gallery_start", { req }),
-  galleryStop: (id: number) => invoke<boolean>("gallery_stop", { id }),
-  galleryRemove: (id: number) => invoke<boolean>("gallery_remove", { id }),
+  /** Galeriyi ana listeye ekler; aynı adres yeniden verilirse yalnızca yeni resimler iner. */
+  galleryAdd: (req: GalleryStartRequest, queueId?: number | null) => invoke<Record>("gallery_add", { req, queueId: queueId ?? null }),
   remoteStatus: () => invoke<RemoteStatus>("remote_status"),
   /** Yalnızca ayarlara bakar; anahtar zincirine dokunmaz (açılışta güvenli). */
   remoteInUse: () => invoke<boolean>("remote_in_use"),

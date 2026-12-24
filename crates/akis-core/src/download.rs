@@ -350,6 +350,9 @@ pub struct LiveDetail {
     /// Yalnızca adım adım yürüyen işlerde (video); düz indirmede yok.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
+    /// Birden çok dosyalık işte (galeri) biten ve toplam dosya sayısı.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<(usize, usize)>,
     pub resumable: bool,
     pub protocol: String,
     /// Tamamlanmış bayt aralıkları `[başlangıç, bitiş)` (sıralı, kesişmez).
@@ -968,6 +971,7 @@ pub async fn run(
         connections: 0,
         name: Some(file_name.clone()),
         detail: Some(LiveDetail {
+            items: None,
             stage: None,
             resumable: probe.ranges && probe.size.is_some(),
             protocol: probe.protocol.clone(),
@@ -1075,6 +1079,7 @@ pub async fn run(
                                 connections: active,
                                 name: Some(name.clone()),
                                 detail: Some(LiveDetail {
+                                    items: None,
                                     stage: None,
                                     resumable: true,
                                     protocol: protocol.clone(),
@@ -1205,6 +1210,7 @@ pub async fn run(
         connections: 0,
         name: Some(file_name),
         detail: Some(LiveDetail {
+            items: None,
             stage: None,
             resumable: probe.ranges,
             protocol: probe.protocol.clone(),
@@ -2682,6 +2688,7 @@ async fn single_stream(
                 connections: 1,
                 name: None,
                 detail: Some(LiveDetail {
+                    items: None,
                     stage: None,
                     resumable: false,
                     protocol: probe.protocol.clone(),

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Activity, ExternalLink, Film, FolderOpen, HatGlasses, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { Activity, ExternalLink, Film, FolderOpen, HatGlasses, Images, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import { ErrorCard } from "@/components/ErrorCard";
 import { PreviewCard } from "@/components/PreviewCard";
 import { ServerPlace } from "@/components/ServerPlace";
@@ -134,6 +134,7 @@ function Single({
   const stopped = it.status === "paused" || it.status === "failed" || (it.status === "queued" && !it.error);
   // Videonun kalitesi ve oturumu bağlantı ayarında değil, video penceresinde seçilir.
   const video = !!it.settings.video;
+  const gallery = !!it.settings.gallery;
   const mirrors = it.settings.mirrors.length;
 
   async function submitLink(e: React.FormEvent) {
@@ -158,7 +159,7 @@ function Single({
     [t("Klasör", "Folder"), it.dir],
     [t("Eklendi", "Added"), formatDate(it.created_at)],
     ...(it.finished_at ? ([[t("Bitti", "Finished"), formatDate(it.finished_at)]] as [string, string][]) : []),
-    ...(it.status === "running" && !video ? ([[t("Bağlantı", "Connections"), String(it.live)]] as [string, string][]) : []),
+    ...(it.status === "running" && !video && !gallery ? ([[t("Bağlantı", "Connections"), String(it.live)]] as [string, string][]) : []),
     ...(it.sha256 ? ([["SHA-256", it.sha256]] as [string, string][]) : []),
   ];
 
@@ -197,7 +198,8 @@ function Single({
       </div>
       <div className="-mt-2 grid grid-cols-2 gap-x-1 [&>button]:h-7 [&>button]:justify-start [&>button]:px-2 [&>button]:text-xs [&>button]:text-muted-foreground">
         {stopped && video && <Button size="sm" variant="ghost" onClick={() => onFix(it, "video_options")}><Film aria-hidden /> {t("Video seçenekleri", "Video options")}</Button>}
-        {stopped && !video && <Button size="sm" variant="ghost" onClick={() => onSettings(it)}><SlidersHorizontal aria-hidden /> {t("Bağlantı ayarları", "Connection settings")}</Button>}
+        {stopped && gallery && <Button size="sm" variant="ghost" onClick={() => onFix(it, "gallery_options")}><Images aria-hidden /> {t("Seçenekler", "Options")}</Button>}
+        {stopped && !video && !gallery && <Button size="sm" variant="ghost" onClick={() => onSettings(it)}><SlidersHorizontal aria-hidden /> {t("Bağlantı ayarları", "Connection settings")}</Button>}
         {it.status !== "done" && <Button size="sm" variant="ghost" onClick={() => act(engine.progressOpen(it.id))}><Activity aria-hidden /> {t("İlerleme", "Progress")}</Button>}
         <Button size="sm" variant="ghost" onClick={() => onProperties(it)} title="Alt+Enter"><Info aria-hidden /> {t("Özellikler", "Properties")}</Button>
       </div>

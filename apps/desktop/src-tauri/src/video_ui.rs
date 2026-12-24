@@ -8,9 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use akis_core::explain::{Code, explain_in};
 use akis_core::manager::ManagerError;
-use akis_core::manager::gallery::{
-    GalleryRecord, GalleryRunOutcome, GalleryStartRequest, looks_like_gallery_url,
-};
+use akis_core::manager::gallery::{GalleryStartRequest, looks_like_gallery_url};
 use akis_core::manager::grabber::{UrlTargetKind, classify_url_target};
 use akis_core::manager::streams::{LiveRecordOutcome, StreamDownloadOutcome};
 use akis_core::manager::tools::{
@@ -392,51 +390,21 @@ pub fn video_live_stop(recorders: State<'_, LiveRecorders>, id: u64) -> bool {
     }
 }
 
-/// Etkin galeri indirmeleri için durdurma bayrakları (J02).
-#[derive(Default)]
-pub struct GalleryStoppers(Mutex<HashMap<u64, Arc<AtomicBool>>>);
-
-#[tauri::command]
-pub fn gallery_list(m: State<'_, Mgr>) -> Vec<GalleryRecord> {
-    m.list_galleries()
-}
-
 #[tauri::command]
 pub fn gallery_looks_like_url(url: String) -> bool {
     looks_like_gallery_url(&url)
 }
 
+/// Galeriyi ana listeye ekler; resimler kendi klasörüne iner, ilerleme listede görünür.
 #[tauri::command]
-pub async fn gallery_start(
+pub async fn gallery_add(
     app: AppHandle,
     m: State<'_, Mgr>,
-    stoppers: State<'_, GalleryStoppers>,
-    mut req: GalleryStartRequest,
-) -> Result<GalleryRunOutcome, String> {
-    if req.dir.is_none() {
-        req.dir = Some(downloads_dir(&app));
-    }
-    let rec = m.upsert_gallery_record(&req).map_err(err)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    stoppers.0.lock().unwrap().insert(rec.id, stop.clone());
-    let out = m.run_gallery(req, stop).await.map_err(err);
-    stoppers.0.lock().unwrap().remove(&rec.id);
-    out
-}
-
-#[tauri::command]
-pub fn gallery_stop(stoppers: State<'_, GalleryStoppers>, id: u64) -> bool {
-    if let Some(flag) = stoppers.0.lock().unwrap().get(&id) {
-        flag.store(true, Ordering::Relaxed);
-        true
-    } else {
-        false
-    }
-}
-
-#[tauri::command]
-pub fn gallery_remove(m: State<'_, Mgr>, id: u64) -> Result<bool, String> {
-    m.remove_gallery(id).map_err(err)
+    req: GalleryStartRequest,
+    queue_id: Option<QueueId>,
+) -> Result<Record, VideoError> {
+    m.add_gallery(&req, queue_id)
+        .map_err(|e| video_error(&app, e))
 }
 
 #[cfg(test)]

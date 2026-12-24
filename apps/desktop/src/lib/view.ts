@@ -10,6 +10,8 @@ export interface Item extends Record {
   live: number;
   /** Video işinin adımı (birleştirme, dönüştürme). */
   stage?: Stage;
+  /** Galeride inen ve bulunan resim sayısı. */
+  items?: [number, number];
   /** BitTorrent isteğe bağlı canlı sütun verileri (B01). */
   up_bps?: number;
   peers?: number;
@@ -23,6 +25,7 @@ export const toItem = (r: Record, prev?: Item): Item =>
     bps: r.status === "running" ? (prev?.bps ?? 0) : 0,
     live: r.status === "running" ? (prev?.live ?? 0) : 0,
     stage: r.status === "running" ? prev?.stage : undefined,
+    items: r.status === "running" ? prev?.items : undefined,
   });
 
 /** Kenar çubuğunda seçili düğüm (B04). */
@@ -118,7 +121,7 @@ export function statusText(it: Item): string {
   if (it.status === "queued") return it.error_code ? t("Yeniden denenecek", "Will retry") : isQuotaWait(it) ? t("Veri kotası doldu", "Data quota reached") : it.error ? t("Site dinleniyor", "Site cooling down") : it.downloaded ? `${t("Sırada", "Queued")} · ${sizeText}` : t("Sırada", "Queued");
   if (it.status === "paused") return `${it.error ? t("Yarıda kaldı", "Interrupted") : t("Duraklatıldı", "Paused")} · ${sizeText}`;
   if (it.status === "failed") return explanationOf(it.error_code)?.title ?? it.error ?? t("Hata", "Error");
-  return busyText(it.stage) ?? sizeText;
+  return busyText(it.stage) ?? itemsText(it.items) ?? sizeText;
 }
 
 /** Aktarım dışındaki adımın adı: yüzde ilerlemezken ne yapıldığı görünsün. */
@@ -138,6 +141,9 @@ export function stageText(s: Stage): string {
 /** Yüzdenin ilerlemediği adımda satırda görünecek yazı; düz aktarımda yok. */
 export const busyText = (s: Stage | undefined) => (s && s !== "downloading" ? stageText(s) : null);
 
+/** Galeride ilerleme resim sayısıyla anlatılır: "37 / 120 resim". */
+export const itemsText = (i: [number, number] | undefined) => (i ? t(`${i[0]} / ${i[1]} resim`, `${i[0]} of ${i[1]} ${i[1] === 1 ? "image" : "images"}`) : null);
+
 export const etaText = (it: Item) => (it.status === "running" ? formatEta(remaining(it)) : "");
 
 export function formatDate(ms: number) {
@@ -155,5 +161,5 @@ export const isQuotaWait = (it: Pick<Record, "status" | "error">) => it.status =
 export const isResting = (it: Item) => it.status === "queued" && !!it.error;
 export const canPause = (it: Item) => it.status === "running" || isResting(it);
 /** "Durdur ve sakla" (C02): boyutu bilinmeyen (sonu olmayan) süren akış; gelen kısım dosya olur. */
-export const canKeep = (it: Pick<Item, "status" | "size" | "downloaded">) => it.status === "running" && it.size == null && it.downloaded > 0;
+export const canKeep = (it: Pick<Item, "status" | "size" | "downloaded" | "settings">) => it.status === "running" && !it.settings.gallery && it.size == null && it.downloaded > 0;
 export const canResume = (it: Item) => !it.needs_link && (it.status === "paused" || it.status === "failed" || (it.status === "queued" && !isResting(it)));

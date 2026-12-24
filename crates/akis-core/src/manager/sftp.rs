@@ -425,6 +425,7 @@ pub(crate) async fn run(
                 connections: 1,
                 name: Some(file_name.clone()),
                 detail: Some(LiveDetail {
+                    items: None,
                     stage: None,
                     resumable: true,
                     protocol: "sftp".into(),

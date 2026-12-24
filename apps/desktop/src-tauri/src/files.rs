@@ -27,7 +27,8 @@ pub(crate) fn done_path(m: &Mgr, id: DownloadId) -> Result<PathBuf, String> {
     let en = lang::is_en_pref(m.preferences().language);
     let r = m.store().get(id).map_err(err)?;
     match r.path {
-        Some(p) if r.status == Status::Done && p.is_file() => Ok(p),
+        // Galeri bir klasördür.
+        Some(p) if r.status == Status::Done && p.exists() => Ok(p),
         _ => Err(t(
             en,
             "Dosya bulunamadı; taşınmış veya silinmiş olabilir.",

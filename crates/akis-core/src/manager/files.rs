@@ -38,6 +38,36 @@ pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Galeri klasörünü taşır; başka diske taşınırken önce hepsi kopyalanır, sonra eskisi silinir.
+fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
+    fn copy(from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let target = to.join(e.file_name());
+            if e.file_type()?.is_dir() {
+                copy(&e.path(), &target)?;
+            } else {
+                std::fs::copy(e.path(), &target)?;
+            }
+        }
+        Ok(())
+    }
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    match std::fs::rename(from, to) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            if let Err(e) = copy(from, to) {
+                let _ = std::fs::remove_dir_all(to);
+                return Err(e);
+            }
+            std::fs::remove_dir_all(from)
+        }
+        r => r,
+    }
+}
+
 /// İki yol aynı dosyayı mı gösteriyor (büyük/küçük harf duyarsız disklerde yalnızca harf değişimi).
 fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
@@ -111,7 +141,7 @@ impl Manager {
 
         match rec.status {
             Status::Done => {
-                let old = rec.path.clone().filter(|p| p.is_file()).ok_or_else(|| {
+                let old = rec.path.clone().filter(|p| p.exists()).ok_or_else(|| {
                     ManagerError::Refused(
                         "Dosya diskte yok; taşınmış veya silinmiş olabilir.".into(),
                     )
@@ -131,7 +161,8 @@ impl Manager {
                 if target.exists() && !same_file(&target, &old) {
                     return Err(taken(&target));
                 }
-                move_file(&old, &target).map_err(|e| io_refused("Dosya taşınamadı", e))?;
+                let mover = if old.is_dir() { move_dir } else { move_file };
+                mover(&old, &target).map_err(|e| io_refused("Dosya taşınamadı", e))?;
                 self.store
                     .set_location(id, &new_dir, Some(&file_name), Some(&target))?;
             }
@@ -141,6 +172,18 @@ impl Manager {
                     && let Some(p) = storage::path_problem(&new_dir, &format!("{n}{PART_SUFFIX}"))
                 {
                     return Err(ManagerError::Refused(p));
+                }
+                // Yarım galerinin inen resimleri klasörüyle birlikte taşınır.
+                if rec.settings.gallery.is_some()
+                    && let (Some(cur), Some(next)) = (&rec.name, &target_name)
+                {
+                    let (from, to) = (rec.dir.join(cur), new_dir.join(next));
+                    if from.is_dir() && from != to {
+                        if to.exists() && !same_file(&to, &from) {
+                            return Err(taken(&to));
+                        }
+                        move_dir(&from, &to).map_err(|e| io_refused("Klasör taşınamadı", e))?;
+                    }
                 }
                 // Yarım parça ve devam bilgisi birlikte taşınır.
                 if let (Some(cur), Some(next)) = (&rec.name, &target_name) {

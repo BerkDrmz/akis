@@ -41,6 +41,12 @@ export function topicFor(code: ErrorCode): string {
     case "video_unsupported":
     case "video_failed":
       return "video";
+    case "gallery_tool":
+    case "gallery_login":
+    case "gallery_empty":
+    case "gallery_partial":
+    case "gallery_failed":
+      return "galeri";
     default:
       return "hata";
   }

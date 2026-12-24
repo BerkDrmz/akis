@@ -7,18 +7,7 @@ import { engine, type ActiveLiveRecording, type AudioOutputFormat, type ToolStat
 import { locale, t } from "@/lib/i18n";
 import { cn, formatBytes } from "@/lib/utils";
 import { defaultQuality, qualityOptions, sizeWithAudio, type Quality } from "@/lib/video";
-import { audioFormats, Check, Disclosure, FolderRow, formatDuration, parseTime, ProblemCard, problemOf, QualityPicker, small, type Problem } from "./parts";
-
-const COOKIE_BROWSERS: [string, string][] = [
-  ["safari", "Safari"],
-  ["chrome", "Chrome"],
-  ["firefox", "Firefox"],
-  ["edge", "Edge"],
-  ["brave", "Brave"],
-  ["opera", "Opera"],
-  ["vivaldi", "Vivaldi"],
-  ["chromium", "Chromium"],
-];
+import { audioFormats, Check, Cookies, Disclosure, FolderRow, formatDuration, parseTime, ProblemCard, problemOf, QualityPicker, small, type Problem } from "./parts";
 
 type Props = {
   initialUrl?: string;
@@ -69,7 +58,6 @@ export function VideoTab({ initialUrl, dir, onDir, prefs, savePrefs, tools, queu
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [exact, setExact] = useState(false);
-  const [profile, setProfile] = useState(prefs.cookie_profile ?? "");
   const turn = useRef(0);
 
   const probe = useCallback(
@@ -255,7 +243,7 @@ export function VideoTab({ initialUrl, dir, onDir, prefs, savePrefs, tools, queu
           )}
         </ProblemCard>
       )}
-      {problem?.code === "video_login" && <Cookies prefs={prefs} savePrefs={savePrefs} profile={profile} setProfile={setProfile} />}
+      {problem?.code === "video_login" && <Cookies prefs={prefs} savePrefs={savePrefs} />}
 
       {probing && (
         <div role="status" aria-label={t("Video bilgisi alınıyor", "Getting video details")} className="flex gap-4">
@@ -411,7 +399,7 @@ export function VideoTab({ initialUrl, dir, onDir, prefs, savePrefs, tools, queu
                   )}
                 </div>
 
-                <Cookies prefs={prefs} savePrefs={savePrefs} profile={profile} setProfile={setProfile} />
+                <Cookies prefs={prefs} savePrefs={savePrefs} />
               </Disclosure>
             </>
           )}
@@ -439,32 +427,6 @@ export function VideoTab({ initialUrl, dir, onDir, prefs, savePrefs, tools, queu
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-/** Oturum isteyen videolar: girişin yapıldığı tarayıcı. Çerezler saklanmaz, yalnızca indirirken okunur. */
-function Cookies({ prefs, savePrefs, profile, setProfile }: { prefs: VideoPreferences; savePrefs: (p: Partial<VideoPreferences>) => void; profile: string; setProfile: (v: string) => void }) {
-  return (
-    <div className="grid gap-1.5">
-      <div className="grid grid-cols-2 gap-3">
-        <label className="grid gap-1 text-xs">
-          <span className="text-muted-foreground">{t("Oturum açık olan tarayıcı", "Browser where you're signed in")}</span>
-          <select value={prefs.cookie_browser ?? ""} onChange={(e) => savePrefs({ cookie_browser: e.target.value || null })} className={small}>
-            <option value="">{t("Kullanma", "Don't use")}</option>
-            {COOKIE_BROWSERS.map(([id, name]) => (
-              <option key={id} value={id}>{name}</option>
-            ))}
-          </select>
-        </label>
-        {prefs.cookie_browser && (
-          <label className="grid gap-1 text-xs">
-            <span className="text-muted-foreground">{t("Tarayıcı profili (isteğe bağlı)", "Browser profile (optional)")}</span>
-            <input value={profile} onChange={(e) => setProfile(e.target.value)} onBlur={() => savePrefs({ cookie_profile: profile.trim() || null })} placeholder="Default" className={small} />
-          </label>
-        )}
-      </div>
-      <p className="text-11 text-muted-foreground">{t("Yalnızca giriş isteyen videolar için. Çerezler indirme sırasında okunur, Akış'ta saklanmaz.", "Only for videos that need sign-in. Cookies are read while downloading and never stored in Akış.")}</p>
     </div>
   );
 }

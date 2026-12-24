@@ -125,7 +125,7 @@ export function PropertiesDialog({ item, tab: initial = "general", focusName, fo
       </header>
 
       <div className="px-6 pt-4">
-        <Segmented label={t("Bölüm", "Section")} value={tab} options={TABS} onChange={setTab} />
+        <Segmented label={t("Bölüm", "Section")} value={tab} options={item.settings.gallery ? TABS.filter((x) => x.value === "general" || x.value === "history") : TABS} onChange={setTab} />
       </div>
 
       <div className="min-h-[19rem] px-6 pt-4 pb-6">
@@ -157,7 +157,8 @@ function General({ item, last, focusName, focusLink, onClose }: { item: Item; la
   const linkRef = useRef<HTMLInputElement>(null);
   const ids = { name: useId(), dir: useId(), url: useId(), link: useId() };
   const running = item.status === "running";
-  const stopped = item.status !== "running" && item.status !== "done";
+  // Galeri bir dosya değil: adresi yenilenmez, yeniden taranır.
+  const stopped = item.status !== "running" && item.status !== "done" && !item.settings.gallery;
 
   useEffect(() => {
     engine.recent().then((r) => setRecent(r.dirs), () => {});

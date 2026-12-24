@@ -8,7 +8,7 @@
 //! - Güncelleme kaynağı (`official_source`): yt-dlp ve Deno'nun GitHub "son sürüm" dosyaları ile
 //!   aynı sürümün yayımladığı SHA-256 listesi; FFmpeg macOS ve Linux'ta imzalı derlemelerden
 //!   (dosya başına SHA-256). Liste tutmazsa hiçbir şey yazılmaz; yeni kopya bu
-//!   bilgisayarda çalışmazsa eskisine dönülür. gallery-dl ve Windows'ta FFmpeg için paket
+//!   bilgisayarda çalışmazsa eskisine dönülür. Hazır resmî dosyası olmayan (Windows'ta FFmpeg) için paket
 //!   yöneticisi komutu önerilir (`install_hint`).
 
 use std::collections::HashMap;
@@ -596,6 +596,10 @@ const AUTO_UPDATE_KEY: &str = "helper_tools_last_auto_update";
 const YT_DLP_RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
 const DENO_RELEASE: &str = "https://github.com/denoland/deno/releases/latest/download/";
 /// FFmpeg projesi ikili yayımlamaz; bu derlemeler imzalı ve dosya başına SHA-256'lıdır.
+/// gallery-dl'in kendi ekibinin derlemeleri; macOS için yalnızca burada hazır dosya var.
+const GALLERY_DL_RELEASE: &str = "https://github.com/gdl-org/builds/releases/latest/download/";
+/// Yanında özet dosyası yok; SHA-256'yı GitHub'ın sürüm bilgisi verir.
+const GALLERY_DL_INFO: &str = "https://api.github.com/repos/gdl-org/builds/releases/latest";
 const FFMPEG_RELEASE: &str = "https://ffmpeg.martin-riedl.de/redirect/latest/";
 
 /// Bu bilgisayar için resmî kaynak; yoksa `None`.
@@ -675,7 +679,21 @@ pub fn official_source_for(kind: ToolKind, os: &str, arch: &str) -> Option<ToolS
                 ..Default::default()
             })
         }
-        ToolKind::GalleryDl => None,
+        ToolKind::GalleryDl => {
+            let asset = match (os, arch) {
+                ("macos", "aarch64") => "gallery-dl_macos",
+                ("windows", "x86_64") => "gallery-dl_windows.exe",
+                ("windows", "x86") => "gallery-dl_windows_x86.exe",
+                ("linux", "x86_64") => "gallery-dl_linux",
+                _ => return None,
+            };
+            Some(ToolSource {
+                url: format!("{GALLERY_DL_RELEASE}{asset}"),
+                sums_url: GALLERY_DL_INFO.into(),
+                sums_name: asset.into(),
+                ..Default::default()
+            })
+        }
     }
 }
 
@@ -699,7 +717,18 @@ fn is_hex64(s: &str) -> bool {
 
 /// Özet listesinden `name`'in SHA-256'sı (küçük harf). Önce "<özet>  <ad>" satırlarında tam ad
 /// aranır; listede tek özet varsa (tek dosyalık `.sha256sum`, PowerShell biçimi) o alınır.
+/// GitHub'ın sürüm bilgisi (JSON) de okunur: `assets[].digest`.
 pub fn parse_sums(text: &str, name: &str) -> Option<String> {
+    if text.trim_start().starts_with('{') {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let asset = v
+            .get("assets")?
+            .as_array()?
+            .iter()
+            .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(name))?;
+        let sha = asset.get("digest")?.as_str()?.strip_prefix("sha256:")?;
+        return is_hex64(sha).then(|| sha.to_ascii_lowercase());
+    }
     let mut named = false;
     let mut all: Vec<String> = Vec::new();
     for line in text.lines() {

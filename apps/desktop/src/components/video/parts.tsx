@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, FolderOpen, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { field } from "@/components/ui/dialog";
-import { engine, errorText, type AudioOutputFormat, type VideoError } from "@/lib/engine";
+import { engine, errorText, type AudioOutputFormat, type VideoError, type VideoPreferences } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { cn, formatBytes } from "@/lib/utils";
 import type { Quality, QualityOption } from "@/lib/video";
@@ -167,5 +167,43 @@ export function Check({ checked, onChange, disabled, children }: { checked: bool
       <input type="checkbox" className="accent-primary" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {children}
     </label>
+  );
+}
+
+const COOKIE_BROWSERS: [string, string][] = [
+  ["safari", "Safari"],
+  ["chrome", "Chrome"],
+  ["firefox", "Firefox"],
+  ["edge", "Edge"],
+  ["brave", "Brave"],
+  ["opera", "Opera"],
+  ["vivaldi", "Vivaldi"],
+  ["chromium", "Chromium"],
+];
+
+/** Oturum isteyen video ve galeriler: girişin yapıldığı tarayıcı. Çerezler saklanmaz, yalnızca indirirken okunur. */
+export function Cookies({ prefs, savePrefs }: { prefs: VideoPreferences; savePrefs: (p: Partial<VideoPreferences>) => void }) {
+  const [profile, setProfile] = useState(prefs.cookie_profile ?? "");
+  return (
+    <div className="grid gap-1.5">
+      <div className="grid grid-cols-2 gap-3">
+        <label className="grid gap-1 text-xs">
+          <span className="text-muted-foreground">{t("Oturum açık olan tarayıcı", "Browser where you're signed in")}</span>
+          <select value={prefs.cookie_browser ?? ""} onChange={(e) => savePrefs({ cookie_browser: e.target.value || null })} className={small}>
+            <option value="">{t("Kullanma", "Don't use")}</option>
+            {COOKIE_BROWSERS.map(([id, name]) => (
+              <option key={id} value={id}>{name}</option>
+            ))}
+          </select>
+        </label>
+        {prefs.cookie_browser && (
+          <label className="grid gap-1 text-xs">
+            <span className="text-muted-foreground">{t("Tarayıcı profili (isteğe bağlı)", "Browser profile (optional)")}</span>
+            <input value={profile} onChange={(e) => setProfile(e.target.value)} onBlur={() => savePrefs({ cookie_profile: profile.trim() || null })} placeholder="Default" className={small} />
+          </label>
+        )}
+      </div>
+      <p className="text-11 text-muted-foreground">{t("Yalnızca giriş isteyen içerikler için. Çerezler indirme sırasında okunur, Akış'ta saklanmaz.", "Only for content that needs sign-in. Cookies are read while downloading and never stored in Akış.")}</p>
+    </div>
   );
 }

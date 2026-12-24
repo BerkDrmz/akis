@@ -203,37 +203,21 @@ export interface LiveFinishedEvent {
   error: string | null;
 }
 
-/** M6: Resim galerileri tipleri (J01–J02). */
-export type GalleryStatus = "idle" | "running" | "stopped" | "done" | "failed";
-
-export interface GalleryRecord {
-  id: number;
-  url: string;
-  site: string;
-  title: string;
-  dir: string;
-  max_files: number | null;
-  seen_urls: string[];
-  downloaded_count: number;
-  total_known: number;
-  status: GalleryStatus;
-  last_error: string | null;
-  created_at: number;
-  updated_at: number;
-}
-
+/** Resim galerisi (J01–J02); kayıt ana listededir. */
 export interface GalleryStartRequest {
   url: string;
   title?: string | null;
   dir?: string | null;
   max_files?: number | null;
+  cookie_browser?: string | null;
+  cookie_profile?: string | null;
 }
 
-export interface GalleryRunOutcome {
-  record: GalleryRecord;
-  newly_downloaded: number;
-  skipped_existing: number;
-  stopped_early: boolean;
+/** Galeri indirmesinin seçimleri (`DownloadSettings.gallery`). */
+export interface GallerySpec {
+  max_files?: number | null;
+  cookie_browser?: string | null;
+  cookie_profile?: string | null;
 }
 
 /** M6: Uzaktan kontrol ve Cihaza Gönder tipleri (N01, N03). */

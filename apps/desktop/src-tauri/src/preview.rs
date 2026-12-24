@@ -36,7 +36,24 @@ pub struct FileView {
 fn done_file(r: &Record) -> Option<PathBuf> {
     r.path
         .clone()
-        .filter(|p| r.status == Status::Done && p.is_file())
+        .filter(|p| r.status == Status::Done && p.exists())
+}
+
+/// Galeri klasörünün yüzü: ada göre ilk resim.
+fn face(path: PathBuf) -> PathBuf {
+    if !path.is_dir() {
+        return path;
+    }
+    let is_image = |p: &PathBuf| {
+        p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            ["jpg", "jpeg", "png", "webp", "gif", "avif", "heic"]
+                .contains(&e.to_ascii_lowercase().as_str())
+        })
+    };
+    std::fs::read_dir(&path)
+        .ok()
+        .and_then(|d| d.flatten().map(|e| e.path()).filter(is_image).min())
+        .unwrap_or(path)
 }
 
 fn cache_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -191,7 +208,7 @@ pub async fn file_view(
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64);
-        let thumbnail = thumbnail_bytes(&app, &path)
+        let thumbnail = thumbnail_bytes(&app, &face(path))
             .map(|(b, mime)| format!("data:{mime};base64,{}", base64_encode(&b)));
         FileView {
             exists: true,

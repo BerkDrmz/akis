@@ -7,7 +7,7 @@ import { useAppearance } from "@/lib/appearance";
 import { dragOut } from "@/lib/drag";
 import { explanationOf, useExplanations } from "@/lib/explain";
 import { cn, formatBytes, formatSpeed } from "@/lib/utils";
-import { busyText, canPause, canResume, displayName, etaText, hostOf, statusText, type Item } from "@/lib/view";
+import { busyText, canPause, canResume, displayName, etaText, hostOf, itemsText, statusText, type Item } from "@/lib/view";
 import { t } from "@/lib/i18n";
 
 /** Satır yüksekliği %100 yazı boyutunda. */
@@ -43,7 +43,7 @@ function describe(it: Item): string {
     if (busy) return busy;
     const eta = etaText(it);
     return [
-      it.size ? t(`${formatBytes(it.downloaded)} / ${formatBytes(it.size)}`, `${formatBytes(it.downloaded)} of ${formatBytes(it.size)}`) : formatBytes(it.downloaded),
+      itemsText(it.items) ?? (it.size ? t(`${formatBytes(it.downloaded)} / ${formatBytes(it.size)}`, `${formatBytes(it.downloaded)} of ${formatBytes(it.size)}`) : formatBytes(it.downloaded)),
       it.bps > 0 ? formatSpeed(it.bps) : null,
       eta && eta !== "—" ? t(`${eta} kaldı`, `${eta} left`) : null,
     ]
@@ -51,7 +51,7 @@ function describe(it: Item): string {
       .join("  ·  ");
   }
   if (it.status === "done" && !it.missing) return [it.size ? formatBytes(it.size) : null, hostOf(it.url)].filter(Boolean).join("  ·  ");
-  if (it.status === "done") return t("Dosya yerinde yok; taşınmış ya da silinmiş", "The file is gone; it was moved or deleted");
+  if (it.status === "done") return it.settings.gallery ? t("Klasör yerinde yok; taşınmış ya da silinmiş", "The folder is gone; it was moved or deleted") : t("Dosya yerinde yok; taşınmış ya da silinmiş", "The file is gone; it was moved or deleted");
   if (it.status === "failed") {
     const x = explanationOf(it.error_code);
     return x ? `${x.title}. ${x.why}` : statusText(it);

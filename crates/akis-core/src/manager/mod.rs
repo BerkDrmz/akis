@@ -26,6 +26,7 @@ pub mod ecosystem;
 pub mod extract;
 mod files;
 pub mod gallery;
+pub mod gallery_run;
 pub mod grabber;
 pub mod hosts;
 pub mod importers;
@@ -704,6 +705,7 @@ impl Manager {
         let name = rec.name.as_deref()?;
         let done_ranges = download::saved_ranges(&rec.dir, name)?;
         Some(download::LiveDetail {
+            items: None,
             stage: None,
             resumable: true,
             protocol: String::new(),
@@ -1057,6 +1059,9 @@ impl Manager {
         // Bağlantı ayarları penceresi video seçimlerini taşımaz; kaybolmasın.
         if settings.video.is_none() {
             settings.video = rec.settings.video.clone();
+        }
+        if settings.gallery.is_none() {
+            settings.gallery = rec.settings.gallery.clone();
         }
         let transient_cookies = if settings.private {
             settings.strip_cookies()
@@ -1423,12 +1428,16 @@ impl Manager {
                 })
             };
             let report = opts.report.clone();
-            let result = match &rec.settings.video {
-                Some(spec) => {
+            let result = match (&rec.settings.video, &rec.settings.gallery) {
+                (_, Some(spec)) => {
+                    let limiter = opts.limiter.clone();
+                    me.run_gallery_record(&rec, spec, limiter, tx, cancel).await
+                }
+                (Some(spec), _) => {
                     let net = opts.network.config().clone();
                     me.run_video(&rec, spec, net, init_bps, tx, cancel).await
                 }
-                None => download::run(opts, Some(tx), cancel).await,
+                _ => download::run(opts, Some(tx), cancel).await,
             };
             // `tx` run ile düştü; son ilerleme sonuçtan önce işlenir.
             let mut progressed = had_progress;
@@ -1685,6 +1694,10 @@ impl Manager {
 fn delete_partial(rec: &Record) {
     if rec.settings.video.is_some() {
         let _ = std::fs::remove_dir_all(video_run::work_dir(&rec.dir, rec.id));
+        return;
+    }
+    // Galeride inen resimler kalır (J02).
+    if rec.settings.gallery.is_some() {
         return;
     }
     if let Some(name) = &rec.name {

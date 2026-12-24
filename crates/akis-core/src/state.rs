@@ -943,7 +943,8 @@ impl Store {
             c.execute(
                 "UPDATE downloads SET status = 'done', path = ?2, size = ?3, downloaded = ?3, sha256 = ?4,
                  name = COALESCE(?5, name), error = NULL, error_code = NULL, updated_at = ?6, finished_at = ?6, checks = ?7 WHERE id = ?1",
-                params![id, path_text(path), size as i64, sha256, name, t, checks_json(checks)],
+                // Galerinin (klasör) tek bir özeti olmaz.
+                params![id, path_text(path), size as i64, (!sha256.is_empty()).then_some(sha256), name, t, checks_json(checks)],
             )
         })?;
         self.log(id, "done", Some(&path_text(path)))?;

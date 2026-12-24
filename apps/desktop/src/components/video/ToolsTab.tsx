@@ -15,7 +15,7 @@ const ABOUT: { [k in ToolKind]: () => string } = {
   yt_dlp: () => t("Videoyu siteden alır", "Fetches videos from sites"),
   ffmpeg: () => t("Görüntüyle sesi birleştirir, dönüştürür", "Joins and converts picture and sound"),
   ffprobe: () => t("Video dosyalarını denetler", "Inspects video files"),
-  gallery_dl: () => t("İsteğe bağlı: yalnızca Resim galerisi için", "Optional: only for Image gallery"),
+  gallery_dl: () => t("Resim galerileri için gerekli", "Required for image galleries"),
   js_runtime: () => t("YouTube için gerekli", "Required for YouTube"),
 };
 

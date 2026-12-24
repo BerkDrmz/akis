@@ -59,6 +59,16 @@ pub enum Code {
     VideoUnsupported,
     /// Site geri çevirdi ya da yt-dlp eskidi.
     VideoFailed,
+    /// Galeri için gereken gallery-dl yok ya da çalışmıyor.
+    GalleryTool,
+    /// Galeri sitesi oturum istiyor.
+    GalleryLogin,
+    /// Adreste resim yok ya da site desteklenmiyor.
+    GalleryEmpty,
+    /// Resimlerin bir kısmı inmedi.
+    GalleryPartial,
+    /// Galeri sitesi geri çevirdi.
+    GalleryFailed,
     Unknown,
 }
 
@@ -100,11 +110,16 @@ impl Code {
             Code::VideoUnavailable => "video_unavailable",
             Code::VideoUnsupported => "video_unsupported",
             Code::VideoFailed => "video_failed",
+            Code::GalleryTool => "gallery_tool",
+            Code::GalleryLogin => "gallery_login",
+            Code::GalleryEmpty => "gallery_empty",
+            Code::GalleryPartial => "gallery_partial",
+            Code::GalleryFailed => "gallery_failed",
             Code::Unknown => "unknown",
         }
     }
 
-    pub const ALL: [Code; 36] = [
+    pub const ALL: [Code; 41] = [
         Code::BadUrl,
         Code::Insecure,
         Code::Auth,
@@ -140,6 +155,11 @@ impl Code {
         Code::VideoUnavailable,
         Code::VideoUnsupported,
         Code::VideoFailed,
+        Code::GalleryTool,
+        Code::GalleryLogin,
+        Code::GalleryEmpty,
+        Code::GalleryPartial,
+        Code::GalleryFailed,
         Code::Unknown,
     ];
 
@@ -210,6 +230,8 @@ pub enum Fix {
     VideoTools,
     /// Video penceresini bu adresle aç (kalite, tarayıcı oturumu).
     VideoOptions,
+    /// Galeri ekranını bu adresle aç (araç kurulumu, tarayıcı oturumu).
+    GalleryOptions,
 }
 
 impl Fix {
@@ -234,6 +256,7 @@ impl Fix {
                 Fix::AllowSite => "Allow this site",
                 Fix::VideoTools => "Update video tools",
                 Fix::VideoOptions => "Video options",
+                Fix::GalleryOptions => "Gallery options",
             }
         } else {
             match self {
@@ -251,6 +274,7 @@ impl Fix {
                 Fix::AllowSite => "Bu siteye izin ver",
                 Fix::VideoTools => "Video araçlarını güncelle",
                 Fix::VideoOptions => "Video seçenekleri",
+                Fix::GalleryOptions => "Galeri seçenekleri",
             }
         }
     }
@@ -732,6 +756,71 @@ pub fn explain_in(code: Code, en: bool) -> Explanation {
                 "Video siteleri sık değişir ve eski yt-dlp çalışmaz olur. Video araçlarını güncelleyip yeniden deneyin."
             },
             &[VideoTools, Retry],
+        ),
+        Code::GalleryTool => (
+            if en {
+                "Image tool needed"
+            } else {
+                "Resim aracı gerekiyor"
+            },
+            if en {
+                "Finding the pictures on gallery sites needs gallery-dl. Akış can install it with one click."
+            } else {
+                "Galeri sitelerindeki resimleri bulmak için gallery-dl gerekiyor. Akış onu tek tıkla kurar."
+            },
+            &[GalleryOptions, Retry],
+        ),
+        Code::GalleryLogin => (
+            if en {
+                "Site wants you to sign in"
+            } else {
+                "Site oturum açmanızı istiyor"
+            },
+            if en {
+                "This gallery is only shown to signed-in visitors. On the image gallery screen, choose the browser where you are signed in and try again."
+            } else {
+                "Bu galeri yalnızca giriş yapanlara açık. Resim galerisi ekranında oturumunuzun açık olduğu tarayıcıyı seçip yeniden deneyin."
+            },
+            &[GalleryOptions, Retry],
+        ),
+        Code::GalleryEmpty => (
+            if en {
+                "No pictures found at this address"
+            } else {
+                "Bu adreste resim bulunamadı"
+            },
+            if en {
+                "The gallery may have been removed or the site may not be supported. Check that the page opens in your browser and copy the address of the album or profile."
+            } else {
+                "Galeri kaldırılmış ya da site desteklenmiyor olabilir. Sayfanın tarayıcıda açıldığına bakın; albümün ya da profilin adresini kopyalayın."
+            },
+            &[GalleryOptions, Retry],
+        ),
+        Code::GalleryPartial => (
+            if en {
+                "Some pictures are missing"
+            } else {
+                "Bazı resimler inmedi"
+            },
+            if en {
+                "The rest are in the folder. Try again to get only the missing ones."
+            } else {
+                "Diğerleri klasörde duruyor. Yeniden denerseniz yalnızca eksikler iner."
+            },
+            &[Retry, GalleryOptions],
+        ),
+        Code::GalleryFailed => (
+            if en {
+                "The site did not give the pictures"
+            } else {
+                "Site resimleri vermedi"
+            },
+            if en {
+                "The site may be busy or may have changed. Try again a little later; if it continues, update the image tool under Tools."
+            } else {
+                "Site yoğun olabilir ya da değişmiş olabilir. Biraz sonra yeniden deneyin; sürerse Araçlar bölümünden resim aracını güncelleyin."
+            },
+            &[Retry, GalleryOptions],
         ),
         Code::Unknown => (
             if en {

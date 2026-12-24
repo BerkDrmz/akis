@@ -30,6 +30,15 @@ When Akış crashes, hits an internal error, or doesn't respond for 8 seconds, i
 
 [Video tools](akis:tools)
 
+## An image gallery won't download {#galeri}
+
+1. **If the site wants you to sign in** (Pixiv, Instagram, X and private albums), open **Gallery options** on the download and, under **More options**, choose the browser where you are signed in to that site. Cookies are read only while downloading and are never stored in Akış.
+2. **If no images were found**, check that the address is an album, profile or post page. If the page doesn't open in your browser either, the gallery was removed or made private.
+3. **If some images failed**, try again; images you already have are not downloaded again, only the missing ones are requested.
+4. **If the site used to work and no longer does**, update gallery-dl: press **Update all** on the **Tools** tab.
+
+[Tools](akis:tools)
+
 ## The downloaded file is corrupt or won't open {#hasarli}
 
 1. Right-click the file and choose **Verify integrity…**. If the server reported a checksum (MD5, SHA-256…), Akış compares it automatically when the download finishes; if it says **Checksum doesn't match**, the file was downloaded corrupted. You can also paste the checksum published on the site there and compare.

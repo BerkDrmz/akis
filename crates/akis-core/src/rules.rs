@@ -84,6 +84,9 @@ pub struct DownloadSettings {
     /// Dosya değil video sayfası: yt-dlp ile bu seçimlerle iner (`manager::video_run`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<crate::manager::video_run::VideoSpec>,
+    /// Dosya değil resim galerisi: klasöre 4'erli iner (`manager::gallery_run`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gallery: Option<crate::manager::gallery_run::GallerySpec>,
 }
 
 impl DownloadSettings {

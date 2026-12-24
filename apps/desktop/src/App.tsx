@@ -71,7 +71,7 @@ const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
 import { IconSelect } from "@/components/ui/icon-select";
 import { ICONS, Segmented } from "@/components/add/parts";
-import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
+import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type GallerySpec, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatSpeed } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
@@ -132,7 +132,7 @@ export default function App() {
   const [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; withFile: boolean; names: string[] } | null>(null);
 
   const [torrentDialog, setTorrentDialog] = useState<{ magnet?: string; file?: string } | null>(null);
-  const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab; queueId?: number | null } | null>(null);
+  const [videoDialog, setVideoDialog] = useState<{ url?: string; tab?: MediaDialogTab; queueId?: number | null; gallery?: GallerySpec } | null>(null);
   const [remoteDialog, setRemoteDialog] = useState<{ target?: string } | null>(null);
   const [showStats, setShowStats] = useState(false);
   // Tek Ayarlar penceresi (Sadeleştirme 2): açıksa hangi sayfada.
@@ -402,7 +402,7 @@ export default function App() {
           setItems((l) =>
             l.map((x) =>
               // Sonuçtan sonra gelen gecikmiş ilerleme durumu geri almasın.
-              x.id !== e.id || x.status !== "running" ? x : { ...x, downloaded: e.downloaded, size: e.total ?? x.size, bps: e.bps, live: e.connections, name: e.name ?? x.name, stage: e.detail?.stage },
+              x.id !== e.id || x.status !== "running" ? x : { ...x, downloaded: e.downloaded, size: e.total ?? x.size, bps: e.bps, live: e.connections, name: e.name ?? x.name, stage: e.detail?.stage, items: e.detail?.items },
             ),
           );
       }
@@ -579,7 +579,7 @@ export default function App() {
       const kind = await engine.classifyUrl(links[0]).catch(() => "direct_file" as const);
       if (kind === "gallery") {
         setUrl("");
-        setVideoDialog({ url: links[0], tab: "gallery" });
+        setVideoDialog({ url: links[0], tab: "gallery", queueId: target === "now" ? null : Number(target) });
         return;
       }
       if (kind === "video") {
@@ -935,12 +935,17 @@ export default function App() {
         return setVideoDialog({ tab: "tools" });
       case "video_options":
         return setVideoDialog({ url: it.url, tab: "video" });
+      case "gallery_options":
+        return setVideoDialog({ url: it.url, tab: "gallery", gallery: it.settings.gallery });
     }
   }
 
   function menuEntries(targets: Item[]): MenuEntry[] {
     const one = targets.length === 1 ? targets[0] : null;
     const file = one && one.status === "done" && one.path && !one.missing ? one : null;
+    // Galeri bir klasördür; tek dosyaya özgü işler gösterilmez.
+    const gallery = !!one?.settings.gallery;
+    const plain = gallery ? null : file;
     const pausable = targets.filter(canPause);
     const resumable = targets.filter(canResume);
     const ids = targets.map((x) => x.id);
@@ -949,8 +954,8 @@ export default function App() {
     const del = isMac ? "⌫" : "Del";
     const entries: (MenuEntry | false | null)[] = [
       file && { label: t("Aç", "Open"), icon: ExternalLink, hint: "↵", onSelect: () => act(engine.openFile(file.path!)) },
-      file && { label: t("Birlikte aç…", "Open with…"), icon: AppWindow, onSelect: () => act(engine.openWith(file.id)) },
-      file && { label: t("Önizle", "Preview"), icon: Eye, onSelect: () => act(engine.quickLook(file.id)) },
+      plain && { label: t("Birlikte aç…", "Open with…"), icon: AppWindow, onSelect: () => act(engine.openWith(plain.id)) },
+      plain && { label: t("Önizle", "Preview"), icon: Eye, onSelect: () => act(engine.quickLook(plain.id)) },
       file && { label: t("Klasörde göster", isMac ? "Show in Finder" : "Show in folder"), icon: FolderOpen, onSelect: () => act(engine.reveal(file.path!)) },
       file && ARCHIVE_FILE.test(displayName(file)) && {
         label: t("Arşivi çıkar", "Extract archive"),
@@ -992,8 +997,8 @@ export default function App() {
       },
       file && "sep",
       one && one.status !== "done" && { label: t("İlerleme penceresi", "Progress window"), icon: Activity, onSelect: () => act(engine.progressOpen(one.id)) },
-      one && one.status !== "done" && { label: t("İndirilirken önizle", "Preview while downloading"), icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
-      one && one.status !== "done" && { label: t("Sırayla indir", "Download in order"), icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
+      one && !gallery && one.status !== "done" && { label: t("İndirilirken önizle", "Preview while downloading"), icon: Eye, disabled: one.downloaded < MIN_PREVIEW, onSelect: () => act(engine.preview(one.id)) },
+      one && !gallery && one.status !== "done" && { label: t("Sırayla indir", "Download in order"), icon: ArrowDownWideNarrow, toggle: true, checked: !!one.settings.sequential, onSelect: () => act(engine.setSequential(one.id, !one.settings.sequential)) },
       one && one.status !== "done" && {
         label: t("Öncelik (DRR)", "Priority (DRR)"),
         icon: ChevronsUp,
@@ -1008,13 +1013,13 @@ export default function App() {
       pausable.length > 0 && { label: `${t("Durdur", "Pause")}${pausable.length > 1 ? ` (${pausable.length})` : ""}`, icon: Pause, hint: t("Boşluk", "Space"), onSelect: () => pausable.forEach((x) => act(engine.pause(x.id))) },
       one && canKeep(one) && { label: t("Durdur ve sakla", "Stop and keep"), icon: Save, onSelect: () => act(engine.stopAndKeep(one.id)) },
       one && one.status !== "running" && { label: one.status === "done" ? t("Yeniden indir", "Download again") : t("Baştan indir", "Restart download"), icon: RotateCcw, onSelect: () => act(engine.redownload(one.id)) },
-      one && one.status !== "done" && one.status !== "running" && { label: t("İndirme adresini yenile…", "Refresh download address…"), icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
+      one && !gallery && one.status !== "done" && one.status !== "running" && { label: t("İndirme adresini yenile…", "Refresh download address…"), icon: Link2, onSelect: () => setPropsOpen({ id: one.id, focusLink: true }) },
       one && one.status !== "done" && { label: t("Bağlantıyı sına…", "Test link…"), icon: Stethoscope, onSelect: () => setDiagnose({ url: one.url, id: one.id }) },
       one && isZip(displayName(one)) && !isFtp(one.url) && { label: t("Arşivin içine bak…", "Look inside archive…"), icon: FileArchive, onSelect: () => setZipFor({ url: one.url, name: displayName(one) }) },
       "sep",
       one && { label: one.status === "running" ? t("Bitince yeniden adlandır…", "Rename when finished…") : t("Yeniden adlandır…", "Rename…"), icon: PenLine, hint: "F2", onSelect: () => setPropsOpen({ id: one.id, focusName: true }) },
       targets.some((x) => x.status !== "running") && { label: `${t("Taşı…", "Move…")}${count}`, icon: FolderInput, hint: isMac ? "⇧⌘M" : "Ctrl+M", onSelect: () => moveTo(targets) },
-      file && { label: t("Sağlamayı doğrula…", "Verify checksum…"), icon: ShieldCheck, onSelect: () => setPropsOpen({ id: file.id, tab: "checksum" }) },
+      plain && { label: t("Sağlamayı doğrula…", "Verify checksum…"), icon: ShieldCheck, onSelect: () => setPropsOpen({ id: plain.id, tab: "checksum" }) },
       file && {
         label: t("Antivirüs ile tara", "Scan with antivirus"),
         icon: ShieldCheck,
@@ -1026,23 +1031,23 @@ export default function App() {
             }),
           ),
       },
-      file && {
+      plain && {
         label: t("Yan dosya özeti / imza bul", "Discover sidecar checksum / signature"),
         icon: ShieldCheck,
         onSelect: () =>
           act(
-            engine.integrityVerifySidecar(file.id).then((rep) => {
+            engine.integrityVerifySidecar(plain.id).then((rep) => {
               if (rep.checksum_matched === false) setError(rep.detail);
               else setInfo(rep.signature_url ? `${rep.detail} · ${t("İmza bulundu", "Signature found")}` : rep.detail);
             }),
           ),
       },
-      file && {
+      plain && {
         label: t("İçerik kopyalarını kontrol et (SHA-256)", "Check content duplicates (SHA-256)"),
         icon: Copy,
         onSelect: () =>
           act(
-            engine.integrityFindDuplicates(file.id).then((dups) => {
+            engine.integrityFindDuplicates(plain.id).then((dups) => {
               if (dups.length === 0) {
                 setInfo(t("Aynı SHA-256 içeriğine sahip başka dosya bulunamadı.", "No content-identical duplicates found."));
               } else {
@@ -1806,6 +1811,7 @@ export default function App() {
             initialUrl={videoDialog.url}
             initialTab={videoDialog.tab}
             queueId={videoDialog.queueId}
+            gallery={videoDialog.gallery}
             onAdded={(text, id) => {
               setVideoDialog(null);
               setError(null);
@@ -1856,7 +1862,7 @@ export default function App() {
               { id: "add", label: t("Yeni indirme / Toplu ekle", "New download / Bulk add"), group: t("Ekle", "Add"), hint: `${modKey}N`, run: () => setAdding({}) },
               { id: "grab", label: t("Bağlantı toplayıcı", "Link grabber"), group: t("Araçlar", "Tools"), hint: isMac ? "⇧⌘G" : "Ctrl+Shift+G", run: () => setGrabber({}) },
               { id: "video", label: t("Video indir", "Download video"), group: t("Medya", "Media"), keywords: "yt-dlp hls dash youtube ses canlı audio live", run: () => setVideoDialog({ tab: "video" }) },
-              { id: "gallery", label: t("Resim galerisi indir", "Download image gallery"), group: t("Medya", "Media"), keywords: "gallery-dl flickr imgur pixiv", run: () => setVideoDialog({ tab: "gallery" }) },
+              { id: "gallery", label: t("Resim galerisi indir", "Download image gallery"), group: t("Medya", "Media"), keywords: "gallery-dl flickr imgur pixiv resim fotoğraf albüm image photo album", run: () => setVideoDialog({ tab: "gallery" }) },
               { id: "torrent", label: t("BitTorrent, Magnet ve RSS", "BitTorrent, Magnet & RSS"), group: t("Araçlar", "Tools"), keywords: "magnet torrent rss", run: () => setTorrentDialog({}) },
               { id: "stats", label: t("İstatistikler (Gün/Hafta/Ay)", "Statistics dashboard"), group: t("Görünüm", "View"), keywords: "speed hosts success rate", run: () => setShowStats(true) },
               { id: "pipeline", label: t("Kural motoru, bildirimler ve antivirüs", "Rule pipeline, notifications & AV"), group: t("Otomasyon", "Automation"), keywords: "ntfy telegram discord webhook clamav", run: () => setSettings("pipeline") },

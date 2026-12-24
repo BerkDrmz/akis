@@ -299,7 +299,8 @@ fn open_file(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
 }
 
 pub(crate) fn open_path(path: &std::path::Path, en: bool) -> Result<(), String> {
-    if !path.is_file() {
+    // Galeri bir klasördür.
+    if !path.exists() {
         return Err(lang::t(
             en,
             "Dosya bulunamadı; taşınmış veya silinmiş olabilir.",
@@ -466,7 +467,8 @@ fn list_interfaces() -> Vec<String> {
 /// Dosyayı sistem dosya yöneticisinde seçili gösterir. Yalnızca var olan dosya kabul edilir.
 #[tauri::command]
 fn reveal_in_folder(path: PathBuf) -> Result<(), String> {
-    if !path.is_file() {
+    // Galeri bir klasördür.
+    if !path.exists() {
         return Err("Dosya bulunamadı; taşınmış veya silinmiş olabilir.".into());
     }
     reveal(&path).map_err(err)
@@ -770,7 +772,6 @@ fn main() {
             let m_remote = manager.clone();
             app.manage(manager);
             app.manage(video_ui::LiveRecorders::default());
-            app.manage(video_ui::GalleryStoppers::default());
             automation::restore(app.handle(), m_auto);
             remote_ui::restore(app.handle(), m_remote);
             // Güvenli yerel IPC sunucusu (M3, §10): 0600 Unix soketi / Windows named pipe.
@@ -1051,11 +1052,8 @@ fn main() {
             video_ui::video_live_list,
             video_ui::video_live_start,
             video_ui::video_live_stop,
-            video_ui::gallery_list,
             video_ui::gallery_looks_like_url,
-            video_ui::gallery_start,
-            video_ui::gallery_stop,
-            video_ui::gallery_remove,
+            video_ui::gallery_add,
             remote_ui::remote_status,
             remote_ui::remote_in_use,
             remote_ui::remote_set_config,

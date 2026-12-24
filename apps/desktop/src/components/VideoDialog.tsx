@@ -8,7 +8,7 @@ import { missingTools, SetupCard } from "@/components/video/SetupCard";
 import { useInstalls } from "@/components/video/useInstalls";
 import { ToolsTab } from "@/components/video/ToolsTab";
 import { VideoTab } from "@/components/video/VideoTab";
-import { engine, errorText, type ActiveLiveRecording, type ToolStatus, type VideoPreferences } from "@/lib/engine";
+import { engine, errorText, type ActiveLiveRecording, type GallerySpec, type ToolStatus, type VideoPreferences } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +22,7 @@ export function VideoDialog({
   initialUrl,
   initialTab,
   queueId = null,
+  gallery,
   toolsOnly,
   onAdded,
   onClose,
@@ -30,6 +31,8 @@ export function VideoDialog({
   initialTab?: MediaDialogTab;
   /** Üst çubukta "Sonra" seçiliyse o kuyruk. */
   queueId?: number | null;
+  /** Listedeki galerinin seçimleri değiştiriliyor. */
+  gallery?: GallerySpec;
   /** Ayarlar sayfası: yalnızca araçlar. */
   toolsOnly?: boolean;
   /** `id`: eklenen tek kayıt; listede seçilir. */
@@ -82,10 +85,11 @@ export function VideoDialog({
     );
 
   const added = (text: string, id?: number) => (onAdded ? onAdded(text, id) : setNotice(text));
-  const setup = tools && (tab === "video" || tab === "playlist") && missingTools(tools).length > 0;
+  const need = tab === "gallery" ? "gallery" : "video";
+  const setup = tools && tab !== "tools" && missingTools(tools, need).length > 0;
   const shared = tools && prefs ? { initialUrl, dir, onDir: setDir, prefs, tools, queueId, onAdded: added } : null;
   return (
-    <Dialog title={t("Video indir", "Download video")} onClose={onClose} className="max-w-2xl">
+    <Dialog title={tab === "gallery" ? t("Galeri indir", "Download gallery") : t("Video indir", "Download video")} onClose={onClose} className="max-w-2xl">
       <div className="grid gap-4">
         <div role="tablist" aria-label={t("Bölümler", "Sections")} className="flex gap-1 rounded-lg bg-muted p-1 text-xs">
           {(
@@ -126,13 +130,13 @@ export function VideoDialog({
           </div>
         ))}
 
-        {setup && <SetupCard tools={tools} installs={installs} onDone={reloadTools} />}
+        {setup && <SetupCard key={need} what={need} tools={tools} installs={installs} onDone={reloadTools} />}
         {!shared && tab !== "tools" && !error && (
           <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" aria-hidden /> {t("Hazırlanıyor…", "Getting ready…")}</p>
         )}
         {shared && tab === "video" && <VideoTab {...shared} savePrefs={savePrefs} onNotice={setNotice} onLive={(r) => setLive((cur) => [...cur, r])} onTools={() => setTab("tools")} />}
         {shared && tab === "playlist" && <PlaylistTab {...shared} />}
-        {tab === "gallery" && <GalleryTab initialUrl={initialTab === "gallery" ? initialUrl : undefined} defaultDir={dir} onNotice={(m) => (setError(null), setNotice(m))} onError={(m) => (setNotice(null), setError(m))} />}
+        {shared && tab === "gallery" && <GalleryTab {...shared} existing={gallery} savePrefs={savePrefs} />}
         {tab === "tools" && <ToolsTab installs={installs} onChanged={reloadTools} />}
       </div>
     </Dialog>

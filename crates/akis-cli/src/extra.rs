@@ -979,21 +979,37 @@ async fn cmd_gallery_get(a: &Args) -> i32 {
     let m = open(a);
     let req = akis_core::manager::gallery::GalleryStartRequest {
         url: url.clone(),
-        title: None,
         dir: a.out.clone(),
         max_files: a.max_files,
+        ..Default::default()
     };
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    match m.run_gallery(req, stop).await {
+    let quiet = a.json;
+    let last = std::sync::Mutex::new((0, 0));
+    let show = |p: akis_core::download::Progress| {
+        let Some(items) = p.detail.and_then(|d| d.items) else {
+            return;
+        };
+        let mut last = last.lock().unwrap();
+        if !quiet && *last != items {
+            *last = items;
+            eprint!("\r{} / {} resim", items.0, items.1);
+        }
+    };
+    let out = m.download_gallery(&req, stop, &show).await;
+    if !quiet {
+        eprintln!();
+    }
+    match out {
         Ok(out) => {
             if a.json {
                 println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             } else {
                 println!(
                     "galeri tamamlandı: {} yeni dosya ({} atlandı) → {}",
-                    out.newly_downloaded,
-                    out.skipped_existing,
-                    out.record.dir.display()
+                    out.new_files,
+                    out.skipped,
+                    out.dir.display()
                 );
             }
             0

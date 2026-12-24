@@ -1056,6 +1056,7 @@ pub(crate) async fn run(
         connections: 0,
         name: Some(file_name.clone()),
         detail: Some(LiveDetail {
+            items: None,
             stage: None,
             resumable: resumable && size.is_some(),
             protocol: proto.clone(),
@@ -1158,6 +1159,7 @@ pub(crate) async fn run(
                                 connections: active,
                                 name: Some(name.clone()),
                                 detail: Some(LiveDetail {
+                                    items: None,
                                     stage: None,
                                     resumable: true,
                                     protocol: protocol.clone(),
@@ -1272,6 +1274,7 @@ pub(crate) async fn run(
                         connections: 1,
                         name: Some(file_name.clone()),
                         detail: Some(LiveDetail {
+                            items: None,
                             stage: None,
                             resumable: false,
                             protocol: proto.clone(),
@@ -1334,6 +1337,7 @@ pub(crate) async fn run(
         connections: 0,
         name: Some(file_name),
         detail: Some(LiveDetail {
+            items: None,
             stage: None,
             resumable,
             protocol: proto,

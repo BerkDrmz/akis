@@ -4,13 +4,13 @@ import { AppWindow, ArrowDownToLine, CheckCircle2, FileQuestion, FolderOpen, Pau
 import { engine, type PanelSnapshot, type Record, type Stage } from "@/lib/engine";
 import { AppIcon } from "@/components/AppIcon";
 import { FileGlyph } from "@/components/add/parts";
-import { busyText, displayName } from "@/lib/view";
+import { busyText, displayName, itemsText } from "@/lib/view";
 import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain";
 import { cn, formatBytes, formatEta, formatSpeed } from "@/lib/utils";
 import { t, plural, locale } from "@/lib/i18n";
 
 /** Canlı ilerleme: kayıt saniyede bir değişmez, olaylardan gelir. */
-type Live = { downloaded: number; total: number | null; bps: number; stage?: Stage };
+type Live = { downloaded: number; total: number | null; bps: number; stage?: Stage; items?: [number, number] };
 
 const EMPTY: PanelSnapshot = { active: [], active_total: 0, recent: [] };
 
@@ -74,7 +74,7 @@ export function Panel() {
         if (e.kind === "progress") {
           if (!known.current.has(e.id)) return reload();
           if (document.hidden) return;
-          setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage }));
+          setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage, items: e.detail?.items }));
         } else if (e.kind === "updated" || e.kind === "removed" || e.kind === "resync") {
           reload();
         }
@@ -280,7 +280,7 @@ function ActiveRow({ r, live }: { r: Record; live?: Live }) {
       ? t(`Sırada · ${formatBytes(total)}`, `Queued · ${formatBytes(total)}`)
       : t("Sırada", "Queued")
     : busyText(live?.stage) ?? [
-        total ? `${formatBytes(downloaded)} / ${formatBytes(total)}` : formatBytes(downloaded),
+        itemsText(live?.items) ?? (total ? `${formatBytes(downloaded)} / ${formatBytes(total)}` : formatBytes(downloaded)),
         live && live.bps > 0 ? formatSpeed(live.bps) : null,
         live && live.bps > 0 && total && (total - downloaded) / live.bps >= 1 ? formatEta((total - downloaded) / live.bps) : null,
       ]

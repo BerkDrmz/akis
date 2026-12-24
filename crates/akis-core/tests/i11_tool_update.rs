@@ -240,8 +240,30 @@ fn official_sources_are_https_release_assets() {
     assert!(f.follow_latest && f.url.starts_with("https://") && f.url.contains("/macos/arm64/"));
     assert_eq!(f.sums_name, "ffmpeg.zip");
     assert!(official_source_for(ToolKind::Ffmpeg, "windows", "x86_64").is_none());
-    assert!(official_source_for(ToolKind::GalleryDl, "macos", "aarch64").is_none());
+    let g = official_source_for(ToolKind::GalleryDl, "macos", "aarch64").unwrap();
+    assert_eq!(g.sums_name, "gallery-dl_macos");
+    assert!(
+        g.url
+            .starts_with("https://github.com/gdl-org/builds/releases/latest/download/")
+    );
+    assert!(official_source_for(ToolKind::GalleryDl, "macos", "x86_64").is_none());
     assert!(official_source_for(ToolKind::YtDlp, "plan9", "mips").is_none());
+}
+
+#[test]
+fn digest_comes_from_github_release_info() {
+    let sha = "a3".repeat(32);
+    let info = format!(
+        r#"{{"tag_name":"1","assets":[{{"name":"baska","digest":"sha256:{}"}},{{"name":"gallery-dl_macos","digest":"sha256:{sha}"}},{{"name":"ozetsiz","digest":null}}]}}"#,
+        "b4".repeat(32)
+    );
+    assert_eq!(parse_sums(&info, "gallery-dl_macos"), Some(sha));
+    assert_eq!(parse_sums(&info, "ozetsiz"), None);
+    assert_eq!(parse_sums(&info, "yok"), None);
+    assert_eq!(
+        parse_sums(r#"{"message":"API rate limit exceeded"}"#, "x"),
+        None
+    );
 }
 
 #[test]

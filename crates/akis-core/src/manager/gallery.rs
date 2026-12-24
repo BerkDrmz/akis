@@ -1,39 +1,11 @@
-//! Resim galerileri çekirdeği (`gallery-dl` entegrasyonu ve Akış'ın kendi HTTP motoruyla 4'erli indirme; J01–J02).
-//!
-//! - J01: Wikimedia Commons, Flickr, DeviantArt, ArtStation, Imgur, Pixiv, Pinterest, Danbooru,
-//!   Gelbooru, Tumblr, Bluesky ve `gallery-dl`'in desteklediği tüm galeriler.
-//! - J02: "En fazla N dosya" sınırı; resimler Akış'ın kendi HTTP motoruyla 4'er 4'er indirilir;
-//!   "Sürdür" yalnızca daha önce alınmamış yenileri indirir (`seen_urls` kalıcı); durdurunca
-//!   inenler diskte kalır; listeden kaldırınca klasör ve dosyalar asla silinmez.
+//! Resim galerileri (J01): tanınan siteler ve `gallery-dl`'in satır satır JSON çıktısı.
+//! İndirme işinin kendisi `gallery_run` içindedir.
 
-use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
-
-use super::tools::{ToolKind, ToolUseGuard, find_tool, safe_tool_command};
-use super::video::shorten_title_for_path;
-use super::{Manager, ManagerError};
-
-pub const GALLERY_RECORDS_KEY: &str = "gallery_records";
-pub const GALLERY_CONCURRENCY: usize = 4;
-const IMG_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GalleryStatus {
-    Idle,
-    Running,
-    Stopped,
-    Done,
-    Failed,
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GallerySiteInfo {
@@ -111,529 +83,296 @@ pub fn detect_gallery_site(raw_url: &str) -> Option<&'static GallerySiteInfo> {
     })
 }
 
+/// Tek başına yapıştırılan adres galeri ekranını açmalı mı? Sitenin ana sayfası galeri, resmin
+/// kendi adresi de (`i.imgur.com/a.jpg`) galeri değildir; ikincisi sıradan indirmedir.
 pub fn looks_like_gallery_url(raw_url: &str) -> bool {
-    detect_gallery_site(raw_url).is_some()
+    let Some(site) = detect_gallery_site(raw_url) else {
+        return false;
+    };
+    let Ok(u) = Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    let bare = host.strip_prefix("www.").unwrap_or(&host);
+    if u.path().trim_matches('/').is_empty() && u.query().is_none() {
+        return !site.domains.contains(&bare);
+    }
+    // Wikimedia'da "File:Ad.jpg" resmin kendisi değil, sayfasıdır.
+    site.id == "wikimedia" || !has_media_extension(u.path())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GalleryImage {
-    pub id: String,
-    pub url: String,
-    pub filename: String,
-    pub referer: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GalleryRecord {
-    pub id: u64,
-    pub url: String,
-    pub site: String,
-    pub title: String,
-    pub dir: PathBuf,
-    pub max_files: Option<usize>,
-    pub seen_urls: Vec<String>,
-    pub downloaded_count: usize,
-    pub total_known: usize,
-    pub status: GalleryStatus,
-    pub last_error: Option<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
+fn has_media_extension(path: &str) -> bool {
+    const EXTS: &[&str] = &[
+        "jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "tif", "tiff", "svg", "mp4", "webm",
+        "gifv", "zip",
+    ];
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct GalleryStartRequest {
     pub url: String,
+    /// Klasörün adı; yoksa galerinin başlığı.
     pub title: Option<String>,
+    /// Galeri klasörünün içine açılacağı klasör.
     pub dir: Option<PathBuf>,
     pub max_files: Option<usize>,
+    /// Oturumun açık olduğu tarayıcı.
+    pub cookie_browser: Option<String>,
+    pub cookie_profile: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GalleryRunOutcome {
-    pub record: GalleryRecord,
-    pub newly_downloaded: usize,
-    pub skipped_existing: usize,
-    pub stopped_early: bool,
+#[derive(Debug, Clone, PartialEq)]
+pub struct GalleryImage {
+    pub url: String,
+    pub filename: String,
+    /// Sitenin istediği başlıklar (çoğunlukla Referer).
+    pub headers: Vec<(String, String)>,
 }
 
-fn now_unix() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+/// gallery-dl çıktısının bir satırından anlaşılan.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GalleryLine {
+    Title(String),
+    Image(GalleryImage),
+    /// gallery-dl hatayı da çıktıya yazar ve yine 0 ile çıkabilir.
+    Error {
+        kind: String,
+        message: String,
+    },
 }
 
-/// `gallery-dl --dump-json` çıktısını çözümler.
-/// Desteklenen biçimler:
-/// - `gallery-dl` yerel dizi biçimi: `[ [2, {dir meta}], [3, "https://...", {filename, extension, ...}], ... ]`
-/// - NDJSON / satır başına `[3, url, meta]` veya `{"url": ..., "filename": ...}` nesneleri.
-pub fn parse_gallery_dl_json(raw: &str) -> Result<(Option<String>, Vec<GalleryImage>), String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok((None, Vec::new()));
-    }
-    let mut title: Option<String> = None;
-    let mut out = Vec::new();
-    let mut seq = 0usize;
-
-    let mut handle_entry = |val: &Value| {
-        if let Some(arr) = val.as_array() {
-            let tag = arr.first().and_then(|v| v.as_i64()).unwrap_or(0);
-            if tag == 2
-                && let Some(meta) = arr.get(1)
-                && title.is_none()
-            {
-                title = meta
-                    .get("title")
-                    .or_else(|| meta.get("album"))
-                    .or_else(|| meta.get("category"))
-                    .and_then(|v| v.as_str())
-                    .map(String::from);
-            } else if tag == 3
-                && let Some(url) = arr.get(1).and_then(|v| v.as_str())
-            {
-                seq += 1;
-                let meta = arr.get(2);
-                let filename = build_image_filename(url, meta, seq);
-                let id = meta
-                    .and_then(|m| {
-                        m.get("id")
-                            .or_else(|| m.get("post_id"))
-                            .or_else(|| m.get("md5"))
-                    })
-                    .and_then(|v| {
-                        v.as_str()
-                            .map(String::from)
-                            .or_else(|| v.as_i64().map(|n| n.to_string()))
-                    })
-                    .unwrap_or_else(|| url.to_string());
-                let referer = meta
-                    .and_then(|m| m.get("referer").or_else(|| m.get("page_url")))
-                    .and_then(|v| v.as_str())
-                    .map(String::from);
-                out.push(GalleryImage {
-                    id,
-                    url: url.to_string(),
-                    filename,
-                    referer,
-                });
-            }
-        } else if let Some(obj) = val.as_object()
-            && let Some(url) = obj.get("url").and_then(|v| v.as_str())
-        {
-            seq += 1;
-            let filename = build_image_filename(url, Some(val), seq);
-            let id = obj
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or(url)
-                .to_string();
-            let referer = obj
-                .get("referer")
-                .and_then(|v| v.as_str())
-                .map(String::from);
-            out.push(GalleryImage {
-                id,
+/// Bir JSON satırı: `[2, {bilgi}]` klasör, `[3, adres, {bilgi}]` dosya, `[-1, {hata}]`.
+pub fn parse_line(line: &str) -> Option<GalleryLine> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    let a = v.as_array()?;
+    match a.first()?.as_i64()? {
+        2 => title_of(a.get(1)?).map(GalleryLine::Title),
+        3 => {
+            let url = a.get(1)?.as_str()?;
+            let meta = a.get(2).unwrap_or(&Value::Null);
+            Some(GalleryLine::Image(GalleryImage {
                 url: url.to_string(),
-                filename,
-                referer,
-            });
+                filename: image_filename(url, meta),
+                headers: headers_of(meta),
+            }))
         }
-    };
-
-    if let Ok(root) = serde_json::from_str::<Value>(trimmed) {
-        if let Some(items) = root.as_array() {
-            // Tek bir `[3, url, meta]` mi yoksa giriş listesi mi?
-            if items.first().and_then(|v| v.as_i64()).is_some() {
-                handle_entry(&root);
-            } else {
-                for item in items {
-                    handle_entry(item);
-                }
-            }
-        } else {
-            handle_entry(&root);
-        }
-    } else {
-        for line in trimmed.lines() {
-            let l = line.trim();
-            if l.is_empty() {
-                continue;
-            }
-            if let Ok(v) = serde_json::from_str::<Value>(l) {
-                handle_entry(&v);
-            }
-        }
-    }
-
-    Ok((title, out))
-}
-
-fn build_image_filename(url: &str, meta: Option<&Value>, seq: usize) -> String {
-    let ext = meta
-        .and_then(|m| m.get("extension"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim_start_matches('.').to_ascii_lowercase())
-        .filter(|s| !s.is_empty() && s.len() <= 8)
-        .or_else(|| {
-            Url::parse(url)
-                .ok()
-                .and_then(|u| {
-                    Path::new(u.path())
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|s| s.to_ascii_lowercase())
-                })
-                .filter(|s| !s.is_empty() && s.len() <= 8)
-        })
-        .unwrap_or_else(|| "jpg".into());
-
-    let stem = meta
-        .and_then(|m| m.get("filename"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            Url::parse(url).ok().and_then(|u| {
-                Path::new(u.path())
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .map(String::from)
-            })
-        })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("resim-{seq:04}"));
-
-    let safe_stem = sanitize_name(&stem);
-    if safe_stem.to_ascii_lowercase().ends_with(&format!(".{ext}")) {
-        safe_stem
-    } else {
-        format!("{safe_stem}.{ext}")
-    }
-}
-
-fn sanitize_name(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
-            c if c.is_control() => '_',
-            _ => c,
-        })
-        .take(120)
-        .collect();
-    let trimmed = cleaned.trim_matches([' ', '.']);
-    if trimmed.is_empty() {
-        "resim".into()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-fn non_colliding_path(dir: &Path, filename: &str) -> PathBuf {
-    let first = dir.join(filename);
-    if !first.exists() {
-        return first;
-    }
-    let p = Path::new(filename);
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("resim");
-    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
-    for i in 2..10_000 {
-        let cand = if ext.is_empty() {
-            dir.join(format!("{stem} ({i})"))
-        } else {
-            dir.join(format!("{stem} ({i}).{ext}"))
-        };
-        if !cand.exists() {
-            return cand;
-        }
-    }
-    dir.join(format!("{stem}-{}.{}", now_unix(), ext))
-}
-
-impl Manager {
-    pub fn list_galleries(&self) -> Vec<GalleryRecord> {
-        self.store
-            .setting::<Vec<GalleryRecord>>(GALLERY_RECORDS_KEY)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    }
-
-    fn save_galleries(&self, list: &Vec<GalleryRecord>) -> Result<(), ManagerError> {
-        self.store.set_setting(GALLERY_RECORDS_KEY, list)?;
-        Ok(())
-    }
-
-    /// J02: Galeriyi listeden kaldırır — indirilen klasör ve dosyalar ASLA silinmez!
-    pub fn remove_gallery(&self, id: u64) -> Result<bool, ManagerError> {
-        let mut list = self.list_galleries();
-        let before = list.len();
-        list.retain(|g| g.id != id);
-        if list.len() == before {
-            return Ok(false);
-        }
-        self.save_galleries(&list)?;
-        Ok(true)
-    }
-
-    /// J01: `gallery-dl --dump-json` ile galeri öğelerini listeler.
-    pub async fn probe_gallery(
-        &self,
-        url: &str,
-        max_files: Option<usize>,
-    ) -> Result<(Option<String>, Vec<GalleryImage>), ManagerError> {
-        let tools_cfg = self.tools_config();
-        let mdir = self.tools_managed_dir();
-        let (bin, _) =
-            find_tool(ToolKind::GalleryDl, &tools_cfg, Some(&mdir)).ok_or_else(|| {
-                ManagerError::Refused(
-                    "gallery-dl bulunamadı. Yardımcı Araçlar sekmesinden kurun veya yol seçin."
-                        .into(),
-                )
-            })?;
-        let url_owned = url.trim().to_string();
-        let work_dir = self.default_dir();
-
-        tokio::task::spawn_blocking(
-            move || -> Result<(Option<String>, Vec<GalleryImage>), String> {
-                let _guard = ToolUseGuard::acquire(ToolKind::GalleryDl);
-                let mut cmd = safe_tool_command(&bin, &work_dir);
-                cmd.arg("--dump-json");
-                if let Some(n) = max_files
-                    && n > 0
-                {
-                    cmd.args(["--range", &format!("1-{n}")]);
-                }
-                cmd.arg("--").arg(&url_owned);
-                let out = cmd
-                    .output()
-                    .map_err(|e| format!("gallery-dl çalıştırılamadı: {e}"))?;
-                if !out.status.success() {
-                    let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return Err(if err_txt.is_empty() {
-                        "gallery-dl başarısız oldu.".into()
-                    } else {
-                        err_txt
-                    });
-                }
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                parse_gallery_dl_json(&stdout)
-            },
-        )
-        .await
-        .map_err(|e| ManagerError::Refused(e.to_string()))?
-        .map_err(ManagerError::Refused)
-    }
-
-    /// Yeni galeri kaydı oluşturur veya aynı URL'deki mevcut kaydı döner (Sürdür için).
-    pub fn upsert_gallery_record(
-        &self,
-        req: &GalleryStartRequest,
-    ) -> Result<GalleryRecord, ManagerError> {
-        let url = req.url.trim().to_string();
-        if url.is_empty() {
-            return Err(ManagerError::Refused("Galeri adresi boş olamaz.".into()));
-        }
-        let mut list = self.list_galleries();
-        if let Some(existing) = list.iter_mut().find(|g| g.url == url) {
-            if let Some(m) = req.max_files {
-                existing.max_files = Some(m);
-            }
-            if let Some(d) = &req.dir {
-                existing.dir = d.clone();
-            }
-            existing.updated_at = now_unix();
-            let rec = existing.clone();
-            self.save_galleries(&list)?;
-            return Ok(rec);
-        }
-
-        let site = detect_gallery_site(&url)
-            .map(|s| s.name.to_string())
-            .unwrap_or_else(|| {
-                Url::parse(&url)
-                    .ok()
-                    .and_then(|u| u.host_str().map(String::from))
-                    .unwrap_or_else(|| "Galeri".into())
-            });
-        let title = req
-            .title
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(String::from)
-            .unwrap_or_else(|| format!("{site} galerisi"));
-        let dir = req.dir.clone().unwrap_or_else(|| {
-            let folder = shorten_title_for_path(&title, &self.default_dir(), "");
-            self.default_dir()
-                .join(if folder.is_empty() { "galeri" } else { &folder })
-        });
-        let next_id = list.iter().map(|g| g.id).max().unwrap_or(0) + 1;
-        let now = now_unix();
-        let rec = GalleryRecord {
-            id: next_id,
-            url,
-            site,
-            title,
-            dir,
-            max_files: req.max_files.filter(|&n| n > 0),
-            seen_urls: Vec::new(),
-            downloaded_count: 0,
-            total_known: 0,
-            status: GalleryStatus::Idle,
-            last_error: None,
-            created_at: now,
-            updated_at: now,
-        };
-        list.push(rec.clone());
-        self.save_galleries(&list)?;
-        Ok(rec)
-    }
-
-    /// J02: Çözümlenmiş galeri resimlerini Akış'ın kendi HTTP motoruyla 4'er 4'er indirir.
-    /// - `max_files` ("En fazla N dosya") sınırını uygular.
-    /// - `seen_urls` içindeki daha önce inmiş resimleri atlar ("Sürdür" yalnızca yenilerini alır).
-    /// - `stop` sinyali gelirse inen dosyalar diskte korunur ve ilerleme kaydedilir.
-    pub async fn download_gallery_items(
-        &self,
-        record_id: u64,
-        items: Vec<GalleryImage>,
-        stop: Arc<AtomicBool>,
-    ) -> Result<GalleryRunOutcome, ManagerError> {
-        let mut list = self.list_galleries();
-        let idx = list
-            .iter()
-            .position(|g| g.id == record_id)
-            .ok_or_else(|| ManagerError::Refused("Galeri kaydı bulunamadı.".into()))?;
-        list[idx].status = GalleryStatus::Running;
-        list[idx].total_known = items.len();
-        list[idx].last_error = None;
-        list[idx].updated_at = now_unix();
-        let dir = list[idx].dir.clone();
-        let max_files = list[idx].max_files;
-        let seen_set: HashSet<String> = list[idx].seen_urls.iter().cloned().collect();
-        self.save_galleries(&list)?;
-
-        fs::create_dir_all(&dir).map_err(|e| ManagerError::Refused(e.to_string()))?;
-
-        // "En fazla N dosya" sınırını ve zaten inmiş öğeleri uygula.
-        let capped: Vec<GalleryImage> = match max_files {
-            Some(limit) => items.into_iter().take(limit).collect(),
-            None => items,
-        };
-        let mut skipped_existing = 0usize;
-        let mut todo = Vec::new();
-        for img in capped {
-            if seen_set.contains(&img.url) || seen_set.contains(&img.id) {
-                skipped_existing += 1;
-            } else {
-                todo.push(img);
-            }
-        }
-
-        let allow_http = self.allow_insecure_http.load(Ordering::Relaxed);
-        let client = self.network().client_with(allow_http, &[], None)?;
-        let sem = Arc::new(tokio::sync::Semaphore::new(GALLERY_CONCURRENCY));
-        let mut handles = Vec::new();
-
-        for img in todo {
-            if stop.load(Ordering::Relaxed) {
-                break;
-            }
-            let c = client.clone();
-            let s = sem.clone();
-            let d = dir.clone();
-            let st = stop.clone();
-            handles.push(tokio::spawn(async move {
-                let _permit = s.acquire().await.map_err(|_| "iptal".to_string())?;
-                if st.load(Ordering::Relaxed) {
-                    return Ok::<Option<(String, String)>, String>(None);
-                }
-                let mut req = c.get(&img.url);
-                if let Some(ref r) = img.referer {
-                    req = req.header("Referer", r.as_str());
-                }
-                let resp = tokio::time::timeout(IMG_TIMEOUT, req.send())
-                    .await
-                    .map_err(|_| "zaman aşımı".to_string())?
-                    .map_err(|e| e.to_string())?;
-                if !resp.status().is_success() {
-                    return Err(format!(
-                        "HTTP {} ({})",
-                        resp.status().as_u16(),
-                        img.filename
-                    ));
-                }
-                let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-                let target = non_colliding_path(&d, &img.filename);
-                fs::write(&target, &bytes).map_err(|e| e.to_string())?;
-                Ok(Some((img.url, img.id)))
-            }));
-        }
-
-        let mut newly_downloaded = 0usize;
-        let mut last_err: Option<String> = None;
-        let mut newly_seen = Vec::new();
-        for h in handles {
-            match h.await {
-                Ok(Ok(Some((u, id)))) => {
-                    newly_downloaded += 1;
-                    newly_seen.push(u);
-                    if !newly_seen.contains(&id) {
-                        newly_seen.push(id);
-                    }
-                }
-                Ok(Ok(None)) => {}
-                Ok(Err(e)) => last_err = Some(e),
-                Err(e) => last_err = Some(e.to_string()),
-            }
-        }
-
-        let stopped_early = stop.load(Ordering::Relaxed);
-        let mut list = self.list_galleries();
-        let rec = if let Some(g) = list.iter_mut().find(|g| g.id == record_id) {
-            for key in newly_seen {
-                if !g.seen_urls.contains(&key) {
-                    g.seen_urls.push(key);
-                }
-            }
-            g.downloaded_count += newly_downloaded;
-            g.status = if stopped_early {
-                GalleryStatus::Stopped
-            } else if last_err.is_some() && newly_downloaded == 0 {
-                GalleryStatus::Failed
-            } else {
-                GalleryStatus::Done
+        -1 => {
+            let text = |k: &str| {
+                a.get(1)
+                    .and_then(|m| m.get(k))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
             };
-            g.last_error = last_err;
-            g.updated_at = now_unix();
-            g.clone()
-        } else {
-            return Err(ManagerError::Refused("Galeri kaydı artık yok.".into()));
-        };
-        self.save_galleries(&list)?;
+            Some(GalleryLine::Error {
+                kind: text("error"),
+                message: text("message"),
+            })
+        }
+        _ => None,
+    }
+}
 
-        Ok(GalleryRunOutcome {
-            record: rec,
-            newly_downloaded,
-            skipped_existing,
-            stopped_early,
+/// `ytdl:` ve `text:` gibi dosya olmayan girdiler indirilmez.
+pub fn is_gallery_file(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+}
+
+fn text_at(meta: &Value, path: &[&str]) -> Option<String> {
+    let mut v = meta;
+    for k in path {
+        v = v.get(k)?;
+    }
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// Galerinin adı. Bir kişinin sayfasında her gönderinin kendi başlığı vardır; orada kişinin adı
+/// kullanılır.
+fn title_of(meta: &Value) -> Option<String> {
+    let first = |paths: &[&[&str]]| paths.iter().find_map(|p| text_at(meta, p));
+    let sub = text_at(meta, &["subcategory"]).unwrap_or_default();
+    let person = || {
+        first(&[
+            &["user", "name"],
+            &["user", "username"],
+            &["author", "username"],
+            &["author", "name"],
+            &["author", "handle"],
+            &["artist", "username"],
+            &["username"],
+            &["user"],
+            &["blog_name"],
+            &["blog", "name"],
+        ])
+    };
+    let set = first(&[
+        &["album", "title"],
+        &["album"],
+        &["gallery", "title"],
+        &["board", "name"],
+        &["collection", "title"],
+        &["search_tags"],
+    ]);
+    if set.is_some() {
+        return set;
+    }
+    const PEOPLE: &[&str] = &[
+        "user", "artist", "artworks", "gallery", "timeline", "media", "posts", "profile", "blog",
+        "favorite", "likes",
+    ];
+    if PEOPLE.contains(&sub.as_str())
+        && let Some(p) = person()
+    {
+        return Some(p);
+    }
+    first(&[&["title"], &["page"]]).or_else(person)
+}
+
+fn headers_of(meta: &Value) -> Vec<(String, String)> {
+    let clean = |s: &str| !s.is_empty() && !s.contains(char::is_control);
+    let mut out: Vec<(String, String)> = meta
+        .get("_http_headers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .filter(|(k, v)| clean(k) && clean(v))
+        .collect();
+    if out.is_empty()
+        && let Some(r) = text_at(meta, &["referer"]).filter(|r| r.starts_with("http") && clean(r))
+    {
+        out.push(("Referer".into(), r));
+    }
+    out
+}
+
+fn image_filename(url: &str, meta: &Value) -> String {
+    let path = Url::parse(url).map(|u| u.path().to_string());
+    let path = Path::new(path.as_deref().unwrap_or(""));
+    let ext = text_at(meta, &["extension"])
+        .or_else(|| Some(path.extension()?.to_str()?.to_string()))
+        .map(|e| e.trim_start_matches('.').to_ascii_lowercase())
+        .filter(|e| (1..=5).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| "jpg".into());
+    let stem = text_at(meta, &["filename"])
+        .or_else(|| Some(path.file_stem()?.to_str()?.to_string()))
+        .unwrap_or_default();
+    let stem: String = stem.replace(['/', '\\'], "_").chars().take(100).collect();
+    let stem = crate::name::sanitize(&stem).unwrap_or_else(|| "resim".into());
+    let stem = stem.strip_suffix(&format!(".{ext}")).unwrap_or(&stem);
+    // Albümde sıra korunur: dosya adları çoğu sitede rastgele harflerdir.
+    let number = |k: &str| meta.get(k).and_then(Value::as_u64);
+    match (number("num"), number("count")) {
+        (Some(n), Some(c)) if c > 1 && n > 0 => {
+            let width = c.to_string().len().max(2);
+            format!("{n:0width$} {stem}.{ext}")
+        }
+        _ => format!("{stem}.{ext}"),
+    }
+}
+
+/// Başlık bilinmiyorsa klasör adı: "Imgur abc123".
+pub fn fallback_title(raw_url: &str) -> String {
+    let Ok(u) = Url::parse(raw_url) else {
+        return "Galeri".into();
+    };
+    let site = detect_gallery_site(raw_url)
+        .map(|s| s.name.to_string())
+        .or_else(|| {
+            u.host_str()
+                .map(|h| h.trim_start_matches("www.").to_string())
         })
+        .unwrap_or_else(|| "Galeri".into());
+    let last = u
+        .path_segments()
+        .and_then(|s| s.rev().find(|x| !x.is_empty()))
+        .unwrap_or("");
+    format!("{site} {last}").trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_or_home_page_is_not_a_gallery() {
+        for yes in [
+            "https://imgur.com/a/abc123",
+            "https://ornek.tumblr.com/",
+            "https://commons.wikimedia.org/wiki/File:Galata.jpg",
+            "https://www.flickr.com/photos/nasa/albums/1",
+        ] {
+            assert!(looks_like_gallery_url(yes), "{yes}");
+        }
+        for no in [
+            "https://i.imgur.com/abc.jpg",
+            "https://imgur.com/",
+            "https://www.flickr.com",
+            "https://ornek.test/a",
+        ] {
+            assert!(!looks_like_gallery_url(no), "{no}");
+        }
     }
 
-    /// J01+J02 tam akışı: `gallery-dl` ile listeler ve Akış motoruyla 4'er 4'er indirir.
-    pub async fn run_gallery(
-        &self,
-        req: GalleryStartRequest,
-        stop: Arc<AtomicBool>,
-    ) -> Result<GalleryRunOutcome, ManagerError> {
-        let (probed_title, images) = self.probe_gallery(&req.url, req.max_files).await?;
-        let mut merged = req;
-        if merged.title.is_none() {
-            merged.title = probed_title;
-        }
-        let rec = self.upsert_gallery_record(&merged)?;
-        self.download_gallery_items(rec.id, images, stop).await
+    #[test]
+    fn lines_become_title_image_or_error() {
+        let title = |s: &str| match parse_line(s) {
+            Some(GalleryLine::Title(t)) => t,
+            x => panic!("{x:?}"),
+        };
+        assert_eq!(
+            title(r#"[2,{"subcategory":"album","title":"Tek resim","album":{"title":"Boğaz"}}]"#),
+            "Boğaz"
+        );
+        assert_eq!(
+            title(r#"[2,{"subcategory":"user","title":"Bir gönderi","user":{"name":"Deniz"}}]"#),
+            "Deniz"
+        );
+        assert_eq!(
+            parse_line(
+                r#"[3,"https://c.test/x/k.JPG?s=1",{"filename":"köprü/1","extension":"JPG","num":3,"count":120,"_http_headers":{"Referer":"https://p.test/","Bos":null},"_extractor":"<class>"}]"#
+            ),
+            Some(GalleryLine::Image(GalleryImage {
+                url: "https://c.test/x/k.JPG?s=1".into(),
+                filename: "003 köprü_1.jpg".into(),
+                headers: vec![("Referer".into(), "https://p.test/".into())],
+            }))
+        );
+        assert_eq!(
+            parse_line(r#"[-1,{"error":"AuthRequired","message":"giriş"}]"#),
+            Some(GalleryLine::Error {
+                kind: "AuthRequired".into(),
+                message: "giriş".into()
+            })
+        );
+        assert_eq!(parse_line("[6,\"https://x.test\",{}]"), None);
+        assert_eq!(parse_line("[gallery-dl][info] bekleniyor"), None);
+    }
+
+    #[test]
+    fn file_names_fall_back_to_the_address() {
+        assert_eq!(
+            image_filename("https://c.test/a/b.png", &Value::Null),
+            "b.png"
+        );
+        assert_eq!(image_filename("https://c.test/", &Value::Null), "resim.jpg");
+        assert!(!is_gallery_file("ytdl:https://x.test/v"));
+    }
+
+    #[test]
+    fn untitled_gallery_is_named_after_its_address() {
+        assert_eq!(
+            fallback_title("https://imgur.com/a/abc123/"),
+            "Imgur abc123"
+        );
+        assert_eq!(fallback_title("https://www.ornek.test/"), "ornek.test");
     }
 }

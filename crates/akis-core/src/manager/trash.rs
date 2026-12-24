@@ -117,10 +117,16 @@ impl Manager {
     pub(super) fn finish_delete(&self, rec: &Record, with_file: bool) {
         self.private_headers.lock().unwrap().remove(&rec.id);
         self.remove_sync_stamp(rec.id);
-        if rec.status != Status::Done {
+        // Yarım galerinin inen resimleri kalır; dosyalarıyla silinmesi istenmişse klasör çöpe.
+        // Hiç inmemişse aynı adlı klasör başkasınındır, dokunulmaz.
+        let half_gallery =
+            (rec.status != Status::Done && rec.settings.gallery.is_some() && rec.downloaded > 0)
+                .then(|| rec.name.as_ref().map(|n| rec.dir.join(n)))
+                .flatten();
+        if rec.status != Status::Done && half_gallery.is_none() {
             delete_partial(rec);
         } else if with_file
-            && let Some(p) = &rec.path
+            && let Some(p) = rec.path.as_ref().or(half_gallery.as_ref())
             && p.exists()
         {
             let trash = self.trash_fn.read().unwrap().clone();

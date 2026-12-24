@@ -15,7 +15,7 @@ const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
 export function PreviewCard({ it, act }: { it: Item; act: (p: Promise<unknown>) => void }) {
   if (it.status === "done") return it.missing ? <Missing it={it} act={act} /> : <Finished it={it} act={act} />;
   // Videonun yarısı açılamaz (görüntü ve ses ayrı iner); sıralı indirme de ona göre değil.
-  if (it.settings.video) return null;
+  if (it.settings.video || it.settings.gallery) return null;
   return <Unfinished it={it} />;
 }
 
@@ -36,7 +36,9 @@ function Finished({ it, act }: { it: Item; act: (p: Promise<unknown>) => void })
   }, [it.id, it.path, it.finished_at]);
 
   if (view && !view.exists) return <Missing it={it} act={act} />;
-  const open = () => act(isMac ? engine.quickLook(it.id) : engine.openFile(it.path!));
+  // Galeri klasördür: Hızlı Bakış yalnızca klasör simgesi gösterir, doğrudan açılır.
+  const quick = isMac && !it.settings.gallery;
+  const open = () => act(quick ? engine.quickLook(it.id) : engine.openFile(it.path!));
   return (
     <button
       type="button"
@@ -48,7 +50,7 @@ function Finished({ it, act }: { it: Item; act: (p: Promise<unknown>) => void })
       onClick={open}
       className={cn(frame, "group cursor-grab outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing")}
       aria-label={t(`${it.name ?? "Dosya"}: önizle ya da sürükleyip bırak`, `${it.name ?? "File"}: preview or drag and drop`)}
-      title={isMac ? t("Tıklayın: Hızlı Bakış · Sürükleyin: Finder'a, masaüstüne, e-postaya", "Click: Quick Look · Drag: to Finder, the desktop, email") : t("Tıklayın: aç · Sürükleyin: klasöre, masaüstüne, e-postaya", "Click: open · Drag: to a folder, the desktop, email")}
+      title={quick ? t("Tıklayın: Hızlı Bakış · Sürükleyin: Finder'a, masaüstüne, e-postaya", "Click: Quick Look · Drag: to Finder, the desktop, email") : t("Tıklayın: aç · Sürükleyin: klasöre, masaüstüne, e-postaya", "Click: open · Drag: to a folder, the desktop, email")}
     >
       <AnimatePresence mode="wait" initial={false}>
         {view?.thumbnail ? (
@@ -69,7 +71,7 @@ function Finished({ it, act }: { it: Item; act: (p: Promise<unknown>) => void })
         )}
       </AnimatePresence>
       <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-lg bg-background/80 px-2 py-1 text-11 text-muted-foreground opacity-0 shadow-sm backdrop-blur transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-        <Eye className="size-3" aria-hidden /> {isMac ? t("Hızlı Bakış", "Quick Look") : t("Aç", "Open")}
+        <Eye className="size-3" aria-hidden /> {quick ? t("Hızlı Bakış", "Quick Look") : t("Aç", "Open")}
         <span aria-hidden>·</span>
         <Hand className="size-3" aria-hidden /> {t("Sürükleyin", "Drag")}
       </span>

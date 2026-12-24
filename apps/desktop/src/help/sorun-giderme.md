@@ -30,6 +30,15 @@ Akış çöktüğünde, kendi içinde bir hataya düştüğünde ya da 8 saniye 
 
 [Video araçları](akis:tools)
 
+## Resim galerisi inmiyor {#galeri}
+
+1. **Site oturum istiyorsa** (Pixiv, Instagram, X ve gizli albümler) indirmede **Galeri seçenekleri**ni açın, **Daha fazla seçenek**ten o sitede oturumunuzun açık olduğu tarayıcıyı seçin. Çerezler yalnızca indirirken okunur, Akış'ta saklanmaz.
+2. **Resim bulunamadıysa** adresin albüm, profil ya da gönderi sayfası olduğuna bakın. Sayfa tarayıcıda da açılmıyorsa galeri kaldırılmış ya da gizlenmiştir.
+3. **Bazı resimler alınamadıysa** yeniden deneyin; inenler yeniden indirilmez, yalnızca eksikler istenir.
+4. **Site eskiden çalışıyordu, artık çalışmıyorsa** gallery-dl'i güncelleyin: **Araçlar** sekmesinde **Hepsini güncelle**.
+
+[Araçlar](akis:tools)
+
 ## İnen dosya bozuk ya da açılmıyor {#hasarli}
 
 1. Dosyanın üzerinde sağ tıklayıp **Sağlamayı doğrula…** seçin. Sunucu bir özet (MD5, SHA-256…) bildirdiyse Akış indirme bitince kendiliğinden karşılaştırır; **Özet uyuşmuyor** yazıyorsa dosya bozuk inmiştir. Sitede yayımlanan özeti de oraya yapıştırıp karşılaştırabilirsiniz.
