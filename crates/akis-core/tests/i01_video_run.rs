@@ -45,10 +45,11 @@ printf 'AKISPLAN\t1000\tDeneme: Video\n'
 echo yarim > "$temp/parca"
 printf 'AKISDL\tdownloading\t300\t600\t1000.5\t137\n'
 if [ "$kip" = yavas ]; then sleep 60 & echo $! > "$here/cocuk"; wait; fi
+if [ "$kip" = gec ]; then printf 'AKISPP\tstarted\tMerger\n' >&2; sleep 1; fi
 printf 'AKISDL\tfinished\t600\t600\tNA\t137\n'
 printf 'AKISDL\tfinished\t400\t400\tNA\t140\n'
-printf 'AKISPP\tstarted\tMerger\n' >&2
-[ "$kip" = birlestir ] && sleep 2
+[ "$kip" = gec ] || printf 'AKISPP\tstarted\tMerger\n' >&2
+case "$kip" in birlestir|gec) sleep 2;; esac
 printf '%01000d' 7 > "$home/$file"
 printf 'AKISFILE\t%s\n' "$home/$file"
 "#;
@@ -334,8 +335,24 @@ async fn missing_tools_are_explained() {
 /// adım sürerken son olay o kalır.
 #[tokio::test(flavor = "multi_thread")]
 async fn joining_is_reported_while_it_runs() {
-    let e = Env::new("adim", true);
-    e.mode("birlestir");
+    let seen = stages("adim", "birlestir").await;
+    assert!(seen.contains(&Some(Stage::Merging)), "{seen:?}");
+}
+
+/// Adımlar stderr'den, ilerleme stdout'tan okunur: geç okunan son ilerleme satırı birleştirmeyi
+/// yeniden "indiriliyor" yapmamalı.
+#[tokio::test(flavor = "multi_thread")]
+async fn late_progress_line_does_not_undo_joining() {
+    let seen = stages("gec", "gec").await;
+    let at = seen.iter().position(|s| *s == Some(Stage::Merging));
+    let at = at.unwrap_or_else(|| panic!("{seen:?}"));
+    assert!(!seen[at..].contains(&Some(Stage::Downloading)), "{seen:?}");
+}
+
+/// İndirme boyunca bildirilen adımlar.
+async fn stages(name: &str, mode: &str) -> Vec<Option<Stage>> {
+    let e = Env::new(name, true);
+    e.mode(mode);
     let mut rx = e.m.subscribe();
     let r = e.m.add_video(&e.req(), Some("Adım"), None).unwrap();
     e.wait(r.id, |r| r.status == Status::Done).await;
@@ -345,5 +362,5 @@ async fn joining_is_reported_while_it_runs() {
             seen.push(detail.and_then(|d| d.stage));
         }
     }
-    assert!(seen.contains(&Some(Stage::Merging)), "{seen:?}");
+    seen
 }

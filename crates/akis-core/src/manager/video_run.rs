@@ -684,6 +684,9 @@ fn run_once(
     let mut name = name.map(String::from);
     let mut file: Option<PathBuf> = None;
     let mut post = false;
+    // Birleştirme başladıysa artık indirme yoktur. İlerleme stdout'tan, adımlar stderr'den gelir;
+    // geç okunan bir ilerleme satırı adımı geri alırsa uzun birleştirme "takıldı" sayılırdı.
+    let mut downloaded_all = None;
     let run = run_tool(cmd, &|| cancel.load(Ordering::Relaxed), None, &mut |line| {
         let mut f = line.splitn(6, '\t');
         match f.next() {
@@ -697,13 +700,17 @@ fn run_once(
                 }
             }
             Some("AKISDL") => {
-                post = false;
                 let status = f.next().unwrap_or("");
                 let done = f.next().and_then(number);
                 let total = f.next().and_then(number);
                 let speed = f.next().and_then(|s| s.trim().parse::<f64>().ok());
                 meter.update(f.next().unwrap_or(""), status, done, total);
                 let (downloaded, total) = meter.sum();
+                if let Some(s) = downloaded_all {
+                    send(stage(s, downloaded, total, name.clone()));
+                    return false;
+                }
+                post = false;
                 send(Progress {
                     bytes_per_sec: if status == "finished" {
                         0.0
@@ -725,6 +732,11 @@ fn run_once(
                 };
                 if let (true, Some(s)) = (started, s) {
                     post = true;
+                    // Bunlar indirmeden önce çalışır.
+                    let early = ["SubtitlesConvertor", "ThumbnailsConvertor", "SponsorBlock"];
+                    if !early.contains(&what) {
+                        downloaded_all = Some(s);
+                    }
                     let (downloaded, total) = meter.sum();
                     send(stage(s, downloaded, total, name.clone()));
                 }
