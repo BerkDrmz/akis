@@ -46,6 +46,11 @@ const TICK: Duration = Duration::from_millis(500);
 const PROBE_HEAD: u64 = 2 << 20;
 /// Kademeli açılışta ilk bağlantı sayısı.
 const RAMP_START: usize = 4;
+/// Uzak sunucuda ilk bağlantı sayısı: orada her basamak bir ilk yanıt süresi bekletir.
+const RAMP_START_FAR: usize = 8;
+/// İlk yanıtı bundan geç gelen sunucu uzaktır. Diğer bağlantılar kurulurken yoklama bağlantısı
+/// tek başına en az bu kadar akar; hızı çok bağlantı cezasını yakalamaya yeter.
+const RAMP_FAR: Duration = Duration::from_millis(60);
 /// Kademeli açılışta bir sonraki adıma bakma aralığı.
 const RAMP_POLL: Duration = Duration::from_millis(25);
 /// Kademeli açılışta ilk bağlantıların, hepsi veri alır olduktan sonra toplam hızının
@@ -55,6 +60,9 @@ const RAMP_DWELL: Duration = Duration::from_millis(100);
 const RAMP_CHECK: Duration = Duration::from_millis(400);
 /// Bağlantılar azaltıldıktan sonra ölçüme başlamadan önce beklenen süre.
 const RAMP_SETTLE: Duration = Duration::from_millis(300);
+/// Hız toparlanmadıysa bir basamak daha inmeden önce tanınan ek süre: sunucu kapanan
+/// bağlantıyı ancak sonraki bir iki yazmasında fark eder.
+const RAMP_PATIENCE: Duration = Duration::from_millis(700);
 /// Tam bağlantı sayısında toplam hız dayanağın bu oranının altına düşerse (sunucu çok
 /// bağlantıyı cezalandırıyor) bağlantılar azaltılır.
 const RAMP_WORSE: f64 = 0.5;
@@ -1052,6 +1060,7 @@ pub async fn run(
                 report: opts.report.clone(),
                 ramp: opts.ramp,
                 ramp_jump: opts.ramp_jump,
+                ttfb,
                 limiter: opts.limiter.clone(),
             };
             let reporter = {
@@ -1863,6 +1872,8 @@ struct Ctx {
     ramp: bool,
     /// Kademe ilk ölçümden sonra basamaksız tam sayıya çıkar (sunucu bu sayıyı kaldırdı).
     ramp_jump: bool,
+    /// Yoklamanın ilk yanıt süresi.
+    ttfb: Duration,
     /// Bağlantı üst sınırı: kademeli açılış fazla bağlantının hızı düşürdüğünü görünce
     /// konur; üstündeki işçiler işlerini bırakıp çekilir.
     cap: Arc<AtomicUsize>,
@@ -1971,17 +1982,23 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         };
         // Kademeli açılış: sınır henüz görülmediyse az bağlantıyla başlanır.
         let ramping = ctx.ramp && !ctx.limit_hit.load(Ordering::Relaxed) && conns > RAMP_START;
-        let start = if ramping { RAMP_START } else { conns };
+        let start = match ramping {
+            true if ctx.ttfb >= RAMP_FAR => RAMP_START_FAR.min(conns),
+            true => RAMP_START,
+            false => conns,
+        };
         ctx.running.store(start, Ordering::SeqCst);
         let initial = {
             let mut p = ctx.planner.lock().unwrap();
             // Yoklama dosyanın başını getirdiyse o kısım ilk işçinin: istek beklemeden akar.
             let head = ctx.head.lock().unwrap().take();
-            let head_seg = head.as_ref().and_then(|(_, n)| p.reserve_head(*n));
+            let head_seg = head.as_ref().and_then(|(_, n)| p.reserve_head(*n, conns));
+            // Baş bağlantısının payı ayrıldıysa kalan alan diğerlerinindir.
+            let own = usize::from(p.has_follow());
             let mut v = if ramping {
-                p.initial_ramp(conns, start)
+                p.initial_ramp(conns - own, start - own)
             } else {
-                p.initial(conns)
+                p.initial(conns - own)
             };
             if let Some(h) = head_seg {
                 *ctx.head.lock().unwrap() = head;
@@ -2046,8 +2063,9 @@ fn plan_for(mut cfg: PlanConfig, ttfb: Duration) -> PlanConfig {
 /// boyunca ölçülür (dayanak), sonra açılanların hepsi veri alır oldukça bağlantılar beklemeden
 /// ikiye katlanır. Tam sayıda `RAMP_CHECK` boyunca yeniden ölçülür: hız dayanağın yarısının
 /// altındaysa (sunucu çok bağlantıyı cezalandırıyor) sayı yarıya indirilir; hız toparlanınca o
-/// sayı sınır olarak öğrenilir. İlk sayıya inildiği hâlde toparlanmazsa düşüş hattan
-/// gelmiştir: bağlantılar geri açılır, sınır öğrenilmez.
+/// sayı sınır olarak öğrenilir. `RAMP_START`'a inildiği hâlde toparlanmazsa düşüş hattan
+/// gelmiştir: bağlantılar geri açılır, sınır öğrenilmez. Dayanak, ilk bağlantının diğerleri
+/// kurulurken tek başına aldığı hızın altına inmez (ceza ilk basamakta da başlamış olabilir).
 async fn ramp(
     ctx: &Ctx,
     tasks: &mut Vec<tokio::task::JoinHandle<Result<(), DownloadError>>>,
@@ -2064,6 +2082,15 @@ async fn ramp(
     let mut spawned = start;
     let mut level = conns;
     let mut reference: f64 = 0.0;
+    // Tek bağlantının hızı: ilk örnek ve ölçülen değer.
+    let mut alone: Option<(Instant, u64)> = None;
+    let mut single: f64 = 0.0;
+    let reference_dwell = if ctx.ttfb >= RAMP_FAR {
+        // Yeni bağlantılar kurulurken ölçüm zaten bu kadar sürer.
+        RAMP_DWELL.saturating_sub(ctx.ttfb)
+    } else {
+        RAMP_DWELL
+    };
     // Dayanak penceresinin başı: yeni bağlantılar kurulurken de ölçüm sürer, kısa ilk ölçüm
     // (yavaş başlangıç) dayanağı düşük göstermez.
     let mut reference_from = Instant::now();
@@ -2091,6 +2118,12 @@ async fn ramp(
         while samples.len() > 400 {
             samples.pop_front();
         }
+        if ctx.peak.load(Ordering::SeqCst) == 1 {
+            let (t, n) = *alone.get_or_insert(samples[samples.len() - 1]);
+            if now - t >= RAMP_FAR / 2 {
+                single = (samples[samples.len() - 1].1 - n) as f64 / (now - t).as_secs_f64();
+            }
+        }
         // Ölçüm, hedef sayıdaki bağlantıların hepsi veri alır olunca başlar.
         let ready = match phase {
             Phase::Down { .. } => ctx.running.load(Ordering::SeqCst) <= level,
@@ -2102,7 +2135,7 @@ async fn ramp(
         }
         let t0 = *since.get_or_insert(now);
         let dwell = match phase {
-            Phase::Reference => RAMP_DWELL,
+            Phase::Reference => reference_dwell,
             Phase::Grow => Duration::ZERO,
             Phase::Check => RAMP_CHECK,
             // Çekilen bağlantıları sunucu hemen görmeyebilir: ölçüm biraz sonra başlar.
@@ -2112,14 +2145,14 @@ async fn ramp(
             continue;
         }
         let from = match phase {
-            Phase::Down { .. } => t0 + RAMP_SETTLE,
+            Phase::Down { .. } => (t0 + RAMP_SETTLE).max(now - RAMP_CHECK),
             _ => t0,
         };
         let rate = rate_since(&samples, from);
         since = None;
         match phase {
             Phase::Reference => {
-                reference = rate;
+                reference = rate.max(single);
                 reference_from = t0;
                 phase = Phase::Grow;
                 // Sunucu bu sayıyı önceden kaldırdıysa basamaksız: her yeni bağlantının TCP + TLS
@@ -2142,7 +2175,7 @@ async fn ramp(
             }
             Phase::Check if rate >= reference * RAMP_WORSE => return,
             Phase::Check => {
-                level = (conns / 2).max(start);
+                level = (conns / 2).max(RAMP_START);
                 ctx.cap.store(level, Ordering::SeqCst);
                 ctx.wake.notify_waiters();
                 phase = Phase::Down { bad: rate };
@@ -2153,8 +2186,12 @@ async fn ramp(
                     ctx.hit_limit();
                     return;
                 }
-                if level > start {
-                    level = (level / 2).max(start);
+                if now - t0 < RAMP_SETTLE + RAMP_CHECK + RAMP_PATIENCE {
+                    since = Some(t0);
+                    continue;
+                }
+                if level > RAMP_START {
+                    level = (level / 2).max(RAMP_START);
                     ctx.cap.store(level, Ordering::SeqCst);
                     ctx.wake.notify_waiters();
                 } else {

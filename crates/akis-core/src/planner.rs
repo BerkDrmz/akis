@@ -99,6 +99,9 @@ pub struct Planner {
     /// bağlantılar da ilk dağıtımdaki kadar iş alır, parçalar eşit kalır, sonda geç biten
     /// bağlantı olmaz.
     share: Option<u64>,
+    /// Dosyanın başını getiren segmentin devamı: o bitince aynı bağlantı sürdürür. Böylece
+    /// ilk bağlantının toplam payı da diğerlerininki kadar olur.
+    follow: Option<(SegId, u64, u64)>,
 }
 
 impl Planner {
@@ -126,6 +129,7 @@ impl Planner {
             done_bytes,
             next_id: 0,
             share: None,
+            follow: None,
         }
     }
 
@@ -243,11 +247,25 @@ impl Planner {
     }
 
     /// Dosyanın başı `[0, n)` zaten gelen bir yanıttan okunacaksa o kısmı segment yapar
-    /// (yalnızca baştan başlayan, atanmamış bir boşluk varsa).
-    pub fn reserve_head(&mut self, n: u64) -> Option<Assignment> {
+    /// (yalnızca baştan başlayan, atanmamış bir boşluk varsa). `conns` bağlantıya düşen eşit pay
+    /// `n`'den belirgin büyükse payın kalanı bu segmentin devamı olarak ayrılır; o zaman geri
+    /// kalan alan `conns - 1` bağlantınındır ([`Self::has_follow`]).
+    pub fn reserve_head(&mut self, n: u64, conns: usize) -> Option<Assignment> {
+        let total: u64 = self.free.iter().map(|(a, b)| b - a).sum();
         let &(a, b) = self.free.first()?;
         if a != 0 || n == 0 {
             return None;
+        }
+        let share = self.align_up(total.div_ceil(conns.max(1) as u64)).min(b);
+        if !self.cfg.sequential && share >= n + self.cfg.min_split {
+            if share >= b {
+                self.free.remove(0);
+            } else {
+                self.free[0].0 = share;
+            }
+            let head = self.new_seg(0, n);
+            self.follow = Some((head.seg, n, share));
+            return Some(head);
         }
         let end = n.min(b);
         if end >= b {
@@ -258,12 +276,30 @@ impl Planner {
         Some(self.new_seg(0, end))
     }
 
+    /// Dosya başının devamı ilk bağlantıya ayrıldı mı.
+    pub fn has_follow(&self) -> bool {
+        self.follow.is_some()
+    }
+
+    /// Ayrılan devam, `seg` bittiyse (ya da `None`: başka iş kalmadıysa) atanmamışa döner.
+    fn release_follow(&mut self, seg: Option<SegId>) {
+        if let Some((id, a, b)) = self.follow
+            && seg.is_none_or(|s| s == id)
+        {
+            self.follow = None;
+            self.release(a, b);
+        }
+    }
+
     /// Boşalan bağlantı için iş: önce atanmamış alan, yoksa en uzun sürecek segmenti böl.
     /// `rate(seg)` o segmentin ölçülen hızıdır (bayt/sn). 0 = henüz ölçülmedi: hiç hız
     /// bilinmiyorsa bölünmez; biliniyorsa, sonda çalınmış ve yanıtı yolda olan parça ortalama
     /// hızla ve ilk yanıt süresi eklenerek değerlendirilir (aynı anda boşalan birkaç bağlantı
     /// aynı kuyruğu paylaşabilsin).
     pub fn next(&mut self, rate: impl Fn(SegId) -> f64) -> Option<Assignment> {
+        if self.free.is_empty() {
+            self.release_follow(None);
+        }
         if let Some(&(a, b)) = self.free.first() {
             // Sıralı kipte en öndeki boşluktan bir parça; kalan sonra.
             let piece = if self.cfg.sequential {
@@ -352,6 +388,7 @@ impl Planner {
         let stop = s.pos >= s.end;
         if stop {
             self.segs.retain(|x| x.id != seg);
+            self.release_follow(Some(seg));
         }
         Accept {
             offset,
@@ -375,6 +412,7 @@ impl Planner {
             if s.pos < s.end {
                 self.release(s.pos, s.end);
             }
+            self.release_follow(Some(seg));
         }
     }
 
@@ -400,6 +438,7 @@ impl Planner {
     /// Tamamlanan aralıklar (devam etme durumu için). `[0,size)` eksi atanmamış ve segmentlerin kalanı.
     pub fn done_ranges(&self) -> Vec<(u64, u64)> {
         let mut holes: Vec<(u64, u64)> = self.free.clone();
+        holes.extend(self.follow.map(|(_, a, b)| (a, b)));
         holes.extend(
             self.segs
                 .iter()
@@ -596,6 +635,39 @@ mod tests {
         assert!(last < 2.3, "{last}");
     }
 
+    /// İlk bağlantı dosyanın başını getirir, sonra kendi payının kalanını sürdürür: bütün
+    /// bağlantıların payı eşittir. Devam da eksik sayılır (duraklatmada kaybolmaz).
+    #[test]
+    fn head_connection_gets_an_equal_share() {
+        let size = 96 * MB;
+        let mut p = Planner::new(size, PlanConfig::default(), &[]);
+        let head = p.reserve_head(2 * MB, 8).unwrap();
+        assert!(p.has_follow());
+        let rest = p.initial(7);
+        assert_eq!(rest.len(), 7);
+        assert_eq!(rest[0].start, 12 * MB);
+        assert!(rest.iter().all(|a| a.end - a.start == 12 * MB));
+        assert_eq!(p.done_ranges(), vec![]);
+        assert!(p.accept(head.seg, 2 * MB).stop);
+        let a = p.next(|_| 0.0).unwrap();
+        assert_eq!((a.start, a.end), (2 * MB, 12 * MB));
+        assert_eq!(p.done_ranges(), vec![(0, 2 * MB)]);
+        // Baş bağlantısı koparsa ya da herkes boşta kalırsa devam başkasına geçer.
+        let mut p = Planner::new(size, PlanConfig::default(), &[]);
+        let head = p.reserve_head(2 * MB, 8).unwrap();
+        p.accept(head.seg, MB);
+        p.abort(head.seg);
+        assert_eq!(p.next(|_| 0.0).unwrap().start, MB);
+        let mut p = Planner::new(size, PlanConfig::default(), &[]);
+        p.reserve_head(2 * MB, 8).unwrap();
+        p.initial(7);
+        assert_eq!(p.next(|_| 0.0).unwrap().start, 2 * MB);
+        // Pay başla kapanıyorsa ayrılacak devam yok.
+        let mut p = Planner::new(8 * MB, PlanConfig::default(), &[]);
+        p.reserve_head(2 * MB, 8).unwrap();
+        assert!(!p.has_follow());
+    }
+
     #[test]
     fn resume_skips_done_ranges() {
         let p = Planner::new(
@@ -608,7 +680,14 @@ mod tests {
     }
 
     /// Rastgele hızlar, kopmalar ve parça boyutlarıyla simülasyon.
-    fn simulate(size: u64, conns: usize, speeds: Vec<u64>, drops: Vec<bool>) -> (Vec<u8>, u64) {
+    /// `head` > 0: dosyanın başı yoklamadan gelir (`reserve_head`).
+    fn simulate(
+        size: u64,
+        conns: usize,
+        head: u64,
+        speeds: Vec<u64>,
+        drops: Vec<bool>,
+    ) -> (Vec<u8>, u64) {
         let cfg = PlanConfig {
             align: 4096,
             min_split: 64 * 1024,
@@ -620,13 +699,22 @@ mod tests {
         };
         let mut p = Planner::new(size, cfg, &[]);
         let mut written = vec![0u8; size as usize];
-        let mut slots: Vec<Option<Assignment>> = p.initial(conns).into_iter().map(Some).collect();
+        let first = p.reserve_head(head, conns);
+        let own = usize::from(first.is_some());
+        let mut slots: Vec<Option<Assignment>> = first
+            .into_iter()
+            .chain(p.initial(conns - own))
+            .map(Some)
+            .collect();
         slots.resize(conns, None);
         let mut received = 0u64;
         let mut tick = 0usize;
         while !p.is_complete() {
             tick += 1;
             assert!(tick < 1_000_000, "ilerlemiyor");
+            // Duraklatılsa kaydedilecek aralıklar her an tam olmalı.
+            let saved: u64 = p.done_ranges().iter().map(|(a, b)| b - a).sum();
+            assert_eq!(saved, p.done_bytes());
             for (c, slot) in slots.iter_mut().enumerate() {
                 let Some(asg) = *slot else {
                     *slot = p.next(|id| speeds[id as usize % speeds.len()] as f64);
@@ -676,10 +764,11 @@ mod tests {
         fn every_byte_written_exactly_once(
             size in 1u64..3_000_000,
             conns in 1usize..12,
+            head in 0u64..400_000,
             speeds in proptest::collection::vec(512u64..200_000, 1..8),
             drops in proptest::collection::vec(any::<bool>(), 1..16),
         ) {
-            let (written, _) = simulate(size, conns, speeds, drops);
+            let (written, _) = simulate(size, conns, head, speeds, drops);
             prop_assert!(written.iter().all(|&n| n == 1));
         }
     }

@@ -95,6 +95,13 @@ Mister Download Manager 0.5.2'nin komut satırıyla (`misterdownloadmanager-cli 
 - **Sonda dengesiz paylaşım (~0,25 sn).** Kesim noktası, çalan bağlantının ilk baytı beklediği süreyi saymıyordu. `PlanConfig::delay_secs` (yoklamanın ilk yanıt süresi) sahibin payına eklenir. Aynı anda boşalan birkaç bağlantı da artık aynı kuyruğu paylaşır: çalınmış ama yanıtı yolda olan parça ortalama hızla değerlendirilip yeniden bölünebilir. İlk dağıtımın ölçülmemiş parçaları yine bölünmez.
 - **Kademe:** ilk ölçüm 200 → 100 ms, yoklama 50 → 25 ms.
 
+İkinci tur (0.8.2):
+
+- **İlk istek 80 ms erken.** Sistem sertifikaları (macOS'ta ~80 ms) istemci kurulurken bekleniyordu, düz HTTP'de bile. Artık doğrulayıcı ilk sertifikada kurulur (`net::tls::verifier`); okuma arka planda başlar ve bağlantı kurulurken biter. Kökler ve doğrulama kuralları aynıdır.
+- **Uzak sunucuda kademe 8'den başlar** (`RAMP_START_FAR`, ilk yanıt ≥ 60 ms): her basamak orada bir ilk yanıt süresi bekletir. 16'ya yine 8'in hepsi veri alınca çıkılır. Dayanak, yoklama bağlantısının diğerleri kurulurken tek başına aldığı hızın altına inmez; 4'ten fazlasını cezalandıran sunucu da yakalanır ve 4'e kadar inilir. Test: `far_ramp_backs_off_below_its_first_step`.
+- **İlk bağlantının payı eşit.** Dosyanın başını getiren bağlantı sonra bir tam parça daha alıyordu ve en son o bitiyordu. Artık baş, onun eşit payının içindedir; payın kalanı `Planner::follow` ile ona ayrılır, bağlantı koparsa ya da başka iş kalmazsa başkasına geçer. Test: `head_connection_gets_an_equal_share`, `every_byte_written_exactly_once`.
+- **Geri çekilirken sabır** (`RAMP_PATIENCE`, 700 ms): sunucu kapanan bağlantıyı ancak sonraki yazmalarında fark eder. Ölçüm tam o ana denk gelince gereksizce bir basamak daha iniliyordu (8 yerine 4 bağlantı).
+
 ## Hız sınırı altında (2026-12-17)
 
 - **Sayım:** hyper okuma tamponu ~400 KB'a büyüyor. Sınır altında gelen parça saniyede ~20 dilimle, her dilim `TokenBucket`'tan geçtikten sonra sayılıp yazılır (`pace_step`). Önceden parça bütün sayılıyor, her bağlantı 400 KB önden alıyordu: 8 bağlantıda 200 KB/sn sınır 324–389 KB/sn tutuyordu. Gösterilen hız son 2 sn'den (`SpeedWindow`). Test: `tests/throttle_accuracy.rs`.

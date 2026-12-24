@@ -417,6 +417,41 @@ async fn ramp_backs_off_when_more_connections_slow_down() {
     }
 }
 
+/// Uzak sunucuda kademe 8'den başlar: 4'ten fazlasını cezalandıran sunucuda dayanak, ilk
+/// bağlantının tek başına aldığı hızdır; yine 4'e dönülür ve sınır öğrenilir.
+#[tokio::test(flavor = "multi_thread")]
+async fn far_ramp_backs_off_below_its_first_step() {
+    let body = content(12 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            rate: 2 * MB,
+            latency: Duration::from_millis(150),
+            crowd_over: 4,
+            crowd_rate: 50 << 10,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-far-crowd");
+    let dir = fixture.path().to_path_buf();
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("f.bin"),
+            expected_sha256: Some(sha(&body)),
+            ..Default::default()
+        })
+        .unwrap();
+    let t = Instant::now();
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    // 4 × 2 MB/s ile ~1,5 sn (+ geri çekilme); 8'de kalsaydı 8 × 50 KB/s ile ~30 sn.
+    assert!(t.elapsed() < Duration::from_secs(6), "{:?}", t.elapsed());
+    assert_eq!(m.hosts().unwrap()[0].max_connections, Some(4));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn good_mirror_shares_the_work_and_gets_no_site_headers() {
     let body = content(16 * MB);

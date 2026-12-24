@@ -30,18 +30,18 @@ Dosyalar, videolar, müzikler ve torrentler tek listede.
 
 ## Mister Download Manager ile hız karşılaştırması
 
-Akış 0.8.1 ile [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) (MDM) 0.6.1, aynı Mac'te ve aynı yerel sunucuda beşer kez yan yana ölçüldü. Tablodaki süreler ortancadır; kısa olan iyidir.
+Akış 0.8.2 ile [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) (MDM) 0.6.1, aynı Mac'te ve aynı yerel sunucuda beşer kez yan yana ölçüldü. Tablodaki süreler ortancadır; kısa olan iyidir.
 
-| Durum | Akış 0.8.1 | MDM 0.6.1 | Fark |
+| Durum | Akış 0.8.2 | MDM 0.6.1 | Fark |
 | --- | ---: | ---: | --- |
-| Çok bağlantıyı yavaşlatan site | **5,2 sn** | 31,6 sn | Akış 6,1 kat hızlı |
-| Art arda 10 küçük dosya | **1,8 sn** | 6,4 sn | Akış 3,5 kat hızlı |
-| Sınırsız hız, 16 bağlantı | **0,28 sn** | 0,65 sn | Akış 2,3 kat hızlı |
-| Sınırsız hız, 8 bağlantı | **0,29 sn** | 0,65 sn | Akış 2,2 kat hızlı |
-| Bağlantı başına hız sınırı, 16 bağlantı | **4,01 sn** | 4,14 sn | Akış %3 daha kısa sürede |
-| Bağlantı başına hız sınırı, 8 bağlantı | **7,00 sn** | 7,14 sn | Akış %2 daha kısa sürede |
+| Çok bağlantıyı yavaşlatan site | **5,1 sn** | 31,7 sn | Akış 6,2 kat hızlı |
+| Art arda 10 küçük dosya | **1,1 sn** | 6,6 sn | Akış 6,0 kat hızlı |
+| Sınırsız hız, 16 bağlantı | **0,20 sn** | 0,66 sn | Akış 3,3 kat hızlı |
+| Sınırsız hız, 8 bağlantı | **0,20 sn** | 0,67 sn | Akış 3,3 kat hızlı |
+| Bağlantı başına hız sınırı, 16 bağlantı | **3,76 sn** | 4,17 sn | Akış %10 daha kısa sürede |
+| Bağlantı başına hız sınırı, 8 bağlantı | **6,69 sn** | 7,17 sn | Akış %7 daha kısa sürede |
 
-Altı testin altısında ortancada Akış önde. Fark en çok, fazla bağlantıya kızan sitelerde, küçük dosyalarda ve hızlı bağlantılarda açılıyor; bağlantı başına hızı sınırlayan sitelerde ise küçük. Ölçümün nasıl yapıldığı ve sınırları: [docs/KARSILASTIRMA.md](docs/KARSILASTIRMA.md).
+Altı testin bütün turlarında Akış önce bitirdi. Fark en çok, fazla bağlantıya kızan sitelerde, küçük dosyalarda ve hızlı bağlantılarda açılıyor. Bağlantı başına hızı sınırlayan sitelerde ise hızı site belirler, bu yüzden fark daha küçüktür. Ölçümün nasıl yapıldığı ve sınırları: [docs/KARSILASTIRMA.md](docs/KARSILASTIRMA.md).
 
 ## Kurulum
 

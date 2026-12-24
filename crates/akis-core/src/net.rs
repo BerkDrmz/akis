@@ -486,7 +486,7 @@ pub type Seen = Arc<Mutex<Option<Vec<u8>>>>;
 /// Sertifika köklerini arka planda önceden yükler (ilk indirme beklemesin).
 pub fn prewarm() {
     std::thread::spawn(|| {
-        let _ = tls::standard();
+        tls::prewarm();
     });
 }
 
@@ -527,9 +527,25 @@ mod tls {
         .clone()
     }
 
+    /// Ortak doğrulayıcı, ilk sertifikada kurulur. Sistem köklerini okumak macOS'ta ~80 ms:
+    /// arka planda başlar (`prewarm`), bağlantı kurulurken biter; düz HTTP hiç beklemez.
+    fn verifier() -> Result<Arc<WebPkiServerVerifier>, rustls::Error> {
+        static V: OnceLock<Result<Arc<WebPkiServerVerifier>, String>> = OnceLock::new();
+        V.get_or_init(|| {
+            WebPkiServerVerifier::builder_with_provider(roots(), provider())
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .clone()
+        .map_err(rustls::Error::General)
+    }
+
+    pub(super) fn prewarm() {
+        let _ = verifier();
+    }
+
     #[derive(Debug)]
     struct Pinning {
-        inner: Arc<WebPkiServerVerifier>,
         trusted: Vec<String>,
         seen: Option<super::Seen>,
     }
@@ -547,9 +563,7 @@ mod tls {
             if let Some(seen) = &self.seen {
                 *seen.lock().unwrap() = Some(end_entity.as_ref().to_vec());
             }
-            match self
-                .inner
-                .verify_server_cert(end_entity, intermediates, server_name, ocsp, now)
+            match verifier()?.verify_server_cert(end_entity, intermediates, server_name, ocsp, now)
             {
                 Ok(v) => Ok(v),
                 Err(_) if self.trusted.contains(&fp) => Ok(ServerCertVerified::assertion()),
@@ -563,7 +577,7 @@ mod tls {
             cert: &CertificateDer<'_>,
             dss: &DigitallySignedStruct,
         ) -> Result<HandshakeSignatureValid, rustls::Error> {
-            self.inner.verify_tls12_signature(message, cert, dss)
+            verifier()?.verify_tls12_signature(message, cert, dss)
         }
 
         fn verify_tls13_signature(
@@ -572,11 +586,13 @@ mod tls {
             cert: &CertificateDer<'_>,
             dss: &DigitallySignedStruct,
         ) -> Result<HandshakeSignatureValid, rustls::Error> {
-            self.inner.verify_tls13_signature(message, cert, dss)
+            verifier()?.verify_tls13_signature(message, cert, dss)
         }
 
         fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-            self.inner.supported_verify_schemes()
+            provider()
+                .signature_verification_algorithms
+                .supported_schemes()
         }
     }
 
@@ -584,13 +600,7 @@ mod tls {
     pub(super) fn standard() -> rustls::ClientConfig {
         static C: OnceLock<rustls::ClientConfig> = OnceLock::new();
         C.get_or_init(|| {
-            let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
-                .with_safe_default_protocol_versions()
-                .expect("ring sağlayıcısı varsayılan TLS sürümlerini destekler")
-                .with_root_certificates(roots())
-                .with_no_client_auth();
-            cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-            cfg
+            config(&[], None).expect("ring sağlayıcısı varsayılan TLS sürümlerini destekler")
         })
         .clone()
     }
@@ -599,15 +609,11 @@ mod tls {
         trusted: &[String],
         seen: Option<super::Seen>,
     ) -> Result<rustls::ClientConfig, NetError> {
-        let inner = WebPkiServerVerifier::builder_with_provider(roots(), provider())
-            .build()
-            .map_err(|e| NetError::Client(e.to_string()))?;
         let mut cfg = rustls::ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .map_err(|e| NetError::Client(e.to_string()))?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(Pinning {
-                inner,
                 trusted: trusted.to_vec(),
                 seen,
             }))
