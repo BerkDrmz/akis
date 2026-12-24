@@ -542,3 +542,17 @@ fn absurd_v1_size_is_refused() {
     let e = parse_torrent(t).unwrap_err();
     assert!(e.contains("gerçekçi"), "{e}");
 }
+
+/// Uydurma parça boyutu da (v1'de parça arabelleği, v2'de dolgu özeti) dev bellek ayırtmaz.
+#[test]
+fn absurd_piece_length_is_refused() {
+    let v1 = "d4:infod6:lengthi1125899906842624e4:name1:a12:piece lengthi1125899906842624e\
+        6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    let v2 = "d4:infod9:file treed1:ad0:d6:lengthi2251799813685248e\
+        11:pieces root32:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeee12:meta versioni2e4:name1:a\
+        12:piece lengthi1125899906842624eee";
+    for t in [v1, v2] {
+        let e = parse_torrent(t.as_bytes()).unwrap_err();
+        assert!(e.contains("parça boyutu gerçekçi"), "{e}");
+    }
+}

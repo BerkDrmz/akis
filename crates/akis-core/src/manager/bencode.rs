@@ -16,6 +16,9 @@ use super::extract::safe_entry_path;
 
 /// K06: Web'den okunan `.torrent` dosyası en fazla 10 MB olabilir.
 pub const MAX_TORRENT_BYTES: usize = 10 * 1024 * 1024;
+/// Parça bellekte toplanır, v2'de dolgu özeti de boyuna göre hesaplanır: uydurma parça boyutu
+/// belleği bitirip uygulamayı düşürmesin. Gerçek torrentlerde en çok birkaç on MB'tır.
+const MAX_PIECE_LENGTH: u64 = 512 * 1024 * 1024;
 const MAX_BENCODE_DEPTH: usize = 64;
 /// K06: İstemci adı yalnızca ana sürümü gösterir.
 pub const CLIENT_USER_AGENT: &str = "Akis/0";
@@ -340,6 +343,9 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
         .and_then(|n| u64::try_from(n).ok())
         .filter(|&n| n > 0)
         .ok_or("Geçersiz parça boyutu")?;
+    if piece_length > MAX_PIECE_LENGTH {
+        return Err("Torrentin parça boyutu gerçekçi değil; reddedildi.".into());
+    }
 
     let pieces_bytes = info.get("pieces").and_then(|v| v.as_bytes()).unwrap_or(&[]);
     if !pieces_bytes.len().is_multiple_of(20) {
