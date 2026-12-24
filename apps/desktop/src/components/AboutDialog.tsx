@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { ArrowDownToLine, Search } from "lucide-react";
+import { Search } from "lucide-react";
+import { AppIcon } from "@/components/AppIcon";
 import { Dialog } from "@/components/ui/dialog";
 import { Blocks } from "@/components/HelpDialog";
 import { UpdateSection } from "@/components/UpdateControls";
@@ -96,9 +97,7 @@ export function AboutDialog({ tab: initial = "akis", onClose }: { tab?: AboutTab
   return (
     <Dialog title={t("Akış Hakkında", "About Akış")} onClose={onClose} className="max-w-lg p-0" bare>
       <header className="flex items-center gap-3 px-6 pt-6 pb-4">
-        <span className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary" aria-hidden>
-          <ArrowDownToLine className="size-6" />
-        </span>
+        <AppIcon detailed className="size-12" />
         <div>
           <p className="text-lg leading-tight font-semibold tracking-tight">Akış</p>
           <p className="text-xs text-muted-foreground">

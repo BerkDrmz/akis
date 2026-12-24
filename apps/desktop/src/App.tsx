@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Activity, AppWindow, Moon, LifeBuoy, CircleHelp, Clock, ChevronDown, Film, Wrench, Keyboard, BookOpen, Magnet, MessageSquareWarning, Package, RefreshCw, Send, Stethoscope, ArrowDownToLine, CheckCircle2, Columns3, Filter as FilterIcon, FilterX, Folder, ArrowUpDown, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronsDown, ChevronsUp, CircleStop, ClipboardPaste, Save, FileArchive, Copy, Eye, ExternalLink, FileUp, FolderInput, FolderOpen, Info, Link2, ListChecks, ListOrdered, ListPlus, PanelLeftClose, PanelLeftOpen, Pause, PenLine, Play, Plus, RotateCcw, Search, SearchX, Settings2, ShieldCheck, Square, Tags, Target, Trash2, X } from "lucide-react";
+import { AppIcon } from "@/components/AppIcon";
 import type { AddTab } from "@/components/add/AddDialog";
 import type { SettingsPage } from "@/components/SettingsDialog";
 import type { PaletteCommand } from "@/components/CommandPalette";
@@ -1219,7 +1220,7 @@ export default function App() {
         </Suspense>
       )}
       <header aria-label={t("Bağlantı ekleme ve araçlar", "Add link and tools")} className="flex items-center gap-3 border-b border-border px-4 py-2.5" data-tauri-drag-region>
-        <ArrowDownToLine className="size-5 shrink-0 text-primary" aria-hidden />
+        <AppIcon className="size-6 shrink-0" />
         <h1 className="text-base font-semibold">Akış</h1>
         <form onSubmit={add} className="ml-2 flex min-w-0 flex-1 gap-2">
           <label htmlFor="url" className="sr-only">{t("İndirme bağlantısı", "Download link")}</label>

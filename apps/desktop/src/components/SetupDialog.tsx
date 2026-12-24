@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { ArrowDownToLine, FolderOpen, Globe, Languages } from "lucide-react";
+import { FolderOpen, Globe, Languages } from "lucide-react";
+import { AppIcon } from "@/components/AppIcon";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { LanguagePicker } from "@/components/LanguagePicker";
@@ -110,7 +111,7 @@ export function SetupDialog({ onClose }: { onClose: (connect?: boolean) => void 
       {/* Alçak pencerede içerik kayar, "Başla" hep görünür. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <header className="px-6 pt-6 pb-5">
-          <ArrowDownToLine className="mb-3 size-6 text-primary" aria-hidden />
+          <AppIcon detailed className="mb-3 size-12" />
           <p className="text-lg font-semibold tracking-tight">{t("Akış'a hoş geldiniz", "Welcome to Akış")}</p>
           <p className="mt-1 text-sm text-muted-foreground">{t("Dosya, video ve müzik indirir; çoğu zaman tarayıcıdan hızlıdır ve internet kopsa da kaldığı yerden sürer. Başlamadan önce üç kısa seçim:", "Downloads files, videos and music. It is usually faster than the browser and continues where it stopped if the connection drops. Three quick choices before you start:")}</p>
         </header>

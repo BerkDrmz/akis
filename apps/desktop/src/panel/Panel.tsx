@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, ArrowDownToLine, CheckCircle2, FileQuestion, FolderOpen, Pause, Play, RotateCw, TriangleAlert } from "lucide-react";
 import { engine, type PanelSnapshot, type Record, type Stage } from "@/lib/engine";
+import { AppIcon } from "@/components/AppIcon";
 import { FileGlyph } from "@/components/add/parts";
 import { busyText, displayName } from "@/lib/view";
 import { explanationOf, loadExplanations, useExplanations } from "@/lib/explain";
@@ -135,9 +136,7 @@ export function Panel() {
         {srPanel}
       </span>
       <header className="flex shrink-0 items-center gap-2.5 px-4 pt-3.5 pb-2">
-        <span className="grid size-7 place-items-center rounded-[9px] bg-primary text-primary-foreground shadow-sm shadow-primary/30" aria-hidden>
-          <ArrowDownToLine className="size-4" strokeWidth={2.2} />
-        </span>
+        <AppIcon className="size-7" />
         <h1 className="flex-1 text-13 font-semibold tracking-tight">Akış</h1>
         {running.length > 0 && (
           <IconButton label={t("Tümünü durdur", "Pause all")} onClick={() => engine.pauseAll()}>
