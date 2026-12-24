@@ -526,18 +526,18 @@ export function GeneralDialog({ onClose }: { onClose: () => void }) {
           "mark_origin",
           t("İnternetten geldiğini işaretle", "Mark as downloaded from the internet"),
           mac
-            ? t("macOS ilk açılışta sorar ve Finder'da \"Nereden\" satırı görünür. Kapatırsan bu koruma olmaz.", "macOS asks on first open and Finder shows a \"Where from\" line. If you turn this off, you lose this protection.")
-            : t("Sistem dosyayı açmadan önce denetler. Kapatırsan bu koruma olmaz.", "The system checks the file before opening it. If you turn this off, you lose this protection."),
+            ? t("macOS ilk açılışta sorar ve Finder'da \"Nereden\" satırı görünür. Kapatırsanız bu koruma olmaz.", "macOS asks on first open and Finder shows a \"Where from\" line. If you turn this off, you lose this protection.")
+            : t("Sistem dosyayı açmadan önce denetler. Kapatırsanız bu koruma olmaz.", "The system checks the file before opening it. If you turn this off, you lose this protection."),
         )}
         {row(ids.mtime, "server_time", t("Dosya tarihi sunucunun tarihi olsun", "Use the server's date as the file date"), t("Kapalıysa dosyanın tarihi indirildiği an olur.", "When off, the file date is the moment it was downloaded."))}
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Menüler", "Menus")}</h3>
         {row(
           ids.adv,
           "show_advanced",
-          t("Gelişmiş özellikleri göster", "Show advanced features"),
+          t("Gelişmiş görünüm", "Advanced view"),
           t(
-            "BitTorrent ve RSS, otomasyon, uzaktan kontrol, WASM eklentileri, kural motoru, şifreli eşitleme, istatistikler ve sunucu haritası menülerde ve Ayarlar'da görünür. Kapalıyken de açık olanlar çalışmayı sürdürür; kullandığınız bir özellik kendiliğinden görünür.",
-            "BitTorrent and RSS, automation, remote control, WASM plugins, the rule engine, encrypted sync, statistics and the server map appear in menus and Settings. When off, anything already on keeps working, and a feature you use shows up by itself.",
+            "Ana pencerede kenar çubuğu, kuyruklar, sütunlu liste ve ayrıntı paneli çıkar. BitTorrent ve RSS, otomasyon, uzaktan kontrol, WASM eklentileri, kural motoru, şifreli eşitleme, istatistikler ve sunucu haritası menülerde ve Ayarlar'da görünür. Kapalıyken de açık olanlar çalışmayı sürdürür; kullandığınız bir özellik kendiliğinden görünür.",
+            "The main window gets the sidebar, queues, a list with columns and the details panel. BitTorrent and RSS, automation, remote control, WASM plugins, the rule engine, encrypted sync, statistics and the server map appear in menus and Settings. When off, anything already on keeps working, and a feature you use shows up by itself.",
           ),
         )}
         <h3 className="mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("Güncellemeler", "Updates")}</h3>

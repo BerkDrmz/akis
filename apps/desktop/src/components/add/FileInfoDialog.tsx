@@ -22,6 +22,8 @@ export interface FileInfoProps {
   categories: Category[];
   /** Kullanıcı "Sonra" yerine bu kuyruğu önceden seçtiyse. */
   queueId?: number | null;
+  /** Sade görünüm: "Sonra" ana kuyruğa ekler, kuyruk sorulmaz. */
+  simple?: boolean;
   onClose: () => void;
   /** Eklendi; yinelenen bağlantıda kararı üst bileşen sorar. */
   onAdded: (r: Record | null, duplicate?: { existing: Record; req: AddRequest }) => void;
@@ -31,7 +33,7 @@ export interface FileInfoProps {
 }
 
 /** Dosya bilgisi penceresi (A04, A05): ad, boyut, tür, kategori, klasör, boş alan, not. */
-export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, categories, queueId, onClose, onAdded, onCategoriesChanged, onPeek }: FileInfoProps) {
+export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, categories, queueId, simple, onClose, onAdded, onCategoriesChanged, onPeek }: FileInfoProps) {
   const [stage, setStage] = useState<Stage>({ kind: "loading" });
   const [name, setName] = useState(givenName ?? "");
   const [dir, setDir] = useState(givenDir ?? "");
@@ -296,15 +298,15 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
             <Note tone="error">{t("Dosya bilgisi alınamadı:", "Couldn't get file info:")} {stage.error}</Note>
             {httpBlocked && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" size="sm" variant="secondary" autoFocus onClick={() => void allowHttp(false)} title={t("Yalnızca bu siteye izin verilir; Ayarlar > Bağlantılar'daki site kuralından geri alabilirsin.", "Only this site is allowed; undo it in the site rule under Settings > Connections.")}>
+                <Button type="button" size="sm" variant="secondary" autoFocus onClick={() => void allowHttp(false)} title={t("Yalnızca bu siteye izin verilir; Ayarlar > Bağlantılar'daki site kuralından geri alabilirsiniz.", "Only this site is allowed; undo it in the site rule under Settings > Connections.")}>
                   {t("Bu siteye izin ver", "Allow this site")}
                 </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => void allowHttp(true)} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsin.", "You can turn it off again in Settings > Connections & site rules.")}>
+                <Button type="button" size="sm" variant="ghost" onClick={() => void allowHttp(true)} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsiniz.", "You can turn it off again in Settings > Connections & site rules.")}>
                   {t("Hepsine izin ver", "Allow all")}
                 </Button>
               </div>
             )}
-            {stage.retryable && <p className="text-xs text-muted-foreground">{t("Yine de ekleyebilirsin; indirme başlarken yeniden denenir.", "You can still add it; it will be retried when the download starts.")}</p>}
+            {stage.retryable && <p className="text-xs text-muted-foreground">{t("Yine de ekleyebilirsiniz; indirme başlarken yeniden denenir.", "You can still add it; it will be retried when the download starts.")}</p>}
           </div>
         )}
 
@@ -394,15 +396,15 @@ export function FileInfoDialog({ url, name: givenName, dir: givenDir, queues, ca
           </label>
           {error && <span role="alert" className="w-full text-xs text-destructive">{error}</span>}
           <div className="flex items-center rounded-lg border border-border bg-background">
-            <Button type="button" variant="ghost" size="sm" className="rounded-r-none" disabled={stage.kind === "loading" || (stage.kind === "failed" && !stage.retryable) || busy || !!target?.problem} onClick={() => submit(true)} title={t("Seçilen kuyruğa ekle, şimdi başlatma", "Add to the selected queue, don't start now")}>
+            <Button type="button" variant="ghost" size="sm" className={simple ? undefined : "rounded-r-none"} disabled={stage.kind === "loading" || (stage.kind === "failed" && !stage.retryable) || busy || !!target?.problem} onClick={() => submit(true)} title={simple ? t("Listeye ekle, şimdi başlatma", "Add to the list, don't start now") : t("Seçilen kuyruğa ekle, şimdi başlatma", "Add to the selected queue, don't start now")}>
               <Clock3 aria-hidden /> {t("Sonra", "Later")}
             </Button>
-            <label htmlFor={ids.later} className="sr-only">{t("Kuyruk", "Queue")}</label>
-            <select id={ids.later} value={later} onChange={(e) => setLater(Number(e.target.value))} className="h-8 max-w-32 rounded-r-lg border-l border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {!simple && <label htmlFor={ids.later} className="sr-only">{t("Kuyruk", "Queue")}</label>}
+            {!simple && <select id={ids.later} value={later} onChange={(e) => setLater(Number(e.target.value))} className="h-8 max-w-32 rounded-r-lg border-l border-border bg-transparent px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {userQueues.map((q) => (
                 <option key={q.id} value={q.id}>{queueName(q)}</option>
               ))}
-            </select>
+            </select>}
           </div>
           <Button
             ref={startRef}

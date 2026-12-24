@@ -227,7 +227,7 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
           <input id={ids.awake} type="checkbox" className="mt-1" checked={s.keep_awake} onChange={(e) => setS({ ...s, keep_awake: e.target.checked })} />
           <span>
             {t("Kuyruk sürerken bilgisayar uyumasın", "Keep the computer awake while the queue runs")}
-            <span className="block text-xs text-muted-foreground">{t("Ekran kapanabilir; kapağı kapatırsan yine uyur.", "The display may turn off; the computer still sleeps if you close the lid.")}</span>
+            <span className="block text-xs text-muted-foreground">{t("Ekran kapanabilir; kapağı kapatırsanız yine uyur.", "The display may turn off; the computer still sleeps if you close the lid.")}</span>
           </span>
         </label>
 
@@ -253,7 +253,7 @@ export function QueueDialog({ queue, onClose }: { queue: Queue | null; onClose: 
             <input id={ids.path} className={cn(field, "h-8 text-xs")} spellCheck={false} value={after.path} placeholder="/Users/…/script.command" onChange={(e) => setS({ ...s, when_done: { kind: "open", path: e.target.value } })} />
           </div>
         )}
-        {countdown && <p className="text-xs text-muted-foreground">{t("Kuyruk bitince 60 saniyelik geri sayım çıkar; vazgeçebilirsin. Kuyrukta hiç indirme başlamadıysa yapılmaz.", "When the queue finishes, a 60-second countdown appears; you can cancel it. It does not run if no download in the queue started.")}</p>}
+        {countdown && <p className="text-xs text-muted-foreground">{t("Kuyruk bitince 60 saniyelik geri sayım çıkar; vazgeçebilirsiniz. Kuyrukta hiç indirme başlamadıysa yapılmaz.", "When the queue finishes, a 60-second countdown appears; you can cancel it. It does not run if no download in the queue started.")}</p>}
 
         <div aria-live="polite" className="min-h-5 text-sm">{error && <span role="alert" className="text-destructive">{error}</span>}</div>
         <div data-dialog-footer className="flex gap-2 py-2">

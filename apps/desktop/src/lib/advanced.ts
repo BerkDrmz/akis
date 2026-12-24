@@ -76,9 +76,9 @@ export function onShowAdvanced(f: (on: boolean) => void) {
   return () => window.removeEventListener(EVENT, h);
 }
 
-/** Tercihi açar (Ayarlar'daki ve ⌘K'daki "Göster"). */
-export async function showAdvanced() {
+/** Gelişmiş görünümü açar ya da sade görünüme döner (menüler, Ayarlar, ⌘K). */
+export async function showAdvanced(on = true) {
   const p = await engine.getPreferences();
-  if (!p.show_advanced) await engine.setPreferences({ ...p, show_advanced: true });
-  announceShowAdvanced(true);
+  if (p.show_advanced !== on) await engine.setPreferences({ ...p, show_advanced: on });
+  announceShowAdvanced(on);
 }

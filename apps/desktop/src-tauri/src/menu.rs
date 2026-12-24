@@ -188,7 +188,7 @@ pub fn build(app: &AppHandle, queues: &[Queue], en: bool) -> tauri::Result<Menu<
             &item(
                 app,
                 "recipes",
-                t(en, "Ne Yapmak İstiyorsun?", "What Do You Want to Do?"),
+                t(en, "Ne Yapmak İstiyorsunuz?", "What Do You Want to Do?"),
                 None,
             )?,
             &sep()?,

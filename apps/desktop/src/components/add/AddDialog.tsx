@@ -367,7 +367,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                     >
                       <span className="grid size-11 place-items-center rounded-2xl bg-muted text-muted-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary"><Upload className="size-5" aria-hidden /></span>
                       <span className="text-sm font-medium">{t("Liste dosyası seç", "Choose a list file")}</span>
-                      <span className="text-xs text-muted-foreground">{isEn() ? <>IDM <code>.ef2</code> or a <code>.txt</code> with one address per line · you can also drop it on the window</> : <>IDM <code>.ef2</code> ya da her satırda bir adres olan <code>.txt</code> · pencereye de bırakabilirsin</>}</span>
+                      <span className="text-xs text-muted-foreground">{isEn() ? <>IDM <code>.ef2</code> or a <code>.txt</code> with one address per line · you can also drop it on the window</> : <>IDM <code>.ef2</code> ya da her satırda bir adres olan <code>.txt</code> · pencereye de bırakabilirsiniz</>}</span>
                     </button>
                   ) : (
                     <>
@@ -414,10 +414,10 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                   : t(`${blocked.length} bağlantı şifresiz (http://); şifresiz bağlantılar kapalı olduğu için eklenmeyecek.`, `${blocked.length} insecure (http://) ${plural(blocked.length, "", "link", "links")} won't be added because insecure links are off.`)}
               </span>
               <span className="ml-auto flex shrink-0 gap-1.5">
-                <Button type="button" size="sm" variant="secondary" onClick={allowSites} title={t("Yalnızca bu bağlantıların sitelerine izin verilir; Ayarlar > Bağlantılar'daki site kuralından geri alabilirsin.", "Only these links' sites are allowed; undo it in the site rule under Settings > Connections.")}>
+                <Button type="button" size="sm" variant="secondary" onClick={allowSites} title={t("Yalnızca bu bağlantıların sitelerine izin verilir; Ayarlar > Bağlantılar'daki site kuralından geri alabilirsiniz.", "Only these links' sites are allowed; undo it in the site rule under Settings > Connections.")}>
                   {new Set(blocked.map((e) => { try { return new URL(e.url).hostname; } catch { return e.url; } })).size === 1 ? t("Bu siteye izin ver", "Allow this site") : t("Bu sitelere izin ver", "Allow these sites")}
                 </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={allowHttp} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsin.", "You can turn it off again in Settings > Connections & site rules.")}>
+                <Button type="button" size="sm" variant="ghost" onClick={allowHttp} title={t("Ayarlar > Bağlantılar ve site kuralları'ndan yeniden kapatabilirsiniz.", "You can turn it off again in Settings > Connections & site rules.")}>
                   {t("Hepsine izin ver", "Allow all")}
                 </Button>
               </span>

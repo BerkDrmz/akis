@@ -110,6 +110,11 @@ Her aşama tek başına yayınlanabilir; sıra etki ve risk dengesine göre. Sü
 - [x] Genel ayarlarda **Gelişmiş özellikleri göster** seçeneği olsun; varsayılanı kapalı. Kapalıyken torrent/RSS, otomasyon, uzaktan kontrol, WASM, kural motoru, şifreli eşitleme, sunucu haritası ve istatistikler menülerde görünmez; açık kayıtları ve kuralları çalışmaya devam eder. (2026-12-18: `Preferences.show_advanced`, `tests/show_advanced_pref.rs`; Genel → **Menüler**. Kapalıyken Araçlar menüsünde BitTorrent, ⌘K'da 8 komut, Ayarlar'da Gelişmiş sayfaları ve satırdaki "Cihaza gönder" gizli; Ayarlar'ın altında "N gelişmiş sayfa gizli · Göster", ⌘K'da "Gelişmiş özellikleri göster". Yalnızca arayüz; arka plandaki hiçbir şey kapanmaz. Ekranda denendi.)
 - [x] Bir özellik kullanıldığında (ör. torrent dosyası bırakıldığında) ilgili bölüm kendiliğinden görünür olsun. (2026-12-18: `lib/advanced.ts` açılışta, pencere öne gelince ve ilgili pencere kapanınca durum çağrılarıyla bakar: torrent ya da RSS beslemesi, açık API/aria2, eşli cihaz, kural/bildirim/antivirüs, kurulu eklenti, yapılmış eşitleme. Bırakılan .torrent dosyası artık liste dosyası sanılmıyor, BitTorrent penceresinde "Ekle" onayına sunuluyor. Ekranda denendi: eşitleme yapılınca yalnızca o sayfa göründü.)
 
+### Aşama 6: Sade ana ekran
+
+- [x] Varsayılan ana ekranda yalnızca bağlantı kutusu, **İndir**, **Video indir**, **Menü** ve liste var; satırdaki düğme ne yapılacağını söyler. Kenar çubuğu, kuyruklar, sütunlar ve ayrıntı paneli **Gelişmiş görünüm**'de (aynı tercih, `show_advanced`). (2026-12-24)
+- [x] Boş liste ve ilk açılış penceresi Akış'ın ne işe yaradığını ve indirmenin üç yolunu anlatır; tarayıcı seçildiyse **Başla**'dan sonra kalan adımların sayfası açılır. (2026-12-24)
+
 ### Başarı ölçütü
 
 Her aşamanın sonunda aynı uçtan uca deneme tekrarlanır ve şu işler ölçülür:
@@ -128,7 +133,7 @@ Hedef: tariflerin hepsi en çok 3 adım; sık işlerde ayar penceresi açmak ger
 
 ## Karar bekleyenler
 
-1. Yeni kurulumda varsayılan sade kip mi olsun, yoksa ilk açılışta mı sorulsun?
+1. ~~Yeni kurulumda varsayılan sade kip mi olsun, yoksa ilk açılışta mı sorulsun?~~ Varsayılan sade (Aşama 6).
 2. Hangi özellikler "Gelişmiş" sayılsın? Önerilen liste Aşama 5'te.
 3. Kuyruktaki indirmeler için ilerleme penceresi hiç açılmasın mı, yoksa yalnızca ilk indirmede mi açılsın?
 4. ~~"Bu gece" kaçta başlasın? Öneri: 02:00.~~ 02:00 olarak uygulandı (25f6ef6); "Saat seç…" ile başka saat seçilebiliyor.

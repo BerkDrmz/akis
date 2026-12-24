@@ -7,8 +7,6 @@ import { BrowserLogo } from "@/components/BrowserLogo";
 import { engine, type Language, type SetupInfo } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 
-const mac = navigator.platform.includes("Mac");
-
 function Section({ icon, title, hint, children }: { icon: ReactNode; title: string; hint?: ReactNode; children?: ReactNode }) {
   return (
     <section className="grid grid-cols-[2rem_1fr] gap-x-3 border-t border-border px-6 py-4">
@@ -47,12 +45,12 @@ const toggled = (s: Set<string>, id: string, on: boolean) => {
 };
 
 /**
- * İlk açılış penceresi (P10, sadeleştirme): yalnızca dil, indirme klasörü ve tarayıcı uzantısı.
+ * İlk açılış penceresi (P10, sadeleştirme): Akış ne işe yarar, sonra yalnızca dil, indirme klasörü ve tarayıcı.
  * Video yardımcı araçları burada sorulmaz; video penceresi yt-dlp eksikse önerir.
  * "Başla" seçimleri kaydeder ve seçilen tarayıcılara köprüyü kurar; kapatmak yalnızca görüldü
- * sayar, hiçbir tarayıcıya yazmaz.
+ * sayar, hiçbir tarayıcıya yazmaz. Tarayıcı seçildiyse ardından kalan adımları gösteren sayfa açılır.
  */
-export function SetupDialog({ onClose }: { onClose: () => void }) {
+export function SetupDialog({ onClose }: { onClose: (connect?: boolean) => void }) {
   const [info, setInfo] = useState<SetupInfo | null>(null);
   const [browsers, setBrowsers] = useState<Set<string>>(new Set());
   const [dir, setDir] = useState<string | null>(null);
@@ -100,7 +98,7 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
       for (const id of browsers) {
         await engine.browserInstall(id).catch(() => {});
       }
-      onClose();
+      onClose(browsers.size > 0);
     } catch (e) {
       setError(String(e));
       setSaving(false);
@@ -114,10 +112,10 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
         <header className="px-6 pt-6 pb-5">
           <ArrowDownToLine className="mb-3 size-6 text-primary" aria-hidden />
           <p className="text-lg font-semibold tracking-tight">{t("Akış'a hoş geldiniz", "Welcome to Akış")}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{t("Birkaç seçim; hepsi sonradan Genel ayarlardan değişir.", "A few choices; you can change all of them later in General settings.")}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{t("Dosya, video ve müzik indirir; çoğu zaman tarayıcıdan hızlıdır ve internet kopsa da kaldığı yerden sürer. Başlamadan önce üç kısa seçim:", "Downloads files, videos and music. It is usually faster than the browser and continues where it stopped if the connection drops. Three quick choices before you start:")}</p>
         </header>
 
-        <Section icon={<Languages />} title={t("Dil", "Language")} hint={t("Sonradan Genel ayarlardan da değişir.", "You can change this later in General settings.")}>
+        <Section icon={<Languages />} title={t("Dil", "Language")} >
           {language !== null && <LanguagePicker value={language} onChange={chooseLanguage} />}
         </Section>
 
@@ -139,8 +137,8 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
 
         <Section
           icon={<Globe />}
-          title={t("Tarayıcı uzantısı", "Browser extension")}
-          hint={t("Tarayıcıdaki indirmeleri ve videoları Akış'a göndermek için kullandığınız tarayıcıyı seçin. Uzantıyı yüklemek için kalan üç adımı Ayarlar → Tarayıcı uzantısı gösterir.", "Pick the browser whose downloads and videos should go to Akış. Settings → Browser extension shows the three steps left to load the extension.")}
+          title={t("Tarayıcınızı bağlayın", "Connect your browser")}
+          hint={t("Bağlayınca tarayıcıda tıkladığınız dosyalar Akış'a gelir, videoların yanında İndir düğmesi çıkar. Başla'ya basınca kalan adımları gösteririz.", "Once connected, files you click in the browser come to Akış and videos get a Download button. After you press Start, we show the steps that are left.")}
         >
           {info &&
             (info.browsers.length ? (
@@ -164,9 +162,9 @@ export function SetupDialog({ onClose }: { onClose: () => void }) {
             ) : (
               <p className="text-xs text-muted-foreground">{t("Bilinen bir tarayıcı bulunamadı.", "No known browser was found.")}</p>
             ))}
-          <p className="text-xs text-muted-foreground">
-            {t("Sonradan da kurup kaldırabilirsiniz. Uzantısız da olur: bağlantıyı pencereye sürükleyin ya da ", "You can add or remove it later. It works without one too: drag a link into the window or paste it with ")}{mac ? "⌘L" : "Ctrl+L"}{t(" ile yapıştırın.", ".")}
-          </p>
+          {!!info?.browsers.length && <p className="text-xs text-muted-foreground">
+            {t("Şimdi istemezseniz işareti kaldırın; bağlantı yapıştırarak da indirebilirsiniz.", "If you don't want this now, clear the box; you can also download by pasting links.")}
+          </p>}
         </Section>
 
       </div>

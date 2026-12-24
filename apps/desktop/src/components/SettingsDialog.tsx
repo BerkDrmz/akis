@@ -308,7 +308,7 @@ export function SettingsDialog({
               className="inline-flex items-center gap-1.5 justify-self-start rounded-md font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Eye className="size-3.5" aria-hidden />
-              {t("Gelişmiş özellikleri göster", "Show advanced features")}
+              {t("Gelişmiş görünüme geç", "Switch to the advanced view")}
             </button>
           </div>
         )}

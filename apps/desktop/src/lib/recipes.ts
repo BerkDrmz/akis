@@ -1,7 +1,7 @@
 import { isEn } from "@/lib/i18n";
 
 /**
- * Kılavuzdaki "Ne yapmak istiyorsun?" tarifleri (Sadeleştirme Aşama 4) için ⌘K girdileri.
+ * Kılavuzdaki "Ne yapmak istiyorsunuz?" tarifleri (Sadeleştirme Aşama 4) için ⌘K girdileri.
  * `title` kılavuzdaki `###` başlığıyla birebir aynı olmalı: palet seçilince yardım o başlığa kayar.
  * `keywords` iki dilde de aranır; kullanıcının ağzından çıkacak sözcükler ("gece", "yavaş").
  */

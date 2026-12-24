@@ -2,6 +2,23 @@
 
 Short guides to get to know Akış. If something goes wrong, see the **Troubleshooting** guide; the full list of shortcuts is on the **Keyboard shortcuts** page.
 
+## Why Akış? {#neden}
+
+Your browser downloads files too; Akış adds this:
+
+- **Speed**: it splits a file into parts and downloads them at once. The gain is large where a site limits each connection; if your internet is already full, there is no gain.
+- **It doesn't start over**: if the connection drops or the computer shuts down, it continues where it stopped (when the site allows it).
+- **Videos and music**: paste the address of a video page and choose the quality, or only the audio.
+- **Order**: all downloads are in one list; you can download at night and limit the speed.
+
+If you download a small file now and then, the browser is enough. For large files, videos or many files, Akış makes it easier.
+
+## Simple and advanced view {#gorunum}
+
+Akış opens in the simple view: the link box, **Download video**, **Menu** and the list. The button on each row says what you can do now (**Pause**, **Resume**, **Open**); **⋯** opens the other actions.
+
+**Menu → Advanced view** brings the sidebar, queues, categories, the list with columns and the details panel. Clear **Settings → Advanced view** to go back to the simple view. Both views show the same downloads; nothing is lost when you switch.
+
 ## What do you want to do? {#tarifler}
 
 The shortest way to do common tasks. The button under each recipe opens the right window or setting directly. The **⌘K** / **Ctrl+K** command palette finds these recipes too: just type "night" or "slow".
@@ -12,7 +29,7 @@ Paste the link into the box at the top, press **Enter**, then press **Start** in
 
 ### Download several files
 
-Paste the links separated by spaces and press **Add**. The window shows links that can't be added before adding. [Add a link →](akis:add)
+Paste the links separated by spaces and press **Download**. The window shows links that can't be added before adding. [Add a link →](akis:add)
 
 ### Download overnight, ready in the morning
 
@@ -28,7 +45,7 @@ In the download's progress window, open **Details** → **Speed limit** and pres
 
 ### Pause and resume later
 
-Select the row in the list and press **Pause**, then **Resume**; or press **Pause** in the progress window.
+Press **Pause** on the row in the list, then **Resume**; or press **Pause** in the progress window.
 
 ### "The file changed on the server" error
 
@@ -36,11 +53,11 @@ Press **Download from scratch** in the progress window or on the error card. [Wh
 
 ### How many files download at once
 
-Right-click the queue in the sidebar, or open the ▾ menu next to **Start queue**; choose **At a time** → a number.
+Switch to **Menu → Advanced view**. Right-click the queue in the sidebar, or open the ▾ menu next to **Start queue**; choose **At a time** → a number.
 
 ### Shut down the computer when everything is done
 
-Right-click the queue in the sidebar, or open the ▾ menu next to **Start queue**; choose **When … finishes** → **Shut down the computer**. A 60-second countdown runs first.
+Switch to **Menu → Advanced view**. Right-click the queue in the sidebar, or open the ▾ menu next to **Start queue**; choose **When … finishes** → **Shut down the computer**. A 60-second countdown runs first.
 
 ### Download from an unencrypted (http://) site
 
@@ -52,22 +69,22 @@ Settings → **General** → **Language**. [Open general settings →](akis:gene
 
 ### Clear finished downloads from the list
 
-Press **Remove finished**. The files stay on disk.
+On the **Finished** tab, press **Clear list** (**Remove finished** in the advanced view). The files stay on disk.
 
 ### Find a downloaded file
 
-Press **Show in Finder** (Windows: **Show in folder**) in the "Download complete" window, or right-click the row.
+Press the folder button on the row, or **Show in Finder** (Windows: **Show in folder**) in the "Download complete" window.
 
 ## First download {#ilk}
 
 1. Copy the file's link in your browser.
 2. Paste it into the link box at the top of Akış. **⌘L** / **Ctrl+L** jumps to the box.
-3. Next to it, under **When**, choose **Start now** or a queue.
-4. Click **Add**.
+3. Press **Download**.
+4. In the window that opens, check the file's name and size and press **Start**.
 
 You can paste several links at once, separated by spaces. You can also drag and drop a link, or text that contains links, onto the window.
 
-The download appears in the list; select the row to see its details in the panel on the right.
+The download appears in the list with its progress, speed and time left. When it is done, press **Open**.
 
 ## File info window {#dosya-bilgisi}
 
@@ -161,7 +178,7 @@ For sites that need cookies, you can add a `Cookie:` line under **Request header
 
 Clicking the menu bar icon opens a small panel showing the downloads in progress.
 
-**Mini window** (**⌥⌘M**, **Ctrl+Alt+M** on Windows): a small window that stays on top and shows the speed and progress of current downloads. You can also open it from the **Tools** menu or by right-clicking the menu bar icon. Drag it anywhere; it remembers its place, and if you leave it open it comes back with Akış. The button on each row pauses and resumes the download.
+**Mini window** (**⌥⌘M**, **Ctrl+Alt+M** on Windows): a small window that stays on top and shows the speed and progress of current downloads. You can also open it from **Menu** (**Tools** in the advanced view) or by right-clicking the menu bar icon. Drag it anywhere; it remembers its place, and if you leave it open it comes back with Akış. The button on each row pauses and resumes the download.
 
 ## Moving your settings {#tasima}
 
@@ -173,19 +190,19 @@ Passwords, site sign-ins, approved certificates, and the shortcut are not moved.
 
 ## Browser extension, video and BitTorrent {#medya}
 
-- **Browser extension**: open **Settings** (⌘,) → **Browser & video** → **Browser extension**, press **Connect** next to your browser and follow the three steps on screen; the row then says **Connected**. It stays installed in Chrome, Edge, Brave, Opera, Vivaldi and other Chromium browsers. Firefox only keeps it until it closes, and there is no extension for Safari yet.
+- **Browser extension**: open **Settings** (⌘,) → **Browser & video** → **Browser extension**, press **Connect** next to your browser and follow the three steps on screen; the row then says **Connected**. It stays installed in Chrome, Edge, Brave, Opera, Vivaldi and other Chromium browsers. Firefox only keeps it until it closes; repeat the last two steps after opening it again. The Safari extension comes inside Akış: turn it on under **Extensions** in Safari's settings and allow it on all websites.
 - **Files in the browser**: the extension hands the file to Akış, and removes the browser's copy once Akış is really downloading. If a site only serves the file to the browser (one-time links, forms), the download continues there. Hold **Alt/Option** while clicking to keep Akış out of it.
 - **Download button on videos**: turn on **Settings → Download button next to videos** in the extension panel. It sits next to the like button on YouTube and in the corner of the video elsewhere; click it to see the qualities and sizes.
-- **Downloading videos**: paste the address of the video page into the top bar (or use **Tools → Download video**). Akış shows the title, cover and available qualities; pick one and press **Download**. The video joins the list: you see its progress and can pause, resume or queue it. On first use the window installs the free tools it needs (yt-dlp, FFmpeg, Deno) from their official sources with one button. Subtitles, downloading only a part, audio language and videos that need sign-in are under **More options**.
+- **Downloading videos**: paste the address of the video page into the top bar (or press **Download video**). Akış shows the title, cover and available qualities; pick one and press **Download**. The video joins the list: you see its progress and can pause, resume or queue it. On first use the window installs the free tools it needs (yt-dlp, FFmpeg, Deno) from their official sources with one button. Subtitles, downloading only a part, audio language and videos that need sign-in are under **More options**.
 - **Playlists, live streams and galleries**: in the tabs of the same window. Selected videos are added to the main queue and download in turn; live streams are recorded until you stop; image galleries need `gallery-dl`.
-- **BitTorrent and Magnet**: use **Tools → BitTorrent, Magnet & RSS** in the toolbar to add `.torrent` files or `magnet:` links, pick individual files, enable sequential streaming to VLC/mpv, and configure RSS feeds.
+- **BitTorrent and Magnet**: in the advanced view, use **Tools → BitTorrent, Magnet & RSS** to add `.torrent` files or `magnet:` links, pick individual files, enable sequential streaming to VLC/mpv, and configure RSS feeds.
 - **File priority in torrents**: in a torrent's **Files** tab, pick **High / Normal / Low** next to each file. High goes first, low goes last.
 - **Watched folder**: choose a folder in the same window's **Settings & Security** tab; any `.torrent` file you put there from then on is added within seconds. Off by default. Files already in the folder are not added, and your files are left as they are.
-- **Download a whole folder**: **Tools → Link grabber…** (**⇧⌘G**) crawls web pages, "Index of", FTP and WebDAV (`davs://server/folder/`) folders with their subfolders and lists the files with sizes as folder packages; add the ones you pick. A WebDAV password given in the address is moved to the keychain; it is never sent over plain `dav://`.
+- **Download a whole folder**: **Menu → Find the files on a page…** (**Tools → Link grabber…** in the advanced view, **⇧⌘G**) crawls web pages, "Index of", FTP and WebDAV (`davs://server/folder/`) folders with their subfolders and lists the files with sizes as folder packages; add the ones you pick. A WebDAV password given in the address is moved to the keychain; it is never sent over plain `dav://`.
 
 ## Speed limits, automation and sync {#ileri}
 
-The advanced features in this section (BitTorrent and RSS, automation, remote control, the rule engine, WASM plugins, encrypted sync, statistics, the server map) are hidden from menus at first. To see them, turn on **Settings** → **General** → **Show advanced features**. A feature you use (for example a torrent you added or the API you turned on) shows up even when this is off, and hidden features keep working.
+The advanced features in this section (BitTorrent and RSS, automation, remote control, the rule engine, WASM plugins, encrypted sync, statistics, the server map) are hidden from menus at first. To see them, turn on **Settings** → **General** → **Advanced view**. A feature you use (for example a torrent you added or the API you turned on) shows up even when this is off, and hidden features keep working.
 
 - **Speed limiter and quota**: configure global bandwidth caps, time-of-day schedules, and rolling N-hour data quotas in **Settings** → **Speed & scheduling** → **Speed limit & quota**, or adjust per-download limits live from the Progress window. The speed button at the right of the status bar changes the global limit in one click (Unlimited / 1 / 5 MB/s / Custom).
 - **Rule pipeline and antivirus**: automatically route completed downloads, run ClamAV/Defender scans, and send ntfy/Telegram/Discord/Webhook/Email notifications in **Settings** → **Advanced** → **Rules & notifications**.

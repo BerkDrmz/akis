@@ -29,7 +29,20 @@ function ExtensionSteps({ b, run }: { b: BrowserStatus; run: (job: Promise<void>
   const firefox = b.family === "firefox";
   const page = b.extensions_page ?? "";
   const dir = b.extension_dir ?? "";
-  const steps: { text: string; hint?: string; copy?: string; action?: { label: string; go: () => void } }[] = [
+  const safari = b.family === "safari";
+  type Step = { text: string; hint?: string; copy?: string; action?: { label: string; go: () => void } };
+  const safariSteps: Step[] = [
+    {
+      text: t("Safari'nin uzantı ayarlarını aç", "Open Safari's extension settings"),
+      action: { label: t("Ayarları aç", "Open settings"), go: () => run(engine.browserOpenExtensions(b.id)) },
+    },
+    { text: t("Listede Akış'ın kutusunu işaretle", "Tick the box next to Akış in the list") },
+    {
+      text: t("Aynı yerde Akış'a bütün web siteleri için izin ver", "In the same place, allow Akış on all websites"),
+      hint: t("Bu izin olmazsa Akış dosya bağlantılarını yakalayamaz.", "Without it Akış can't catch file links."),
+    },
+  ];
+  const steps: Step[] = safari ? safariSteps : [
     {
       text: t(`${b.name} içinde uzantılar sayfasını aç`, `Open the extensions page in ${b.name}`),
       hint: t("Sayfa açılmazsa bu adresi adres çubuğuna yapıştır:", "If the page doesn't open, paste this into the address bar:"),
@@ -181,7 +194,9 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
       setNotice(
         updated.installed
           ? null
-          : t(`${updated.name} bağlantısı kesildi. Uzantıyı tarayıcıdan da kaldırabilirsin.`, `Disconnected ${updated.name}. You can remove the extension from the browser too.`),
+          : b.family === "safari"
+            ? t("Safari bağlantısı kesildi. Uzantıyı durdurmak için Safari → Ayarlar → Uzantılar'dan Akış'ın işaretini kaldır.", "Disconnected Safari. To stop the extension, untick Akış in Safari → Settings → Extensions.")
+          : t(`${updated.name} bağlantısı kesildi. Uzantıyı tarayıcıdan da kaldırabilirsiniz.`, `Disconnected ${updated.name}. You can remove the extension from the browser too.`),
       );
     } catch (e) {
       setError(errorText(e));
@@ -254,7 +269,7 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
               {state}
             </p>
           </div>
-          {b.family !== "safari" && (
+          {(b.installed || b.sandbox_note === null || b.family !== "safari") && (
             <Button size="sm" variant={b.installed ? "ghost" : "default"} disabled={busyId === b.id} onClick={() => void toggleInstall(b)}>
               {busyId === b.id && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
               {b.installed ? t("Bağlantıyı kes", "Disconnect") : t("Bağla", "Connect")}
@@ -310,7 +325,7 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
               <ul className="divide-y divide-border rounded-lg border border-border">{detected.map(renderBrowserRow)}</ul>
             ) : (
               <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                {t("Bilinen bir tarayıcı algılanmadı. Aşağıdan elle seçebilirsin.", "No known browser detected. Expand below to pick one.")}
+                {t("Bilinen bir tarayıcı algılanmadı. Aşağıdan elle seçebilirsiniz.", "No known browser detected. Expand below to pick one.")}
               </p>
             )}
             {others.length > 0 && (

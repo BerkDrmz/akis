@@ -2,7 +2,24 @@
 
 Akış'ı tanımak için kısa rehberler. Bir şey ters giderse **Sorun giderme** rehberine bakın; kısayolların tamamı **Klavye kısayolları** sayfasında.
 
-## Ne yapmak istiyorsun? {#tarifler}
+## Neden Akış? {#neden}
+
+Tarayıcı da dosya indirir; Akış şunları ekler:
+
+- **Hız**: dosyayı parçalara böler, parçaları aynı anda indirir. Sitenin tek bağlantıya sınır koyduğu yerlerde fark büyüktür; internetiniz zaten doluysa fark olmaz.
+- **Yarıda kalmaz**: internet kopsa, bilgisayar kapansa da kaldığı yerden sürer (site izin veriyorsa).
+- **Video ve müzik**: video sayfasının adresini yapıştırırsınız, kaliteyi ya da yalnızca sesi seçersiniz.
+- **Düzen**: bütün indirmeler tek listededir; gece indirebilir, hızını sınırlayabilirsiniz.
+
+Küçük bir dosyayı arada bir indiriyorsanız tarayıcı yeter. Büyük dosya, video ya da çok sayıda dosya indiriyorsanız Akış işinizi kolaylaştırır.
+
+## Sade ve gelişmiş görünüm {#gorunum}
+
+Akış sade görünümle açılır: bağlantı kutusu, **Video indir**, **Menü** ve liste. Her satırdaki düğme o an yapılacak işi söyler (**Durdur**, **Devam et**, **Aç**); **⋯** öbür işlemleri açar.
+
+**Menü → Gelişmiş görünüm** kenar çubuğunu, kuyrukları, kategorileri, sütunlu listeyi ve ayrıntı panelini getirir. **Ayarlar → Gelişmiş görünüm** işaretini kaldırınca sade görünüme dönersiniz. İki görünüm de aynı indirmeleri gösterir; geçişte hiçbir şey kaybolmaz.
+
+## Ne yapmak istiyorsunuz? {#tarifler}
 
 Sık yapılan işler için en kısa yol. Her tarifin altındaki düğme ilgili pencereyi ya da ayarı doğrudan açar. **⌘K** / **Ctrl+K** komut paleti de bu tarifleri bulur: "gece" ya da "yavaş" yazmanız yeter.
 
@@ -12,7 +29,7 @@ Bağlantıyı üstteki kutuya yapıştırın, **Enter**'a basın, açılan pence
 
 ### Birden çok dosya indirmek
 
-Bağlantıları boşlukla ayırıp yapıştırın ve **Ekle**'ye basın. Pencere, eklenemeyecek bağlantıları eklemeden önce gösterir. [Bağlantı ekle →](akis:add)
+Bağlantıları boşlukla ayırıp yapıştırın ve **İndir**'e basın. Pencere, eklenemeyecek bağlantıları eklemeden önce gösterir. [Bağlantı ekle →](akis:add)
 
 ### Gece indirsin, sabah hazır olsun
 
@@ -28,7 +45,7 @@ Alt şeridin sağındaki hız düğmesine basın ve **1 MB/sn**, **5 MB/sn** ya 
 
 ### Duraklatıp sonra sürdürmek
 
-Listede satırı seçip **Durdur**'a, sonra **Sürdür**'e basın; ya da ilerleme penceresinde **Duraklat**.
+Listede satırın yanındaki **Durdur**'a, sonra **Devam et**'e basın; ya da ilerleme penceresinde **Duraklat**.
 
 ### "Dosya sunucuda değişmiş" hatası
 
@@ -36,11 +53,11 @@ Listede satırı seçip **Durdur**'a, sonra **Sürdür**'e basın; ya da ilerlem
 
 ### Aynı anda kaç dosya insin
 
-Kenar çubuğunda kuyruğa sağ tıklayın ya da **Kuyruğu başlat**'ın yanındaki ▾ menüsünü açın; **Aynı anda** → sayıyı seçin.
+**Menü → Gelişmiş görünüm**'e geçin. Kenar çubuğunda kuyruğa sağ tıklayın ya da **Kuyruğu başlat**'ın yanındaki ▾ menüsünü açın; **Aynı anda** → sayıyı seçin.
 
 ### Hepsi bitince bilgisayar kapansın
 
-Kenar çubuğunda kuyruğa sağ tıklayın ya da **Kuyruğu başlat**'ın yanındaki ▾ menüsünü açın; **… bitince** → **Bilgisayarı kapat**. Kapatmadan önce 60 saniye geri sayılır.
+**Menü → Gelişmiş görünüm**'e geçin. Kenar çubuğunda kuyruğa sağ tıklayın ya da **Kuyruğu başlat**'ın yanındaki ▾ menüsünü açın; **… bitince** → **Bilgisayarı kapat**. Kapatmadan önce 60 saniye geri sayılır.
 
 ### Şifresiz (http://) bir siteden indirmek
 
@@ -52,22 +69,22 @@ Ayarlar → **Genel** → **Dil**. [Genel ayarları aç →](akis:general)
 
 ### Bitenleri listeden temizlemek
 
-**Bitenleri kaldır**'a basın. Dosyalar diskte kalır.
+**Bitenler** sekmesinde **Listeyi temizle**'ye basın (gelişmiş görünümde **Bitenleri kaldır**). Dosyalar diskte kalır.
 
 ### İnen dosyayı bulmak
 
-"İndirme tamamlandı" penceresinde **Klasörde göster**'e basın ya da satıra sağ tıklayın.
+Satırın yanındaki klasör düğmesine basın ya da "İndirme tamamlandı" penceresinde **Klasörde göster**'i seçin.
 
 ## İlk indirme {#ilk}
 
 1. Tarayıcıda dosyanın bağlantısını kopyalayın.
 2. Akış'ın üstündeki bağlantı kutusuna yapıştırın. **⌘L** / **Ctrl+L** kutuya gider.
-3. Yanındaki **Ne zaman** seçiminde **Hemen başlat** ya da bir kuyruk seçin.
-4. **Ekle**'ye basın.
+3. **İndir**'e basın.
+4. Açılan pencerede dosyanın adına ve boyutuna bakıp **Başlat**'a basın.
 
 Birden fazla bağlantıyı boşlukla ayırarak aynı anda yapıştırabilirsiniz. Bağlantıyı ya da bağlantı içeren metni pencereye sürükleyip bırakmak da olur.
 
-İndirme listede görünür; satırı seçince sağdaki panelde ayrıntısı açılır.
+İndirme listede görünür: ne kadar indiği, hızı ve kalan süre yazar. Bitince **Aç**'a basın.
 
 ## Dosya bilgisi penceresi {#dosya-bilgisi}
 
@@ -161,7 +178,7 @@ Sunucu kullanıcı adı ve parola isterse Akış sorar; dosya bilgisi penceresin
 
 Menü çubuğu simgesine tıklayınca süren indirmeleri gösteren küçük bir panel açılır.
 
-**Mini pencere** (**⌥⌘M**, Windows'ta **Ctrl+Alt+M**): süren indirmelerin hızını ve ilerlemesini gösteren, hep üstte duran küçük bir pencere. **Araçlar** menüsünden ya da menü çubuğu simgesine sağ tıklayarak da açılır. İstediğiniz yere sürükleyin; yerini hatırlar, açık bıraktıysanız Akış'la birlikte açılır. Satırdaki düğme indirmeyi duraklatır ve sürdürür.
+**Mini pencere** (**⌥⌘M**, Windows'ta **Ctrl+Alt+M**): süren indirmelerin hızını ve ilerlemesini gösteren, hep üstte duran küçük bir pencere. **Menü**'den (gelişmiş görünümde **Araçlar**) ya da menü çubuğu simgesine sağ tıklayarak da açılır. İstediğiniz yere sürükleyin; yerini hatırlar, açık bıraktıysanız Akış'la birlikte açılır. Satırdaki düğme indirmeyi duraklatır ve sürdürür.
 
 ## Ayarları taşıma {#tasima}
 
@@ -173,19 +190,19 @@ Parolalar, site girişleri, onaylı sertifikalar ve kısayol taşınmaz.
 
 ## Tarayıcı uzantısı, video ve BitTorrent {#medya}
 
-- **Tarayıcı uzantısı**: **Ayarlar** (⌘,) → **Tarayıcı ve video** → **Tarayıcı uzantısı** sayfasında tarayıcınızın yanındaki **Bağla**'ya basıp ekrandaki üç adımı yapın; bitince satırda **Bağlı** yazar. Chrome, Edge, Brave, Opera, Vivaldi ve öbür Chromium tarayıcılarında kalıcıdır. Firefox uzantıyı yalnızca kapanana kadar tutar; Safari için uzantı henüz yoktur.
+- **Tarayıcı uzantısı**: **Ayarlar** (⌘,) → **Tarayıcı ve video** → **Tarayıcı uzantısı** sayfasında tarayıcınızın yanındaki **Bağla**'ya basıp ekrandaki üç adımı yapın; bitince satırda **Bağlı** yazar. Chrome, Edge, Brave, Opera, Vivaldi ve öbür Chromium tarayıcılarında kalıcıdır. Firefox uzantıyı yalnızca kapanana kadar tutar; yeniden açınca son iki adımı yineleyin. Safari uzantısı Akış'ın içindedir: Safari ayarlarında **Uzantılar**'dan işaretleyip bütün web sitelerine izin verin.
 - **Tarayıcıdaki dosyalar**: uzantı dosyayı Akış'a verir, Akış gerçekten indirmeye başlayınca tarayıcıdaki kopyayı kaldırır. Site dosyayı yalnızca tarayıcıya veriyorsa (tek kullanımlık adres, form) indirme tarayıcıda sürer. **Alt/Option** basılıyken tıklarsanız Akış karışmaz.
 - **Videolardaki İndir düğmesi**: uzantı panelinde **Ayarlar → Videoların yanında İndir düğmesi**'ni açın. YouTube'da beğen düğmesinin yanında, öbür sitelerde videonun köşesinde çıkar; tıklayınca kaliteler ve boyutları gelir.
-- **Video indirme**: Video sayfasının adresini üst çubuğa yapıştırın (ya da **Araçlar → Video indir**). Akış başlığı, kapağı ve kaliteleri gösterir; kaliteyi seçip **İndir**'e basın. Video listeye girer: ilerlemesi görünür, duraklatılıp sürdürülür, sıraya konur. İlk kullanımda pencere gereken ücretsiz araçları (yt-dlp, FFmpeg, Deno) tek düğmeyle resmî kaynaklarından kurar. Altyazı, bir bölümünü indirme, ses dili ve oturum isteyen videolar **Daha fazla seçenek**tedir.
+- **Video indirme**: Video sayfasının adresini üst çubuğa yapıştırın (ya da **Video indir**'e basın). Akış başlığı, kapağı ve kaliteleri gösterir; kaliteyi seçip **İndir**'e basın. Video listeye girer: ilerlemesi görünür, duraklatılıp sürdürülür, sıraya konur. İlk kullanımda pencere gereken ücretsiz araçları (yt-dlp, FFmpeg, Deno) tek düğmeyle resmî kaynaklarından kurar. Altyazı, bir bölümünü indirme, ses dili ve oturum isteyen videolar **Daha fazla seçenek**tedir.
 - **Oynatma listesi, canlı yayın ve galeriler**: Aynı pencerenin sekmelerinde. Seçilen videolar ana kuyruğa eklenip sırayla iner; canlı yayın siz durdurana kadar kaydedilir; resim galerileri için `gallery-dl` gerekir.
-- **BitTorrent ve Magnet**: Üst çubuktaki **Araçlar → BitTorrent, Magnet ve RSS** ile `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
+- **BitTorrent ve Magnet**: Gelişmiş görünümde **Araçlar → BitTorrent, Magnet ve RSS** ile `.torrent` veya `magnet:` bağlantıları, dosya seçimi, sıralı indirme, RSS kuralları ve VLC/mpv canlı akış (`Akıt`) yönetilir.
 - **Torrentte dosya önceliği**: torrentin **Dosyalar** sekmesinde her dosyanın yanında **Yüksek / Normal / Düşük** seçilir. Yüksek olanlar önce, düşük olanlar en son iner.
 - **İzlenen klasör**: aynı pencerenin **Ayarlar ve Güvenlik** sekmesinde bir klasör seçin; oraya sonradan attığınız `.torrent` dosyaları birkaç saniye içinde kendiliğinden eklenir. Varsayılan kapalıdır. Klasörde zaten duranlar eklenmez, dosyalarınıza dokunulmaz.
-- **Klasörü toplu indirme**: **Araçlar → Bağlantı toplayıcı…** (**⇧⌘G**) web sayfası, "Index of", FTP ve WebDAV (`davs://sunucu/klasör/`) klasörlerini alt klasörleriyle tarar; dosyaları boyutlarıyla klasör paketleri hâlinde listeler, seçtiklerinizi ekler. WebDAV parolası adreste verilirse anahtar deposuna alınır; şifresiz `dav://`'de parola gönderilmez.
+- **Klasörü toplu indirme**: **Menü → Bir sayfadaki dosyaları bul…** (gelişmiş görünümde **Araçlar → Bağlantı toplayıcı…**, **⇧⌘G**) web sayfası, "Index of", FTP ve WebDAV (`davs://sunucu/klasör/`) klasörlerini alt klasörleriyle tarar; dosyaları boyutlarıyla klasör paketleri hâlinde listeler, seçtiklerinizi ekler. WebDAV parolası adreste verilirse anahtar deposuna alınır; şifresiz `dav://`'de parola gönderilmez.
 
 ## Hız sınırı, otomasyon ve eşitleme {#ileri}
 
-Bu bölümdeki gelişmiş özellikler (BitTorrent ve RSS, otomasyon, uzaktan kontrol, kural motoru, WASM eklentileri, şifreli eşitleme, istatistikler, sunucu haritası) ilk açılışta menülerde gizlidir. Görmek için **Ayarlar** → **Genel** → **Gelişmiş özellikleri göster**'i açın. Kullandığınız bir özellik (ör. eklediğiniz bir torrent ya da açtığınız API) bu seçenek kapalıyken de görünür; gizli olanlar da çalışmayı sürdürür.
+Bu bölümdeki gelişmiş özellikler (BitTorrent ve RSS, otomasyon, uzaktan kontrol, kural motoru, WASM eklentileri, şifreli eşitleme, istatistikler, sunucu haritası) ilk açılışta menülerde gizlidir. Görmek için **Ayarlar** → **Genel** → **Gelişmiş görünüm**'ü açın. Kullandığınız bir özellik (ör. eklediğiniz bir torrent ya da açtığınız API) bu seçenek kapalıyken de görünür; gizli olanlar da çalışmayı sürdürür.
 
 - **Hız sınırlayıcı ve kota**: **Ayarlar** → **Hız ve zamanlama** → **Hız sınırı ve kota** ile genel hız sınırı, saatlik zaman pencereleri ve N saatlik veri kotası tanımlanabilir; indirme penceresindeki **Hız sınırı** sekmesinden anlık ayarlanır. Alt şeridin sağındaki hız düğmesi genel sınırı tek tıkla değiştirir (Sınırsız / 1 / 5 MB/sn / Özel).
 - **Kural motoru ve antivirüs**: **Ayarlar** → **Gelişmiş** → **Kural motoru ve bildirimler** ile biten indirmeleri otomatik taşıyabilir, ClamAV/Defender ile taratabilir ve ntfy/Telegram/Discord/Webhook/E-posta bildirimleri gönderebilirsiniz.

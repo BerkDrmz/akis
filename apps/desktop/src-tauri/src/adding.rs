@@ -94,7 +94,7 @@ fn inspect_message(raw: &str, source: &Source, url: &str, en: bool) -> String {
         {
             t(
                 en,
-                "Şifresiz HTTP bağlantıları kapalı. Ayarlar > Bağlantılar ve site kuralları'ndan açabilirsin.",
+                "Şifresiz HTTP bağlantıları kapalı. Ayarlar > Bağlantılar ve site kuralları'ndan açabilirsiniz.",
                 "Unencrypted HTTP links are turned off. You can allow them in Settings > Connections & site rules.",
             )
             .to_string()

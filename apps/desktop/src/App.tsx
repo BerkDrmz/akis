@@ -9,6 +9,8 @@ import { isPlaylistUrl } from "@/lib/video";
 import { ContextMenu, type MenuEntry } from "@/components/ContextMenu";
 import type { PropTab } from "@/components/PropertiesDialog";
 import { DownloadTable, fitWidth } from "@/components/DownloadTable";
+import { SimpleList } from "@/components/SimpleList";
+import { Welcome } from "@/components/Welcome";
 import { afterFirstList } from "@/lib/perf";
 // Ayrı satırda: ana lucide satırı başka değişikliklerle sık çakışıyor (kuyruk menüsünde "Aynı anda").
 import { Layers, PictureInPicture2 } from "lucide-react";
@@ -17,7 +19,7 @@ import { Sidebar, WhenDoneMark, whenDoneText } from "@/components/Sidebar";
 import { RECIPES, RECIPE_TOPIC, recipeTitle } from "@/lib/recipes";
 import { advancedInUse, COMMAND_FEATURE, onShowAdvanced, PAGE_FEATURE, showAdvanced, type AdvancedFeature } from "@/lib/advanced";
 // Ayrı satırda: ana lucide satırı başka değişikliklerle sık çakışıyor.
-import { Sparkles } from "lucide-react";
+import { Globe, Menu, SlidersHorizontal, Sparkles } from "lucide-react";
 import { UpdateBanner } from "@/components/UpdateControls";
 import type { HelpAction } from "@/components/HelpDialog";
 import { onOpenHelp, type HelpOpen } from "@/lib/help";
@@ -67,7 +69,7 @@ const LazyServerMapDialog = lazy(() => import("@/components/ServerMapDialog"));
 const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
 import { IconSelect } from "@/components/ui/icon-select";
-import { ICONS } from "@/components/add/parts";
+import { ICONS, Segmented } from "@/components/add/parts";
 import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
 import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatSpeed } from "@/lib/utils";
@@ -159,6 +161,8 @@ export default function App() {
   const [showCrash, setShowCrash] = useState(false);
   const [about, setAbout] = useState<AboutTab | null>(null);
   const [helpMenu, setHelpMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Sade görünümün tek menüsü. */
+  const [mainMenu, setMainMenu] = useState<{ x: number; y: number } | null>(null);
   const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number } | null>(null);
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
   // Dar araç çubuğunda dört sıra düğmesi yerine açılan menü.
@@ -172,6 +176,12 @@ export default function App() {
   }, []);
   const [dropTargetOpen, setDropTargetOpen] = useState(false);
   const [miniOpen, setMiniOpen] = useState(false);
+  /** Kenar çubuğu gelişmiş görünümündür; sade görünümde istenirse o görünüme geçilir. */
+  const toggleSidebar = useCallback(() => {
+    if (prefsRef.current?.show_advanced) return setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+    setSidebar((s) => ({ ...s, hidden: false }));
+    void showAdvanced();
+  }, []);
   const onMenu = useCallback((a: MenuAction) => {
     switch (a) {
       case "about":
@@ -179,7 +189,7 @@ export default function App() {
       case "general":
         return setSettings("general");
       case "sidebar":
-        return setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+        return toggleSidebar();
       case "drop_target":
         void engine.dropTargetToggle();
         return;
@@ -234,6 +244,9 @@ export default function App() {
   // Aşama 5: gelişmiş özellikler tercih açıkken ya da o özellik kullanılıyorsa görünür.
   const [advancedUsed, setAdvancedUsed] = useState<Set<AdvancedFeature>>(() => new Set());
   const refreshAdvanced = useCallback(() => void advancedInUse().then(setAdvancedUsed), []);
+  /** Sade görünüm (varsayılan): bağlantı kutusu, tek menü ve okunaklı liste. Kenar çubuğu,
+   *  kuyruklar, sütunlu tablo ve ayrıntı paneli gelişmiş görünümde. */
+  const simple = !prefs?.show_advanced;
   const advanced = (f: AdvancedFeature) => !!prefs?.show_advanced || advancedUsed.has(f);
   useEffect(() => {
     refreshAdvanced();
@@ -241,6 +254,10 @@ export default function App() {
     const off = onShowAdvanced((on) => setPrefs((p) => (p ? { ...p, show_advanced: on } : p)));
     return () => (window.removeEventListener("focus", refreshAdvanced), off());
   }, [refreshAdvanced]);
+  // Sade görünümde kuyruk ve kategori düğümü yok; orada kalmış bir görünüm listeyi boş göstermesin.
+  useEffect(() => {
+    if (prefs && simple && (view.kind === "queue" || view.kind === "category")) setView({ kind: "all" });
+  }, [prefs, simple, view]);
   const [adding, setAdding] = useState<AddOpen | null>(null);
   const [fileInfo, setFileInfo] = useState<InfoOpen | null>(null);
   const [clipboard, setClipboard] = useState<string[] | null>(null);
@@ -249,6 +266,11 @@ export default function App() {
   const [propsOpen, setPropsOpen] = useState<PropsOpen | null>(null);
   const prefsRef = useRef<Preferences | null>(null);
   prefsRef.current = prefs;
+
+  // "Ne zaman" seçimi sade görünümde görünmez: başka programdan gelen "sonra" işi eklenince yeniden "hemen".
+  useEffect(() => {
+    if (simple && !prefill && target !== "now") setTarget("now");
+  }, [simple, prefill, target]);
 
   const addRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -450,7 +472,7 @@ export default function App() {
       const k = e.key.toLowerCase();
       if (e.altKey && e.code === "KeyS") {
         e.preventDefault();
-        setSidebar((s) => ({ ...s, hidden: !s.hidden }));
+        toggleSidebar();
       } else if (e.altKey && e.code === "KeyD") {
         e.preventDefault();
         void engine.dropTargetToggle();
@@ -676,8 +698,12 @@ export default function App() {
   const columns = useMemo(() => resolveLayout(prefs?.columns), [prefs?.columns]);
   /** Görünümdeki indirmeler (süzgeçten önce): süzgeç seçenekleri bunlardan sayılır. */
   const inScope = useMemo(() => items.filter((it) => inView(it, view, queues) && matchesSearch(it, search.trim())), [items, view, queues, search]);
-  const visible = useMemo(() => sortItems(inScope.filter((it) => matchesFilters(it, filters, ctx)), sort, view, ctx), [inScope, filters, sort, view, ctx]);
-  const filterCount = activeCount(filters);
+  // Sütun sıralaması ve süzgeçleri yalnızca tabloda görünür; sade listede uygulanmaz.
+  const visible = useMemo(
+    () => (simple ? sortItems(inScope, null, view, ctx) : sortItems(inScope.filter((it) => matchesFilters(it, filters, ctx)), sort, view, ctx)),
+    [simple, inScope, filters, sort, view, ctx],
+  );
+  const filterCount = simple ? 0 : activeCount(filters);
   const selectedItems = useMemo(() => visible.filter((x) => selected.has(x.id)), [visible, selected]);
   const totals = useMemo(() => {
     const active = items.filter((i) => i.status === "running");
@@ -1117,6 +1143,32 @@ export default function App() {
 
   const pausable = selectedItems.filter(canPause);
   const resumable = selectedItems.filter(canResume);
+  /** Çalışmayan bir kuyrukta bekleyenler: sade görünümde tek düğmeyle başlatılır. */
+  const waiting = simple ? items.filter((it) => it.status === "queued" && it.queue_id !== null && !queues.find((q) => q.id === it.queue_id)?.running) : [];
+  const unfinished = items.length - totals.done;
+
+  /** Karşılama ekranı: panodaki bağlantıyı kutuya koyar; indirmeyi kullanıcı başlatır. */
+  async function pasteLink() {
+    const text = (await engine.clipboardRead().catch(() => null))?.trim() ?? "";
+    const found = text ? await engine.extractLinks(text).catch(() => null) : null;
+    if (found?.links.length || text.toLowerCase().startsWith("magnet:?")) setUrl(found?.links.length ? found.links.join(" ") : text);
+    else setInfo(t("Panoda bağlantı yok. Önce indirmek istediğiniz bağlantıyı kopyalayın.", "There is no link on the clipboard. Copy the link you want to download first."));
+    addRef.current?.focus();
+  }
+
+  const helpEntries: MenuEntry[] = [
+    { label: t("Ne yapmak istiyorsunuz?", "What do you want to do?"), icon: Sparkles, onSelect: () => onMenu("recipes") },
+    "sep",
+    { label: t("Kullanım kılavuzu", "User guide"), icon: BookOpen, hint: "F1", onSelect: () => onMenu("guide") },
+    { label: t("Klavye kısayolları", "Keyboard shortcuts"), icon: Keyboard, hint: mac ? "⌘/" : "Ctrl+/", onSelect: () => onMenu("shortcuts") },
+    { label: t("Sorun giderme", "Troubleshooting"), icon: LifeBuoy, onSelect: () => onMenu("troubleshoot") },
+    "sep",
+    { label: t("Sorun bildir…", "Report a problem…"), icon: MessageSquareWarning, onSelect: () => onMenu("report") },
+    { label: t("Güncellemeleri denetle…", "Check for updates…"), icon: RefreshCw, onSelect: () => onMenu("updates") },
+    "sep",
+    { label: t("Akış hakkında", "About Akış"), icon: Info, onSelect: () => onMenu("about") },
+  ];
+
   const emptyReason = items.length === 0 ? "none" : filterCount && inScope.length ? "filter" : search.trim() ? "search" : "view";
   const srWindowSummary = listLoaded
     ? visible.length === 0
@@ -1176,98 +1228,125 @@ export default function App() {
             ref={addRef}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder={t(`Bağlantı yapıştırın (birden fazlası için boşlukla ayırın)  ${modKey}L`, `Paste a link (separate several with spaces)  ${modKey}L`)}
+            placeholder={t("İndirmek istediğiniz dosyanın ya da videonun bağlantısını yapıştırın", "Paste the link of the file or video you want")}
+            title={t(`Birden fazla bağlantıyı boşlukla ayırın (${modKey}L)`, `Separate several links with spaces (${modKey}L)`)}
             spellCheck={false}
             className="h-9 min-w-0 flex-1 rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
-          <label htmlFor="target" className="sr-only">{t("Ne zaman", "When")}</label>
-          <IconSelect
-            id="target"
-            value={target}
-            onChange={setTarget}
-            label={t("Ne zaman", "When")}
-            options={[
-              { value: "now", label: t("Hemen başlat", "Start now"), icon: Play },
-              ...queues.map((q) => ({
-                value: String(q.id),
-                label: `${t("Sonra: ", "Later: ")}${queueName(q)}`,
-                icon: q.kind === "sync" ? RefreshCw : ListOrdered,
-              })),
-            ]}
-          />
+          {!simple && (
+            <>
+              <label htmlFor="target" className="sr-only">{t("Ne zaman", "When")}</label>
+              <IconSelect
+                id="target"
+                value={target}
+                onChange={setTarget}
+                label={t("Ne zaman", "When")}
+                options={[
+                  { value: "now", label: t("Hemen başlat", "Start now"), icon: Play },
+                  ...queues.map((q) => ({
+                    value: String(q.id),
+                    label: `${t("Sonra: ", "Later: ")}${queueName(q)}`,
+                    icon: q.kind === "sync" ? RefreshCw : ListOrdered,
+                  })),
+                ]}
+              />
+            </>
+          )}
           <Button type="submit" disabled={!url.trim()}>
-            <Plus aria-hidden /> {target === "now" ? t("Ekle", "Add") : t("Sıraya ekle", "Add to queue")}
+            <ArrowDownToLine aria-hidden /> {target === "now" ? t("İndir", "Download") : t("Sıraya ekle", "Add to queue")}
           </Button>
         </form>
-        {/* Sadeleştirme (Aşama 1): yazısız simgeler yerine iki yazılı menü. Seyrek kullanılan
-            araçlar "Araçlar"da; bağlantı ve ağ ayarları "Ayarlar" menüsünde. */}
-        <Button
-          variant="ghost"
-          className="gap-1.5 px-2.5"
-          aria-haspopup="menu"
-          aria-expanded={!!toolsMenu}
-          title={t("Toplu ekleme, bağlantı toplayıcı, video, BitTorrent", "Bulk add, link grabber, video, BitTorrent")}
-          onKeyDown={(e) => {
-            if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
-              e.preventDefault();
-              const r = e.currentTarget.getBoundingClientRect();
-              setToolsMenu({ x: r.right - 260, y: r.bottom + 4 });
-            }
-          }}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setToolsMenu(toolsMenu ? null : { x: r.right - 260, y: r.bottom + 4 });
-          }}
-        >
-          <Wrench aria-hidden /> {t("Araçlar", "Tools")} <ChevronDown className="size-3.5 opacity-60" aria-hidden />
-        </Button>
-        <Button
-          variant="ghost"
-          className="gap-1.5 px-2.5"
-          aria-haspopup="menu"
-          aria-expanded={!!settingsMenu}
-          title={t(`Ayarlar (${modKey},)`, `Settings (${modKey},)`)}
-          onKeyDown={(e) => {
-            if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
-              e.preventDefault();
-              const r = e.currentTarget.getBoundingClientRect();
-              setSettingsMenu({ x: r.right - 236, y: r.bottom + 4 });
-            }
-          }}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setSettingsMenu(settingsMenu ? null : { x: r.right - 236, y: r.bottom + 4 });
-          }}
-        >
-          <Settings2 aria-hidden /> {t("Ayarlar", "Settings")} <ChevronDown className="size-3.5 opacity-60" aria-hidden />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t("Yardım", "Help")}
-          aria-haspopup="menu"
-          aria-expanded={!!helpMenu}
-          title={t("Yardım: kılavuz (F1), kısayollar, sorun giderme", "Help: guide (F1), shortcuts, troubleshooting")}
-          onKeyDown={(e) => {
-            if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
-              e.preventDefault();
-              const r = e.currentTarget.getBoundingClientRect();
-              setHelpMenu({ x: r.right - 224, y: r.bottom + 4 });
-            }
-          }}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setHelpMenu(helpMenu ? null : { x: r.right - 224, y: r.bottom + 4 });
-          }}
-        >
-          <CircleHelp />
-        </Button>
+        {simple ? (
+          <>
+            <Button variant="secondary" className="shrink-0" onClick={() => setVideoDialog({ tab: "video" })}>
+              <Film aria-hidden /> {t("Video indir", "Download video")}
+            </Button>
+            <Button
+              variant="ghost"
+              className="shrink-0 gap-1.5 px-2.5"
+              aria-haspopup="menu"
+              aria-expanded={!!mainMenu}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMainMenu(mainMenu ? null : { x: r.right - 288, y: r.bottom + 4 });
+              }}
+            >
+              <Menu aria-hidden /> {t("Menü", "Menu")}
+            </Button>
+          </>
+        ) : (
+          <>
+            {/* Sadeleştirme (Aşama 1): yazısız simgeler yerine iki yazılı menü. Seyrek kullanılan
+                araçlar "Araçlar"da; bağlantı ve ağ ayarları "Ayarlar" menüsünde. */}
+            <Button
+              variant="ghost"
+              className="gap-1.5 px-2.5"
+              aria-haspopup="menu"
+              aria-expanded={!!toolsMenu}
+              title={t("Toplu ekleme, bağlantı toplayıcı, video, BitTorrent", "Bulk add, link grabber, video, BitTorrent")}
+              onKeyDown={(e) => {
+                if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setToolsMenu({ x: r.right - 260, y: r.bottom + 4 });
+                }
+              }}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setToolsMenu(toolsMenu ? null : { x: r.right - 260, y: r.bottom + 4 });
+              }}
+            >
+              <Wrench aria-hidden /> {t("Araçlar", "Tools")} <ChevronDown className="size-3.5 opacity-60" aria-hidden />
+            </Button>
+            <Button
+              variant="ghost"
+              className="gap-1.5 px-2.5"
+              aria-haspopup="menu"
+              aria-expanded={!!settingsMenu}
+              title={t(`Ayarlar (${modKey},)`, `Settings (${modKey},)`)}
+              onKeyDown={(e) => {
+                if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setSettingsMenu({ x: r.right - 236, y: r.bottom + 4 });
+                }
+              }}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setSettingsMenu(settingsMenu ? null : { x: r.right - 236, y: r.bottom + 4 });
+              }}
+            >
+              <Settings2 aria-hidden /> {t("Ayarlar", "Settings")} <ChevronDown className="size-3.5 opacity-60" aria-hidden />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("Yardım", "Help")}
+              aria-haspopup="menu"
+              aria-expanded={!!helpMenu}
+              title={t("Yardım: kılavuz (F1), kısayollar, sorun giderme", "Help: guide (F1), shortcuts, troubleshooting")}
+              onKeyDown={(e) => {
+                if (e.key === "F4" || (e.altKey && e.key === "ArrowDown")) {
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setHelpMenu({ x: r.right - 224, y: r.bottom + 4 });
+                }
+              }}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setHelpMenu(helpMenu ? null : { x: r.right - 224, y: r.bottom + 4 });
+              }}
+            >
+              <CircleHelp />
+            </Button>
+          </>
+        )}
       </header>
 
       {prefill && (
         <p className="mx-4 mt-2 flex items-center gap-2 rounded-md bg-secondary px-3 py-2 text-xs text-secondary-foreground">
           <span className="min-w-0 flex-1 truncate">
-            {t("Başka bir programdan geldi", "Came from another app")}{prefill.name ? t(` · ad: ${prefill.name}`, ` · name: ${prefill.name}`) : ""}{prefill.dir ? t(` · klasör: ${prefill.dir}`, ` · folder: ${prefill.dir}`) : ""}. {target === "now" ? t("Onaylamak için Ekle'ye basın.", "Press Add to confirm.") : t("Onaylamak için Sıraya ekle'ye basın.", "Press Add to queue to confirm.")}
+            {t("Başka bir programdan geldi", "Came from another app")}{prefill.name ? t(` · ad: ${prefill.name}`, ` · name: ${prefill.name}`) : ""}{prefill.dir ? t(` · klasör: ${prefill.dir}`, ` · folder: ${prefill.dir}`) : ""}. {target === "now" ? t("Onaylamak için İndir'e basın.", "Press Download to confirm.") : t("Onaylamak için Sıraya ekle'ye basın.", "Press Add to queue to confirm.")}
           </span>
           <Button size="sm" variant="ghost" onClick={() => (setPrefill(null), setUrl(""))}>{t("Vazgeç", "Cancel")}</Button>
         </p>
@@ -1309,7 +1388,7 @@ export default function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        {!sidebar.hidden && (
+        {!simple && !sidebar.hidden && (
           <>
             <Sidebar
               width={sidebar.width}
@@ -1330,120 +1409,192 @@ export default function App() {
         )}
 
         <main aria-label={t("İndirme listesi", "Download list")} className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")} onKeyDown={onToolbarKey}>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="-ml-1 shrink-0 text-muted-foreground"
-              aria-label={sidebar.hidden ? t("Kenar çubuğunu göster", "Show sidebar") : t("Kenar çubuğunu gizle", "Hide sidebar")}
-              aria-keyshortcuts={mac ? "Alt+Meta+S" : "Control+Alt+S"}
-              title={`${sidebar.hidden ? t("Kenar çubuğunu göster", "Show sidebar") : t("Kenar çubuğunu gizle", "Hide sidebar")}  ${mac ? "⌥⌘S" : "Ctrl+Alt+S"}`}
-              onClick={() => setSidebar((s) => ({ ...s, hidden: !s.hidden }))}
-            >
-              {sidebar.hidden ? <PanelLeftOpen /> : <PanelLeftClose />}
-            </Button>
-            <div className="relative mr-1 w-36 min-w-24 shrink @5xl:w-56">
-              <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <label htmlFor="search" className="sr-only">{t("Ara", "Search")}</label>
-              <input
-                id="search"
-                ref={searchRef}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && setSearch("")}
-                placeholder={t(`Ara  ${modKey}F`, `Search  ${modKey}F`)}
-                spellCheck={false}
-                className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
+          {simple ? (
+            items.length > 0 && (
+              <div className="flex min-h-13 min-w-0 items-center gap-2 px-5 pt-3 pb-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")} onKeyDown={onToolbarKey}>
+                {selectedItems.length > 1 ? (
+                  <>
+                    <p className="mr-auto text-sm font-medium tabular-nums">{t(`${selectedItems.length} indirme seçili`, `${selectedItems.length} downloads selected`)}</p>
+                    {resumable.length > 0 && (
+                      <Button size="sm" variant="secondary" onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))}>
+                        <Play aria-hidden /> {t("Devam et", "Resume")}
+                      </Button>
+                    )}
+                    {pausable.length > 0 && (
+                      <Button size="sm" variant="secondary" onClick={() => pausable.forEach((x) => act(engine.pause(x.id)))}>
+                        <Pause aria-hidden /> {t("Durdur", "Pause")}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="secondary" onClick={() => remove(selectedItems.map((x) => x.id), false)}>
+                      <Trash2 aria-hidden /> {t("Listeden kaldır", "Remove from list")}
+                    </Button>
+                    <Button size="icon" variant="ghost" onClick={() => setSelected(new Set())} aria-label={t("Seçimi bırak", "Clear selection")} title={t("Seçimi bırak", "Clear selection")}>
+                      <X />
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Segmented
+                      label={t("Gösterilenler", "Show")}
+                      value={view.kind === "unfinished" || view.kind === "finished" ? view.kind : "all"}
+                      onChange={(kind) => changeView({ kind })}
+                      options={[
+                        { value: "all", label: t("Hepsi", "All") },
+                        { value: "unfinished", label: `${t("Bitmeyenler", "Unfinished")}${unfinished ? ` ${unfinished}` : ""}` },
+                        { value: "finished", label: `${t("Bitenler", "Finished")}${totals.done ? ` ${totals.done}` : ""}` },
+                      ]}
+                    />
+                    <span className="ml-auto" />
+                    {waiting.length > 0 && (
+                      <Button size="sm" onClick={() => new Set(waiting.map((x) => x.queue_id!)).forEach((id) => act(engine.startQueue(id)))}>
+                        <Play aria-hidden /> {t(`Bekleyenleri başlat (${waiting.length})`, `Start waiting (${waiting.length})`)}
+                      </Button>
+                    )}
+                    {totals.done > 0 && view.kind === "finished" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title={t("Yalnızca listeden silinir, dosyalar bilgisayarda kalır", "Only clears the list; the files stay on your computer")}
+                        onClick={() => remove(items.filter((x) => x.status === "done").map((x) => x.id), false)}
+                      >
+                        <ListChecks aria-hidden /> {t("Listeyi temizle", "Clear list")}
+                      </Button>
+                    )}
+                    <div className="relative w-44 min-w-24 shrink">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                      <label htmlFor="search" className="sr-only">{t("Ara", "Search")}</label>
+                      <input
+                        id="search"
+                        ref={searchRef}
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        onKeyDown={(e) => e.key === "Escape" && setSearch("")}
+                        placeholder={t("Ara", "Search")}
+                        title={`${modKey}F`}
+                        spellCheck={false}
+                        className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            )
+          ) : (
+            <div className="@container flex min-w-0 items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")} onKeyDown={onToolbarKey}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-ml-1 shrink-0 text-muted-foreground"
+                aria-label={sidebar.hidden ? t("Kenar çubuğunu göster", "Show sidebar") : t("Kenar çubuğunu gizle", "Hide sidebar")}
+                aria-keyshortcuts={mac ? "Alt+Meta+S" : "Control+Alt+S"}
+                title={`${sidebar.hidden ? t("Kenar çubuğunu göster", "Show sidebar") : t("Kenar çubuğunu gizle", "Hide sidebar")}  ${mac ? "⌥⌘S" : "Ctrl+Alt+S"}`}
+                onClick={toggleSidebar}
+              >
+                {sidebar.hidden ? <PanelLeftOpen /> : <PanelLeftClose />}
+              </Button>
+              <div className="relative mr-1 w-36 min-w-24 shrink @5xl:w-56">
+                <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <label htmlFor="search" className="sr-only">{t("Ara", "Search")}</label>
+                <input
+                  id="search"
+                  ref={searchRef}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setSearch("")}
+                  placeholder={t(`Ara  ${modKey}F`, `Search  ${modKey}F`)}
+                  spellCheck={false}
+                  className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+              <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!resumable.length} onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))} title={t("Seçilenleri sürdür (Boşluk)", "Resume selected (Space)")} aria-label={t("Sürdür", "Resume")}>
+                <Play aria-hidden /> <span className="hidden @5xl:inline">{t("Sürdür", "Resume")}</span>
+              </Button>
+              <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!pausable.length} onClick={() => pausable.forEach((x) => act(engine.pause(x.id)))} title={t("Seçilenleri durdur (Boşluk)", "Pause selected (Space)")} aria-label={t("Durdur", "Pause")}>
+                <Pause aria-hidden /> <span className="hidden @5xl:inline">{t("Durdur", "Pause")}</span>
+              </Button>
+              <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={totals.active === 0} onClick={() => act(engine.pauseAll())} title={t("Süren her şeyi durdur", "Pause everything in progress")} aria-label={t("Tümünü durdur", "Pause all")}>
+                <CircleStop aria-hidden /> <span className="hidden @5xl:inline">{t("Tümünü durdur", "Pause all")}</span>
+              </Button>
+              <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!selectedItems.length} onClick={() => remove(selectedItems.map((x) => x.id), false)} title={t("Listeden kaldır (Delete); dosyayla çöpe atmak için ⇧Delete", "Remove from list (Delete); move to Trash with files: ⇧Delete")} aria-label={t("Kaldır", "Remove")}>
+                <Trash2 aria-hidden /> <span className="hidden @5xl:inline">{t("Kaldır", "Remove")}</span>
+              </Button>
+              <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!selectedItems.length} onClick={exportSelected} title={t("Seçilenleri .ef2 listesi olarak kaydet (çerezler yazılmaz)", "Save selected as an .ef2 list (cookies are not written)")} aria-label={t("Dışa aktar", "Export")}>
+                <FileUp aria-hidden />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="px-2 @5xl:px-3"
+                disabled={!totals.done}
+                onClick={() => remove(items.filter((x) => x.status === "done").map((x) => x.id), false)}
+                title={t("Bitmiş indirmeleri listeden kaldır (dosyalar kalır)", "Remove finished downloads from the list (files are kept)")} aria-label={t("Bitenleri kaldır", "Remove finished")}
+              >
+                <ListChecks aria-hidden /> <span className="hidden @5xl:inline">{t("Bitenleri kaldır", "Remove finished")}</span>
+              </Button>
+              <span className="ml-auto flex shrink-0 items-center gap-1">
+                {currentQueue && sort === null && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="@6xl:hidden"
+                      disabled={!selectedItems.length}
+                      aria-label={t("Sırada taşı", "Move in queue")}
+                      title={t("Seçilenleri kuyrukta taşı", "Move selected in the queue")}
+                      aria-haspopup="menu"
+                      aria-expanded={!!orderMenu}
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setOrderMenu(orderMenu ? null : { x: r.right - 200, y: r.bottom + 4 });
+                      }}
+                    >
+                      <ArrowUpDown />
+                    </Button>
+                    <span className="hidden items-center gap-1 @6xl:flex">
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("top")} aria-label={t("Sıranın başına", "Move to top of queue")} title={t("Sıranın başına", "Move to top of queue")}><ChevronsUp /></Button>
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("up")} aria-label={t("Bir yukarı", "Move up")} title={t("Bir yukarı", "Move up")}><ArrowUpNarrowWide /></Button>
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("down")} aria-label={t("Bir aşağı", "Move down")} title={t("Bir aşağı", "Move down")}><ArrowDownWideNarrow /></Button>
+                    <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("bottom")} aria-label={t("Sıranın sonuna", "Move to bottom of queue")} title={t("Sıranın sonuna", "Move to bottom of queue")}><ChevronsDown /></Button>
+                    </span>
+                  </>
+                )}
+                {toolbarQueue && (
+                  <div className="inline-flex items-center">
+                    <Button
+                      size="sm"
+                      variant={toolbarQueue.running ? "secondary" : "default"}
+                      className="rounded-r-none"
+                      aria-label={toolbarQueue.running ? t(`${queueName(toolbarQueue)} kuyruğunu durdur`, `Pause ${queueName(toolbarQueue)}`) : t(`${queueName(toolbarQueue)} kuyruğunu başlat`, `Start ${queueName(toolbarQueue)}`)}
+                      title={
+                        t(`${queueName(toolbarQueue)} — aynı anda en çok ${toolbarQueue.max_active}`, `${queueName(toolbarQueue)} — up to ${toolbarQueue.max_active} at a time`) +
+                        (whenDoneText(toolbarQueue) ? t(` · Bitince: ${whenDoneText(toolbarQueue)}`, ` · When done: ${whenDoneText(toolbarQueue)}`) : "")
+                      }
+                      onClick={() => act(toolbarQueue.running ? engine.stopQueue(toolbarQueue.id) : engine.startQueue(toolbarQueue.id))}
+                    >
+                      {toolbarQueue.running ? <Square aria-hidden /> : <Play aria-hidden />}
+                      <span className="hidden @3xl:inline">{toolbarQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
+                      <WhenDoneMark q={toolbarQueue} className="opacity-80" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant={toolbarQueue.running ? "secondary" : "default"}
+                      className="h-8 w-7 rounded-l-none border-l border-current/15 px-0"
+                      aria-label={t("Tüm kuyruklar menüsü", "All queues menu")}
+                      aria-haspopup="menu"
+                      aria-expanded={!!queueMenu}
+                      title={t("Tüm kuyrukları başlat / durdur ve zamanlayıcı", "Start / stop any queue and scheduler")}
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setQueueMenu(queueMenu ? null : { x: r.right - 240, y: r.bottom + 4 });
+                      }}
+                    >
+                      <ChevronDown className="size-3.5" aria-hidden />
+                    </Button>
+                  </div>
+                )}
+              </span>
             </div>
-            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!resumable.length} onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))} title={t("Seçilenleri sürdür (Boşluk)", "Resume selected (Space)")} aria-label={t("Sürdür", "Resume")}>
-              <Play aria-hidden /> <span className="hidden @5xl:inline">{t("Sürdür", "Resume")}</span>
-            </Button>
-            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!pausable.length} onClick={() => pausable.forEach((x) => act(engine.pause(x.id)))} title={t("Seçilenleri durdur (Boşluk)", "Pause selected (Space)")} aria-label={t("Durdur", "Pause")}>
-              <Pause aria-hidden /> <span className="hidden @5xl:inline">{t("Durdur", "Pause")}</span>
-            </Button>
-            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={totals.active === 0} onClick={() => act(engine.pauseAll())} title={t("Süren her şeyi durdur", "Pause everything in progress")} aria-label={t("Tümünü durdur", "Pause all")}>
-              <CircleStop aria-hidden /> <span className="hidden @5xl:inline">{t("Tümünü durdur", "Pause all")}</span>
-            </Button>
-            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!selectedItems.length} onClick={() => remove(selectedItems.map((x) => x.id), false)} title={t("Listeden kaldır (Delete); dosyayla çöpe atmak için ⇧Delete", "Remove from list (Delete); move to Trash with files: ⇧Delete")} aria-label={t("Kaldır", "Remove")}>
-              <Trash2 aria-hidden /> <span className="hidden @5xl:inline">{t("Kaldır", "Remove")}</span>
-            </Button>
-            <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!selectedItems.length} onClick={exportSelected} title={t("Seçilenleri .ef2 listesi olarak kaydet (çerezler yazılmaz)", "Save selected as an .ef2 list (cookies are not written)")} aria-label={t("Dışa aktar", "Export")}>
-              <FileUp aria-hidden />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="px-2 @5xl:px-3"
-              disabled={!totals.done}
-              onClick={() => remove(items.filter((x) => x.status === "done").map((x) => x.id), false)}
-              title={t("Bitmiş indirmeleri listeden kaldır (dosyalar kalır)", "Remove finished downloads from the list (files are kept)")} aria-label={t("Bitenleri kaldır", "Remove finished")}
-            >
-              <ListChecks aria-hidden /> <span className="hidden @5xl:inline">{t("Bitenleri kaldır", "Remove finished")}</span>
-            </Button>
-            <span className="ml-auto flex shrink-0 items-center gap-1">
-              {currentQueue && sort === null && (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="@6xl:hidden"
-                    disabled={!selectedItems.length}
-                    aria-label={t("Sırada taşı", "Move in queue")}
-                    title={t("Seçilenleri kuyrukta taşı", "Move selected in the queue")}
-                    aria-haspopup="menu"
-                    aria-expanded={!!orderMenu}
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setOrderMenu(orderMenu ? null : { x: r.right - 200, y: r.bottom + 4 });
-                    }}
-                  >
-                    <ArrowUpDown />
-                  </Button>
-                  <span className="hidden items-center gap-1 @6xl:flex">
-                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("top")} aria-label={t("Sıranın başına", "Move to top of queue")} title={t("Sıranın başına", "Move to top of queue")}><ChevronsUp /></Button>
-                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("up")} aria-label={t("Bir yukarı", "Move up")} title={t("Bir yukarı", "Move up")}><ArrowUpNarrowWide /></Button>
-                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("down")} aria-label={t("Bir aşağı", "Move down")} title={t("Bir aşağı", "Move down")}><ArrowDownWideNarrow /></Button>
-                  <Button variant="ghost" size="icon" disabled={!selectedItems.length} onClick={() => shift("bottom")} aria-label={t("Sıranın sonuna", "Move to bottom of queue")} title={t("Sıranın sonuna", "Move to bottom of queue")}><ChevronsDown /></Button>
-                  </span>
-                </>
-              )}
-              {toolbarQueue && (
-                <div className="inline-flex items-center">
-                  <Button
-                    size="sm"
-                    variant={toolbarQueue.running ? "secondary" : "default"}
-                    className="rounded-r-none"
-                    aria-label={toolbarQueue.running ? t(`${queueName(toolbarQueue)} kuyruğunu durdur`, `Pause ${queueName(toolbarQueue)}`) : t(`${queueName(toolbarQueue)} kuyruğunu başlat`, `Start ${queueName(toolbarQueue)}`)}
-                    title={
-                      t(`${queueName(toolbarQueue)} — aynı anda en çok ${toolbarQueue.max_active}`, `${queueName(toolbarQueue)} — up to ${toolbarQueue.max_active} at a time`) +
-                      (whenDoneText(toolbarQueue) ? t(` · Bitince: ${whenDoneText(toolbarQueue)}`, ` · When done: ${whenDoneText(toolbarQueue)}`) : "")
-                    }
-                    onClick={() => act(toolbarQueue.running ? engine.stopQueue(toolbarQueue.id) : engine.startQueue(toolbarQueue.id))}
-                  >
-                    {toolbarQueue.running ? <Square aria-hidden /> : <Play aria-hidden />}
-                    <span className="hidden @3xl:inline">{toolbarQueue.running ? t("Kuyruğu durdur", "Pause queue") : t("Kuyruğu başlat", "Start queue")}</span>
-                    <WhenDoneMark q={toolbarQueue} className="opacity-80" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant={toolbarQueue.running ? "secondary" : "default"}
-                    className="h-8 w-7 rounded-l-none border-l border-current/15 px-0"
-                    aria-label={t("Tüm kuyruklar menüsü", "All queues menu")}
-                    aria-haspopup="menu"
-                    aria-expanded={!!queueMenu}
-                    title={t("Tüm kuyrukları başlat / durdur ve zamanlayıcı", "Start / stop any queue and scheduler")}
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setQueueMenu(queueMenu ? null : { x: r.right - 240, y: r.bottom + 4 });
-                    }}
-                  >
-                    <ChevronDown className="size-3.5" aria-hidden />
-                  </Button>
-                </div>
-              )}
-            </span>
-          </div>
+          )}
 
           <AnimatePresence initial={false}>
             {filterCount > 0 && (
@@ -1484,7 +1635,11 @@ export default function App() {
             )}
           </AnimatePresence>
 
-          {visible.length === 0 ? (
+          {!listLoaded || !prefs ? (
+            <div className="flex-1" />
+          ) : emptyReason === "none" ? (
+            <Welcome onPaste={() => void pasteLink()} onVideo={() => setVideoDialog({ tab: "video" })} onBrowser={() => setSettings("browsers")} />
+          ) : visible.length === 0 ? (
             <div id="download-list" tabIndex={-1} className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center text-muted-foreground outline-none">
               {(() => {
                 const activeCat = view.kind === "category" ? categories.find((c) => c.id === view.id) : undefined;
@@ -1493,9 +1648,7 @@ export default function App() {
                     ? FilterX
                     : emptyReason === "search"
                       ? SearchX
-                      : emptyReason === "none"
-                        ? ArrowDownToLine
-                        : view.kind === "unfinished"
+                      : view.kind === "unfinished"
                           ? CheckCircle2
                           : view.kind === "finished"
                             ? FolderOpen
@@ -1512,20 +1665,6 @@ export default function App() {
                   </span>
                 );
               })()}
-              {emptyReason === "none" && (
-                <>
-                  <p className="text-sm font-medium text-foreground/85">{t("Henüz indirme yok", "No downloads yet")}</p>
-                  <p className="max-w-sm text-xs">{t("Yukarıya bir dosya ya da video adresi yapıştırın, isterseniz bağlantıyı bu pencereye sürükleyin.", "Paste a file or video address above, or drag a link into this window.")}</p>
-                  <div className="mt-1 flex gap-2">
-                    <Button size="sm" onClick={() => setAdding({})}>
-                      <ListPlus className="size-3.5" aria-hidden /> {t("Bağlantı ekle", "Add links")}
-                    </Button>
-                    <Button size="sm" variant="secondary" onClick={() => setVideoDialog({ tab: "video" })}>
-                      <Film className="size-3.5" aria-hidden /> {t("Video indir", "Download video")}
-                    </Button>
-                  </div>
-                </>
-              )}
               {emptyReason === "filter" && (
                 <>
                   <p className="text-sm font-medium text-foreground/85">{t("Süzgeçlere uyan indirme yok", "No downloads match the filters")}</p>
@@ -1567,6 +1706,29 @@ export default function App() {
                 </>
               )}
             </div>
+          ) : simple ? (
+            <SimpleList
+              items={visible}
+              selected={selected}
+              focus={focus}
+              onSelect={(ids, f) => {
+                setSelected(ids);
+                setFocus(f);
+              }}
+              onPause={(it) => act(engine.pause(it.id))}
+              onResume={(it) => act(engine.resume(it.id))}
+              onOpen={(it) => act(engine.openFile(it.path!))}
+              onReveal={(it) => act(engine.reveal(it.path!))}
+              onAgain={(it) => act(engine.redownload(it.id))}
+              onNewLink={(it) => setPropsOpen({ id: it.id, focusLink: true })}
+              onFix={applyFix}
+              onDoubleClick={doubleClick}
+              onProperties={(it) => setPropsOpen({ id: it.id })}
+              onRename={(it) => setPropsOpen({ id: it.id, focusName: true })}
+              onMenu={(it, x, y) => setMenu({ x, y, ids: selected.has(it.id) ? [...selected] : [it.id] })}
+              onDelete={(withFile) => remove(selectedItems.map((x) => x.id), withFile)}
+              onTogglePause={togglePause}
+            />
           ) : (
             <DownloadTable
               items={visible}
@@ -1598,22 +1760,22 @@ export default function App() {
           )}
 
           <footer role="status" className="flex items-center gap-3 border-t border-border px-4 py-1.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
-            <span className="shrink-0 whitespace-nowrap">
+            {!simple && <span className="shrink-0 whitespace-nowrap">
               {t(`${visible.length} gösteriliyor`, `${visible.length} shown`)}{selectedItems.length ? t(` · ${selectedItems.length} seçili`, ` · ${selectedItems.length} selected`) : ""}
               {!sameView(view, { kind: "all" }) || search.trim() ? t(` · toplam ${items.length}`, ` · ${items.length} total`) : ""}
-            </span>
+            </span>}
             {totals.missing > 0 && (
               <button type="button" className="shrink-0 whitespace-nowrap underline-offset-2 hover:underline" onClick={() => act(engine.deleteMissing())}>
                 {t(`${totals.missing} dosya diskte yok · listeden temizle`, `${totals.missing} ${plural(totals.missing, "", "file", "files")} missing from disk · remove from list`)}
               </button>
             )}
             {info && <span className="min-w-0 truncate text-foreground" title={info}>{info}</span>}
-            <span className={cn("ml-auto shrink-0 whitespace-nowrap", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} etkin · ${formatSpeed(totals.bps)}`, `${totals.active} active · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
+            <span className={cn("ml-auto shrink-0 whitespace-nowrap", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} indirme sürüyor · ${formatSpeed(totals.bps)}`, `${totals.active} downloading · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
             <SpeedLimitButton refreshKey={settings} onMore={() => setSettings("throttle")} />
           </footer>
         </main>
 
-        {selectedItems.length > 0 && (
+        {!simple && selectedItems.length > 0 && (
           <Suspense fallback={null}>
             <Inspector
               items={selectedItems}
@@ -1779,7 +1941,7 @@ export default function App() {
                 group: t("Kuyruklar", "Queues"),
                 run: () => act(q.running ? engine.stopQueue(q.id) : engine.startQueue(q.id)),
               })),
-              // Kılavuzun "Ne yapmak istiyorsun?" tarifleri: "gece", "yavaş" yazınca çıkar; seçilince yardım o tarife kayar.
+              // Kılavuzun "Ne yapmak istiyorsunuz?" tarifleri: "gece", "yavaş" yazınca çıkar; seçilince yardım o tarife kayar.
               ...RECIPES.map((r): PaletteCommand => ({
                 id: `recipe-${r.id}`,
                 label: recipeTitle(r),
@@ -1787,12 +1949,12 @@ export default function App() {
                 keywords: r.keywords,
                 run: () => setHelp({ doc: "kilavuz", topic: RECIPE_TOPIC, heading: recipeTitle(r) }),
               })),
-              !prefs?.show_advanced && {
+              {
                 id: "show-advanced",
-                label: t("Gelişmiş özellikleri göster", "Show advanced features"),
-                group: t("Ayarlar", "Settings"),
-                keywords: "gelişmiş advanced torrent rss otomasyon automation uzaktan remote eklenti plugin istatistik statistics harita map",
-                run: () => void showAdvanced(),
+                label: simple ? t("Gelişmiş görünüme geç", "Switch to the advanced view") : t("Sade görünüme dön", "Back to the simple view"),
+                group: t("Görünüm", "View"),
+                keywords: "gelişmiş sade basit advanced simple torrent rss otomasyon automation uzaktan remote eklenti plugin istatistik statistics harita map kuyruk queue sütun column",
+                run: () => void showAdvanced(simple),
               },
             ].filter((c): c is PaletteCommand => !!c && (!COMMAND_FEATURE[c.id] || advanced(COMMAND_FEATURE[c.id]))) as PaletteCommand[])}
           />
@@ -1854,6 +2016,7 @@ export default function App() {
             url={fileInfo.url}
             name={fileInfo.name}
             dir={fileInfo.dir}
+            simple={simple}
             queues={queues}
             categories={categories}
             queueId={fileInfo.when === "now" ? null : Number(fileInfo.when)}
@@ -1866,7 +2029,7 @@ export default function App() {
             onAdded={(r, dup) => {
               setFileInfo(null);
               if (dup) setDuplicates((d) => [...d, dup]);
-              else if (r && r.status === "queued") setInfo(t("Kuyruğa eklendi.", "Added to the queue."));
+              else if (r && r.status === "queued") setInfo(simple ? t("Listeye eklendi. Bekleyenleri başlat ya da satırdaki Şimdi indir ile başlar.", "Added to the list. Start it with Start waiting, or Download now on its row.") : t("Kuyruğa eklendi.", "Added to the queue."));
               engine.getPreferences().then(setPrefs);
             }}
           />
@@ -1893,6 +2056,28 @@ export default function App() {
       <AnimatePresence>{showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}</AnimatePresence>
       <AnimatePresence>{showReport && <ReportDialog onClose={() => setShowReport(false)} onCrashReports={() => (setShowReport(false), setShowCrash(true))} />}</AnimatePresence>
       <AnimatePresence>{about && <AboutDialog tab={about} onClose={() => setAbout(null)} />}</AnimatePresence>
+      {mainMenu && (
+        <ContextMenu
+          x={mainMenu.x}
+          y={mainMenu.y}
+          label={t("Menü", "Menu")}
+          onClose={() => setMainMenu(null)}
+          entries={[
+            { label: t("Birden çok bağlantı ekle…", "Add several links…"), icon: ListPlus, hint: `${modKey}N`, onSelect: () => setAdding({}) },
+            { label: t("Bir sayfadaki dosyaları bul…", "Find the files on a page…"), icon: Package, hint: isMac ? "⇧⌘G" : "Ctrl+Shift+G", onSelect: () => setGrabber({}) },
+            ...(advanced("torrent") ? [{ label: t("BitTorrent, Magnet ve RSS…", "BitTorrent, Magnet & RSS…"), icon: Magnet, onSelect: () => setTorrentDialog({}) }] : []),
+            { label: t("Tarayıcıyı bağla…", "Connect browser…"), icon: Globe, onSelect: () => setSettings("browsers") },
+            "sep",
+            { label: t("İndirme klasörünü aç", "Open the download folder"), icon: FolderOpen, onSelect: () => act(engine.defaultDir().then(engine.reveal)) },
+            { label: t("Mini pencere", "Mini window"), icon: PictureInPicture2, toggle: true, checked: miniOpen, hint: isMac ? "⌥⌘M" : "Ctrl+Alt+M", onSelect: () => void engine.miniToggle() },
+            "sep",
+            { label: t("Ayarlar…", "Settings…"), icon: Settings2, hint: `${modKey},`, onSelect: () => setSettings("general") },
+            { label: t("Yardım", "Help"), icon: CircleHelp, submenu: helpEntries },
+            "sep",
+            { label: t("Gelişmiş görünüm", "Advanced view"), icon: SlidersHorizontal, toggle: true, checked: false, onSelect: () => void showAdvanced() },
+          ]}
+        />
+      )}
       {settingsMenu && (
         <ContextMenu
           x={settingsMenu.x}
@@ -1906,6 +2091,8 @@ export default function App() {
             "sep",
             { label: t("Bırakma hedefi penceresi", "Floating drop target"), icon: Target, toggle: true, checked: dropTargetOpen, hint: isMac ? "⌥⌘D" : "Ctrl+Alt+D", onSelect: () => void engine.dropTargetToggle() },
             { label: t("Mini pencere", "Mini window"), icon: PictureInPicture2, toggle: true, checked: miniOpen, hint: isMac ? "⌥⌘M" : "Ctrl+Alt+M", onSelect: () => void engine.miniToggle() },
+            "sep",
+            { label: t("Gelişmiş görünüm", "Advanced view"), icon: SlidersHorizontal, toggle: true, checked: true, onSelect: () => void showAdvanced(false) },
           ]}
         />
       )}
@@ -1977,21 +2164,10 @@ export default function App() {
           y={helpMenu.y}
           label={t("Yardım", "Help")}
           onClose={() => setHelpMenu(null)}
-          entries={[
-            { label: t("Ne yapmak istiyorsun?", "What do you want to do?"), icon: Sparkles, onSelect: () => onMenu("recipes") },
-            "sep",
-            { label: t("Kullanım kılavuzu", "User guide"), icon: BookOpen, hint: "F1", onSelect: () => onMenu("guide") },
-            { label: t("Klavye kısayolları", "Keyboard shortcuts"), icon: Keyboard, hint: mac ? "⌘/" : "Ctrl+/", onSelect: () => onMenu("shortcuts") },
-            { label: t("Sorun giderme", "Troubleshooting"), icon: LifeBuoy, onSelect: () => onMenu("troubleshoot") },
-            "sep",
-            { label: t("Sorun bildir…", "Report a problem…"), icon: MessageSquareWarning, onSelect: () => onMenu("report") },
-            { label: t("Güncellemeleri denetle…", "Check for updates…"), icon: RefreshCw, onSelect: () => onMenu("updates") },
-            "sep",
-            { label: t("Akış hakkında", "About Akış"), icon: Info, onSelect: () => onMenu("about") },
-          ]}
+          entries={helpEntries}
         />
       )}
-      <AnimatePresence>{setup && <SetupDialog onClose={() => setSetup(false)} />}</AnimatePresence>
+      <AnimatePresence>{setup && <SetupDialog onClose={(connect) => (setSetup(false), connect && setSettings("browsers"))} />}</AnimatePresence>
       <AnimatePresence>
         {help !== undefined && (
           <HelpDialog
