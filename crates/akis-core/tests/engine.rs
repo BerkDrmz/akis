@@ -111,6 +111,34 @@ async fn server_without_ranges_falls_back_to_one_stream() {
     assert_eq!(sent, 3 * MB);
 }
 
+/// Sürdürme desteklemeyen sunucu yarıda kopar ya da susarsa indirme hata verip durmaz: baştan
+/// istenir ve biter.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_stream_survives_a_drop_and_a_silent_server() {
+    let hurt = |stall: bool| Faults {
+        ignore_ranges: true,
+        drop_every: usize::from(!stall),
+        drop_after: MB,
+        stall_every: usize::from(stall),
+        stall_after: MB,
+        faults_first: 1,
+        ..Default::default()
+    };
+    let (a, b) = (
+        support::fixture("engine-one-drop"),
+        support::fixture("engine-one-stall"),
+    );
+    let t = std::time::Instant::now();
+    let (dropped, silent) = tokio::join!(
+        get(a.path(), 3 * MB, hurt(false), 8),
+        get(b.path(), 3 * MB, hurt(true), 8)
+    );
+    for (out, _, body) in [dropped, silent] {
+        assert_eq!(std::fs::read(&out.path).unwrap(), body);
+    }
+    assert!(t.elapsed().as_secs() < 45, "{:?}", t.elapsed());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn small_file() {
     let fixture = support::fixture("engine-small");

@@ -29,6 +29,12 @@ use super::{Manager, ManagerError};
 /// I09: YouTube akışları için tek HTTP aralık üst sınırı (10 MiB).
 pub const MAX_YT_CHUNK_BYTES: u64 = 10 * 1024 * 1024;
 const SEG_TIMEOUT: Duration = Duration::from_secs(20);
+/// Canlı kayıtta liste üst üste bu kadar kez alınamazsa yayın bitmiş sayılır.
+const LIVE_LIST_RETRIES: u32 = 4;
+/// Yarıda susan parça bu kadar sonra bırakılıp yeniden istenir.
+const SEG_IDLE: Duration = Duration::from_secs(10);
+/// Geçici hatada parça başına deneme; aralarında bu süreler beklenir.
+const SEG_RETRY: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
 
 /// SAMPLE-AES / DRM'li akışlar için kullanıcıya gösterilen hata.
 pub const HLS_DRM_MESSAGE: &str = "Bu akış SAMPLE-AES / DRM ile korunuyor; Akış bunu indiremez.";
@@ -686,17 +692,68 @@ async fn fetch_playlist_text(
             resp.status().as_u16()
         )));
     }
-    resp.text().await.map_err(|e| refused(e.to_string()))
+    let body = read_body(resp)
+        .await
+        .map_err(|e| refused(format!("HLS listesi alınamadı: {e}")))?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// Bir HLS kaynağını (parça, MAP, anahtar) indirir; bayt aralığı varsa HTTP Range ile ister.
-/// Sunucu Range'i yok sayıp tüm dosyayı gönderirse istenen aralık kesilir.
+/// Gövdeyi okur; `SEG_IDLE` boyunca hiç veri gelmezse bırakır.
+async fn read_body(mut resp: reqwest::Response) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    while let Some(c) = tokio::time::timeout(SEG_IDLE, resp.chunk())
+        .await
+        .map_err(|_| "sunucu veri göndermeyi bıraktı".to_string())?
+        .map_err(|e| e.to_string())?
+    {
+        out.extend_from_slice(&c);
+    }
+    Ok(out)
+}
+
+/// Parça alınamadı: `Retry` geçicidir, yeniden istenir.
+enum SegErr {
+    Retry(String),
+    Fatal(String),
+}
+
+impl SegErr {
+    fn text(self) -> String {
+        match self {
+            Self::Retry(e) | Self::Fatal(e) => e,
+        }
+    }
+}
+
+/// Bir HLS kaynağını (parça, MAP, anahtar) indirir; susan ya da kopan sunucudan yeniden ister.
+/// Eskiden tek kötü parça bütün videoyu düşürüyor, susan parça sonsuza dek bekletiyordu.
 async fn fetch_hls_resource(
     client: &reqwest::Client,
     url: &str,
     range: Option<HlsByteRange>,
     headers: &[(String, String)],
 ) -> Result<Vec<u8>, String> {
+    let mut waits = SEG_RETRY.iter();
+    loop {
+        match fetch_hls_once(client, url, range, headers).await {
+            Ok(b) => return Ok(b),
+            Err(SegErr::Fatal(e)) => return Err(e),
+            Err(SegErr::Retry(e)) => match waits.next() {
+                Some(w) => tokio::time::sleep(*w).await,
+                None => return Err(e),
+            },
+        }
+    }
+}
+
+/// Tek istek; bayt aralığı varsa HTTP Range ile ister. Sunucu Range'i yok sayıp tüm dosyayı
+/// gönderirse istenen aralık kesilir.
+async fn fetch_hls_once(
+    client: &reqwest::Client,
+    url: &str,
+    range: Option<HlsByteRange>,
+    headers: &[(String, String)],
+) -> Result<Vec<u8>, SegErr> {
     let mut req = apply_headers(client.get(url), headers);
     if let Some(r) = range {
         if r.length == 0 {
@@ -709,11 +766,18 @@ async fn fetch_hls_resource(
     }
     let resp = tokio::time::timeout(SEG_TIMEOUT, req.send())
         .await
-        .map_err(|_| format!("parça zaman aşımı ({url})"))?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| SegErr::Retry(format!("parça zaman aşımı ({url})")))?
+        .map_err(|e| SegErr::Retry(e.to_string()))?;
     let status = resp.status();
     if !status.is_success() {
-        return Err(format!("HTTP {} ({url})", status.as_u16()));
+        let e = format!("HTTP {} ({url})", status.as_u16());
+        return Err(
+            if status.is_server_error() || matches!(status.as_u16(), 408 | 425 | 429) {
+                SegErr::Retry(e)
+            } else {
+                SegErr::Fatal(e)
+            },
+        );
     }
     let partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
     let range_start = resp
@@ -723,25 +787,27 @@ async fn fetch_hls_resource(
         .and_then(|v| v.strip_prefix("bytes "))
         .and_then(|v| v.split('-').next())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let body = resp.bytes().await.map_err(|e| e.to_string())?;
+    let body = read_body(resp)
+        .await
+        .map_err(|e| SegErr::Retry(format!("{e} ({url})")))?;
     let Some(r) = range else {
-        return Ok(body.to_vec());
+        return Ok(body);
     };
     if partial {
         if range_start.is_some_and(|s| s != r.offset) || body.len() as u64 != r.length {
-            return Err(format!(
+            return Err(SegErr::Fatal(format!(
                 "Sunucu istenen bayt aralığını ({}@{}) göndermedi ({url}).",
                 r.length, r.offset
-            ));
+            )));
         }
-        return Ok(body.to_vec());
+        return Ok(body);
     }
     let end = r.offset + r.length;
     if (body.len() as u64) < end {
-        return Err(format!(
+        return Err(SegErr::Fatal(format!(
             "Dosya istenen bayt aralığından ({}@{}) kısa ({url}).",
             r.length, r.offset
-        ));
+        )));
     }
     Ok(body[r.offset as usize..end as usize].to_vec())
 }
@@ -1107,6 +1173,7 @@ impl Manager {
         let mut resolved_master = false;
         let mut count = 0usize;
         let mut skipped = 0usize;
+        let mut list_fails = 0u32;
         let mut last_error: Option<String> = None;
 
         'poll: while !stop.load(Ordering::Relaxed) {
@@ -1119,9 +1186,16 @@ impl Manager {
                 Err(e) if count == 0 => return Err(e),
                 Err(e) => {
                     last_error = Some(e.to_string());
-                    break;
+                    // Listenin bir kez alınamaması yayının bittiği anlamına gelmez.
+                    list_fails += 1;
+                    if list_fails > LIVE_LIST_RETRIES {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
                 }
             };
+            list_fails = 0;
             if pl.is_master {
                 if resolved_master {
                     return Err(refused(
@@ -1179,8 +1253,10 @@ impl Manager {
                     None
                 };
                 let got = match init.transpose() {
-                    Ok(init) => fetch_hls_resource(&client, &seg.url, seg.byte_range, &[])
+                    // Yeniden denemeyi bu döngü yapar (aşağıda); "Durdur" uzun beklemesin.
+                    Ok(init) => fetch_hls_once(&client, &seg.url, seg.byte_range, &[])
                         .await
+                        .map_err(SegErr::text)
                         .and_then(|raw| {
                             decode_hls_bytes(seg.key.as_ref(), &keys, seg.sequence, raw)
                         })

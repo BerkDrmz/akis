@@ -40,6 +40,7 @@ impl TestServer {
     }
 }
 
+/// `/susar/` altındaki her yolun ilk yanıtı yarıda susar, `/hata/` altındakinin ilk yanıtı 503.
 /// Range destekli küçük HTTP sunucusu; `/norange/` altındaki yollarda Range'i yok sayar (200).
 async fn serve(routes: Routes) -> TestServer {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -103,7 +104,23 @@ async fn serve(routes: Routes) -> TestServer {
                     "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
+                let first = log
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(p, _)| *p == path)
+                    .count()
+                    == 1;
+                if first && path.starts_with("/hata/") {
+                    let no = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
+                    let _ = sock.write_all(no.as_bytes()).await;
+                    return;
+                }
                 let _ = sock.write_all(head.as_bytes()).await;
+                if first && path.starts_with("/susar/") {
+                    let _ = sock.write_all(&body[..body.len() / 2]).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                }
                 let _ = sock.write_all(&body).await;
             });
         }
@@ -448,4 +465,31 @@ async fn master_with_separate_audio_downloads_audio_too() {
         vec!["film.mp4".to_string()]
     );
     let _ = fs::remove_dir_all(&tmp);
+}
+
+/// Yarıda susan ya da 503 veren tek parça videoyu ne asar ne düşürür: parça yeniden istenir.
+#[tokio::test]
+async fn silent_or_failing_segment_is_requested_again() {
+    let list = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n/a.ts\n#EXTINF:4,\n/susar/b.ts\n\
+        #EXTINF:4,\n/hata/c.ts\n#EXT-X-ENDLIST\n";
+    let (a, b, c) = ([b'a'; 1880], [b'b'; 1880], [b'c'; 1880]);
+    let server = serve(routes(&[
+        ("/liste.m3u8", list.as_bytes()),
+        ("/a.ts", &a),
+        ("/susar/b.ts", &b),
+        ("/hata/c.ts", &c),
+    ]))
+    .await;
+    let dir = temp_dir("susan");
+    let mgr = manager(&dir);
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        mgr.download_hls_stream(&server.url("/liste.m3u8"), &dir.join("film"), 3, &[]),
+    )
+    .await
+    .expect("susan parça indirmeyi asmamalı")
+    .unwrap();
+    assert_eq!(fs::read(&out.path).unwrap(), [a, b, c].concat());
+    assert_eq!(server.requested("/susar/").len(), 2);
+    let _ = fs::remove_dir_all(&dir);
 }

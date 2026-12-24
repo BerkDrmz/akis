@@ -2652,8 +2652,44 @@ fn is_far_slower(ctx: &Ctx, seg: SegId, own: f64) -> bool {
     ctx.reopens.fetch_add(1, Ordering::SeqCst) < ctx.max_reopens
 }
 
-/// Aralık desteklemeyen veya boyutu bilinmeyen sunucular: tek akış, baştan sona.
+/// Tek akış susarsa ne kadar beklenir. Boyutu bilinen dosya baştan yeniden istenebilir, kısa
+/// beklenir; boyutu bilinmeyen (canlı yayın, o an üretilen dosya) uzun susabilir.
+const SINGLE_QUIET: Duration = Duration::from_secs(30);
+const SINGLE_QUIET_UNSIZED: Duration = Duration::from_secs(60);
+/// Takılan ya da kopan tek akış en çok bu kadar kez baştan istenir.
+const SINGLE_RETRIES: usize = 2;
+
+/// Aralık desteklemeyen veya boyutu bilinmeyen sunucular: tek akış, baştan sona. Boyutu bilinen
+/// dosyada geçici hata indirmeyi düşürmez: sunucu kaldığı yerden veremediği için baştan istenir.
 async fn single_stream(
+    http: &reqwest::Client,
+    probe: &mut Probe,
+    headers: &[(String, String)],
+    part: &PartFile,
+    received: &AtomicU64,
+    flags: (
+        &AtomicBool,
+        &AtomicBool,
+        Option<&crate::manager::throttle::TokenBucket>,
+    ),
+    report: &impl Fn(Progress),
+) -> Result<u64, DownloadError> {
+    let mut tries = 0;
+    loop {
+        match single_stream_once(http, probe, headers, part, received, flags, report).await {
+            Err(e) if probe.size.is_some() && tries < SINGLE_RETRIES && is_transient(&e) => {
+                sleep_or_cancel(BACKOFF[tries], flags.0).await;
+                if flags.0.load(Ordering::Relaxed) {
+                    return Err(DownloadError::Paused);
+                }
+                tries += 1;
+            }
+            r => return r,
+        }
+    }
+}
+
+async fn single_stream_once(
     http: &reqwest::Client,
     probe: &mut Probe,
     headers: &[(String, String)],
@@ -2670,9 +2706,13 @@ async fn single_stream(
     let resp = match probe.full_body.take() {
         Some(r) => r,
         None => {
-            apply_headers(http.get(probe.url.clone()), headers)
-                .send()
-                .await?
+            let send = apply_headers(http.get(probe.url.clone()), headers).send();
+            match or_cancel(cancel, tokio::time::timeout(FIRST_BYTE_LIMIT, send)).await {
+                None => return Err(DownloadError::Paused),
+                Some(r) => r.map_err(|_| {
+                    DownloadError::Network(Code::Stalled, "sunucu yanıt vermedi".into())
+                })??,
+            }
         }
     };
     if !resp.status().is_success() {
@@ -2682,8 +2722,13 @@ async fn single_stream(
     let mut offset = 0u64;
     let mut speed = SpeedWindow::new(0);
     let mut stream = resp.bytes_stream();
+    let quiet = if probe.size.is_some() {
+        SINGLE_QUIET
+    } else {
+        SINGLE_QUIET_UNSIZED
+    };
     loop {
-        let next = tokio::time::timeout(Duration::from_secs(60), stream.next());
+        let next = tokio::time::timeout(quiet, stream.next());
         // "Durdur ve sakla": gelen kısım dosya olur (hiç veri yoksa yalnızca duraklar).
         let kept = |offset: u64| keep.load(Ordering::Relaxed) && offset > 0;
         let Some(item) = or_cancel(cancel, next).await else {

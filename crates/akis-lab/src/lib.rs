@@ -40,6 +40,8 @@ pub struct Faults {
     /// Her `stall_every`'inci bağlantı `stall_after` bayttan sonra susar (bağlantı açık kalır).
     pub stall_every: usize,
     pub stall_after: u64,
+    /// Kopma ve susma yalnızca ilk bu kadar bağlantıda olur. 0 = hepsinde.
+    pub faults_first: usize,
     /// Range başlığını yok say (200 ile tamamını gönder).
     pub ignore_ranges: bool,
     /// Dosya yerine HTML sayfası döndür (ör. süresi dolmuş bağlantının giriş sayfası).
@@ -404,9 +406,11 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         } else {
             f.rate
         };
-        let drop_at = (f.drop_every > 0 && n.is_multiple_of(f.drop_every)).then_some(f.drop_after);
-        let stall_at =
-            (f.stall_every > 0 && n.is_multiple_of(f.stall_every)).then_some(f.stall_after);
+        let faulty = |every: usize| {
+            every > 0 && n.is_multiple_of(every) && (f.faults_first == 0 || n <= f.faults_first)
+        };
+        let drop_at = faulty(f.drop_every).then_some(f.drop_after);
+        let stall_at = faulty(f.stall_every).then_some(f.stall_after);
         let t0 = tokio::time::Instant::now();
         let mut off = start;
         let mut this = 0u64;

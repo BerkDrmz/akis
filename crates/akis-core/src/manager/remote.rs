@@ -947,7 +947,7 @@ impl Manager {
                     .into(),
             )
         })?;
-        let client = self.network().client_with(false, &[pinned], None)?;
+        let client = self.network().client_for_peer(&[pinned])?;
         let peer = RemotePeer {
             base_url: base,
             ..peer
@@ -956,6 +956,7 @@ impl Manager {
         // Alıcı yeteneklerini sorgula (`/api/about`).
         let about: RemoteAbout = client
             .get(format!("{}/api/about", peer.base_url))
+            .timeout(std::time::Duration::from_secs(20))
             .send()
             .await
             .map_err(|e| {

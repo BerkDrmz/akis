@@ -275,6 +275,12 @@ impl std::fmt::Debug for Network {
     }
 }
 
+/// Hiç veri gelmeyen istek en çok bu kadar bekler; işlerin kendi (daha kısa) sınırları ayrıdır.
+/// Bu sınır yokken yarıda susan bir sunucu sınırı unutulmuş her okumayı sonsuza dek asıyordu.
+const READ_LIMIT: Duration = Duration::from_secs(90);
+/// Eşleşmiş cihaz son parçadan sonra bütün dosyanın özetini hesaplar; büyük dosyada dakikalar.
+const PEER_READ_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 impl Network {
     pub fn new(cfg: NetworkConfig) -> Result<Self, NetError> {
         cfg.validate()?;
@@ -350,7 +356,12 @@ impl Network {
         trusted: &[String],
         seen: Option<Seen>,
     ) -> Result<reqwest::Client, NetError> {
-        self.build_client(allow_insecure_http, trusted, seen, None)
+        self.build_client(allow_insecure_http, trusted, seen, None, READ_LIMIT)
+    }
+
+    /// Eşleşmiş cihaza dosya gönderen istemci: yanıtı uzun sürebilir.
+    pub fn client_for_peer(&self, pinned: &[String]) -> Result<reqwest::Client, NetError> {
+        self.build_client(false, pinned, None, None, PEER_READ_LIMIT)
     }
 
     /// Yönlendirme hedefi `guard`dan geçmezse izlenmez (güvenilmeyen kaynaktan gelen adresler
@@ -360,7 +371,7 @@ impl Network {
         allow_insecure_http: bool,
         guard: RedirectGuard,
     ) -> Result<reqwest::Client, NetError> {
-        self.build_client(allow_insecure_http, &[], None, Some(guard))
+        self.build_client(allow_insecure_http, &[], None, Some(guard), READ_LIMIT)
     }
 
     fn build_client(
@@ -369,6 +380,7 @@ impl Network {
         trusted: &[String],
         seen: Option<Seen>,
         guard: Option<RedirectGuard>,
+        read_limit: Duration,
     ) -> Result<reqwest::Client, NetError> {
         let policy = reqwest::redirect::Policy::custom(move |a| {
             if a.previous().len() >= 10 {
@@ -385,6 +397,7 @@ impl Network {
             .redirect(policy)
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(20))
+            .read_timeout(read_limit)
             // HTTP/2 akış penceresi bağlantının hızına ve gecikmesine göre büyür (BDP tahmini);
             // sabit 2 MB pencere uzak ve hızlı sunucuda bağlantı başına hızı kısıyordu.
             .http2_adaptive_window(true);
@@ -731,6 +744,36 @@ mod tests {
     fn lists_loopback_interface() {
         let all = interfaces();
         assert!(all.iter().any(|i| i == "lo0" || i == "lo"), "{all:?}");
+    }
+
+    /// Yarıda susan sunucu, kendi süresi olmayan bir okumayı bile sonsuza dek asmamalı.
+    #[tokio::test]
+    async fn silent_server_ends_every_read() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/x", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 1024]).await;
+            let _ = s
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc")
+                .await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        let net = Network::new(NetworkConfig {
+            proxy: Proxy::None,
+            ..Default::default()
+        })
+        .unwrap();
+        let c = net
+            .build_client(true, &[], None, None, Duration::from_millis(300))
+            .unwrap();
+        let resp = c.get(url).send().await.unwrap();
+        let e = tokio::time::timeout(Duration::from_secs(10), resp.bytes())
+            .await
+            .expect("okuma asılı kaldı")
+            .unwrap_err();
+        assert!(e.is_timeout(), "{e:?}");
     }
 
     #[test]
