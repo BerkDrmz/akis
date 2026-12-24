@@ -318,6 +318,10 @@ pub(crate) fn open_path(path: &std::path::Path, en: bool) -> Result<(), String> 
     let r = r.map_err(err)?;
     // `explorer` başarıda da sıfırdan farklı döner; yalnızca diğerlerinin sonucuna bakılır.
     if !cfg!(windows) && !r.success() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if player::is_unplayable_media(&name) {
+            return Err(player::needs_player(&name, en));
+        }
         let ext = path.extension().unwrap_or_default().to_string_lossy();
         let ext = ext.to_uppercase();
         return Err(if en {

@@ -88,19 +88,53 @@ pub fn play(url: &str, name: &str, en: bool) -> Result<(), String> {
     if installed_player(url) || system_player(url, fallback(name)) {
         return Ok(());
     }
+    Err(needs_player(name, en))
+}
+
+/// Sistemin kendi oynatıcısının açamadığı görüntü ve ses türleri.
+pub fn is_unplayable_media(name: &str) -> bool {
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "mkv"
+            | "avi"
+            | "webm"
+            | "ts"
+            | "m2ts"
+            | "wmv"
+            | "flv"
+            | "mpg"
+            | "mpeg"
+            | "flac"
+            | "ogg"
+            | "opus"
+    )
+}
+
+/// Dosyayı açacak oynatıcı yokken yol gösteren ileti. İndirmenin bitmesi macOS'ta işe yaramaz:
+/// QuickTime Player bu türleri bitmiş dosyada da açamaz.
+pub fn needs_player(name: &str, en: bool) -> String {
     let ext = Path::new(name)
         .extension()
         .map(|e| e.to_string_lossy().to_uppercase())
         .unwrap_or_default();
-    Err(if en {
-        format!(
-            "Watching this file ({ext}) while it downloads needs VLC or IINA; both are free. Install one and press Watch again, or wait for the download to finish."
-        )
-    } else {
-        format!(
-            "Bu dosyayı ({ext}) inerken izlemek için VLC ya da IINA gerekir; ikisi de ücretsizdir. Birini kurup yeniden İzle'ye basın ya da indirmenin bitmesini bekleyin."
-        )
-    })
+    match (cfg!(target_os = "macos"), en) {
+        (true, true) => format!(
+            "This Mac has no app that can play this file ({ext}). Install IINA or VLC (both are free), then try again."
+        ),
+        (true, false) => format!(
+            "Bu Mac'te bu dosyayı ({ext}) oynatacak bir uygulama yok. IINA ya da VLC'yi kurup yeniden deneyin; ikisi de ücretsizdir."
+        ),
+        (false, true) => format!(
+            "Playing this file ({ext}) needs VLC, which is free. Install it, then try again."
+        ),
+        (false, false) => format!(
+            "Bu dosyayı ({ext}) oynatmak için VLC gerekir; ücretsizdir. Kurup yeniden deneyin."
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -114,5 +148,17 @@ mod tests {
         assert_eq!(fallback("a.webm"), Fallback::Browser);
         assert_eq!(fallback("dizi.mkv"), Fallback::None);
         assert_eq!(fallback("uzantisiz"), Fallback::None);
+    }
+    #[test]
+    fn missing_player_message_names_a_player_and_does_not_promise_that_waiting_helps() {
+        assert!(is_unplayable_media("Film.MKV"));
+        assert!(!is_unplayable_media("Film.mp4"));
+        assert!(!is_unplayable_media("belge.xyz"));
+        let tr = needs_player("Film.mkv", false);
+        assert!(tr.contains("(MKV)") && tr.contains("VLC"), "{tr}");
+        assert!(!tr.contains("bekleyin"), "{tr}");
+        let en = needs_player("Film.mkv", true);
+        assert!(en.contains("(MKV)") && en.contains("VLC"), "{en}");
+        assert!(!en.contains("wait"), "{en}");
     }
 }
