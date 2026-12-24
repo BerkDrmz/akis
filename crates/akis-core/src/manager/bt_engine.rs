@@ -1374,6 +1374,7 @@ impl Manager {
         if !self.is_owner() || self.bt.running.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.drop_public_trackers_from_private();
         let me = self.clone();
         tokio::spawn(async move {
             loop {

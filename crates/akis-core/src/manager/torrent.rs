@@ -472,7 +472,7 @@ impl Manager {
             pieces_have: Vec::new(),
             piece_hashes_hex: Vec::new(),
             files: Vec::new(),
-            trackers: self.initial_trackers(&meta.trackers, &cfg),
+            trackers: self.initial_trackers(&meta.trackers, &cfg, meta.private),
             peers: Vec::new(),
             is_multi_file: false,
             error: None,
@@ -491,13 +491,19 @@ impl Manager {
     }
 
     /// Torrentin kendi tracker'ları, sonra kullanıcının ve genel listeler (SSRF denetimli).
-    fn initial_trackers(&self, own: &[String], cfg: &TorrentSettings) -> Vec<TorrentTracker> {
+    /// Özel torrent (BEP 27) yalnızca kendi tracker'larına duyurulur.
+    fn initial_trackers(
+        &self,
+        own: &[String],
+        cfg: &TorrentSettings,
+        private: bool,
+    ) -> Vec<TorrentTracker> {
         let loopback = self.bt.allow_loopback();
         let mut trackers: Vec<TorrentTracker> = Vec::new();
         for tr in own
             .iter()
-            .chain(cfg.custom_trackers.iter())
-            .chain(cfg.public_trackers.iter())
+            .chain(cfg.custom_trackers.iter().filter(|_| !private))
+            .chain(cfg.public_trackers.iter().filter(|_| !private))
         {
             let ok = is_allowed_tracker_url(tr) || (loopback && tr.contains("://127.0.0.1:"));
             if ok && !trackers.iter().any(|x| &x.url == tr) {
@@ -512,6 +518,25 @@ impl Manager {
             }
         }
         trackers
+    }
+
+    /// Eski kayıtlarda özel torrentlere eklenmiş genel tracker'ları çıkarır. Geriye hiç tracker
+    /// kalmayacaksa torrentin kendi adresi olabilir: dokunulmaz.
+    pub(super) fn drop_public_trackers_from_private(&self) {
+        let _g = self.bt.list_lock.lock().unwrap();
+        let public = self.torrent_settings().public_trackers;
+        let mut list = self.stored_torrents();
+        let mut changed = false;
+        for rec in list.iter_mut().filter(|r| r.private) {
+            let is_public = |t: &TorrentTracker| public.contains(&t.url);
+            if rec.trackers.iter().any(is_public) && !rec.trackers.iter().all(is_public) {
+                rec.trackers.retain(|t| !is_public(t));
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.save_torrents(&list);
+        }
     }
 
     /// BEP 19: Yalnızca herkese açık adresteki WebSeed'ler (test kancasıyla yerel adres de).
@@ -547,7 +572,7 @@ impl Manager {
             .name
             .and_then(|n| crate::name::sanitize(&n))
             .unwrap_or_else(|| m.info_hash.clone());
-        let trackers = self.initial_trackers(&m.trackers, &cfg);
+        let trackers = self.initial_trackers(&m.trackers, &cfg, false);
         let rec = TorrentRecord {
             id: next_id,
             info_hash: m.info_hash,
