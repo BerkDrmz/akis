@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use akis_core::manager::bt_engine::BtHooks;
-use akis_core::manager::torrent::{TorrentAddOptions, TorrentSettings, create_torrent};
+use akis_core::manager::torrent::{
+    TorrentAddOptions, TorrentSettings, TorrentState, create_torrent,
+};
+use akis_core::manager::torrent_stream::WatchTarget;
 use akis_core::{Manager, Store};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -204,5 +207,87 @@ async fn stream_waits_for_pieces_and_jumps_to_requested_range() {
         .await
         .unwrap();
     assert!(first.as_ref() == &content[..100_000]);
+    srv.stop();
+}
+
+/// "İzle": inerken akış, inince dosyanın kendisi; duraklatılmışsa sürer, seçilmemişse söylenir.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn watch_streams_while_downloading_and_opens_the_file_when_done() {
+    let root = tempfile::Builder::new()
+        .prefix("akis-tizle-")
+        .tempdir()
+        .unwrap();
+    let src = root.path().join("Yaz Filmi #1.mp4");
+    let content = Arc::new(data(1024 * 1024));
+    std::fs::write(&src, content.as_slice()).unwrap();
+    let (bytes, meta) = create_torrent(&src, &[], Some(PIECE as u64), false, None).unwrap();
+    let ih: [u8; 20] = hex::decode(&meta.info_hash).unwrap().try_into().unwrap();
+    let seeder = slow_seeder(ih, content.clone()).await;
+
+    let dl = root.path().join("indirilen");
+    std::fs::create_dir_all(&dl).unwrap();
+    let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dl.clone()).unwrap();
+    m.set_bt_hooks(BtHooks {
+        allow_loopback: true,
+        listen: Some("127.0.0.1:0".parse().unwrap()),
+        ..Default::default()
+    });
+    m.set_torrent_settings(TorrentSettings {
+        public_trackers: Vec::new(),
+        dht_enabled: false,
+        seed_after_finish: false,
+        seed_ratio_limit: None,
+        ..Default::default()
+    })
+    .unwrap();
+    let id = m
+        .add_torrent_bytes(
+            &bytes,
+            TorrentAddOptions {
+                save_dir: Some(dl.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+    let state = |m: &Manager| m.list_torrents().into_iter().find(|t| t.id == id).unwrap();
+
+    m.set_torrent_files(id, &[]).unwrap();
+    assert_eq!(
+        m.torrent_watch_target(id, 0).unwrap(),
+        WatchTarget::NotSelected
+    );
+    assert!(m.torrent_watch_target(id, 7).is_err());
+    m.set_torrent_files(id, &[0]).unwrap();
+    m.set_torrent_state(id, TorrentState::Paused).unwrap();
+
+    let name = "Yaz Filmi #1.mp4".to_string();
+    assert_eq!(
+        m.torrent_watch_target(id, 0).unwrap(),
+        WatchTarget::Stream(name.clone())
+    );
+    let rec = state(&m);
+    assert!(rec.sequential, "inerken izlenecekse sırayla iner");
+    assert_eq!(rec.state, TorrentState::Downloading, "duraklatılmış sürer");
+
+    m.run_torrent_engine();
+    let t0 = Instant::now();
+    while m.add_torrent_peer(id, seeder).is_err() {
+        assert!(t0.elapsed() < Duration::from_secs(10), "torrent başlamadı");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Adresin sonundaki ad (boşluk, #) sunucuyu şaşırtmaz.
+    let srv = m.start_torrent_stream_server(0).await.unwrap();
+    let url = srv.named_url(id, 0, &name);
+    assert!(url.ends_with("/Yaz%20Filmi%20%231.mp4"), "{url}");
+    let resp = reqwest::get(&url).await.unwrap();
+    assert_eq!(resp.headers()["content-type"], "video/mp4");
+    assert!(resp.bytes().await.unwrap().as_ref() == content.as_slice());
+
+    // Hepsi inince akış değil dosya açılır.
+    assert_eq!(
+        m.torrent_watch_target(id, 0).unwrap(),
+        WatchTarget::File(dl.join(&name))
+    );
     srv.stop();
 }

@@ -30,6 +30,7 @@ mod panel;
 mod park;
 mod perf;
 mod pipeline_ui;
+mod player;
 mod portable;
 mod preview;
 mod progress;
@@ -1018,6 +1019,7 @@ fn main() {
             torrent_ui::torrent_rss_delete_rule,
             torrent_ui::torrent_rss_poll,
             torrent_ui::torrent_stream_url,
+            torrent_ui::torrent_watch,
             automation::automation_status,
             automation::automation_in_use,
             automation::automation_set_api,

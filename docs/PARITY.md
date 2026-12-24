@@ -12,8 +12,8 @@ Kaynak: `MDM-GELISTIRME-PROMPTU.md` §12 (142 madde). Her satır yeni (Rust + Ta
 Kullanıcı kararıyla proje kapandı: uygulama kişisel kullanım için, yeni özellik ve dağıtım işi (noter onayı, Windows imzası, yayın adresi) yok. Sonradan üç küçük ek yapıldı: torrentte dosya önceliği, izlenen `.torrent` klasörü (K01) ve mini pencere (P01).
 
 - **Eşdeğerlik:** 142 maddenin 134'ü `var`, 5'i `kısmi` (L01, O01, P05, P06, P07), 3'ü `kaldırıldı`.
-- **Yeni özellikler (`FEATURES.md`):** 5, 13, 17, 31 ve 33 `kısmi`; eksikleri kendi satırlarında.
-- **Gerçek ortamda denenmeyenler:** gerçek e-posta sağlayıcısı (#13), gerçek bulut hesabı (#16), gerçek yönlendiricide UPnP (#17), VLC/mpv ile elle izleme (#31).
+- **Yeni özellikler (`FEATURES.md`):** 5, 13, 17 ve 33 `kısmi`; eksikleri kendi satırlarında.
+- **Gerçek ortamda denenmeyenler:** gerçek e-posta sağlayıcısı (#13), gerçek bulut hesabı (#16), gerçek yönlendiricide UPnP (#17), VLC/mpv/IINA ile izleme (#31; QuickTime Player ile denendi).
 - **Son paket:** `c9d6d68` üzerinden, geliştirme sertifikasıyla imzalı macOS paketi. Geçici veriyle elle denendi: karşılama, varsayılan kapalı HTTP uyarısı ve siteye özel izin, 60 MB yerel indirme (SHA-256 aynı), "İndirme tamamlandı" penceresi, açık/koyu kip, Türkçe/İngilizce, site kuralları sayfası, menü çubuğu paneli, ikinci örneğin açık pencereye devretmesi. Üç ekten sonraki paket de aynı yolla denendi: mini pencere (duraklat/sürdür, sürükleme, yeniden açılış, açık/koyu, TR/EN), dosya önceliği seçimi ve izlenen klasöre atılan `.torrent`; gerçek eşlerle öncelik sırası denenmedi (yerel testle doğrulandı).
 
 ## Ürün kararları (2026-12-05)

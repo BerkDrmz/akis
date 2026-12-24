@@ -94,7 +94,12 @@ export const priorityApi = {
 export const torrentExtraApi = {
   streamUrl: (torrentId: number, fileIndex: number) =>
     invoke<string>("torrent_stream_url", { torrentId, fileIndex }),
+  /** İnmişse dosyayı, iniyorsa akışı oynatıcıda açar. */
+  watch: (torrentId: number, fileIndex: number) => invoke<void>("torrent_watch", { torrentId, fileIndex }),
 };
+
+/** "İzle" gösterilen dosyalar. */
+export const isPlayable = (name: string) => /\.(mp4|m4v|mov|mkv|webm|avi|ts|m2ts|wmv|flv|mpg|mpeg|mp3|m4a|m4b|aac|flac|ogg|opus|wav)$/i.test(name);
 
 /** §13 #27: OpenAPI 3.1.0 & kapsamlı API jetonları (read/write/admin). */
 export type TokenScope = "read" | "write" | "admin";

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
+use super::torrent::TorrentState;
 use super::{Manager, ManagerError};
 
 const STREAM_CHUNK: usize = 64 * 1024;
@@ -28,6 +29,17 @@ const STREAM_CHUNK: usize = 64 * 1024;
 const PIECE_WAIT: Duration = Duration::from_secs(60);
 /// Parça hazır mı diye bakma aralığı.
 const PIECE_POLL: Duration = Duration::from_millis(100);
+
+/// "İzle" için dosyanın nasıl açılacağı.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WatchTarget {
+    /// Bütün parçaları indi: dosyanın kendisi açılır.
+    File(PathBuf),
+    /// Hâlâ iniyor: akış adresi oynatıcıya verilir. İçindeki, dosyanın adı.
+    Stream(String),
+    /// Dosya seçilmemiş: parçaları hiç inmeyecek.
+    NotSelected,
+}
 
 #[derive(Clone)]
 pub struct TorrentStreamServer {
@@ -38,6 +50,18 @@ pub struct TorrentStreamServer {
 impl TorrentStreamServer {
     pub fn stream_url(&self, torrent_id: u64, file_index: usize) -> String {
         format!("http://{}/stream/{torrent_id}/{file_index}", self.addr)
+    }
+
+    /// Sonunda dosya adı olan adres: oynatıcı türü ve başlığı buradan tanır.
+    pub fn named_url(&self, torrent_id: u64, file_index: usize, name: &str) -> String {
+        let base = self.stream_url(torrent_id, file_index);
+        let Ok(mut u) = url::Url::parse(&base) else {
+            return base;
+        };
+        if let Ok(mut p) = u.path_segments_mut() {
+            p.push(name);
+        }
+        u.into()
     }
 
     pub fn stop(&self) {
@@ -60,7 +84,10 @@ fn mime_for_path(p: &Path) -> &'static str {
         "webm" => "video/webm",
         "avi" => "video/x-msvideo",
         "mov" => "video/quicktime",
+        "ts" | "m2ts" => "video/mp2t",
         "mp3" => "audio/mpeg",
+        "m4a" | "m4b" => "audio/mp4",
+        "aac" => "audio/aac",
         "flac" => "audio/flac",
         "ogg" | "opus" => "audio/ogg",
         "wav" => "audio/wav",
@@ -98,6 +125,49 @@ fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
 }
 
 impl Manager {
+    /// "İzle": dosya tamsa kendisi, değilse akış. Duraklatılmış torrent sürdürülür; inerken
+    /// izlenecekse sıralı kipe alınır.
+    pub fn torrent_watch_target(
+        &self,
+        id: u64,
+        file_index: usize,
+    ) -> Result<WatchTarget, ManagerError> {
+        let refuse = |s: &str| ManagerError::Refused(s.into());
+        let tor = self
+            .list_torrents()
+            .into_iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| refuse("Torrent bulunamadı."))?;
+        let file = tor
+            .files
+            .get(file_index)
+            .filter(|f| !f.pad && f.size > 0)
+            .ok_or_else(|| refuse("Dosya bulunamadı."))?;
+        let path = tor.file_disk_path(file);
+        let start = super::bt_engine::file_starts(&tor)
+            .get(file_index)
+            .copied()
+            .unwrap_or(0);
+        let whole = tor.piece_length > 0
+            && (start / tor.piece_length..=(start + file.size - 1) / tor.piece_length)
+                .all(|p| tor.pieces_have.get(p as usize) == Some(&true));
+        if whole && path.is_file() {
+            return Ok(WatchTarget::File(path));
+        }
+        if !file.selected {
+            return Ok(WatchTarget::NotSelected);
+        }
+        self.set_torrent_sequential(id, true)?;
+        if matches!(tor.state, TorrentState::Paused | TorrentState::Error) {
+            self.set_torrent_state(id, TorrentState::Downloading)?;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(WatchTarget::Stream(name))
+    }
+
     /// §13 #31: Yalnızca localhost'ta dinleyen VLC / mpv uyumlu torrent HTTP Range akış sunucusunu başlatır.
     pub async fn start_torrent_stream_server(
         self: &Arc<Self>,
@@ -279,7 +349,7 @@ async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(),
         // Bu konumun parçası inene kadar bekle; o parçanın sonunu aşma.
         let abs = file_start + pos;
         let piece = (abs / piece_len) as usize;
-        if !wait_piece(&mgr, tid, piece).await {
+        if !wait_piece(&mgr, tid, piece, &sock).await {
             break;
         }
         let piece_end = (piece as u64 + 1) * piece_len - file_start; // dosya içi, hariç
@@ -312,8 +382,9 @@ async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(),
 }
 
 /// Parça doğrulanıp diske yazılana dek bekler; beklerken motor bu parçadan indirir.
-/// Torrent ya da parça yoksa, ya da `PIECE_WAIT` dolarsa `false`.
-async fn wait_piece(mgr: &Arc<Manager>, tid: u64, piece: usize) -> bool {
+/// Torrent ya da parça yoksa, oynatıcı bağlantıyı kapattıysa (ileri sarınca) ya da `PIECE_WAIT`
+/// dolarsa `false`: terk edilen istek odağı yeni istekten geri çekmemeli.
+async fn wait_piece(mgr: &Arc<Manager>, tid: u64, piece: usize, sock: &TcpStream) -> bool {
     let deadline = tokio::time::Instant::now() + PIECE_WAIT;
     loop {
         match mgr.torrent_piece_ready(tid, piece) {
@@ -326,6 +397,48 @@ async fn wait_piece(mgr: &Arc<Manager>, tid: u64, piece: usize) -> bool {
         if tokio::time::Instant::now() >= deadline {
             return false;
         }
-        tokio::time::sleep(PIECE_POLL).await;
+        match tokio::time::timeout(PIECE_POLL, sock.peek(&mut [0u8; 1])).await {
+            Ok(Ok(0) | Err(_)) => return false,
+            Ok(Ok(_)) => tokio::time::sleep(PIECE_POLL).await,
+            Err(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Store;
+    use crate::manager::torrent::{TorrentAddOptions, create_torrent};
+
+    #[tokio::test]
+    async fn abandoned_request_stops_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("film.mp4");
+        std::fs::write(&src, vec![7u8; 200_000]).unwrap();
+        let (bytes, _) = create_torrent(&src, &[], Some(65_536), false, None).unwrap();
+        let dl = dir.path().join("inen");
+        std::fs::create_dir_all(&dl).unwrap();
+        let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dl.clone()).unwrap();
+        let opts = TorrentAddOptions {
+            save_dir: Some(dl),
+            ..Default::default()
+        };
+        let id = m.add_torrent_bytes(&bytes, opts).unwrap().id;
+
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (server, _) = l.accept().await.unwrap();
+        // Oynatıcı bağlıyken inmemiş parça beklenir.
+        let short = Duration::from_millis(400);
+        assert!(
+            tokio::time::timeout(short, wait_piece(&m, id, 1, &server))
+                .await
+                .is_err()
+        );
+        // Kapatınca bekleme hemen biter.
+        drop(client);
+        let r = tokio::time::timeout(Duration::from_secs(5), wait_piece(&m, id, 1, &server)).await;
+        assert_eq!(r, Ok(false));
     }
 }

@@ -28,7 +28,7 @@ import {
   type TorrentWatchStatus,
 } from "@/lib/engine";
 import { t } from "@/lib/i18n";
-import { torrentExtraApi } from "@/lib/engineExtra";
+import { isPlayable, torrentExtraApi } from "@/lib/engineExtra";
 import { cn, formatBytes, formatSpeed } from "@/lib/utils";
 
 type MainTab = "torrents" | "rss" | "settings";
@@ -210,6 +210,33 @@ export function TorrentDialog({
       .map((f) => f.index);
     try {
       updateRec(await engine.torrentSetFiles(rec.id, next));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const watchFile = async (rec: TorrentRecord, idx: number) => {
+    setError(null);
+    setInfo(null);
+    try {
+      await torrentExtraApi.watch(rec.id, idx);
+      setInfo(
+        t(
+          "Oynatıcıda açılıyor. Dosya hâlâ iniyorsa, inmemiş yerde kısa süre bekler.",
+          "Opening in your player. If the file is still downloading, it pauses briefly where data has not arrived yet.",
+        ),
+      );
+      await reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const copyStreamUrl = async (rec: TorrentRecord, idx: number) => {
+    setError(null);
+    try {
+      await engine.clipboardWrite(await torrentExtraApi.streamUrl(rec.id, idx));
+      setInfo(t("Akış adresi kopyalandı; oynatıcıda ağ adresi olarak açın.", "Stream address copied; open it in your player as a network URL."));
     } catch (e) {
       setError(errorText(e));
     }
@@ -626,26 +653,27 @@ export function TorrentDialog({
                                   <option value="normal">Normal</option>
                                   <option value="low">{t("Düşük", "Low")}</option>
                                 </select>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    void torrentExtraApi
-                                      .streamUrl(active.id, f.index)
-                                      .then((u) => {
-                                        void engine.clipboardWrite(u).catch(() => {});
-                                        setInfo(
-                                          t(
-                                            `VLC / mpv akış adresi kopyalandı (sıralı kip açıldı): ${u}`,
-                                            `VLC / mpv stream URL copied (sequential enabled): ${u}`,
-                                          ),
-                                        );
-                                      })
-                                      .catch((err) => setError(errorText(err)));
-                                  }}
-                                  className="text-primary hover:underline"
-                                >
-                                  {t("Akıt (VLC/mpv)", "Stream (VLC/mpv)")}
-                                </button>
+                                {isPlayable(f.display_name) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => void watchFile(active, f.index)}
+                                      title={t("İnmesini beklemeden oynatıcıda açar", "Opens in a player without waiting for the download")}
+                                      className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                                    >
+                                      <Play className="h-3 w-3" aria-hidden />
+                                      {t("İzle", "Watch")}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void copyStreamUrl(active, f.index)}
+                                      title={t("Başka bir oynatıcıya yapıştırmak için akış adresini kopyalar", "Copies the stream address to paste into another player")}
+                                      className="text-muted-foreground hover:text-foreground hover:underline"
+                                    >
+                                      {t("Adres", "Address")}
+                                    </button>
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {

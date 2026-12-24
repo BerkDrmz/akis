@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use akis_core::manager::bt_portmap::PortMapStatus;
 use akis_core::manager::torrent::{
-    self, FilePriority, MAX_TORRENT_BYTES, TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState,
+    self, FilePriority, MAX_TORRENT_BYTES, TorrentAddOptions, TorrentRecord, TorrentSettings,
+    TorrentState,
 };
 use akis_core::manager::torrent_rss::{RssFeed, RssPollSummary, RssRule, RssState};
 use akis_core::manager::torrent_watch::WatchStatus;
@@ -81,7 +82,10 @@ pub async fn torrent_pick_blocklist(app: AppHandle) -> Option<String> {
     app.dialog()
         .file()
         .set_title(t(en, "IP engel listesi seç", "Select IP blocklist"))
-        .add_filter(t(en, "Engel listesi", "Blocklist"), &["p2p", "txt", "dat", "cidr"])
+        .add_filter(
+            t(en, "Engel listesi", "Blocklist"),
+            &["p2p", "txt", "dat", "cidr"],
+        )
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned())
@@ -116,10 +120,10 @@ pub fn torrent_watch_status(m: State<'_, Mgr>) -> WatchStatus {
 #[tauri::command]
 pub async fn torrent_pick_watch_dir(app: AppHandle, start: Option<PathBuf>) -> Option<String> {
     let en = lang::is_en(&app);
-    let mut d = app
-        .dialog()
-        .file()
-        .set_title(t(en, "İzlenecek klasörü seç", "Choose a folder to watch"));
+    let mut d =
+        app.dialog()
+            .file()
+            .set_title(t(en, "İzlenecek klasörü seç", "Choose a folder to watch"));
     if let Some(s) = start.filter(|s| s.is_dir()) {
         d = d.set_directory(s);
     }
@@ -248,16 +252,50 @@ pub async fn torrent_stream_url(
     torrent_id: u64,
     file_index: usize,
 ) -> Result<String, String> {
-    let lock = TORRENT_STREAMER.get_or_init(|| std::sync::Mutex::new(None));
-    let existing = lock.lock().unwrap().clone();
-    let srv = match existing {
-        Some(s) => s,
-        None => {
-            let started = m.inner().start_torrent_stream_server(0).await.map_err(err)?;
-            *lock.lock().unwrap() = Some(started.clone());
-            started
-        }
-    };
+    let srv = streamer(&m).await?;
     let _ = m.set_torrent_sequential(torrent_id, true);
     Ok(srv.stream_url(torrent_id, file_index))
+}
+
+async fn streamer(
+    m: &Mgr,
+) -> Result<akis_core::manager::torrent_stream::TorrentStreamServer, String> {
+    let lock = TORRENT_STREAMER.get_or_init(|| std::sync::Mutex::new(None));
+    let existing = lock.lock().unwrap().clone();
+    if let Some(s) = existing {
+        return Ok(s);
+    }
+    let started = m.start_torrent_stream_server(0).await.map_err(err)?;
+    *lock.lock().unwrap() = Some(started.clone());
+    Ok(started)
+}
+
+/// "İzle": inmişse dosyayı, iniyorsa akışı bilgisayardaki oynatıcıda açar.
+#[tauri::command]
+pub async fn torrent_watch(
+    app: tauri::AppHandle,
+    m: State<'_, Mgr>,
+    torrent_id: u64,
+    file_index: usize,
+) -> Result<(), String> {
+    use akis_core::manager::torrent_stream::WatchTarget;
+    let en = crate::lang::is_en(&app);
+    match m
+        .torrent_watch_target(torrent_id, file_index)
+        .map_err(err)?
+    {
+        WatchTarget::File(p) => crate::open_path(&p, en),
+        WatchTarget::NotSelected => Err(crate::lang::t(
+            en,
+            "Bu dosya indirilmiyor. İzlemek için önce yanındaki kutuyu işaretleyin.",
+            "This file is not being downloaded. Tick the box next to it first.",
+        )
+        .into()),
+        WatchTarget::Stream(name) => {
+            let url = streamer(&m).await?.named_url(torrent_id, file_index, &name);
+            tauri::async_runtime::spawn_blocking(move || crate::player::play(&url, &name, en))
+                .await
+                .map_err(err)?
+        }
+    }
 }
