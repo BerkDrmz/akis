@@ -526,6 +526,14 @@ impl State {
         best.map(|(_, _, i)| i as u32)
     }
 
+    /// Yarım parçalar: oynatma noktasından sona, sonra baştan.
+    fn active_order(&self) -> Vec<u32> {
+        let from = self.focus.unwrap_or(0) as u32;
+        let mut idxs: Vec<u32> = self.active.keys().copied().collect();
+        idxs.sort_unstable_by_key(|&i| (i < from, i));
+        idxs
+    }
+
     /// Eşe istenecek blokları seçer.
     fn pick(
         &mut self,
@@ -538,8 +546,7 @@ impl State {
         };
         let mut out = Vec::new();
         // 1) Yarım kalmış parçaların boş blokları (bellekte az parça birikir).
-        let mut idxs: Vec<u32> = self.active.keys().copied().collect();
-        idxs.sort_unstable();
+        let idxs = self.active_order();
         for idx in &idxs {
             if out.len() >= n {
                 return out;
@@ -634,6 +641,11 @@ impl State {
         let Some(mut i) = (from..n).chain(0..from).find(|&i| free(self, i)) else {
             return Vec::new();
         };
+        let max_bytes = if self.sequential {
+            max_bytes.min(WEBSEED_STREAM_RUN)
+        } else {
+            max_bytes
+        };
         let mut out = Vec::new();
         let mut bytes = 0u64;
         while i < n && free(self, i) && self.active.len() < self.max_active() {
@@ -660,13 +672,30 @@ impl State {
         out
     }
 
+    /// WebSeed'in sıradaki işi. Önce ardışık yeni parçalar, kalmadıysa bırakılmış bloklar
+    /// (en çok `free_blocks`). Oynatıcı izlerken tersi: takılan bir sunucunun bıraktığı parça
+    /// sona kalırsa film orada durur.
+    fn pick_web(&mut self, free_blocks: usize) -> Vec<(u32, u32, u32)> {
+        if self.sequential {
+            let left = self.pick_free(free_blocks);
+            if !left.is_empty() {
+                return left;
+            }
+        }
+        let run = self.pick_run(WEBSEED_MAX_RUN);
+        if run.is_empty() {
+            self.pick_free(free_blocks)
+        } else {
+            run
+        }
+    }
+
     /// Yarım parçalarda kimsenin istemediği bloklar (bitiş kipi kopyası yok).
     fn pick_free(&mut self, n: usize) -> Vec<(u32, u32, u32)> {
         let Some(meta) = self.meta.clone() else {
             return Vec::new();
         };
-        let mut idxs: Vec<u32> = self.active.keys().copied().collect();
-        idxs.sort_unstable();
+        let idxs = self.active_order();
         let mut out = Vec::new();
         for idx in idxs {
             let a = self.active.get_mut(&idx).unwrap();
@@ -2653,6 +2682,9 @@ const WEBSEED_KEY_BASE: u64 = 1 << 62;
 const WEBSEED_WORKERS: usize = 4;
 /// Tek istekte en çok bu kadar bayt (büyük parça bölünür).
 const WEBSEED_MAX_RUN: u64 = 4 * 1024 * 1024;
+/// Sıralı indirmede (oynatıcı izlerken) koşu sınırı: hız bütün isteklere bölünür; uzun koşular
+/// uzaktaki veriyi taşırken oynatıcının beklediği parça geç gelir.
+const WEBSEED_STREAM_RUN: u64 = 512 * 1024;
 const WEBSEED_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Torrentteki bir dosyanın konumu ve WebSeed'deki adresi.
@@ -2780,13 +2812,7 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
             if st.phase != Phase::Downloading || st.error.is_some() {
                 Vec::new()
             } else {
-                // Önce ardışık yeni parçalar; kalmadıysa eşlerin bıraktığı boş bloklar.
-                let run = st.pick_run(WEBSEED_MAX_RUN);
-                if run.is_empty() {
-                    st.pick_free(per_run)
-                } else {
-                    run
-                }
+                st.pick_web(per_run)
             }
         };
         if blocks.is_empty() {
@@ -2798,7 +2824,9 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
         for run in contiguous_runs(&blocks, meta.piece_len) {
             let start = u64::from(run[0].0) * meta.piece_len + u64::from(run[0].1);
             let len: u64 = run.iter().map(|b| u64::from(b.2)).sum();
-            let data = match webseed_fetch(&client, &files, start, len).await {
+            // Susan sunucu 10 sn'de bırakılır; üst üste olursa daha uzun beklenir.
+            let idle = (backoff * 2).min(WEBSEED_TIMEOUT);
+            let data = match webseed_fetch(&client, &files, start, len, idle).await {
                 Ok(d) => d,
                 Err(e) => {
                     result = Err(e);
@@ -2875,6 +2903,7 @@ async fn webseed_fetch(
     files: &[WebFile],
     start: u64,
     len: u64,
+    idle: Duration,
 ) -> Result<Vec<u8>, WebErr> {
     let end = start + len;
     let mut out = Vec::with_capacity(len as usize);
@@ -2884,8 +2913,11 @@ async fn webseed_fetch(
         }
         let a = start.max(f.offset) - f.offset;
         let b = end.min(f.offset + f.len) - f.offset;
-        let r = tokio::time::timeout(WEBSEED_TIMEOUT, webseed_get(client, &f.url, a, b, &mut out))
-            .await;
+        let r = tokio::time::timeout(
+            WEBSEED_TIMEOUT,
+            webseed_get(client, &f.url, a, b, idle, &mut out),
+        )
+        .await;
         match r {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(e),
@@ -2898,20 +2930,25 @@ async fn webseed_fetch(
     Ok(out)
 }
 
-/// Tek dosyanın `[a, b)` aralığı; sunucu aralığı tam olarak döndürmeli.
+/// Tek dosyanın `[a, b)` aralığı; sunucu aralığı tam olarak döndürmeli. `idle` boyunca hiç veri
+/// göndermeyen sunucu geçici hata sayılır.
 async fn webseed_get(
     client: &reqwest::Client,
     url: &str,
     a: u64,
     b: u64,
+    idle: Duration,
     out: &mut Vec<u8>,
 ) -> Result<(), WebErr> {
+    let silent = |_| WebErr::Retry("sunucu yanıt vermiyor".into());
     let want = (b - a) as usize;
-    let mut resp = client
+    let req = client
         .get(url)
         .header(reqwest::header::RANGE, format!("bytes={a}-{}", b - 1))
-        .send()
+        .send();
+    let mut resp = tokio::time::timeout(idle, req)
         .await
+        .map_err(silent)?
         .map_err(|e| WebErr::Retry(e.to_string()))?;
     let code = resp.status().as_u16();
     match code {
@@ -2935,7 +2972,10 @@ async fn webseed_get(
     }
     let mut got = 0usize;
     while got < want {
-        match resp.chunk().await {
+        match tokio::time::timeout(idle, resp.chunk())
+            .await
+            .map_err(silent)?
+        {
             Ok(Some(c)) => {
                 let take = (want - got).min(c.len());
                 out.extend_from_slice(&c[..take]);
@@ -4015,6 +4055,34 @@ mod tests {
         let mut st = picker(prio);
         let run: Vec<u32> = st.pick_run(1 << 20).iter().map(|b| b.0).collect();
         assert_eq!(run, [4, 5]);
+    }
+
+    #[test]
+    fn web_seed_runs_are_short_while_streaming() {
+        let mut st = picker(vec![FilePriority::Normal; 300]);
+        assert_eq!(st.pick_run(WEBSEED_MAX_RUN).len(), 256);
+        let mut st = picker(vec![FilePriority::Normal; 300]);
+        st.sequential = true;
+        st.focus = Some(100);
+        let run: Vec<u32> = st.pick_run(WEBSEED_MAX_RUN).iter().map(|b| b.0).collect();
+        assert_eq!(run, (100..132).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn released_pieces_come_back_first_while_streaming() {
+        let mut st = picker(vec![FilePriority::Normal; 300]);
+        st.sequential = true;
+        let first = st.pick_web(8);
+        assert_eq!((first[0].0, first.len()), (0, 32));
+        // Takılan sunucu 4. parçadan sonrasını bırakır: yeni koşu değil, bunlar alınır.
+        for &(i, b, _) in &first[4..] {
+            st.release(i, b);
+        }
+        let next: Vec<u32> = st.pick_web(8).iter().map(|b| b.0).collect();
+        assert_eq!(next, (4..12).collect::<Vec<u32>>());
+        // Oynatıcı ileri sardıysa bırakılanlardan da ona yakın olan önce gelir.
+        st.focus = Some(20);
+        assert_eq!(st.pick_web(8)[0].0, 20);
     }
 
     #[test]

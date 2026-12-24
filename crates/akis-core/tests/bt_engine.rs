@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 mod support;
 
 use akis_core::manager::bt_engine::BtHooks;
+use akis_core::manager::throttle::ThrottleConfig;
 use akis_core::manager::torrent::{
     FilePriority, TorrentAddOptions, TorrentRecord, TorrentSettings, TorrentState, create_torrent,
 };
@@ -505,6 +506,82 @@ async fn downloads_from_web_seed_without_peers() {
         assert!(got == **want, "{} içeriği aynı", f.rel_path);
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Hız sınırı altında, iki WebSeed'li torrentte `range` oynatıcıya kaç saniyede ulaşır?
+/// `stall`: ilk sunucu istekleri kabul eder ama hiç yanıt vermez.
+async fn web_seed_stream_secs(tag: &str, range: std::ops::Range<usize>, stall: bool) -> f64 {
+    const MB: usize = 1024 * 1024;
+    let root = tmp(tag);
+    let content: Vec<u8> = (0..16 * MB).map(|i| (i / 1000 + i) as u8).collect();
+    let src = root.join("film.mkv");
+    fs::write(&src, &content).unwrap();
+    let (bytes, meta) = create_torrent(&src, &[], Some(64 * 1024), false, None).unwrap();
+    let files = HashMap::from([(format!("/ws/{}", meta.name), content.clone())]);
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = if stall {
+        silent.local_addr().unwrap()
+    } else {
+        web_seed_server(files.clone(), false).await.0
+    };
+    let (b, _) = web_seed_server(files, false).await;
+    let (a, b) = (format!("http://{a}/ws/"), format!("http://{b}/ws/"));
+    let mut torrent = format!("d8:url-listl{}:{a}{}:{b}e", a.len(), b.len()).into_bytes();
+    torrent.extend_from_slice(&bytes[1..]);
+
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(&dl, local_hooks(true), false);
+    m.set_throttle_config(ThrottleConfig {
+        enabled: true,
+        global_bps: 2 * MB as u64,
+        ..Default::default()
+    })
+    .unwrap();
+    let id = m
+        .add_torrent_bytes(&torrent, TorrentAddOptions::default())
+        .unwrap()
+        .id;
+    m.torrent_watch_target(id, 0).unwrap();
+    m.run_torrent_engine();
+    let srv = m.start_torrent_stream_server(0).await.unwrap();
+    let t0 = Instant::now();
+    let got = reqwest::Client::new()
+        .get(srv.stream_url(id, 0))
+        .header("Range", format!("bytes={}-{}", range.start, range.end - 1))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let secs = t0.elapsed().as_secs_f64();
+    assert!(got.as_ref() == &content[range], "gelen veri aynı");
+    srv.stop();
+    let _ = fs::remove_dir_all(&root);
+    secs
+}
+
+/// Oynatıcı izlerken hız, WebSeed'lerin uzaktaki 4 MB'lık koşularına bölünmez.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_seeds_feed_the_player_first() {
+    const MB: usize = 1024 * 1024;
+    let (start, seek) = tokio::join!(
+        web_seed_stream_secs("wsbas", 0..3 * MB, false),
+        web_seed_stream_secs("wssar", 31 * MB / 2..31 * MB / 2 + 100_000, false),
+    );
+    eprintln!("ilk 3 MB {start:.1} sn, ileri sarma {seek:.1} sn");
+    // Tek başına 3 MB 1,5 sn sürer; dört uzun koşuya bölününce 6 sn'ydi.
+    assert!(start < 4.0, "ilk 3 MB {start:.1} sn");
+    assert!(seek < 5.0, "ileri sarma {seek:.1} sn");
+}
+
+/// Yanıt vermeyen WebSeed'in tuttuğu parçalar sona kalmaz; oynatıcı kısa bekleyip sürer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silent_web_seed_does_not_freeze_the_player() {
+    let secs = web_seed_stream_secs("wssus", 0..5 * 1024 * 1024, true).await;
+    eprintln!("ilk 5 MB {secs:.1} sn");
+    assert!(secs < 25.0, "ilk 5 MB {secs:.1} sn");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
