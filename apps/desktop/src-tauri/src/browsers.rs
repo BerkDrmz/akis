@@ -645,17 +645,19 @@ fn is_detected(spec: &Spec) -> bool {
     }
 }
 
+fn no_safari(en: bool) -> String {
+    t(
+        en,
+        "Bu Akış kopyasında Safari uzantısı yok.",
+        "This copy of Akış does not include the Safari extension.",
+    )
+    .into()
+}
+
 /// Linux'ta Snap/Flatpak kısıtlarını algılar ve açıklayıcı not üretir (L13).
 fn sandbox_note(spec: &Spec, en: bool) -> Option<String> {
-    if spec.family == BrowserFamily::Safari {
-        return Some(
-            t(
-                en,
-                "Safari için uzantı henüz yok.",
-                "There is no extension for Safari yet.",
-            )
-            .into(),
-        );
+    if spec.family == BrowserFamily::Safari && !crate::extension::safari_bundled() {
+        return Some(no_safari(en));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -753,7 +755,10 @@ fn status_of(s: &Spec, en: bool) -> BrowserStatus {
         name: s.name.into(),
         family: s.family,
         detected: is_detected(s),
-        installed: mp.as_deref().is_some_and(manifest_installed),
+        installed: match s.family {
+            BrowserFamily::Safari => crate::extension::safari_wanted(),
+            _ => mp.as_deref().is_some_and(manifest_installed),
+        },
         manifest_path: mp.map(|p| p.to_string_lossy().into_owned()),
         sandbox_note: sandbox_note(s, en),
         linked: crate::extension::linked(s.id),
@@ -772,12 +777,12 @@ pub fn install_for(id: &str, cfg: &BrowserConfig, en: bool) -> Result<BrowserSta
         .find(|s| s.id == id)
         .ok_or_else(|| t(en, "Bilinmeyen tarayıcı.", "Unknown browser.").to_string())?;
     if spec.family == BrowserFamily::Safari {
-        return Err(t(
-            en,
-            "Safari için uzantı henüz yok.",
-            "There is no extension for Safari yet.",
-        )
-        .into());
+        // Uzantı Akış.app'in içindedir; Safari onu kendisi bulur, yazılacak dosya yok.
+        if !crate::extension::safari_bundled() {
+            return Err(no_safari(en));
+        }
+        crate::extension::want_safari(true)?;
+        return Ok(status_of(spec, en));
     }
     let path = manifest_path_for(spec).ok_or_else(|| {
         t(
@@ -807,6 +812,9 @@ pub fn uninstall_for(id: &str, en: bool) -> Result<BrowserStatus, String> {
         .ok_or_else(|| t(en, "Bilinmeyen tarayıcı.", "Unknown browser.").to_string())?;
     let path = manifest_path_for(spec);
     crate::extension::forget(spec.id);
+    if spec.family == BrowserFamily::Safari {
+        crate::extension::want_safari(false)?;
+    }
     if let Some(p) = &path
         && p.exists()
     {
@@ -1060,6 +1068,12 @@ fn spec_by_id(id: &str, en: bool) -> Result<&'static Spec, String> {
 pub fn browser_open_extensions(app: AppHandle, id: String) -> Result<(), String> {
     let en = lang::is_en(&app);
     let spec = spec_by_id(&id, en)?;
+    #[cfg(target_os = "macos")]
+    if spec.family == BrowserFamily::Safari {
+        return app
+            .run_on_main_thread(crate::extension::open_safari_settings)
+            .map_err(|e| e.to_string());
+    }
     let missing = || t(en, "Tarayıcı açılamadı.", "Could not open the browser.").to_string();
     let page = extensions_page(spec.family).ok_or_else(missing)?;
     #[cfg(target_os = "macos")]

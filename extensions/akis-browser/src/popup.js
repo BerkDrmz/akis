@@ -2,7 +2,7 @@
 
 import { isEn, tr } from "./shared.js";
 
-const api = typeof browser !== "undefined" ? browser : chrome;
+const api = globalThis.chrome ?? browser;
 const en = isEn();
 const t = (a, b) => tr(en, a, b);
 const $ = (id) => document.getElementById(id);
@@ -100,7 +100,7 @@ async function videoCard(host, page) {
     grid = next;
     note.remove();
   } else {
-    note.textContent = t("Kaliteler alınamadı; yine de deneyebilirsin.", "Could not get qualities; you can still try.");
+    note.textContent = t("Kaliteler alınamadı; yine de deneyebilirsiniz.", "Could not get qualities; you can still try.");
     note.title = r.error || "";
   }
 }
@@ -218,15 +218,17 @@ const permit = (want) => (on) => (on ? api.permissions.request(want) : api.permi
 
 async function renderSettings(panel) {
   const cfg = status?.config || {};
-  const everywhere = { origins: ALL_SITES, permissions: ["webRequest"] };
+  // Safari `webRequest` tanımaz; bildirilmeyen izin istenince istek bütünüyle reddedilir.
+  const watch = (api.runtime.getManifest().optional_permissions || []).includes("webRequest");
+  const everywhere = { origins: ALL_SITES, permissions: watch ? ["webRequest"] : [] };
   const [sites, cookies] = await Promise.all([api.permissions.contains({ origins: ALL_SITES }), api.permissions.contains({ permissions: ["cookies"], origins: ALL_SITES })]);
   if (current !== "settings") return;
   const setting = (key) => (v) => send({ type: "update_settings", patch: { [key]: v } });
   panel.append(
     toggle(t("Dosyaları Akış indirsin", "Let Akış download files"), t("Kapatınca indirmeler tarayıcıda kalır.", "When off, downloads stay in the browser."), !(cfg.paused_browsers || []).includes(status?.browserId), (v) => send({ type: "set_paused", paused: !v })),
-    toggle(t("Videoların yanında İndir düğmesi", "Download button next to videos"), t("Bütün sitelere erişim izni ister.", "Asks for access to all sites."), sites, permit(everywhere)),
+    toggle(watch ? t("Videoların yanında İndir düğmesi", "Download button next to videos") : t("Dosyaları yakala, videolara İndir düğmesi koy", "Catch files and add a Download button to videos"), t("Bütün sitelere erişim izni ister.", "Asks for access to all sites."), sites, permit(everywhere)),
     toggle(t("Oturum açtığım sitelerden de indir", "Also download from sites I'm signed in to"), t("Çerezler yalnızca bu bilgisayardaki Akış'a verilir.", "Cookies go only to Akış on this computer."), cookies, (on) => permit(on ? { permissions: ["cookies"], origins: ALL_SITES } : { permissions: ["cookies"] })(on)),
-    toggle(t("Tarayıcıda açılan PDF ve medyayı da al", "Also take PDFs and media the browser opens"), sites ? null : t("Önce yukarıdaki site izni gerekir.", "Needs the site permission above first."), cfg.capture_inline, setting("capture_inline")),
+    ...(watch ? [toggle(t("Tarayıcıda açılan PDF ve medyayı da al", "Also take PDFs and media the browser opens"), sites ? null : t("Önce yukarıdaki site izni gerekir.", "Needs the site permission above first."), cfg.capture_inline, setting("capture_inline"))] : []),
   );
 
   const logs = status?.logs || [];
@@ -259,7 +261,7 @@ async function renderSettings(panel) {
         "div",
         { className: "stack" },
         toggle(t("Tam ekranda video düğmesini gizle", "Hide the video button in full screen"), null, cfg.hide_video_fullscreen, setting("hide_video_fullscreen")),
-        typeof browser !== "undefined" && toggle(t("Tarayıcının proxy'sini kullan", "Use the browser's proxy"), null, cfg.use_browser_proxy, setting("use_browser_proxy")),
+        status?.browserId === "firefox" && toggle(t("Tarayıcının proxy'sini kullan", "Use the browser's proxy"), null, cfg.use_browser_proxy, setting("use_browser_proxy")),
         h("h2", {}, t("Başka bir bilgisayardaki Akış", "Akış on another computer")),
         remote.paired
           ? [

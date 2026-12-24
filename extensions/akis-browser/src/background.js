@@ -27,7 +27,9 @@ import {
   videoTarget,
 } from "./shared.js";
 
-const api = typeof browser !== "undefined" ? browser : chrome;
+// `chrome` her üç tarayıcıda da hem geri çağrım hem söz (promise) kabul eder; Firefox'un `browser`
+// nesnesi geri çağrımı reddeder.
+const api = globalThis.chrome ?? browser;
 const EXT_VERSION = api.runtime.getManifest().version;
 const ALL_SITES = ["http://*/*", "https://*/*"];
 const CONFIG_TTL = 45_000;
@@ -42,7 +44,7 @@ const BROWSER_ID = (() => {
   if (ua.includes("opr/")) return "opera";
   if (ua.includes("vivaldi")) return "vivaldi";
   if (ua.includes("firefox")) return "firefox";
-  if (ua.includes("safari") && !ua.includes("chrome")) return "safari";
+  if (/^(safari-web|webkit)-extension:/.test(api.runtime.getURL("")) || (ua.includes("safari") && !ua.includes("chrome"))) return "safari";
   return "chrome";
 })();
 const HELLO = { browser: BROWSER_ID, ext_version: EXT_VERSION };
@@ -150,7 +152,7 @@ async function cookiesFor(url, incognito) {
   try {
     const stores = await api.cookies.getAllCookieStores();
     // Gizli sekmenin deposu olağan depodan ayrıdır; bulunamazsa olağan çerezler gizliye karışmasın.
-    const storeId = incognito ? stores.find((s) => s.id === "1" || s.id === "firefox-private")?.id : undefined;
+    const storeId = incognito ? stores.find((s) => s.incognito || s.id === "1" || s.id === "firefox-private")?.id : undefined;
     if (incognito && !storeId) return null;
     const pairs = new Map();
     for (const extra of [{}, { partitionKey: {} }]) {
@@ -251,7 +253,20 @@ async function takeOver(item) {
 
 async function dropFromBrowser(id) {
   await api.downloads.cancel(id).catch(() => {});
+  // Firefox indirmeyi bekletmez: küçük dosya karar verilene kadar bitmiş olabilir.
+  await api.downloads.removeFile(id).catch(() => {});
   await api.downloads.erase({ id }).catch(() => {});
+}
+
+/** Firefox boyu ve adı ilk yanıttan sonra bildirir; ikisi de yakalama kararına girer. */
+async function settled(item) {
+  for (let i = 0; i < 15 && !(item.totalBytes > 0) && item.state === "in_progress"; i++) {
+    await sleep(100);
+    const [now] = await api.downloads.search({ id: item.id }).catch(() => []);
+    if (!now) return null; // Kullanıcı iptal etti.
+    item = now;
+  }
+  return item.state === "interrupted" ? null : item;
 }
 
 async function guarded(item) {
@@ -281,8 +296,10 @@ if (api.downloads?.onDeterminingFilename) {
     return true;
   });
 } else {
-  api.downloads?.onCreated?.addListener((item) => {
-    void guarded(item).then((taken) => taken && dropFromBrowser(item.id));
+  api.downloads?.onCreated?.addListener((created) => {
+    void settled(created).then(async (item) => {
+      if (item && (await guarded(item))) await dropFromBrowser(item.id);
+    });
   });
 }
 
@@ -456,7 +473,13 @@ const HANDLERS = {
   async get_config({ url }) {
     const config = await getConfig();
     const rules = [...config.video_site_rules];
-    return { ok: true, config, button_off: Boolean(url && rules.some((r) => matchesPattern(r, url))) };
+    return { ok: true, config, button_off: Boolean(url && rules.some((r) => matchesPattern(r, url))), click_capture: !api.downloads };
+  },
+  /** Safari: sayfada tıklanan dosya bağlantısı. `taken` değilse sayfa bağlantıyı kendisi açar. */
+  async click_download({ url, filename }, sender) {
+    if (api.downloads) return { ok: true, taken: false };
+    const item = { url, finalUrl: url, filename, totalBytes: -1, referrer: sender.tab?.url || null, incognito: Boolean(sender.tab?.incognito) };
+    return { ok: true, taken: await guarded(item) };
   },
   async status() {
     const [remote, session] = await Promise.all([getRemote(), api.storage.session.get("logs").catch(() => ({}))]);
@@ -542,7 +565,7 @@ const HANDLERS = {
   },
 };
 /** Web sayfasına yerleşen betiğin isteyebildikleri; ayar ve silme işleri yalnızca panelden gelir. */
-const FROM_PAGE = new Set(["alt_bypass", "get_config", "add_url", "video_page", "video_target", "video_info", "video_open", "video_get"]);
+const FROM_PAGE = new Set(["alt_bypass", "get_config", "click_download", "add_url", "video_page", "video_target", "video_info", "video_open", "video_get"]);
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const run = Object.hasOwn(HANDLERS, msg?.type) ? HANDLERS[msg.type] : null;

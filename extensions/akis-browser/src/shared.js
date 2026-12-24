@@ -246,10 +246,12 @@ export function isSegment(url, mime = "") {
  */
 export function handoffVerdict(state, expectedSize = -1) {
   if (!state) return "bad";
-  if (state.status === "failed") return "bad";
+  if (state.status === "failed" || state.page) return "bad";
   if (expectedSize > 0 && state.size > 0 && state.size !== expectedSize) return "bad";
   if (state.status === "done" || state.status === "queued") return "ok";
-  return state.status === "running" && state.downloaded > 0 ? "ok" : "wait";
+  // Tarayıcı boyu söylemediyse küçük bir yanıt oturum sayfası olabilir; bitince belli olur.
+  const enough = expectedSize > 0 ? 1 : 256 * 1024;
+  return state.status === "running" && state.downloaded >= enough ? "ok" : "wait";
 }
 
 /** L06: Akış/medya türünü uzantı, MIME veya ilk birkaç KB içerikten (HLS/DASH) tanır. */

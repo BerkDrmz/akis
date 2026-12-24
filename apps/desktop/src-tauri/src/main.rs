@@ -610,7 +610,7 @@ fn main() {
     portable::prepare();
     // WebView kurulmadan, başka iş parçacığı yokken (Linux'ta ortam değişkenleri) (P08).
     render::prepare();
-    let cmd = match switches::parse(std::env::args().skip(1)) {
+    let mut cmd = match switches::parse(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("akis-desktop: {e}");
@@ -622,6 +622,10 @@ fn main() {
         let r = switches::self_check();
         println!("{}", r.line);
         std::process::exit(r.code);
+    }
+    // Safari uzantısının sessiz açma isteği; açık bir komut varsa o geçerlidir.
+    if extension::take_quiet_launch() && cmd.is_empty() {
+        cmd.startup = true;
     }
     tauri::Builder::default()
         // Akış zaten çalışıyorsa komut ona gider; bu süreç hemen kapanır.

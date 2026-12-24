@@ -1,19 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Akış",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Tarayıcıdaki indirmeleri ve videoları Akış indirme yöneticisine gönderir.",
   "permissions": [
     "activeTab",
     "contextMenus",
-    "downloads",
     "nativeMessaging",
     "scripting",
     "storage"
   ],
   "optional_permissions": [
-    "cookies",
-    "webRequest"
+    "cookies"
   ],
   "optional_host_permissions": [
     "http://*/*",
@@ -34,5 +32,10 @@
   "icons": {
     "32": "icons/icon-32.png",
     "128": "icons/icon-128.png"
+  },
+  "browser_specific_settings": {
+    "safari": {
+      "strict_min_version": "17.0"
+    }
   }
 }

@@ -87,6 +87,87 @@ pub fn refresh_unpacked() {
     }
 }
 
+/// Safari uzantısının kimliği (`extensions/akis-browser/safari/Info.plist`).
+#[cfg(target_os = "macos")]
+const SAFARI_ID: &str = "local.akis.downloads.safari";
+
+/// Safari uzantısı Akış.app'in içinde mi? Paketlenmemiş geliştirme derlemesinde yoktur.
+pub fn safari_bundled() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::current_exe().is_ok_and(|exe| {
+            exe.parent()
+                .and_then(Path::parent)
+                .is_some_and(|c| c.join("PlugIns/AkisSafari.appex").is_dir())
+        })
+}
+
+fn safari_mark() -> Option<PathBuf> {
+    Some(crate::crash::data_dir()?.join("uzanti").join("safari"))
+}
+
+/// Kullanıcı Safari'yi bağlamak istedi ya da uzantı oradan zaten ses verdi.
+pub fn safari_wanted() -> bool {
+    linked("safari").is_some() || safari_mark().is_some_and(|f| f.is_file())
+}
+
+pub fn want_safari(on: bool) -> Result<(), String> {
+    let f = safari_mark().ok_or("Veri klasörü bulunamadı")?;
+    if on {
+        std::fs::create_dir_all(f.parent().unwrap_or(&f))
+            .and_then(|()| std::fs::write(&f, b""))
+            .map_err(|e| e.to_string())
+    } else {
+        match std::fs::remove_file(&f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Safari → Ayarlar → Uzantılar'ı Akış seçili olarak açar; bulamazsa yalnızca Safari açılır.
+/// Ana iş parçacığında çağrılmalı.
+#[cfg(target_os = "macos")]
+pub fn open_safari_settings() {
+    use objc2::runtime::AnyClass;
+    use objc2_foundation::{NSError, NSString};
+
+    #[link(name = "SafariServices", kind = "framework")]
+    unsafe extern "C" {}
+
+    let open = || {
+        let _ = std::process::Command::new("open")
+            .args(["-a", "Safari"])
+            .spawn();
+    };
+    let Some(cls) = AnyClass::get(c"SFSafariApplication") else {
+        return open();
+    };
+    let done = block2::RcBlock::new(move |err: *mut NSError| {
+        // SAFETY: SafariServices ya `nil` ya da geçerli bir NSError verir.
+        if let Some(e) = unsafe { err.as_ref() } {
+            log::warn!(target: "akis", "Safari uzantı ayarları açılamadı: {}", e.localizedDescription());
+            open();
+        }
+    });
+    let id = NSString::from_str(SAFARI_ID);
+    // SAFETY: belgelenmiş sınıf yöntemi; blok çağrı bitene kadar çerçevece tutulur.
+    let () = unsafe {
+        objc2::msg_send![cls, showPreferencesForExtensionWithIdentifier: &*id, completionHandler: &*done]
+    };
+}
+
+/// Safari uzantısı Akış'ı komut satırı seçeneği veremeden açar; "penceresiz" isteğini bu işaret
+/// dosyasıyla bildirir (`SafariWebExtensionHandler.swift`). Bir kez okunur, bayatsa yok sayılır.
+pub fn take_quiet_launch() -> bool {
+    let Some(f) = crate::crash::data_dir().map(|d| d.join("sessiz-acilis")) else {
+        return false;
+    };
+    let fresh = std::fs::metadata(&f)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 30));
+    std::fs::remove_file(&f).is_ok() && fresh
+}
+
 /// Uzantısı en az bir kez ses vermiş tarayıcılar ve sürümleri. Diskte durur: Akış yeniden açılınca
 /// bağlı bir tarayıcı "bağlı değil" görünmesin.
 struct Links {

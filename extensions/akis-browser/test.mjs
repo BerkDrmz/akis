@@ -31,10 +31,17 @@ test("manifestler en az izni ister (§10) ve bütün siteleri baştan istemez", 
   for (const target of ["chromium", "firefox", "safari"]) {
     const m = JSON.parse(read("dist", target, "manifest.json"));
     assert.equal(m.manifest_version, 3);
-    assert.deepEqual([...m.permissions].sort(), ["activeTab", "contextMenus", "downloads", "nativeMessaging", "scripting", "storage"], target);
+    // Safari `downloads` ve `webRequest` tanımaz; dosya bağlantıları tıklanınca yakalanır.
+    const safari = target === "safari";
+    assert.deepEqual(
+      [...m.permissions].sort(),
+      ["activeTab", "contextMenus", ...(safari ? [] : ["downloads"]), "nativeMessaging", "scripting", "storage"],
+      target,
+    );
     assert.equal(m.host_permissions, undefined);
     assert.equal(m.content_scripts, undefined);
-    assert.ok(m.optional_permissions.includes("cookies") && m.optional_permissions.includes("webRequest"));
+    assert.ok(m.optional_permissions.includes("cookies"));
+    assert.equal(m.optional_permissions.includes("webRequest"), !safari);
     assert.ok(m.optional_host_permissions.includes("https://*/*"));
     for (const f of [...Object.values(m.icons), m.action.default_popup]) assert.ok(fs.existsSync(path.join(ROOT, "dist", target, f)), f);
   }
@@ -79,10 +86,15 @@ test("L02 yakalama koşulları: tür, boyut, duraklatma, alt alan adı, yönlend
 test("tarayıcı kendi kopyasını ancak Akış gerçekten indirirken bırakır", () => {
   assert.equal(handoffVerdict({ status: "running", downloaded: 0, size: null }), "wait");
   assert.equal(handoffVerdict({ status: "running", downloaded: 10, size: 100 }, 100), "ok");
+  // Boy bilinmiyorken ilk baytlar bir şey kanıtlamaz.
+  assert.equal(handoffVerdict({ status: "running", downloaded: 10, size: null }), "wait");
+  assert.equal(handoffVerdict({ status: "running", downloaded: 300_000, size: null }), "ok");
   assert.equal(handoffVerdict({ status: "failed", downloaded: 0, size: null }, 100), "bad");
   // Oturum sayfası dosyanın yerine geldi: boy tutmuyor.
   assert.equal(handoffVerdict({ status: "done", downloaded: 7, size: 7 }, 100), "bad");
   assert.equal(handoffVerdict({ status: "done", downloaded: 7, size: 7 }, -1), "ok");
+  // Boy bilinmiyor ama dosya yerine web sayfası inmiş.
+  assert.equal(handoffVerdict({ status: "done", downloaded: 7, size: 7, page: true }, -1), "bad");
   assert.equal(handoffVerdict(null), "bad");
 });
 

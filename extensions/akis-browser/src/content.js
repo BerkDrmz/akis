@@ -6,7 +6,7 @@
   if (window.__akisContentLoaded) return;
   window.__akisContentLoaded = true;
 
-  const api = typeof browser !== "undefined" ? browser : chrome;
+  const api = globalThis.chrome ?? browser;
   const tr = (navigator.language || "").toLowerCase().startsWith("tr");
   const t = (a, b) => (tr ? a : b);
   /** Uzantı güncellenince eski betik köksüz kalır; o zaman sessizce çekilir. */
@@ -265,7 +265,7 @@
       else if (r.ok) fill(r.data);
       else {
         fill({});
-        menu.append(note(t("Kaliteler alınamadı; yine de deneyebilirsin.", "Could not get qualities; you can still try.")));
+        menu.append(note(t("Kaliteler alınamadı; yine de deneyebilirsiniz.", "Could not get qualities; you can still try.")));
       }
       placeMenu();
     });
@@ -310,8 +310,43 @@
   };
   const follow = () => mounted.forEach((place) => place());
 
+  /** Tıklanan bağlantı bir dosyaysa adı, değilse `null`. Karar beklemeden verilmeli. */
+  function clickedFile(a) {
+    if (!/^https?:$/.test(a.protocol)) return null;
+    let name = a.pathname.split("/").pop();
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      // Bozuk kaçış dizisi: ad olduğu gibi kalır.
+    }
+    if (a.hasAttribute("download")) return a.download.split(/[\\/]/).pop() || name || null;
+    const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1];
+    return ext && (cfg.extensions || []).includes(ext.toLowerCase()) ? name : null;
+  }
+  /**
+   * Safari indirmeleri uzantılara bildirmez; dosya bağlantısı tıklandığı anda alınır. Akış alamazsa
+   * aynı tıklama sayfada yinelenir ve dosya Safari'de iner.
+   */
+  function catchClick(e) {
+    if (!e.isTrusted || e.defaultPrevented || e.button || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.href);
+    const filename = a && clickedFile(a);
+    if (!filename) return;
+    e.preventDefault();
+    void ask({ type: "click_download", url: a.href, filename }).then((r) => {
+      if (r.taken) return;
+      const target = a.getAttribute("target");
+      // Bekledikten sonra açılan yeni sekme engellenir; dosya aynı sekmeden iner.
+      a.target = "_self";
+      a.click();
+      if (target === null) a.removeAttribute("target");
+      else a.target = target;
+    });
+  }
+
   void ask({ type: "get_config", url: location.href }).then((r) => {
     if (r?.config) cfg = { ...cfg, ...r.config, button_off: Boolean(r.button_off) };
+    if (r?.click_capture) addEventListener("click", catchClick);
     void refresh();
     new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true });
     for (const ev of ["play", "loadedmetadata"]) document.addEventListener(ev, later, true);

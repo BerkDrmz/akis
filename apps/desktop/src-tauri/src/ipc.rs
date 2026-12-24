@@ -6,6 +6,7 @@
 //! - Çerçeve biçimi: 4 bayt little-endian uzunluk + UTF-8 JSON (en çok 1,5 MiB).
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -66,10 +67,42 @@ pub fn rejected_trial(rec: &Record) -> bool {
         at.elapsed() < TRIAL
             && match rec.status {
                 Status::Failed => true,
-                Status::Done => size > 0 && rec.size.is_some_and(|s| s != size),
+                Status::Done => {
+                    (size > 0 && rec.size.is_some_and(|s| s != size)) || page_instead_of_file(rec)
+                }
                 _ => false,
             }
     })
+}
+
+/// Dosya beklenirken web sayfası inmiş (ör. `rapor.zip` adıyla oturum açma sayfası). Tarayıcının
+/// boyu bildirmediği indirmelerde yanlış dosyayı ele veren tek iz budur.
+fn page_instead_of_file(rec: &Record) -> bool {
+    rec.status == Status::Done && rec.path.as_deref().is_some_and(is_page_under_file_name)
+}
+
+/// Uzantısı dosya türü söyleyen ama içi HTML olan dosya.
+fn is_page_under_file_name(path: &std::path::Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    // Uzantısız ya da metin türündeki dosya sahiden HTML içerebilir.
+    if [
+        "", "html", "htm", "xhtml", "mhtml", "php", "asp", "aspx", "jsp", "txt", "md", "svg", "xml",
+    ]
+    .iter()
+    .any(|e| ext.eq_ignore_ascii_case(e))
+    {
+        return false;
+    }
+    let mut head = Vec::new();
+    if std::fs::File::open(path)
+        .and_then(|f| f.take(512).read_to_end(&mut head))
+        .is_err()
+    {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+    let head = head.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    head.starts_with("<!doctype html") || head.starts_with("<html")
 }
 
 /// Aynı bağlantıya yeniden tıklayan kullanıcı dosyayı istiyordur; tarayıcıda soracak pencere yok.
@@ -680,6 +713,7 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                 "downloaded": r.downloaded,
                 "size": r.size,
                 "error": r.error,
+                "page": page_instead_of_file(&r),
             })),
             Err(e) => IpcResponse::err(e, false),
         },
@@ -983,6 +1017,25 @@ fn handle_action(app: &AppHandle, mgr: &Mgr, kind: &str, id: Option<DownloadId>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_page_saved_as_a_file_is_recognised() {
+        let dir = std::env::temp_dir().join(format!("akis-sayfa-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let check = |name: &str, body: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            is_page_under_file_name(&p)
+        };
+        assert!(check("giris.zip", b"<!DOCTYPE html><title>Giris</title>"));
+        assert!(check("rapor.PDF", b"\n  <html><body>Oturum</body></html>"));
+        assert!(!check("dosya.zip", b"PK\x03\x04 <html>"));
+        assert!(!check("sayfa.html", b"<!doctype html>"));
+        assert!(!check("uzantisiz", b"<html></html>"));
+        assert!(!check("bos.zip", b""));
+        assert!(!is_page_under_file_name(&dir.join("yok.zip")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn batch_buffer_reassembles_multi_chunk_lists() {
