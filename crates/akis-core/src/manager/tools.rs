@@ -587,6 +587,8 @@ const FETCH_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 /// kaynağı tek bağlantıya çok yavaş veriyor.
 const PART: u64 = 2 * 1024 * 1024;
 const PARTS_AT_ONCE: usize = 6;
+/// Bu kadar susan parça bırakılır, başka bağlantıdan yeniden istenir.
+const PART_STALL: std::time::Duration = std::time::Duration::from_secs(10);
 /// Kendiliğinden güncelleme en çok günde bir denetler.
 const AUTO_UPDATE_EVERY_SECS: i64 = 24 * 60 * 60;
 const AUTO_UPDATE_KEY: &str = "helper_tools_last_auto_update";
@@ -941,12 +943,16 @@ pub(super) async fn fetch_limited(
     url: url::Url,
     limit: usize,
 ) -> Result<Vec<u8>, String> {
-    let resp = send(client.get(url.clone()), &url).await?;
-    read_body(resp, &url, limit, &|_, _| ()).await
+    let resp = send(client.get(url.clone()), &url, FETCH_STALL).await?;
+    read_body(resp, &url, limit, FETCH_STALL, &|_, _| ()).await
 }
 
-async fn send(req: reqwest::RequestBuilder, url: &url::Url) -> Result<reqwest::Response, String> {
-    tokio::time::timeout(FETCH_STALL, req.send())
+async fn send(
+    req: reqwest::RequestBuilder,
+    url: &url::Url,
+    stall: std::time::Duration,
+) -> Result<reqwest::Response, String> {
+    tokio::time::timeout(stall, req.send())
         .await
         .map_err(|_| format!("{url}: yanıt gelmedi"))?
         .map_err(|e| format!("{url}: {e}"))
@@ -954,17 +960,26 @@ async fn send(req: reqwest::RequestBuilder, url: &url::Url) -> Result<reqwest::R
 
 /// Dosyayı parça parça alır; sunucu parça vermiyorsa ya da parçalar sürekli kopuyorsa tek
 /// bağlantıyla baştan. Bütünlüğü çağıran SHA-256 ile denetler.
+///
+/// Her istemcinin kendi bağlantısı vardır (HTTP/2 bir istemcinin isteklerini tek bağlantıda
+/// toplar): donan bağlantı yalnızca kendi parçasını etkiler.
 async fn fetch_file(
-    client: &reqwest::Client,
+    clients: &[reqwest::Client],
     url: url::Url,
     limit: usize,
     kind: ToolKind,
 ) -> Result<Vec<u8>, String> {
+    let client = &clients[0];
     let note = |done, total| note_install(kind, done, total);
-    let first = send(client.get(url.clone()).header("Range", "bytes=0-0"), &url).await?;
+    let first = send(
+        client.get(url.clone()).header("Range", "bytes=0-0"),
+        &url,
+        FETCH_STALL,
+    )
+    .await?;
     let total = match first.status().as_u16() {
         206 => range_total(&first),
-        _ => return read_body(first, &url, limit, &note).await,
+        _ => return read_body(first, &url, limit, FETCH_STALL, &note).await,
     };
     // Yönlendirme bir kez izlenir; parçalar son adresten istenir.
     let at = first.url().clone();
@@ -973,13 +988,13 @@ async fn fetch_file(
         if total > limit as u64 {
             return Err(format!("{url}: dosya beklenenden büyük"));
         }
-        match fetch_parts(client, &at, total, kind).await {
+        match fetch_parts(clients, &at, total, kind).await {
             Ok(body) => return Ok(body),
             Err(e) => log::warn!("parçalı indirme olmadı, tek bağlantıyla deneniyor: {e}"),
         }
     }
-    let resp = send(client.get(url.clone()), &url).await?;
-    read_body(resp, &url, limit, &note).await
+    let resp = send(client.get(url.clone()), &url, FETCH_STALL).await?;
+    read_body(resp, &url, limit, FETCH_STALL, &note).await
 }
 
 /// `Content-Range: bytes 0-0/<toplam>`.
@@ -989,7 +1004,7 @@ fn range_total(r: &reqwest::Response) -> Option<u64> {
 }
 
 async fn fetch_parts(
-    client: &reqwest::Client,
+    clients: &[reqwest::Client],
     url: &url::Url,
     total: u64,
     kind: ToolKind,
@@ -998,18 +1013,19 @@ async fn fetch_parts(
     note_install(kind, 0, Some(total));
     let jobs: Vec<_> = (0..total.div_ceil(PART))
         .map(|i| {
-            let (client, url, done) = (client.clone(), url.clone(), done.clone());
+            let (clients, url, done) = (clients.to_vec(), url.clone(), done.clone());
             let (from, to) = (i * PART, ((i + 1) * PART).min(total) - 1);
             async move {
                 let mut last = String::new();
-                for attempt in 0..3u32 {
+                for attempt in 0..5u32 {
+                    let client = &clients[(i as usize + attempt as usize) % clients.len()];
                     tokio::time::sleep(std::time::Duration::from_millis(400) * attempt).await;
                     let before = AtomicU64::new(0);
                     let got = |n: u64| {
                         before.fetch_add(n, Ordering::Relaxed);
                         note_install(kind, done.fetch_add(n, Ordering::Relaxed) + n, Some(total));
                     };
-                    match fetch_part(&client, &url, from, to, &got).await {
+                    match fetch_part(client, &url, from, to, &got).await {
                         Ok(b) => return Ok(b),
                         Err(e) => last = e,
                     }
@@ -1037,7 +1053,7 @@ async fn fetch_part(
     let req = client
         .get(url.clone())
         .header("Range", format!("bytes={from}-{to}"));
-    let resp = send(req, url).await?;
+    let resp = send(req, url, PART_STALL).await?;
     let starts = resp
         .headers()
         .get("content-range")
@@ -1048,7 +1064,7 @@ async fn fetch_part(
     }
     let want = (to - from + 1) as usize;
     let seen = AtomicU64::new(0);
-    let body = read_body(resp, url, want, &|n, _| {
+    let body = read_body(resp, url, want, PART_STALL, &|n, _| {
         got(n - seen.swap(n, Ordering::Relaxed));
     })
     .await?;
@@ -1063,6 +1079,7 @@ async fn read_body(
     mut resp: reqwest::Response,
     shown: &url::Url,
     limit: usize,
+    stall: std::time::Duration,
     note: &(dyn Fn(u64, Option<u64>) + Sync),
 ) -> Result<Vec<u8>, String> {
     let total = resp.content_length();
@@ -1074,7 +1091,7 @@ async fn read_body(
     }
     let mut out = Vec::new();
     loop {
-        let chunk = tokio::time::timeout(FETCH_STALL, resp.chunk())
+        let chunk = tokio::time::timeout(stall, resp.chunk())
             .await
             .map_err(|_| format!("{shown}: indirme durdu"))?
             .map_err(|e| format!("{shown}: {e}"))?;
@@ -1177,7 +1194,10 @@ impl Manager {
             });
         }
 
-        let body = fetch_file(&client, file_url, BINARY_LIMIT, kind)
+        let clients = (0..PARTS_AT_ONCE)
+            .map(|_| self.network().client_with(plain, &[], None))
+            .collect::<Result<Vec<_>, _>>()?;
+        let body = fetch_file(&clients, file_url, BINARY_LIMIT, kind)
             .await
             .map_err(refused)?;
         verify_sha256_bytes(&body, &expected).map_err(refused)?;

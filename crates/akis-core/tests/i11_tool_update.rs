@@ -65,6 +65,21 @@ async fn serve(routes: Routes) -> (String, Hits) {
                         }
                         first
                     };
+                    // İkinci büyük parça ilk seferde donar: beklenmeden başka bağlantıdan istenir.
+                    if path.contains("kopuk") && f == 2 * 1024 * 1024 {
+                        let first = {
+                            let mut h = seen.lock().unwrap();
+                            let first = !h.iter().any(|x| x == "dondu");
+                            if first {
+                                h.push("dondu".into());
+                            }
+                            first
+                        };
+                        if first {
+                            tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+                            return;
+                        }
+                    }
                     let end = if cut { t / 2 } else { t };
                     let mut out = format!(
                         "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {f}-{t}/{}\r\nConnection: close\r\n\r\n",
@@ -575,9 +590,9 @@ async fn big_tool_is_fetched_in_parts_once_and_reports_progress() {
         fs::read(m.tools_managed_dir().join("ffprobe")).unwrap(),
         tool
     );
-    // Boyut sorusu + 5 parça + kopan parçanın yinelenmesi.
+    // Boyut sorusu + 5 parça + kopan ve donan parçaların yinelenmesi.
     let asked = hits.lock().unwrap().iter().filter(|p| *p == path).count();
-    assert_eq!(asked, 7);
+    assert_eq!(asked, 8);
     let best = tokio::time::timeout(std::time::Duration::from_secs(5), watch)
         .await
         .unwrap()
