@@ -345,6 +345,8 @@ async fn extensionless_link_gets_extension_from_server_type() {
     let a = finished(&m, lab.url("images?q=1")).await;
     let b = finished(&m, lab.url("images?q=2")).await;
     assert_eq!(a.name.as_deref(), Some("images.jpg"));
+    // Uzantı belli olunca Genel'den Resimler'e geçer.
+    assert_eq!(a.category.as_deref(), Some("images"));
     assert_eq!(b.name.as_deref(), Some("images (1).jpg"));
     assert!(dir.join("images.jpg").is_file() && dir.join("images (1).jpg").is_file());
 
