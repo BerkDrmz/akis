@@ -6,6 +6,8 @@
 //! ve "internetten geldi" işareti öbür indirmelerle aynıdır.
 //!
 //! - Resimler galerinin kendi klasörüne iner; durdurunca inenler kalır.
+//! - Site "çok sık istiyorsun" derse (429, 503) verdiği süre kadar beklenir, kalan resimler tek tek
+//!   alınır.
 //! - Hangi resimlerin alındığı galeri adresiyle saklanır: sürdürünce ya da aynı galeri yeniden
 //!   eklenince yalnızca yenileri iner. Klasör silinmişse baştan alınır.
 
@@ -43,6 +45,12 @@ const TICK: Duration = Duration::from_millis(250);
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// Hiçbiri inmeden bu kadar resim üst üste başarısızsa durulur; site boşuna zorlanmaz.
 const GIVE_UP_AFTER: usize = 8;
+/// Site süre vermeden "çok sık istiyorsun" derse ilk bekleme; üst üste oldukça iki katına çıkar.
+const REST: Duration = Duration::from_secs(30);
+/// Site bundan uzun beklemek isterse iş durur.
+const MAX_REST: Duration = Duration::from_secs(30 * 60);
+/// Arada hiç resim inmeden bu kadar kez beklendiyse durulur.
+const MAX_RESTS: u32 = 3;
 const NO_TOOL: &str =
     "gallery-dl kurulu değil. Resim galerisi ekranında Kur'a basınca Akış indirir.";
 
@@ -268,9 +276,18 @@ impl Manager {
             "output.jsonl=true",
             "-o",
             "output.private=true",
+            // Ulaşılamayan sitede dakikalarca "Hazırlanıyor" yazmasın (varsayılan 5 kez 30 sn).
             "--http-timeout",
-            "30",
+            "20",
+            "--retries",
+            "2",
         ]);
+        // Önbelleği ev klasörüne değil Akış'ın araç klasörüne yazılır.
+        let cache = self.tools_managed_dir();
+        if fs::create_dir_all(&cache).is_ok() {
+            cmd.arg("--cache-file")
+                .arg(cache.join("gallery-dl-onbellek.sqlite3"));
+        }
         if let Some(n) = job.spec.max_files {
             cmd.arg("--range").arg(format!("1-{n}"));
         }
@@ -326,6 +343,7 @@ impl Manager {
         }
         let mut opts = self.options_for(&img.url, dir.to_path_buf(), &settings);
         opts.name = Some(name.to_string());
+        opts.max_server_wait = Duration::ZERO;
         opts.limiter = job.limiter.clone();
         opts
     }
@@ -398,19 +416,24 @@ impl Manager {
         let mut first_failure: Option<String> = None;
         let mut site_error: Option<(String, String)> = None;
         let mut saved = Instant::now();
+        let mut pace = Pace::default();
         let mut tick = tokio::time::interval(TICK);
 
         loop {
             let halted = cancel.load(Ordering::Relaxed) || fatal.is_some();
             while !halted
-                && running.len() < GALLERY_CONCURRENCY
+                && running.len() < pace.parallel()
+                && !pace.resting()
                 && let (Some((img, name, id)), Some(dir)) = (queue.pop_front(), folder.as_deref())
             {
                 let opts = self.image_options(job, &img, dir, &name);
                 let (tx, rx) = watch::channel(Progress::default());
                 live.insert(id.clone(), rx);
                 let cancel = cancel.clone();
-                running.push(async move { (id, download::run(opts, Some(tx), cancel).await) });
+                running.push(async move {
+                    let r = download::run(opts, Some(tx), cancel).await;
+                    ((img, name, id), r)
+                });
             }
             if running.is_empty() && (halted || (!listing && queue.is_empty())) {
                 break;
@@ -460,12 +483,13 @@ impl Manager {
                     }
                     None => listing = false,
                 },
-                Some((id, r)) = running.next(), if !running.is_empty() => {
+                Some(((img, name, id), r)) = running.next(), if !running.is_empty() => {
                     live.remove(&id);
                     match r {
                         Ok(o) => {
                             t.new_files += 1;
                             t.bytes += o.size;
+                            pace.rests = 0;
                             memory.seen.push(id);
                             if saved.elapsed() >= SAVE_EVERY {
                                 self.remember(job, &key, &memory);
@@ -475,6 +499,9 @@ impl Manager {
                         Err(DownloadError::Paused) => {}
                         // Resim silinmiş: yeniden denemek sonucu değiştirmez.
                         Err(DownloadError::Status(404 | 410)) => t.gone += 1,
+                        Err(DownloadError::RateLimited { wait, .. }) if pace.rest(wait) => {
+                            queue.push_front((img, name, id));
+                        }
                         Err(e @ (DownloadError::Io(_) | DownloadError::RateLimited { .. })) => {
                             fatal = fatal.or(Some(e));
                         }
@@ -497,7 +524,12 @@ impl Manager {
                         progress(Stage::Preparing, 0, None, None, None)
                     } else {
                         let done = t.bytes + now;
-                        progress(Stage::Downloading, done, t.estimate(listing, done), name, Some((t.done(), t.total)))
+                        let stage = if running.is_empty() && pace.resting() {
+                            Stage::Waiting
+                        } else {
+                            Stage::Downloading
+                        };
+                        progress(stage, done, t.estimate(listing, done), name, Some((t.done(), t.total)))
                     };
                     p.bytes_per_sec = t.speed(p.downloaded);
                     p.connections = conns;
@@ -534,15 +566,16 @@ impl Manager {
             Ok(r) if !complete && (t.total == 0 || (!r.ok && site_error.is_none())) => {
                 let (kind, message) =
                     site_error.unwrap_or_else(|| (String::new(), last_error(&r.stderr)));
-                return Err(classify(&kind, &message));
+                return Err(classify(&kind, &real_cause(&kind, message, &r.stderr)));
             }
-            _ => {
+            r => {
                 // Bir albüm silinmişse kalanlar tamdır; başka hatada liste yarım kalmıştır.
                 if let Some((kind, message)) = site_error
                     && !complete
                     && kind != "NotFoundError"
                 {
-                    return Err(classify(&kind, &message));
+                    let stderr = r.map(|r| r.stderr).unwrap_or_default();
+                    return Err(classify(&kind, &real_cause(&kind, message, &stderr)));
                 }
             }
         }
@@ -582,6 +615,42 @@ impl Manager {
         if !job.settings.private {
             let _ = self.store.set_setting(key, memory);
         }
+    }
+}
+
+/// Sitenin kaldırdığı hız: "çok sık istiyorsun" yanıtından sonra beklenir ve tek tek sürülür.
+#[derive(Default)]
+struct Pace {
+    until: Option<Instant>,
+    slow: bool,
+    /// Arada resim inmeden kaç kez beklendi.
+    rests: u32,
+}
+
+impl Pace {
+    fn parallel(&self) -> usize {
+        if self.slow { 1 } else { GALLERY_CONCURRENCY }
+    }
+
+    fn resting(&self) -> bool {
+        self.until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// Beklemeye alır; `false`: artık beklemeye değmez.
+    fn rest(&mut self, wait: Option<Duration>) -> bool {
+        // Aynı anda inen resimlerin hepsi reddedilir; tek bekleme sayılır.
+        let again = self.resting();
+        if !again {
+            self.rests += 1;
+        }
+        let wait = wait.unwrap_or(REST * (1 << self.rests.min(5).saturating_sub(1)));
+        if wait > MAX_REST || self.rests > MAX_RESTS {
+            return false;
+        }
+        self.slow = true;
+        let until = Instant::now() + wait.max(Duration::from_secs(1));
+        self.until = Some(self.until.map_or(until, |t| t.max(until)));
+        true
     }
 }
 
@@ -670,6 +739,26 @@ fn last_error(stderr: &str) -> String {
         .to_string()
 }
 
+/// Ağ hatasından sonra gallery-dl bazen kendi içinde de çöker ("'NoneType' object has no
+/// attribute …"); o ileti bir şey anlatmaz, asıl neden önceki uyarı satırındadır.
+fn real_cause(kind: &str, message: String, stderr: &str) -> String {
+    let internal = matches!(
+        kind,
+        "AttributeError" | "TypeError" | "KeyError" | "IndexError" | "ValueError"
+    );
+    stderr
+        .lines()
+        .filter(|_| internal)
+        .filter_map(|l| l.split_once("[warning]"))
+        .map(|(_, l)| l.trim())
+        .find(|l| {
+            ["SSLError", "Timeout", "ConnectionError"]
+                .iter()
+                .any(|x| l.contains(x))
+        })
+        .map_or(message, String::from)
+}
+
 /// gallery-dl'in hata türünü ve iletisini koda çevirir. Ham ileti "Ayrıntı" için sonda kalır.
 pub fn classify(kind: &str, message: &str) -> DownloadError {
     let low = message.to_ascii_lowercase();
@@ -697,6 +786,10 @@ pub fn classify(kind: &str, message: &str) -> DownloadError {
         "failed to resolve",
     ]) {
         (Code::Dns, "Site adı bulunamadı.")
+    } else if has(&["certificate_verify_failed", "certificate verify failed"]) {
+        (Code::Cert, "Sitenin kimliği doğrulanamadı.")
+    } else if has(&["timed out", "timeouterror"]) {
+        (Code::Timeout, "Site yanıt vermedi.")
     } else {
         (Code::GalleryFailed, "Site resimleri vermedi.")
     };
@@ -739,6 +832,19 @@ mod tests {
             Code::GalleryEmpty
         );
         assert_eq!(code("HttpError", "'403 Forbidden'"), Code::GalleryFailed);
+        assert_eq!(
+            code(
+                "HttpError",
+                "ConnectTimeoutError: Connection to x.test timed out."
+            ),
+            Code::Timeout
+        );
+        let e = "[pixiv][warning] No 'PHPSESSID' cookie set.\n\
+                 [pixiv][warning]  SSLError: CERTIFICATE_VERIFY_FAILED] certificate verify failed\n\
+                 [pixiv][warning] JSONDecodeError: Expecting value\n";
+        let m = real_cause("AttributeError", "'NoneType' object".into(), e);
+        assert_eq!(code("AttributeError", &m), Code::Cert);
+        assert_eq!(real_cause("HttpError", "403".into(), e), "403");
         assert_eq!(code("", ""), Code::GalleryEmpty);
         assert_eq!(
             last_error("[gallery-dl][info] a\n[gallery-dl][error] Unsupported URL 'x'\n"),

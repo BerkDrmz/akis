@@ -929,6 +929,12 @@ impl Store {
         Ok(())
     }
 
+    /// Boyut yeniden bilinmez olur: galeride önceki çalıştırmanın boyutu artık geçerli değildir.
+    pub fn forget_size(&self, id: DownloadId) -> Result<(), StoreError> {
+        self.with(|c| c.execute("UPDATE downloads SET size = NULL WHERE id = ?1", [id]))?;
+        Ok(())
+    }
+
     pub fn finish(
         &self,
         id: DownloadId,

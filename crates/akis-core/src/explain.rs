@@ -499,9 +499,9 @@ pub fn explain_in(code: Code, en: bool) -> Explanation {
                 "Sitenin kimliği doğrulanamadı"
             },
             if en {
-                "The server's certificate is not trusted. A corporate network or antivirus may be inspecting HTTPS traffic; rarely, someone may be intercepting the connection. Test the connection to see why."
+                "The server's certificate is not trusted. This also happens when your internet provider blocks the site, or when a corporate network or antivirus inspects HTTPS traffic; rarely, someone may be intercepting the connection. Test the connection to see why."
             } else {
-                "Sunucunun sertifikası güvenilir bulunmadı. Kurum ağı ya da antivirüs HTTPS trafiğini inceliyor olabilir; nadiren biri araya giriyordur. Bağlantıyı sınayıp nedenini görün."
+                "Sunucunun sertifikası güvenilir bulunmadı. İnternet sağlayıcınız siteyi engelliyorsa ya da kurum ağı veya antivirüs HTTPS trafiğini inceliyorsa da böyle olur; nadiren biri araya giriyordur. Bağlantıyı sınayıp nedenini görün."
             },
             &[Diagnose, Certificate],
         ),

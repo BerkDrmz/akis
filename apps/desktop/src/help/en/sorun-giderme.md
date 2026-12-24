@@ -35,7 +35,8 @@ When Akış crashes, hits an internal error, or doesn't respond for 8 seconds, i
 1. **If the site wants you to sign in** (Pixiv, Instagram, X and private albums), open **Gallery options** on the download and, under **More options**, choose the browser where you are signed in to that site. Cookies are read only while downloading and are never stored in Akış.
 2. **If no images were found**, check that the address is an album, profile or post page. If the page doesn't open in your browser either, the gallery was removed or made private.
 3. **If some images failed**, try again; images you already have are not downloaded again, only the missing ones are requested.
-4. **If the site used to work and no longer does**, update gallery-dl: press **Update all** on the **Tools** tab.
+4. **If it says "Giving the site a break"**, you don't need to do anything. The site said it was getting too many requests (Wikimedia Commons does this); Akış waits as long as the site asks, then continues by itself, one image at a time.
+5. **If the site used to work and no longer does**, update gallery-dl: press **Update all** on the **Tools** tab.
 
 [Tools](akis:tools)
 

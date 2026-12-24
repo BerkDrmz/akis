@@ -129,6 +129,8 @@ export function stageText(s: Stage): string {
   switch (s) {
     case "preparing":
       return t("Hazırlanıyor…", "Preparing…");
+    case "waiting":
+      return t("Site dinleniyor, kendiliğinden sürecek…", "Giving the site a break, continues by itself…");
     case "merging":
       return t("Birleştiriliyor…", "Joining…");
     case "converting":

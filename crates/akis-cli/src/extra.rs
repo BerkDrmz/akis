@@ -986,8 +986,18 @@ async fn cmd_gallery_get(a: &Args) -> i32 {
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let quiet = a.json;
     let last = std::sync::Mutex::new((0, 0));
+    let waiting = std::sync::atomic::AtomicBool::new(false);
     let show = |p: akis_core::download::Progress| {
-        let Some(items) = p.detail.and_then(|d| d.items) else {
+        let Some(d) = p.detail else {
+            return;
+        };
+        let resting = d.stage == Some(akis_core::download::Stage::Waiting);
+        if !quiet && resting && !waiting.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("\nsite dinleniyor, kendiliğinden sürecek");
+        } else if !resting {
+            waiting.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        let Some(items) = d.items else {
             return;
         };
         let mut last = last.lock().unwrap();

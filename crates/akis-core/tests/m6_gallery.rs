@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use akis_core::download::Stage;
 use akis_core::explain::Code;
 use akis_core::manager::gallery::GalleryStartRequest;
 use akis_core::manager::{Event, Manager, ManagerError};
@@ -35,6 +36,8 @@ struct Site {
     asked: Mutex<Vec<(String, String)>>,
     status: Mutex<HashMap<String, u16>>,
     slow: AtomicBool,
+    /// Bu kadar isteğe "çok sık istiyorsun" (429) denir.
+    limited: Mutex<usize>,
     now: AtomicUsize,
     peak: AtomicUsize,
 }
@@ -71,7 +74,14 @@ async fn serve(site: Arc<Site>) -> String {
                 tokio::time::sleep(Duration::from_millis(wait)).await;
                 site.now.fetch_sub(1, Ordering::SeqCst);
                 let body = format!("resim {path}");
+                let limited = {
+                    let mut left = site.limited.lock().unwrap();
+                    let hit = *left > 0;
+                    *left = left.saturating_sub(1);
+                    hit
+                };
                 let head = match status {
+                    _ if limited => "HTTP/1.1 429 Yavas\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
                     Some(c) => format!(
                         "HTTP/1.1 {c} Yok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     ),
@@ -227,9 +237,12 @@ async fn adding_the_same_gallery_again_fetches_only_new_pictures() {
     let mut l = e.album(1..=5);
     l[1] = l[1].replace("imza=1", "imza=yeni");
     e.lines(&l);
-    assert_eq!(e.m.add_gallery(&e.req(), None).unwrap().id, id);
+    let r = e.m.add_gallery(&e.req(), None).unwrap();
+    // Eski boyut kalırsa satır resimler inerken "%100" yazar.
+    assert_eq!((r.id, r.status, r.size), (id, Status::Running, None));
     let r = e.ended(id).await;
     assert_eq!(r.status, Status::Done);
+    assert!(r.size.is_some());
     assert_eq!(e.asked(), 5);
     assert_eq!(
         e.files("Kış - Yaz"),
@@ -331,6 +344,45 @@ async fn limit_same_names_and_non_files() {
             .unwrap()
             .contains("--range\n1-3\n")
     );
+}
+
+/// Wikimedia özgün boy resimlerde sık isteği 429 ile keser; iş beklemeli ve kendisi sürmeli.
+#[tokio::test(flavor = "multi_thread")]
+async fn rate_limited_site_is_given_a_rest_then_taken_one_by_one() {
+    let e = Env::new().await;
+    e.lines(&e.album(1..=6));
+    *e.site.limited.lock().unwrap() = 4;
+    let mut ev = e.m.subscribe();
+    let id = e.m.add_gallery(&e.req(), None).unwrap().id;
+    e.wait(id, |_| *e.site.limited.lock().unwrap() == 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    e.site.peak.store(0, Ordering::SeqCst);
+    let r = e.ended(id).await;
+    assert_eq!(r.status, Status::Done, "{r:?}");
+    assert_eq!(e.files("Kış - Yaz").len(), 6);
+    assert_eq!(e.site.peak.load(Ordering::SeqCst), 1, "yavaşlamadı");
+    let mut waited = false;
+    while let Ok(x) = ev.try_recv() {
+        if let Event::Progress {
+            detail: Some(d), ..
+        } = x
+        {
+            waited |= d.stage == Some(Stage::Waiting);
+        }
+    }
+    assert!(waited, "beklendiği ekranda görünmüyor");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn site_that_keeps_refusing_ends_with_a_clear_reason() {
+    let e = Env::new().await;
+    e.lines(&e.album(1..=3));
+    *e.site.limited.lock().unwrap() = 1000;
+    let id = e.m.add_gallery(&e.req(), None).unwrap().id;
+    let r = e
+        .wait(id, |r| r.error_code == Some(Code::RateLimited))
+        .await;
+    assert!(e.asked() <= 9, "site boşuna zorlandı: {} {r:?}", e.asked());
 }
 
 #[tokio::test(flavor = "multi_thread")]

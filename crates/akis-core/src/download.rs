@@ -166,6 +166,9 @@ pub struct DownloadOptions {
     /// Önce HTTP/3 (QUIC) denensin (#1): sunucu daha önce `Alt-Svc` ile aynı portta `h3`
     /// bildirdi. Proxy ya da bağdaştırıcı seçiliyse yok sayılır; olmazsa TCP'ye düşülür.
     pub http3: bool,
+    /// Sunucu bundan uzun beklemek isterse (`Retry-After`) otomatik deneme durur. Galeri kendisi
+    /// beklediği için sıfır verir.
+    pub max_server_wait: Duration,
 }
 
 /// Bir çalışmanın öğrettikleri (§4.2 sunucu profili, aynalar).
@@ -233,6 +236,7 @@ impl DownloadOptions {
             report: Arc::default(),
             limiter: None,
             http3: false,
+            max_server_wait: MAX_SERVER_WAIT,
         }
     }
 }
@@ -341,6 +345,8 @@ pub struct LiveConn {
 pub enum Stage {
     Preparing,
     Downloading,
+    /// Site "çok sık istiyorsun" dedi (galeri): verdiği süre kadar beklenir, iş kendisi sürer.
+    Waiting,
     Merging,
     Converting,
 }
@@ -919,7 +925,7 @@ pub async fn run(
         http.h3 = try_http3(&opts, &url).await;
     }
     let t0 = Instant::now();
-    let mut probe = with_retry(&cancel, &opts.report, || {
+    let mut probe = with_retry(&cancel, &opts.report, opts.max_server_wait, || {
         probe(&http, &url, &opts.headers, PROBE_HEAD)
     })
     .await?;
@@ -1025,6 +1031,7 @@ pub async fn run(
                 http: http.clone(),
                 allow_insecure_http: opts.allow_insecure_http,
                 network: opts.network.clone(),
+                max_server_wait: opts.max_server_wait,
                 trusted_certs: opts.trusted_certs.clone(),
                 sources: Arc::new(sources),
                 planner: planner.clone(),
@@ -1561,6 +1568,7 @@ async fn probe(
 async fn with_retry<T, F, Fut>(
     cancel: &AtomicBool,
     report: &Mutex<RunReport>,
+    max_wait: Duration,
     mut f: F,
 ) -> Result<T, DownloadError>
 where
@@ -1581,7 +1589,7 @@ where
                     r.rate_limited = true;
                     r.retry_after_secs = w.map(|w| w.as_secs());
                     if let Some(w) = w {
-                        if *w > MAX_SERVER_WAIT {
+                        if *w > max_wait {
                             return Err(e);
                         }
                         wait = (*w).max(Duration::from_millis(100));
@@ -1872,6 +1880,7 @@ struct Ctx {
     recent: Arc<Mutex<std::collections::VecDeque<(Instant, f64)>>>,
     report: Arc<Mutex<RunReport>>,
     limiter: Option<Arc<crate::manager::throttle::TokenBucket>>,
+    max_server_wait: Duration,
 }
 
 impl Ctx {
@@ -2304,10 +2313,10 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
                     r.rate_limited = true;
                     r.retry_after_secs = w.map(|w| w.as_secs());
                 }
-                let wait = wait.unwrap_or(BACKOFF[failures]);
-                if wait > MAX_SERVER_WAIT {
+                if wait.is_some_and(|w| w > ctx.max_server_wait) {
                     return Err(e);
                 }
+                let wait = wait.unwrap_or(BACKOFF[failures]);
                 failures += 1;
                 sleep_or_cancel(wait, &ctx.cancel).await;
             }

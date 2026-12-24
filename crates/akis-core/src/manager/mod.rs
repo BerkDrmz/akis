@@ -1021,6 +1021,9 @@ impl Manager {
             return Err(ManagerError::ElsewhereRunning);
         }
         self.check_url(&rec.url)?;
+        if rec.settings.gallery.is_some() {
+            self.store.forget_size(id)?;
+        }
         self.store.set_status(id, Status::Running, None)?;
         let rec = self.store.get(id)?;
         self.emit(Event::Updated {

@@ -183,7 +183,7 @@ function Single({
         )}
       </div>
 
-      {x && it.status !== "done" && it.status !== "running" && <ErrorCard x={x} raw={it.error} soft={it.status !== "failed"} onFix={fix} />}
+      {x && it.status !== "done" && it.status !== "running" && <ErrorCard x={it.settings.gallery ? { ...x, fixes: x.fixes.filter((f) => f.kind !== "certificate") } : x} raw={it.error} soft={it.status !== "failed"} onFix={fix} />}
 
       <div className="flex flex-wrap gap-1.5 empty:hidden [&>button]:flex-1">
         {canPause(it) && <Button size="sm" variant="secondary" onClick={() => act(engine.pause(it.id))}><Pause aria-hidden /> {t("Durdur", "Pause")}</Button>}

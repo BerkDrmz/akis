@@ -35,7 +35,8 @@ Akış çöktüğünde, kendi içinde bir hataya düştüğünde ya da 8 saniye 
 1. **Site oturum istiyorsa** (Pixiv, Instagram, X ve gizli albümler) indirmede **Galeri seçenekleri**ni açın, **Daha fazla seçenek**ten o sitede oturumunuzun açık olduğu tarayıcıyı seçin. Çerezler yalnızca indirirken okunur, Akış'ta saklanmaz.
 2. **Resim bulunamadıysa** adresin albüm, profil ya da gönderi sayfası olduğuna bakın. Sayfa tarayıcıda da açılmıyorsa galeri kaldırılmış ya da gizlenmiştir.
 3. **Bazı resimler alınamadıysa** yeniden deneyin; inenler yeniden indirilmez, yalnızca eksikler istenir.
-4. **Site eskiden çalışıyordu, artık çalışmıyorsa** gallery-dl'i güncelleyin: **Araçlar** sekmesinde **Hepsini güncelle**.
+4. **"Site dinleniyor" yazıyorsa** bir şey yapmanız gerekmez. Site çok sık istek aldığını söylemiştir (Wikimedia Commons gibi); Akış sitenin istediği kadar bekler, sonra resimleri tek tek alarak kendiliğinden sürer.
+5. **Site eskiden çalışıyordu, artık çalışmıyorsa** gallery-dl'i güncelleyin: **Araçlar** sekmesinde **Hepsini güncelle**.
 
 [Araçlar](akis:tools)
 

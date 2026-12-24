@@ -1027,7 +1027,7 @@ export interface LiveConn {
 }
 
 /** Canlı indirme ayrıntısı (`akis_core::download::LiveDetail`, C01). */
-export type Stage = "preparing" | "downloading" | "merging" | "converting";
+export type Stage = "preparing" | "downloading" | "waiting" | "merging" | "converting";
 export interface LiveDetail {
   /** Video işinin adımı; düz indirmede yok. */
   stage?: Stage;
