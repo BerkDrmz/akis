@@ -47,10 +47,10 @@ const PROBE_HEAD: u64 = 2 << 20;
 /// Kademeli açılışta ilk bağlantı sayısı.
 const RAMP_START: usize = 4;
 /// Kademeli açılışta bir sonraki adıma bakma aralığı.
-const RAMP_POLL: Duration = Duration::from_millis(50);
+const RAMP_POLL: Duration = Duration::from_millis(25);
 /// Kademeli açılışta ilk bağlantıların, hepsi veri alır olduktan sonra toplam hızının
 /// (dayanak) ölçüldüğü süre.
-const RAMP_DWELL: Duration = Duration::from_millis(200);
+const RAMP_DWELL: Duration = Duration::from_millis(100);
 /// Tam bağlantı sayısında ve geri çekilirken hızın ölçüldüğü süre (beklenmez, iş sürer).
 const RAMP_CHECK: Duration = Duration::from_millis(400);
 /// Bağlantılar azaltıldıktan sonra ölçüme başlamadan önce beklenen süre.
@@ -2037,6 +2037,7 @@ fn plan_for(mut cfg: PlanConfig, ttfb: Duration) -> PlanConfig {
     let t = ttfb.as_secs_f64();
     cfg.min_steal_eta = cfg.min_steal_eta.max((3.0 * t).min(2.0));
     cfg.guard_secs = cfg.guard_secs.max(t.min(0.5));
+    cfg.delay_secs = cfg.delay_secs.max(t.min(2.0));
     cfg.steal_min = cfg.steal_min.max(if t > 0.02 { 256 << 10 } else { 0 });
     cfg
 }
@@ -2062,7 +2063,10 @@ async fn ramp(
     let mut phase = Phase::Reference;
     let mut spawned = start;
     let mut level = conns;
-    let mut reference = 0.0;
+    let mut reference: f64 = 0.0;
+    // Dayanak penceresinin başı: yeni bağlantılar kurulurken de ölçüm sürer, kısa ilk ölçüm
+    // (yavaş başlangıç) dayanağı düşük göstermez.
+    let mut reference_from = Instant::now();
     let mut samples: std::collections::VecDeque<(Instant, u64)> = Default::default();
     let mut since: Option<Instant> = None;
     let spawn_up_to = |tasks: &mut Vec<_>, spawned: &mut usize, n: usize| {
@@ -2084,7 +2088,7 @@ async fn ramp(
         }
         let now = Instant::now();
         samples.push_back((now, ctx.received.load(Ordering::Relaxed)));
-        while samples.len() > 200 {
+        while samples.len() > 400 {
             samples.pop_front();
         }
         // Ölçüm, hedef sayıdaki bağlantıların hepsi veri alır olunca başlar.
@@ -2116,6 +2120,7 @@ async fn ramp(
         match phase {
             Phase::Reference => {
                 reference = rate;
+                reference_from = t0;
                 phase = Phase::Grow;
                 // Sunucu bu sayıyı önceden kaldırdıysa basamaksız: her yeni bağlantının TCP + TLS
                 // kurulumu internette ~1 sn, basamak başına bir kez beklenmesin.
@@ -2127,10 +2132,14 @@ async fn ramp(
                 spawn_up_to(tasks, &mut spawned, n);
             }
             Phase::Grow if ctx.running.load(Ordering::SeqCst) < conns => {
+                reference = reference.max(rate_since(&samples, reference_from));
                 let n = (ctx.running.load(Ordering::SeqCst) * 2).min(conns);
                 spawn_up_to(tasks, &mut spawned, n);
             }
-            Phase::Grow => phase = Phase::Check,
+            Phase::Grow => {
+                reference = reference.max(rate_since(&samples, reference_from));
+                phase = Phase::Check;
+            }
             Phase::Check if rate >= reference * RAMP_WORSE => return,
             Phase::Check => {
                 level = (conns / 2).max(start);

@@ -1130,7 +1130,7 @@ async fn bench_local_throughput() {
 type NatLog = Arc<Mutex<Vec<(&'static str, u8, u16, u16, u32, Vec<u8>)>>>;
 
 /// `pcp_only`: NAT-PMP isteğine "desteklenmeyen sürüm" der, yalnızca PCP eşler. Verilen dış port
-/// her zaman iç port + 1000 (yönlendiricinin başka port vermesi).
+/// her zaman iç port ^ 1024 (taşmaz; yönlendiricinin başka port vermesi).
 async fn fake_nat_gateway(pcp_only: bool) -> (SocketAddr, NatLog) {
     let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let addr = sock.local_addr().unwrap();
@@ -1159,7 +1159,7 @@ async fn fake_nat_gateway(pcp_only: bool) -> (SocketAddr, NatLog) {
                     log2.lock()
                         .unwrap()
                         .push(("NAT-PMP", op, internal, want, life, Vec::new()));
-                    let ext = if life == 0 { 0 } else { internal + 1000 };
+                    let ext = if life == 0 { 0 } else { internal ^ 1024 };
                     let mut r = vec![0, 128 + op, 0, 0, 0, 0, 0, 9];
                     r.extend_from_slice(&internal.to_be_bytes());
                     r.extend_from_slice(&ext.to_be_bytes());
@@ -1178,7 +1178,7 @@ async fn fake_nat_gateway(pcp_only: bool) -> (SocketAddr, NatLog) {
                 r[2] = 0;
                 r[3] = 0;
                 r[8..24].fill(0);
-                r[42..44].copy_from_slice(&(internal + 1000).to_be_bytes());
+                r[42..44].copy_from_slice(&(internal ^ 1024).to_be_bytes());
                 r[44..60].fill(0);
                 r[54] = 0xFF;
                 r[55] = 0xFF;
@@ -1240,7 +1240,7 @@ async fn port_mapping_case(pcp_only: bool) {
     };
     let listen = m.torrent_listen_addr().unwrap().port();
     assert_eq!(st.internal_port, listen);
-    assert_eq!(st.external_port, Some(listen + 1000));
+    assert_eq!(st.external_port, Some(listen ^ 1024));
     assert_eq!(st.gateway.as_deref(), Some("127.0.0.1"));
     let (proto, ip) = if pcp_only {
         ("PCP", "203.0.113.9")
@@ -1257,7 +1257,7 @@ async fn port_mapping_case(pcp_only: bool) {
     // Yönlendiricinin verdiği dış port tracker'a duyurulur.
     m.reannounce_torrent(r.id).await.unwrap();
     let t0 = Instant::now();
-    while !seen.lock().unwrap().iter().any(|e| e.1 == listen + 1000) {
+    while !seen.lock().unwrap().iter().any(|e| e.1 == listen ^ 1024) {
         assert!(
             t0.elapsed() < Duration::from_secs(10),
             "dış port duyurulmadı: {:?}",

@@ -22,6 +22,8 @@ pub struct PlanConfig {
     /// Çalmada iki parçanın her birinin en küçük boyutu. Sondaki yavaş bağlantıların 1–2 MB'lık
     /// kalanları da paylaşılabilsin diye `min_split`ten küçüktür.
     pub steal_min: u64,
+    /// Yeni isteğin ilk baytına kadar geçen süre. Kesim payı buna göre: çalan bu kadar geç başlar.
+    pub delay_secs: f64,
     /// Sıralı indirme (B07): bağlantılar dosyayı baştan sona `chunk` büyüklüğünde ardışık
     /// parçalarla alır; baştaki kesintisiz kısım hızla büyür, oynatıcıya verilebilir.
     pub sequential: bool,
@@ -37,6 +39,7 @@ impl Default for PlanConfig {
             guard_secs: 0.1,
             min_steal_eta: 0.3,
             steal_min: 32 << 10,
+            delay_secs: 0.0,
             sequential: false,
             chunk: 4 << 20,
         }
@@ -79,6 +82,8 @@ struct Seg {
     start: u64,
     pos: u64,
     end: u64,
+    /// Başka segmentten kesilerek oluştu.
+    stolen: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +179,7 @@ impl Planner {
             start,
             pos: start,
             end,
+            stolen: false,
         });
         Assignment {
             seg: id,
@@ -253,8 +259,10 @@ impl Planner {
     }
 
     /// Boşalan bağlantı için iş: önce atanmamış alan, yoksa en uzun sürecek segmenti böl.
-    /// `rate(seg)` o segmentin ölçülen hızıdır (bayt/sn). 0 = henüz ölçülmedi: böyle bir
-    /// segmentin yanıtı yolda olabilir, bölünmez (takılırsa zaman aşımı onu serbest bırakır).
+    /// `rate(seg)` o segmentin ölçülen hızıdır (bayt/sn). 0 = henüz ölçülmedi: hiç hız
+    /// bilinmiyorsa bölünmez; biliniyorsa, sonda çalınmış ve yanıtı yolda olan parça ortalama
+    /// hızla ve ilk yanıt süresi eklenerek değerlendirilir (aynı anda boşalan birkaç bağlantı
+    /// aynı kuyruğu paylaşabilsin).
     pub fn next(&mut self, rate: impl Fn(SegId) -> f64) -> Option<Assignment> {
         if let Some(&(a, b)) = self.free.first() {
             // Sıralı kipte en öndeki boşluktan bir parça; kalan sonra.
@@ -283,30 +291,37 @@ impl Planner {
         let measured: Vec<f64> = rates.iter().copied().filter(|r| *r > 0.0).collect();
         // Çalanın hızı bilinmez; diğer bağlantıların ortalaması varsayılır.
         let thief = measured.iter().sum::<f64>() / measured.len().max(1) as f64;
-        let mut best: Option<(usize, f64, u64)> = None;
+        let mut best: Option<(usize, f64, u64, f64, f64)> = None;
         for (i, s) in self.segs.iter().enumerate() {
             let remaining = s.end.saturating_sub(s.pos);
-            let r = rates[i];
-            if r <= 0.0 {
+            let pending = rates[i] <= 0.0;
+            let r = if pending { thief } else { rates[i] };
+            if r <= 0.0 || (pending && !s.stolen) {
                 continue;
             }
+            let wait = if pending && s.pos == s.start {
+                self.cfg.delay_secs
+            } else {
+                0.0
+            };
             let guard = self.cfg.guard.max((r * self.cfg.guard_secs) as u64);
             if remaining < guard + 2 * min_piece {
                 continue;
             }
-            let eta = remaining as f64 / r;
+            let eta = wait + remaining as f64 / r;
             if eta < self.cfg.min_steal_eta {
                 continue;
             }
-            if best.is_none_or(|(_, k, _)| eta > k) {
-                best = Some((i, eta, guard));
+            if best.is_none_or(|(_, k, ..)| eta > k) {
+                best = Some((i, eta, guard, r, wait));
             }
         }
-        let (i, _, guard) = best?;
+        let (i, _, guard, owner, wait) = best?;
         let (pos, end) = (self.segs[i].pos, self.segs[i].end);
-        // Kesim, iki tarafın aynı anda bitmesi için hızlarla orantılı: yavaş sahip az tutar.
-        let owner = rates[i];
-        let keep = ((end - pos) as f64 * owner / (owner + thief)) as u64;
+        // Kesim, iki tarafın aynı anda bitmesi için: hızlarla orantılı (yavaş sahip az tutar) ve
+        // çalan, isteğinin ilk baytı gelene kadar beklediği için sahibin payı o süre kadar fazla.
+        let late = (self.cfg.delay_secs - wait).max(0.0);
+        let keep = (((end - pos) as f64 + late * thief) * owner / (owner + thief)) as u64;
         let cut = self
             .align_up(pos + keep.max(guard))
             .min(self.align_down(end - min_piece));
@@ -314,7 +329,11 @@ impl Planner {
             return None;
         }
         self.segs[i].end = cut;
-        Some(self.new_seg(cut, end))
+        let a = self.new_seg(cut, end);
+        if let Some(s) = self.segs.last_mut() {
+            s.stolen = true;
+        }
+        Some(a)
     }
 
     /// `seg` için `len` bayt geldi. Segment sonunu aşan kısım yazılmaz (fazla indirme).
@@ -526,6 +545,55 @@ mod tests {
         // 8 MB/s: bölünür, koruma payı 0,1 sn × 8 MB = 0,8 MB.
         let b = p.next(|_| 8e6).expect("bölünmeli");
         assert!(b.start >= a.start + 800_000);
+    }
+
+    /// Çalan, isteğinin ilk baytını bekler: sahip o süre kadar fazla iş tutar, ikisi birlikte biter.
+    #[test]
+    fn steal_accounts_for_request_delay() {
+        let cfg = PlanConfig {
+            delay_secs: 0.2,
+            ..Default::default()
+        };
+        let mut p = Planner::new(8 * MB, cfg, &[]);
+        let a = p.initial(1)[0];
+        let rate = 2.0 * MB as f64;
+        let b = p.next(|_| rate).expect("bölünmeli");
+        let owner = (b.start - a.start) as f64 / rate;
+        let thief = 0.2 + (b.end - b.start) as f64 / rate;
+        assert!((owner - thief).abs() < 0.02, "{owner} / {thief}");
+    }
+
+    /// Aynı anda boşalan bağlantılar aynı kuyruğu paylaşır: yanıtı yolda olan çalınmış parça da
+    /// bölünebilir. İlk dağıtımın ölçülmemiş parçası ise bölünmez.
+    #[test]
+    fn several_idle_connections_share_one_tail() {
+        let cfg = PlanConfig {
+            delay_secs: 0.1,
+            ..Default::default()
+        };
+        let mut p = Planner::new(16 * MB, cfg, &[]);
+        let a = p.initial(1)[0];
+        assert!(p.next(|_| 0.0).is_none());
+        let rate = 2.0 * MB as f64;
+        let of = |id| if id == a.seg { rate } else { 0.0 };
+        for _ in 0..3 {
+            p.next(of).expect("bölünmeli");
+        }
+        let segs = p.segments();
+        assert_eq!(segs.len(), 4);
+        assert_eq!(segs.last().unwrap().end, 16 * MB);
+        for w in segs.windows(2) {
+            assert_eq!(w[0].end, w[1].start);
+        }
+        // Tek bağlantı 8 sn sürerdi; dördü birlikte en geç ~2,2 sn'de biter.
+        let last = segs
+            .iter()
+            .map(|s| {
+                let wait = if s.id == a.seg { 0.0 } else { 0.1 };
+                wait + (s.end - s.pos) as f64 / rate
+            })
+            .fold(0.0, f64::max);
+        assert!(last < 2.3, "{last}");
     }
 
     #[test]

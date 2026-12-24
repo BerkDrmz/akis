@@ -8,15 +8,12 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 use url::Url;
 
 use super::{DownloadId, Event, Manager, ManagerError};
@@ -67,17 +64,9 @@ struct HashIndexEntry {
 
 /// Dosyanın akışlı SHA-256 özetini hesaplar.
 pub fn compute_file_sha256(path: &Path) -> Result<String, String> {
-    let mut f = File::open(path).map_err(|e| e.to_string())?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(hex::encode(h.finalize()))
+    use crate::checksum::{Algo, hash_file};
+    let sums = hash_file(path, &[Algo::Sha256], None).map_err(|e| e.to_string())?;
+    Ok(sums.into_iter().next().map(|(_, v)| v).unwrap_or_default())
 }
 
 fn is_sha256_hex(s: &str) -> bool {
@@ -202,6 +191,20 @@ impl Manager {
         path: &Path,
     ) -> Result<(String, Vec<ContentDuplicate>), ManagerError> {
         let sha = compute_file_sha256(path).map_err(ManagerError::Refused)?;
+        let dups = self.index_content(id, url, name, path, &sha);
+        Ok((sha, dups))
+    }
+
+    /// Özeti bilinen dosyayı dizine ekler ve aynı içerikli diğer dosyaları döner.
+    fn index_content(
+        &self,
+        id: DownloadId,
+        url: &str,
+        name: &str,
+        path: &Path,
+        sha: &str,
+    ) -> Vec<ContentDuplicate> {
+        let sha = sha.to_ascii_lowercase();
         let mut idx = self.load_hash_index();
         let entries = idx.entry(sha.clone()).or_default();
 
@@ -255,7 +258,7 @@ impl Manager {
             });
         }
         self.save_hash_index(&idx);
-        Ok((sha, dups))
+        dups
     }
 
     /// §13 #19: İndirilen dosya için yan özet (`SHA256SUMS`, `.sha256`) ve imza (`.minisig`, `.asc`, `.sig`)
@@ -382,9 +385,17 @@ impl Manager {
                 .clone()
                 .or_else(|| path.file_name().map(|s| s.to_string_lossy().into_owned()))
                 .unwrap_or_else(|| "dosya".into());
-            // Büyük dosyanın özeti çalışma iş parçacığını bekletmesin.
-            if let Ok(Ok((_, found))) = tokio::task::spawn_blocking(move || {
-                me.index_and_find_content_duplicates(id, &url, &name, &path)
+            // İndirme biterken hesaplanan özet kullanılır: büyük dosya ikinci kez okunmaz.
+            // Özet yoksa ya da dosyanın boyutu kayıttan farklıysa (bitince değişmiş) yeniden
+            // hesaplanır; bu iş çalışma iş parçacığını bekletmez.
+            let known = record.sha256.clone().filter(|s| {
+                is_sha256_hex(s) && std::fs::metadata(&path).ok().map(|m| m.len()) == record.size
+            });
+            if let Ok(Ok(found)) = tokio::task::spawn_blocking(move || match known {
+                Some(sha) => Ok(me.index_content(id, &url, &name, &path, &sha)),
+                None => me
+                    .index_and_find_content_duplicates(id, &url, &name, &path)
+                    .map(|(_, found)| found),
             })
             .await
             {
