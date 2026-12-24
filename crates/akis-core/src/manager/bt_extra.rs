@@ -74,7 +74,7 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     out
 }
 
-fn merkle_root_from_leaves(mut layer: Vec<[u8; 32]>) -> [u8; 32] {
+pub(crate) fn merkle_root_from_leaves(mut layer: Vec<[u8; 32]>) -> [u8; 32] {
     if layer.is_empty() {
         return [0u8; 32];
     }
@@ -344,7 +344,8 @@ pub(crate) fn walk_file_tree(
             let size = sub
                 .get(b"length".as_slice())
                 .and_then(BValue::as_i64)
-                .ok_or("BEP 52 file tree yaprağında `length` eksik")? as u64;
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or("BEP 52 file tree yaprağında `length` eksik")?;
             let pieces_root_hex = sub
                 .get(b"pieces root".as_slice())
                 .and_then(BValue::as_bytes)

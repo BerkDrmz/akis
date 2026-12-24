@@ -234,7 +234,12 @@ impl TorrentRecord {
 
     pub fn magnet_uri(&self) -> String {
         let trs: Vec<String> = self.trackers.iter().map(|t| t.url.clone()).collect();
-        build_magnet_uri(&self.info_hash, &self.name, &trs)
+        build_magnet_uri_v2(
+            &self.info_hash,
+            self.info_hash_v2.as_deref(),
+            &self.name,
+            &trs,
+        )
     }
 
     /// K01/K08: Bir dosyanın diskteki kesin yolu (`no_outer_folder` ayarına uyarak).
@@ -562,7 +567,10 @@ impl Manager {
         let m = parse_magnet(magnet).map_err(ManagerError::Refused)?;
         let _g = self.bt.list_lock.lock().unwrap();
         let mut list = self.stored_torrents();
-        if let Some(existing) = list.iter().find(|t| t.info_hash == m.info_hash) {
+        if let Some(existing) = list.iter().find(|t| {
+            t.info_hash == m.info_hash
+                || (m.info_hash_v2.is_some() && t.info_hash_v2 == m.info_hash_v2)
+        }) {
             return Ok(existing.clone());
         }
         let cfg = self.torrent_settings();
@@ -891,7 +899,7 @@ pub(super) fn apply_meta(
     if rec.name.is_empty() || rec.name == rec.info_hash || rec.piece_count == 0 {
         rec.name = meta.name.clone();
     }
-    rec.info_hash_v2 = rec.info_hash_v2.take().or(meta.info_hash_v2.clone());
+    rec.info_hash_v2 = meta.info_hash_v2.clone();
     rec.total_size = meta.total_size;
     rec.piece_length = meta.piece_length;
     rec.piece_count = meta.piece_count;

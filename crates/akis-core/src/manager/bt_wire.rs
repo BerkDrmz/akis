@@ -9,6 +9,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::bencode::{BValue, decode_bencode_prefix, encode_bencode};
 use super::bt_tracker::{parse_compact_v4, parse_compact_v6};
+use super::bt_v2::{Hash, HashReq};
 
 pub const PROTOCOL: &[u8; 19] = b"BitTorrent protocol";
 /// İstenen blok boyu (BEP 3 önerisi).
@@ -42,6 +43,14 @@ impl Handshake {
             info_hash,
             peer_id,
         }
+    }
+
+    /// BEP 52: v2 konuştuğumuzu bildirir.
+    pub fn v2(mut self, yes: bool) -> Self {
+        if yes {
+            self.reserved[7] |= 0x10;
+        }
+        self
     }
 
     pub fn encode(&self) -> [u8; 68] {
@@ -103,6 +112,10 @@ pub enum Message {
         id: u8,
         payload: Vec<u8>,
     },
+    /// BEP 52: parça katmanı özetleri isteği, yanıtı ve reddi.
+    HashRequest(HashReq),
+    Hashes(HashReq, Vec<Hash>),
+    HashReject(HashReq),
     /// Bilmediğimiz ileti (yok sayılır).
     Unknown(u8),
 }
@@ -115,6 +128,17 @@ impl Message {
             out.extend_from_slice(&a.to_be_bytes());
             out.extend_from_slice(&b.to_be_bytes());
             out.extend_from_slice(&c.to_be_bytes());
+        };
+        let hashes = |out: &mut Vec<u8>, id: u8, r: &HashReq, list: &[Hash]| {
+            out.extend_from_slice(&(49 + 32 * list.len() as u32).to_be_bytes());
+            out.push(id);
+            out.extend_from_slice(&r.root);
+            for n in [r.base, r.index, r.length, r.proof] {
+                out.extend_from_slice(&n.to_be_bytes());
+            }
+            for h in list {
+                out.extend_from_slice(h);
+            }
         };
         match self {
             Self::KeepAlive => out.extend_from_slice(&0u32.to_be_bytes()),
@@ -160,6 +184,9 @@ impl Message {
                 out.push(*id);
                 out.extend_from_slice(payload);
             }
+            Self::HashRequest(r) => hashes(out, 21, r, &[]),
+            Self::Hashes(r, list) => hashes(out, 22, r, list),
+            Self::HashReject(r) => hashes(out, 23, r, &[]),
             Self::Unknown(_) => {}
         }
     }
@@ -238,6 +265,26 @@ impl Message {
                 let mut payload = body;
                 let ext = payload.remove(0);
                 Self::Extended { id: ext, payload }
+            }
+            21..=23 => {
+                let bad = || format!("Eşin özet iletisi bozuk ({} bayt).", body.len());
+                let (root, rest) = body.split_first_chunk::<32>().ok_or_else(bad)?;
+                let (list, extra) = rest.get(16..).ok_or_else(bad)?.as_chunks::<32>();
+                if !extra.is_empty() || (id != 22 && !list.is_empty()) {
+                    return Err(bad());
+                }
+                let r = HashReq {
+                    root: *root,
+                    base: u32_at(rest, 0),
+                    index: u32_at(rest, 4),
+                    length: u32_at(rest, 8),
+                    proof: u32_at(rest, 12),
+                };
+                match id {
+                    21 => Self::HashRequest(r),
+                    22 => Self::Hashes(r, list.to_vec()),
+                    _ => Self::HashReject(r),
+                }
             }
             other => Self::Unknown(other),
         })
@@ -544,6 +591,26 @@ mod tests {
         for m in &msgs {
             assert_eq!(&read_message(&mut r, 1).await.unwrap(), m);
         }
+        // BEP 52 özet iletileri: başlık 48 bayt, `hashes`'te 32'şer baytlık özetler.
+        let r = HashReq {
+            root: [7; 32],
+            base: 1,
+            index: 512,
+            length: 512,
+            proof: 9,
+        };
+        for (m, id, len) in [
+            (Message::HashRequest(r), 21, 49),
+            (Message::Hashes(r, vec![[1; 32], [2; 32]]), 22, 49 + 64),
+            (Message::HashReject(r), 23, 49),
+        ] {
+            let b = m.to_bytes();
+            assert_eq!((b[3], b[4], b.len()), (len, id, len as usize + 4));
+            assert_eq!(b[37..53], [0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 9]);
+            assert_eq!(read_message(&mut b.as_slice(), 1).await.unwrap(), m);
+        }
+        let cut = [&[0, 0, 0, 40, 21][..], &[0; 39]].concat();
+        assert!(read_message(&mut cut.as_slice(), 1).await.is_err());
         // Dev ileti reddedilir.
         let mut big = (5_000_000u32).to_be_bytes().to_vec();
         big.push(7);

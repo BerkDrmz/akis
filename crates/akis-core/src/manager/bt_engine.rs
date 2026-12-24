@@ -15,9 +15,10 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
+use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpSocket;
 use tokio::sync::{Notify, broadcast, mpsc};
@@ -37,6 +38,7 @@ use super::bt_portmap::{
 use super::bt_tracker::{AnnounceEvent, AnnounceRequest, AnnounceResponse, announce_http};
 use super::bt_udp::{UdpAnnounceOptions, announce_udp};
 use super::bt_utp::UtpSocket;
+use super::bt_v2::{Answer, Hash, HashReq, LayerFetch, LayerTree};
 use super::bt_wire::{
     BLOCK_LEN, EXT_HANDSHAKE, ExtHandshake, Handshake, MAX_REQUEST_LEN, METADATA_PIECE, Message,
     MetadataMsg, OUR_UT_METADATA, OUR_UT_PEX, bitfield_from_bools, bitfield_get, bitfield_valid,
@@ -59,6 +61,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Hiç ileti gelmezse.
 const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+/// Özet isteğini reddeden ya da yanıtsız bırakan eşe yeniden sorma aralığı.
+const HASHES_RETRY: Duration = Duration::from_secs(30);
 const KEEPALIVE_EVERY: Duration = Duration::from_secs(60);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Aynı anda gönderim yapılan (choke'u kaldırılan) eş sayısı.
@@ -135,6 +139,8 @@ pub struct BtEngine {
     lpd: Mutex<Option<AbortHandle>>,
     /// `.torrent` ile eklenenlerin ham `info` sözlüğü (başkalarına üst veri vermek için).
     info_cache: Mutex<HashMap<[u8; 20], Arc<Vec<u8>>>>,
+    /// Oturum başka özetle yeniden kurulurken (melez torrent) taşınan eşler.
+    carry_peers: Mutex<HashMap<u64, Vec<SocketAddr>>>,
     idle_since: Mutex<Option<Instant>>,
     nat: Arc<Mutex<NatSlot>>,
     /// Yönlendiricinin verdiği dış port (0: eşleme yok, dinleme portu duyurulur).
@@ -263,8 +269,8 @@ impl Meta {
         }
         if rec.v2_pieces.len() != rec.piece_count || rec.piece_count == 0 {
             return Err(if rec.info_hash_v2.is_some() {
-                "Bu v2 torrentin parça katmanları yok (magnet'ten gelen üst veride bulunmaz; \
-                 BEP 52 özet isteği henüz yok). .torrent dosyasıyla ekleyin."
+                "Bu .torrent dosyasında v2 parça katmanları eksik. Magnet bağlantısıyla ekleyin; \
+                 eksikler eşlerden alınır."
                     .into()
             } else {
                 "Bu torrentin parça özetleri yok.".into()
@@ -1130,6 +1136,14 @@ pub(super) struct Session {
     /// Parça sonra doğrulanınca farklı veri göndermiş eş engellenir (dürüst eş cezalanmaz).
     suspect: Mutex<HashMap<u32, Vec<SuspectBlock>>>,
     fetch: Mutex<Option<MetaFetch>>,
+    /// Magnet `btmh`: üst verinin SHA-256 özeti (BEP 52).
+    hash_v2: Option<Hash>,
+    /// v2 ağındayız: eşler torrenti SHA-256'nın ilk 20 baytıyla tanır.
+    v2_swarm: bool,
+    /// Üst veri geldi, parça katmanları eşlerden toplanıyor.
+    layers: Mutex<Option<LayerFetch>>,
+    /// Paylaşılan v2 dosyalarının özet ağaçları (ilk istekte kurulur).
+    trees: OnceLock<HashMap<Hash, LayerTree>>,
     info_bytes: RwLock<Option<Arc<Vec<u8>>>>,
     have_tx: broadcast::Sender<u32>,
     trackers: Mutex<Vec<TrackerSlot>>,
@@ -1220,6 +1234,27 @@ impl Session {
             .iter()
             .map(|t| t.view.clone())
             .collect();
+    }
+
+    /// Eşin istediği parça katmanı özetleri (yalnızca saf v2'de; yoksa `None`).
+    fn answer_hashes(&self, r: &HashReq) -> Option<Vec<Hash>> {
+        let meta = self.meta().filter(|m| m.is_v2())?;
+        let trees = self.trees.get_or_init(|| {
+            let files = self.files.lock().unwrap();
+            files
+                .spans
+                .iter()
+                .filter(|f| f.len > meta.piece_len)
+                .filter_map(|f| {
+                    let a = (f.offset / meta.piece_len) as usize;
+                    let b = a + f.len.div_ceil(meta.piece_len) as usize;
+                    let layer: Vec<Hash> = meta.v2.get(a..b)?.iter().map(|p| p.0).collect();
+                    let t = LayerTree::new(&layer, meta.piece_len);
+                    Some((t.root(), t))
+                })
+                .collect()
+        });
+        trees.get(&r.root)?.answer(r)
     }
 
     fn piece_bits(&self) -> Option<Vec<u8>> {
@@ -1810,7 +1845,9 @@ impl Manager {
             }
             book.connected.insert(peer);
         }
-        let ours = Handshake::new(sess.info_hash, sess.peer_id).encode();
+        let ours = Handshake::new(sess.info_hash, sess.peer_id)
+            .v2(sess.v2_swarm)
+            .encode();
         if s.write_all(&ours).await.is_err() {
             sess.book.lock().unwrap().closed(peer);
             return;
@@ -1945,6 +1982,15 @@ impl Manager {
             })
             .collect();
         let info = self.bt.info_cache.lock().unwrap().get(&info_hash).cloned();
+        let v2_swarm = rec
+            .info_hash_v2
+            .as_ref()
+            .is_some_and(|h| h.starts_with(&rec.info_hash));
+        let hash_v2 = rec
+            .info_hash_v2
+            .as_ref()
+            .and_then(|h| hex::decode(h).ok())
+            .and_then(|h| h.try_into().ok());
         let (have_tx, _) = broadcast::channel(1024);
         let sess = Arc::new(Session {
             id: rec.id,
@@ -1965,6 +2011,10 @@ impl Manager {
             book: Mutex::new(PeerBook::default()),
             suspect: Mutex::new(HashMap::new()),
             fetch: Mutex::new(None),
+            hash_v2,
+            v2_swarm,
+            layers: Mutex::new(None),
+            trees: OnceLock::new(),
             info_bytes: RwLock::new(info),
             have_tx,
             trackers: Mutex::new(trackers),
@@ -1992,6 +2042,9 @@ impl Manager {
                 .iter()
                 .filter_map(|p| Some(SocketAddr::new(p.ip.parse().ok()?, p.port))),
         );
+        if let Some(peers) = self.bt.carry_peers.lock().unwrap().remove(&rec.id) {
+            sess.add_peers(peers);
+        }
         self.bt
             .sessions
             .lock()
@@ -2262,7 +2315,9 @@ async fn handshake_out<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     s: &Session,
 ) -> Result<Handshake, String> {
-    let ours = Handshake::new(s.info_hash, s.peer_id).encode();
+    let ours = Handshake::new(s.info_hash, s.peer_id)
+        .v2(s.v2_swarm)
+        .encode();
     let mut raw = [0u8; 68];
     tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
         stream.write_all(&ours).await?;
@@ -2692,6 +2747,8 @@ struct WebFile {
     offset: u64,
     len: u64,
     url: String,
+    /// Dolgu dosyası (BEP 47): sunucuda bulunmaz, içeriği sıfırdır.
+    pad: bool,
 }
 
 enum WebErr {
@@ -2742,11 +2799,11 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
     let Some(rec) = mgr.stored_torrents().into_iter().find(|t| t.id == s.id) else {
         return;
     };
-    let mut off = 0u64;
     let files: Vec<WebFile> = rec
         .files
         .iter()
-        .map(|f| {
+        .zip(file_starts(&rec))
+        .map(|(f, offset)| {
             let url = resolve_webseed_urls(
                 std::slice::from_ref(&base),
                 &rec.name,
@@ -2756,21 +2813,20 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
             .into_iter()
             .next()
             .unwrap_or_default();
-            let w = WebFile {
-                offset: off,
+            WebFile {
+                offset,
                 len: f.size,
                 url,
-            };
-            off += f.size;
-            w
+                pad: f.pad,
+            }
         })
         .collect();
     let loopback = s.hooks.allow_loopback;
-    // Saf v2'de dosyalar parça sınırından başlar; WebSeed adreslemesi desteklenmez.
-    let valid = !meta.is_v2()
-        && off == meta.total
+    let valid = files.iter().map(|f| f.len).sum::<u64>() == meta.bytes
         && files.iter().all(|f| {
-            f.len == 0 || url::Url::parse(&f.url).is_ok_and(|u| web_seed_allowed(&u, loopback))
+            f.len == 0
+                || f.pad
+                || url::Url::parse(&f.url).is_ok_and(|u| web_seed_allowed(&u, loopback))
         });
     if !valid {
         return;
@@ -2913,6 +2969,10 @@ async fn webseed_fetch(
         }
         let a = start.max(f.offset) - f.offset;
         let b = end.min(f.offset + f.len) - f.offset;
+        if f.pad {
+            out.resize(out.len() + (b - a) as usize, 0);
+            continue;
+        }
         let r = tokio::time::timeout(
             WEBSEED_TIMEOUT,
             webseed_get(client, &f.url, a, b, idle, &mut out),
@@ -3176,6 +3236,8 @@ struct Peer {
     ticks: u64,
     client: String,
     pex_sent: bool,
+    /// Özet isteğini reddetti ya da yanıtsız bıraktı: bu ana kadar yeniden sorulmaz.
+    hashes_off: Option<Instant>,
 }
 
 impl Peer {
@@ -3251,6 +3313,7 @@ async fn peer_session(
         ticks: 0,
         client: client_from_peer_id(&hs.peer_id),
         pex_sent: false,
+        hashes_off: None,
     };
     if let Some(m) = s.meta() {
         p.bits = vec![0; m.count().div_ceil(8)];
@@ -3327,6 +3390,9 @@ async fn peer_session(
         }
     };
     reader.abort();
+    if let Some(f) = s.layers.lock().unwrap().as_mut() {
+        f.forget_peer(key);
+    }
     // Temizlik: istenen bloklar serbest, nadirlik sayacı ve gönderim yuvası geri.
     {
         let mut st = s.st.lock().unwrap();
@@ -3530,6 +3596,45 @@ async fn handle_message(
             }
         }
         Message::Extended { id, payload } => handle_extended(s, mgr, p, id, &payload, out)?,
+        Message::HashRequest(r) => match s.answer_hashes(&r) {
+            Some(list) => {
+                let wait = s.upload.reserve(list.len() * 32);
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
+                Message::Hashes(r, list).encode(out);
+            }
+            None => Message::HashReject(r).encode(out),
+        },
+        Message::Hashes(r, list) => {
+            let done = {
+                let mut g = s.layers.lock().unwrap();
+                match g.as_mut().map(|f| f.on_hashes(p.key, &r, list)) {
+                    Some(Answer::Bad) => {
+                        drop(g);
+                        s.book.lock().unwrap().ban(p.addr);
+                        return Err("eş bozuk parça katmanı gönderdi".into());
+                    }
+                    Some(Answer::Complete) => g.take(),
+                    _ => None,
+                }
+            };
+            if let Some(f) = done {
+                let (torrent, info) = f.into_torrent();
+                install_metadata(s, mgr, &torrent, info)?;
+                adopt_bits(s, p)?;
+                update_interest(s, p, out);
+            } else {
+                request_layers(s, p, out);
+            }
+        }
+        Message::HashReject(r) => {
+            if let Some(f) = s.layers.lock().unwrap().as_mut()
+                && f.rejected(p.key, &r)
+            {
+                p.hashes_off = Some(Instant::now() + HASHES_RETRY);
+            }
+        }
     }
     Ok(())
 }
@@ -3697,9 +3802,10 @@ fn handle_extended(
                     data,
                 } => {
                     if let Some(info) = on_metadata_piece(s, piece, total_size, data) {
-                        install_metadata(s, mgr, info)?;
+                        on_info(s, mgr, info)?;
                         adopt_bits(s, p)?;
                         update_interest(s, p, out);
+                        request_layers(s, p, out);
                     }
                 }
                 MetadataMsg::Reject { piece } => {
@@ -3718,8 +3824,25 @@ fn handle_extended(
     Ok(())
 }
 
+/// Eksik v2 parça katmanlarını eşten ister (eş bizi kısıtlasa da yanıtlar, BEP 52).
+fn request_layers(s: &Session, p: &mut Peer, out: &mut Vec<u8>) {
+    let now = Instant::now();
+    if p.hashes_off.is_some_and(|t| now < t) {
+        return;
+    }
+    let mut g = s.layers.lock().unwrap();
+    let Some(f) = g.as_mut() else { return };
+    let (reqs, silent) = f.next_requests(p.key, now);
+    if silent {
+        p.hashes_off = Some(now + HASHES_RETRY);
+    }
+    for r in reqs {
+        Message::HashRequest(r).encode(out);
+    }
+}
+
 fn request_metadata(s: &Session, p: &mut Peer, out: &mut Vec<u8>) {
-    if s.meta().is_some() {
+    if s.meta().is_some() || s.layers.lock().unwrap().is_some() {
         return;
     }
     let (Some(their), Some(size)) = (p.ext.ut_metadata, p.ext.metadata_size) else {
@@ -3783,7 +3906,13 @@ fn on_metadata_piece(s: &Session, piece: usize, total: usize, data: Vec<u8>) -> 
     for p in f.pieces.iter().flatten() {
         info.extend_from_slice(p);
     }
-    if sha1_digest(&info) != s.info_hash {
+    // v2 ağında özet SHA-256'dır (magnet `btmh`); yalnızca ilk 20 baytı değil tamamı tutmalı.
+    let genuine = if s.v2_swarm {
+        s.hash_v2 == Some(Sha256::digest(&info).into())
+    } else {
+        sha1_digest(&info) == s.info_hash
+    };
+    if !genuine {
         // Biri bozuk parça gönderdi: baştan topla.
         *g = None;
         return None;
@@ -3791,15 +3920,88 @@ fn on_metadata_piece(s: &Session, piece: usize, total: usize, data: Vec<u8>) -> 
     Some(info)
 }
 
-/// Magnet'ten gelen üst veriyi kayda ve oturuma işler.
-fn install_metadata(s: &Session, mgr: &Manager, info: Vec<u8>) -> Result<(), String> {
-    if s.meta().is_some() {
-        return Ok(());
-    }
+/// Magnet'in üst verisi özetiyle doğrulandı: hemen kurulur ya da (saf v2) önce parça katmanları
+/// toplanır. Doğrulanmış üst veri okunamıyorsa başka eş de çare değildir: torrent hataya düşer.
+fn on_info(s: &Session, mgr: &Manager, info: Vec<u8>) -> Result<(), String> {
     let mut wrapped = b"d4:info".to_vec();
     wrapped.extend_from_slice(&info);
     wrapped.push(b'e');
-    let meta = parse_torrent(&wrapped)?;
+    let layers = parse_torrent(&wrapped).and_then(|meta| {
+        if meta.info_hash_v2.is_some() && meta.piece_hashes.is_empty() && meta.v2_pieces.is_empty()
+        {
+            LayerFetch::new(info.clone())
+        } else {
+            Ok(None)
+        }
+    });
+    match layers {
+        Ok(Some(f)) => {
+            let mut g = s.layers.lock().unwrap();
+            if g.is_none() && s.meta().is_none() {
+                *g = Some(f);
+            }
+            *s.fetch.lock().unwrap() = None;
+            Ok(())
+        }
+        Ok(None) => install_metadata(s, mgr, &wrapped, info),
+        Err(e) => {
+            s.fail(e.clone());
+            Err(e)
+        }
+    }
+}
+
+/// Melez torrent yalnızca v2 özetiyle (`btmh`) eklenmiş: parçalar v1 özetleriyle doğrulandığı
+/// için aynı torrentin v1 ağına geçilir. Oturum bir saniye içinde yeni özetle yeniden kurulur.
+fn move_to_v1_swarm(
+    s: &Session,
+    mgr: &Manager,
+    meta: &super::bencode::TorrentMeta,
+    info: Vec<u8>,
+) -> Result<(), String> {
+    let twin = |r: &TorrentRecord| r.id != s.id && r.info_hash == meta.info_hash;
+    if mgr.stored_torrents().iter().any(twin) {
+        let e = "Bu torrent listede zaten var.".to_string();
+        s.fail(e.clone());
+        return Err(e);
+    }
+    let cfg = s.cfg.read().unwrap().clone();
+    if let Some(h) = hash_from_hex(&meta.info_hash) {
+        mgr.bt.remember_info(h, info);
+    }
+    mgr.update_torrent(s.id, |rec| {
+        rec.info_hash = meta.info_hash.clone();
+        super::torrent::apply_meta(rec, meta, None, &cfg);
+    })
+    .ok_or("Torrent kaydı bulunamadı.")?;
+    let peers: Vec<SocketAddr> = {
+        let b = s.book.lock().unwrap();
+        b.known
+            .iter()
+            .filter(|(_, k)| !k.banned)
+            .map(|(a, _)| *a)
+            .collect()
+    };
+    mgr.bt.carry_peers.lock().unwrap().insert(s.id, peers);
+    mgr.bt_stop_session(s.id);
+    Err("v1 ağına geçiliyor".into())
+}
+
+/// Magnet'ten gelen üst veriyi (`torrent`: `info` ve varsa parça katmanları) kayda ve oturuma
+/// işler.
+fn install_metadata(
+    s: &Session,
+    mgr: &Manager,
+    torrent: &[u8],
+    info: Vec<u8>,
+) -> Result<(), String> {
+    if s.meta().is_some() {
+        return Ok(());
+    }
+    let meta = parse_torrent(torrent).inspect_err(|e| s.fail(e.clone()))?;
+    if s.v2_swarm && !meta.piece_hashes.is_empty() {
+        return move_to_v1_swarm(s, mgr, &meta, info);
+    }
     let cfg = s.cfg.read().unwrap().clone();
     let rec = mgr
         .update_torrent(s.id, |rec| {
@@ -3853,6 +4055,7 @@ fn on_tick(s: &Arc<Session>, p: &mut Peer, out: &mut Vec<u8>) -> Result<(), Stri
     }
     if p.ticks.is_multiple_of(3) {
         request_metadata(s, p, out);
+        request_layers(s, p, out);
     }
     give_slot(s, p, out);
     // Bitti ve paylaşmıyorsak ilgisiz eşi bırak.

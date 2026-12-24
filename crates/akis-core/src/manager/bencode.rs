@@ -465,17 +465,23 @@ pub fn parse_torrent(bytes: &[u8]) -> Result<TorrentMeta, String> {
         }
         None => {}
     }
-    let piece_count = if !piece_hashes.is_empty() {
-        piece_hashes.len()
+    let piece_count: u64 = if !piece_hashes.is_empty() {
+        piece_hashes.len() as u64
     } else if v2_tree.is_some() {
         // Saf v2: her dosya kendi parçalarıyla (parça sınırından başlar).
         files
             .iter()
-            .map(|f| f.size.div_ceil(piece_length) as usize)
-            .sum()
+            .map(|f| f.size.div_ceil(piece_length))
+            .fold(0, u64::saturating_add)
     } else {
-        total_size.div_ceil(piece_length) as usize
+        total_size.div_ceil(piece_length)
     };
+    // Her parçanın en az 20 baytlık özeti olur: uydurma boyutlu torrent, parça haritası için
+    // gigabaytlarca bellek ayırtıp uygulamayı düşürmesin.
+    if piece_count > MAX_TORRENT_BYTES as u64 / 20 {
+        return Err("Torrentin parça sayısı gerçekçi değil; reddedildi.".into());
+    }
+    let piece_count = piece_count as usize;
 
     Ok(TorrentMeta {
         info_hash,
@@ -646,7 +652,22 @@ fn decode_base32(s: &str) -> Option<Vec<u8>> {
 
 /// K03: Torrent için standart `magnet:?` bağlantısı üretir.
 pub fn build_magnet_uri(info_hash: &str, name: &str, trackers: &[String]) -> String {
-    let mut out = format!("magnet:?xt=urn:btih:{info_hash}");
+    build_magnet_uri_v2(info_hash, None, name, trackers)
+}
+
+/// BEP 52 magnet'i: saf v2'de yalnızca `btmh` (SHA-256), melezde `btih` ve `btmh` birlikte.
+/// Saf v2'nin kısaltılmış özetini `btih` diye yazmak başka istemcilerde açılmayan bağlantı üretir.
+pub fn build_magnet_uri_v2(
+    info_hash: &str,
+    info_hash_v2: Option<&str>,
+    name: &str,
+    trackers: &[String],
+) -> String {
+    let mut out = match info_hash_v2 {
+        Some(v2) if v2.starts_with(info_hash) => format!("magnet:?xt=urn:btmh:1220{v2}"),
+        Some(v2) => format!("magnet:?xt=urn:btih:{info_hash}&xt=urn:btmh:1220{v2}"),
+        None => format!("magnet:?xt=urn:btih:{info_hash}"),
+    };
     if !name.trim().is_empty() {
         out.push_str("&dn=");
         out.push_str(
