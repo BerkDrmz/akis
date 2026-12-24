@@ -28,6 +28,21 @@ Dosyalar, videolar, müzikler ve torrentler tek listede.
 
 ![Açık görünüm](docs/resimler/liste-acik.jpg)
 
+## Mister Download Manager ile hız karşılaştırması
+
+Akış 0.8.0 ile [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager) (MDM) 0.6.1, aynı Mac'te ve aynı yerel sunucuda beşer kez yan yana ölçüldü. Tablodaki süreler ortancadır; kısa olan iyidir.
+
+| Durum | Akış | MDM 0.6.1 | Fark |
+| --- | ---: | ---: | --- |
+| Çok bağlantıyı yavaşlatan site | **5,1 sn** | 31,6 sn | Akış 6,2 kat hızlı |
+| Art arda 10 küçük dosya | **2,1 sn** | 6,4 sn | Akış 3,0 kat hızlı |
+| Sınırsız hız, 16 bağlantı | **0,60 sn** | 0,65 sn | Akış %7 daha kısa sürede |
+| Sınırsız hız, 8 bağlantı | **0,61 sn** | 0,65 sn | Akış %6 daha kısa sürede |
+| Bağlantı başına hız sınırı, 8 bağlantı | 7,5 sn | **7,1 sn** | MDM %4 daha kısa sürede |
+| Bağlantı başına hız sınırı, 16 bağlantı | 4,4 sn | **4,1 sn** | MDM %6 daha kısa sürede |
+
+Akış en çok, fazla bağlantıya kızan sitelerde ve art arda inen küçük dosyalarda öne geçiyor. Bağlantı başına hızı sınırlayan sitelerde, tek büyük dosyada MDM biraz daha hızlı. Ölçümün nasıl yapıldığı ve sınırları: [docs/KARSILASTIRMA.md](docs/KARSILASTIRMA.md).
+
 ## Kurulum
 
 1. [Son sürüm](../../releases/latest) sayfasından `.dmg` dosyasını indirin.
