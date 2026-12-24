@@ -294,13 +294,18 @@ fn pause_all(m: State<'_, Mgr>) -> usize {
 
 /// Bitmiş dosyayı varsayılan uygulamasıyla açar.
 #[tauri::command]
-fn open_file(path: PathBuf) -> Result<(), String> {
-    open_path(&path)
+fn open_file(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+    open_path(&path, lang::is_en(&app))
 }
 
-pub(crate) fn open_path(path: &std::path::Path) -> Result<(), String> {
+pub(crate) fn open_path(path: &std::path::Path, en: bool) -> Result<(), String> {
     if !path.is_file() {
-        return Err("Dosya bulunamadı; taşınmış veya silinmiş olabilir.".into());
+        return Err(lang::t(
+            en,
+            "Dosya bulunamadı; taşınmış veya silinmiş olabilir.",
+            "File not found; it may have been moved or deleted.",
+        )
+        .into());
     }
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(path).status();
@@ -308,7 +313,18 @@ pub(crate) fn open_path(path: &std::path::Path) -> Result<(), String> {
     let r = std::process::Command::new("explorer").arg(path).status();
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(path).status();
-    r.map(|_| ()).map_err(err)
+    let r = r.map_err(err)?;
+    // `explorer` başarıda da sıfırdan farklı döner; yalnızca diğerlerinin sonucuna bakılır.
+    if !cfg!(windows) && !r.success() {
+        let ext = path.extension().unwrap_or_default().to_string_lossy();
+        let ext = ext.to_uppercase();
+        return Err(if en {
+            format!("No app on this computer can open this file ({ext}).")
+        } else {
+            format!("Bu bilgisayarda bu dosyayı ({ext}) açacak bir uygulama yok.")
+        });
+    }
+    Ok(())
 }
 
 /// Süresi dolan bağlantının yerine yeni adres; aynı dosya olduğu denetlenir.
@@ -1019,6 +1035,7 @@ fn main() {
             video_ui::tools_pick_binary,
             video_ui::tools_pick_ytdlp_config,
             video_ui::tools_rollback,
+            video_ui::tools_installing,
             video_ui::tools_update,
             video_ui::video_prefs_get,
             video_ui::video_prefs_set,

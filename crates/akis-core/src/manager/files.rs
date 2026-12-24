@@ -192,16 +192,29 @@ impl Manager {
                 let trash = self.trash_fn.read().unwrap().clone();
                 match trash(old) {
                     Ok(()) if !old.exists() => {
-                        if std::fs::rename(&path, old).is_ok() {
-                            path = old.to_path_buf();
-                            let dir = old
+                        // Biçim değiştiyse (MKV yerine MP4) eski ad yeni uzantıyla kullanılır.
+                        let mut new = old.to_path_buf();
+                        if let Some(ext) = path.extension()
+                            && old.extension() != Some(ext)
+                        {
+                            new.set_extension(ext);
+                            if new != path
+                                && new.exists()
+                                && let (Some(d), Some(n)) = (new.parent(), new.file_name())
+                            {
+                                new = storage::free_name(d, &n.to_string_lossy());
+                            }
+                        }
+                        if new == path || std::fs::rename(&path, &new).is_ok() {
+                            path = new;
+                            let dir = path
                                 .parent()
                                 .map(Path::to_path_buf)
                                 .unwrap_or(rec.dir.clone());
-                            let name = old.file_name().map(|n| n.to_string_lossy().into_owned());
+                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                             let _ = self
                                 .store
-                                .set_location(id, &dir, name.as_deref(), Some(old));
+                                .set_location(id, &dir, name.as_deref(), Some(&path));
                         }
                     }
                     Ok(()) => {}

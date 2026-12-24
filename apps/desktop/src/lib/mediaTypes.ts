@@ -23,6 +23,13 @@ export interface ToolStatus {
   hint: string | null;
 }
 
+/** Süren kurulum: inen ve toplam bayt. */
+export interface ToolInstall {
+  kind: ToolKind;
+  done: number;
+  total: number | null;
+}
+
 export interface ToolUpdate {
   kind: ToolKind;
   outcome: "installed" | "updated" | "up_to_date";

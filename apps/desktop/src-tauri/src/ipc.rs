@@ -959,7 +959,7 @@ fn handle_action(app: &AppHandle, mgr: &Mgr, kind: &str, id: Option<DownloadId>)
             .map_err(|e| e.to_string()),
         "open" => {
             let path = crate::files::done_path(mgr, need_id()?)?;
-            crate::open_path(&path)?;
+            crate::open_path(&path, crate::lang::is_en_pref(mgr.preferences().language))?;
             Ok(serde_json::json!({ "opened": true }))
         }
         "reveal" => {

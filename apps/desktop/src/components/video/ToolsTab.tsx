@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { engine, errorText, type ToolKind, type ToolsConfig, type ToolStatus } from "@/lib/engine";
+import { engine, errorText, type ToolInstall, type ToolKind, type ToolsConfig, type ToolStatus } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { toolName } from "@/lib/video";
 import { Check, Disclosure } from "./parts";
+import { percent } from "./useInstalls";
 
 /** "ffmpeg version 9.1-https://… Copyright…" → "9.1". */
 const shortVersion = (v: string | null) => v?.match(/\d[\w.]*(?:\.\d+)+/)?.[0] ?? v?.slice(0, 24) ?? null;
@@ -14,12 +15,12 @@ const ABOUT: { [k in ToolKind]: () => string } = {
   yt_dlp: () => t("Videoyu siteden alır", "Fetches videos from sites"),
   ffmpeg: () => t("Görüntüyle sesi birleştirir, dönüştürür", "Joins and converts picture and sound"),
   ffprobe: () => t("Video dosyalarını denetler", "Inspects video files"),
-  gallery_dl: () => t("Resim galerileri için", "For image galleries"),
+  gallery_dl: () => t("İsteğe bağlı: yalnızca Resim galerisi için", "Optional: only for Image gallery"),
   js_runtime: () => t("YouTube için gerekli", "Required for YouTube"),
 };
 
 /** Yardımcı araçlar: durum, kurma, güncelleme; yol seçme ve geri alma ayrıntılarda. */
-export function ToolsTab({ onChanged }: { onChanged: () => void }) {
+export function ToolsTab({ installs, onChanged }: { installs: ToolInstall[]; onChanged: () => void }) {
   const [tools, setTools] = useState<ToolStatus[] | null>(null);
   const [cfg, setCfg] = useState<ToolsConfig | null>(null);
   const [busy, setBusy] = useState<ToolKind | null>(null);
@@ -34,6 +35,13 @@ export function ToolsTab({ onChanged }: { onChanged: () => void }) {
     engine.toolsConfig().then(setCfg, (e) => setError(errorText(e)));
     engine.toolsInspect().then(setTools, (e) => setError(errorText(e)));
   }, []);
+
+  // Biten her araç listede hemen görünsün; kurulum başka yerden başlatılmış olsa da.
+  const running = installs.map((x) => x.kind).join();
+  useEffect(() => {
+    engine.toolsInspect().then(setTools, () => {});
+  }, [running]);
+  const working = busy !== null || installs.length > 0;
 
   async function update(kinds: ToolKind[]) {
     for (const k of kinds) {
@@ -65,15 +73,17 @@ export function ToolsTab({ onChanged }: { onChanged: () => void }) {
       <div className="flex items-center gap-3">
         <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{t("Bir site çalışmayı bıraktıysa önce araçları güncelleyin.", "If a site stops working, update the tools first.")}</p>
         {all.length > 0 && (
-          <Button disabled={busy !== null} onClick={() => void update(all)}>
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />} {tools.some((x) => x.updatable && !x.path) ? t("Eksikleri kur ve güncelle", "Install and update all") : t("Hepsini güncelle", "Update all")}
+          <Button disabled={working} onClick={() => void update(all)}>
+            {working ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />} {tools.some((x) => x.updatable && !x.path) ? t("Eksikleri kur ve güncelle", "Install and update all") : t("Hepsini güncelle", "Update all")}
           </Button>
         )}
       </div>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <ul className="divide-y divide-border rounded-xl ring-1 ring-border ring-inset">
         {tools.map((x) => {
-          const note = notes[x.kind];
+          const live = installs.find((i) => i.kind === x.kind);
+          const pct = percent(live);
+          const note = live ? { text: pct === null ? t("Kuruluyor…", "Installing…") : t(`İniyor %${pct}`, `Downloading ${pct}%`), bad: false } : notes[x.kind];
           return (
             <li key={x.kind} className="flex items-center gap-3 px-3.5 py-2.5 text-xs">
               <span className={cn("size-2 shrink-0 rounded-full", x.path ? "bg-success" : "bg-muted-foreground/40")} aria-hidden />
@@ -82,19 +92,19 @@ export function ToolsTab({ onChanged }: { onChanged: () => void }) {
                   <span className="text-13 font-medium">{toolName(x)}</span>
                   <span className="text-muted-foreground tabular-nums">{x.path ? shortVersion(x.version) : t("Kurulu değil", "Not installed")}</span>
                 </p>
-                <p className={cn("truncate text-muted-foreground", note?.bad && "whitespace-normal text-destructive")} title={x.path ?? undefined}>
-                  {note?.text ?? (x.path ? `${ABOUT[x.kind]()} · ${sourceName(x.source)}` : x.updatable || !x.hint ? ABOUT[x.kind]() : null)}
-                  {!note && !x.path && !x.updatable && x.hint && <>{t("Kurmak için: ", "To install: ")}<code className="font-mono select-text">{x.hint}</code></>}
+                <p className={cn("truncate text-muted-foreground", note?.bad && "whitespace-normal text-destructive", live && "tabular-nums")} title={x.path ?? undefined}>
+                  {note?.text ?? (x.path ? `${ABOUT[x.kind]()} · ${sourceName(x.source)}` : ABOUT[x.kind]())}
+                  {!note && !x.path && !x.updatable && x.hint && <>{t(" · Kurmak için: ", " · To install: ")}<code className="font-mono select-text">{x.hint}</code></>}
                 </p>
               </div>
               {x.can_rollback && (
-                <Button size="sm" variant="ghost" disabled={x.in_use || busy !== null} title={t("Önceki sürüme dön", "Go back to the previous version")} aria-label={t(`${toolName(x)}: önceki sürüme dön`, `${toolName(x)}: go back to the previous version`)} onClick={() => void engine.toolsRollback(x.kind).then(refresh, (e) => setError(errorText(e)))}>
+                <Button size="sm" variant="ghost" disabled={x.in_use || working} title={t("Önceki sürüme dön", "Go back to the previous version")} aria-label={t(`${toolName(x)}: önceki sürüme dön`, `${toolName(x)}: go back to the previous version`)} onClick={() => void engine.toolsRollback(x.kind).then(refresh, (e) => setError(errorText(e)))}>
                   <RotateCcw aria-hidden />
                 </Button>
               )}
               {x.updatable && (x.source === "managed" || !x.path) ? (
-                <Button size="sm" variant="secondary" disabled={x.in_use || busy !== null} onClick={() => void update([x.kind])}>
-                  {busy === x.kind ? <Loader2 className="animate-spin" aria-hidden /> : x.path ? <RefreshCw aria-hidden /> : <Download aria-hidden />} {x.path ? t("Güncelle", "Update") : t("Kur", "Install")}
+                <Button size="sm" variant="secondary" disabled={x.in_use || working} onClick={() => void update([x.kind])}>
+                  {live || busy === x.kind ? <Loader2 className="animate-spin" aria-hidden /> : x.path ? <RefreshCw aria-hidden /> : <Download aria-hidden />} {x.path ? t("Güncelle", "Update") : t("Kur", "Install")}
                 </Button>
               ) : null}
             </li>

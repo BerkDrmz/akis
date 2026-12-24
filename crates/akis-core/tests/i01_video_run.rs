@@ -38,7 +38,8 @@ if [ $probe = 1 ]; then
   echo '{"id":"deneme","title":"Deneme: Video","webpage_url":"https://www.youtube.com/watch?v=deneme","duration":10,"formats":[{"format_id":"sb3","ext":"mhtml","vcodec":"none","acodec":"none","height":27},{"format_id":"137","ext":"mp4","vcodec":"avc1.64","acodec":"none","width":1920,"height":1080,"filesize":600},{"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":400}]}'
   exit 0
 fi
-file="$(printf '%s' "$out" | sed 's/%(ext)s/mp4/; s/%%/%/g')"
+uz=mp4; [ "$kip" = mkv ] && uz=mkv
+file="$(printf '%s' "$out" | sed "s/%(ext)s/$uz/; s/%%/%/g")"
 printf 'AKISPLAN\t1000\tDeneme: Video\n'
 [ -f "$temp/parca" ] && echo surdu >> "$here/surdu"
 echo yarim > "$temp/parca"
@@ -74,6 +75,10 @@ impl Env {
         let ff = tools.join("ffmpeg");
         if ffmpeg {
             script(&ff, "#!/bin/sh\necho ffmpeg version 9\n");
+            script(
+                &tools.join("ffprobe"),
+                "#!/bin/sh\necho ffprobe version 9\n",
+            );
         }
         Self { tmp, tools, dl, m }
     }
@@ -158,7 +163,7 @@ async fn video_is_a_normal_download_from_probe_to_finished_file() {
     assert_eq!(e.log("bilgi"), "okundu\n");
     let args = e.log("arg");
     assert!(
-        args.contains("res:1080,fps,vcodec:h264,channels:2,acodec:m4a"),
+        args.contains("res:1080,fps,vext,proto,vcodec:h264,channels:2,acodec:m4a"),
         "{args}"
     );
     assert!(args.contains("--embed-thumbnail") && args.contains("--ffmpeg-location"));
@@ -169,6 +174,46 @@ async fn video_is_a_normal_download_from_probe_to_finished_file() {
     let r2 = e.wait(r2.id, |r| r.status == Status::Done).await;
     assert_ne!(r2.path, r.path);
     assert!(path.exists());
+}
+
+/// MKV inmiş video yeniden indirilip MP4 gelirse eskisi çöpe gider, yenisi doğru uzantıyı alır.
+#[tokio::test(flavor = "multi_thread")]
+async fn redownload_in_another_container_keeps_the_right_extension() {
+    let e = Env::new("uzanti", true);
+    let bin = e.tmp.join("cop");
+    fs::create_dir_all(&bin).unwrap();
+    let b = bin.clone();
+    e.m.set_trash(
+        Arc::new(move |p: &Path| fs::rename(p, b.join(p.file_name().unwrap()))),
+        Duration::from_millis(10),
+    );
+    e.mode("mkv");
+    let r = e.m.add_video(&e.req(), Some("Deneme"), None).unwrap();
+    let r = e.wait(r.id, |r| r.status == Status::Done).await;
+    assert_eq!(r.path.as_deref(), Some(e.dl.join("Deneme.mkv").as_path()));
+    e.mode("");
+    e.m.redownload(r.id).unwrap();
+    let r = e
+        .wait(r.id, |r| r.status == Status::Done && r.replaces.is_none())
+        .await;
+    assert_eq!(r.path.as_deref(), Some(e.dl.join("Deneme.mp4").as_path()));
+    assert_eq!(r.name.as_deref(), Some("Deneme.mp4"));
+    assert!(bin.join("Deneme.mkv").is_file());
+    assert_eq!(fs::read_dir(&e.dl).unwrap().count(), 1);
+}
+
+/// FFmpeg kurulmuş, FFprobe henüz inmemişken video kapaksız iner; "ffprobe not found" ile düşmez.
+#[tokio::test(flavor = "multi_thread")]
+async fn video_downloads_without_cover_while_ffprobe_is_missing() {
+    let e = Env::new("kapaksiz", true);
+    fs::remove_file(e.tools.join("ffprobe")).unwrap();
+    let r = e.m.add_video(&e.req(), Some("Deneme"), None).unwrap();
+    e.wait(r.id, |r| r.status == Status::Done).await;
+    let args = e.log("arg");
+    assert!(
+        args.contains("--ffmpeg-location") && !args.contains("--embed-thumbnail"),
+        "{args}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

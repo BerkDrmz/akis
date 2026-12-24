@@ -2,10 +2,11 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Download, Loader2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { engine, errorText, type ToolKind, type ToolStatus } from "@/lib/engine";
+import { engine, errorText, type ToolInstall, type ToolKind, type ToolStatus } from "@/lib/engine";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { toolName } from "@/lib/video";
+import { percent } from "./useInstalls";
 
 /** Video için gereken araçlar; `size` yaklaşık indirme boyutudur (MB). */
 const NEEDED: { kind: ToolKind; size: number; tr: string; en: string }[] = [
@@ -20,7 +21,7 @@ export const missingTools = (tools: ToolStatus[]) => NEEDED.filter((n) => tools.
 type Step = "wait" | "run" | "ok" | "fail";
 
 /** Eksik araçları tek düğmeyle sırayla kurar; hepsi resmî kaynaktan, SHA-256 denetimiyle. */
-export function SetupCard({ tools, onDone }: { tools: ToolStatus[]; onDone: () => void }) {
+export function SetupCard({ tools, installs, onDone }: { tools: ToolStatus[]; installs: ToolInstall[]; onDone: () => void }) {
   // Kurulum sürerken liste kaymasın: adımlar başta sabitlenir.
   const [plan] = useState(() => missingTools(tools));
   const [steps, setSteps] = useState<{ [k in ToolKind]?: Step }>({});
@@ -29,6 +30,8 @@ export function SetupCard({ tools, onDone }: { tools: ToolStatus[]; onDone: () =
   const status = (k: ToolKind) => tools.find((x) => x.kind === k);
   const auto = plan.filter((n) => status(n.kind)?.updatable);
   const manual = plan.filter((n) => !status(n.kind)?.updatable && status(n.kind)?.hint);
+  // Kurulum başka sekmeden ya da pencere kapanmadan önce başlamış olabilir.
+  const working = busy || auto.some((n) => installs.some((x) => x.kind === n.kind));
   const total = auto.reduce((n, x) => n + x.size, 0);
 
   async function install() {
@@ -65,7 +68,9 @@ export function SetupCard({ tools, onDone }: { tools: ToolStatus[]; onDone: () =
       </div>
       <ul className="grid gap-1.5">
         {plan.map((n) => {
-          const s = steps[n.kind] ?? "wait";
+          const live = installs.find((x) => x.kind === n.kind);
+          const s: Step = live ? "run" : status(n.kind)?.path ? "ok" : (steps[n.kind] ?? "wait");
+          const pct = percent(live);
           return (
             <li key={n.kind} className="flex items-center gap-2.5 text-xs">
               <span
@@ -79,8 +84,8 @@ export function SetupCard({ tools, onDone }: { tools: ToolStatus[]; onDone: () =
               </span>
               <span className="font-medium">{toolName(status(n.kind))}</span>
               <span className="text-muted-foreground">{t(n.tr, n.en)}</span>
-              <span className="ml-auto text-muted-foreground" role="status">
-                {s === "run" ? t("Kuruluyor…", "Installing…") : s === "ok" ? t("Kuruldu", "Installed") : s === "fail" ? t("Kurulamadı", "Failed") : null}
+              <span className="ml-auto text-muted-foreground tabular-nums">
+                {s === "run" ? (pct === null ? t("Kuruluyor…", "Installing…") : t(`İniyor %${pct}`, `Downloading ${pct}%`)) : s === "ok" ? t("Kuruldu", "Installed") : s === "fail" ? t("Kurulamadı", "Failed") : null}
               </span>
             </li>
           );
@@ -99,9 +104,9 @@ export function SetupCard({ tools, onDone }: { tools: ToolStatus[]; onDone: () =
         )}
       </AnimatePresence>
       {auto.length > 0 && (
-        <Button className="justify-self-start" disabled={busy} onClick={() => void install()}>
-          {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
-          {busy ? t("Kuruluyor…", "Installing…") : error ? t("Yeniden dene", "Try again") : t("Kur", "Install")}
+        <Button className="justify-self-start" disabled={working} onClick={() => void install()}>
+          {working ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
+          {working ? t("Kuruluyor…", "Installing…") : error ? t("Yeniden dene", "Try again") : t("Kur", "Install")}
         </Button>
       )}
     </section>

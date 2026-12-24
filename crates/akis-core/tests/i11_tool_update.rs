@@ -11,7 +11,7 @@ use akis_core::Store;
 use akis_core::manager::Manager;
 use akis_core::manager::tools::{
     ToolKind, ToolSource, ToolUseGuard, UpdateOutcome, official_source_for, parse_sums,
-    rollback_binary, zip_member,
+    rollback_binary, tool_installs, zip_member,
 };
 use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -45,6 +45,38 @@ async fn serve(routes: Routes) -> (String, Hits) {
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                 seen.lock().unwrap().push(path.clone());
                 let body = routes.lock().unwrap().get(&path).cloned();
+                // Yolu "/parca/" ile başlayanlar sunucuda parça parça istenebilir.
+                if let (true, Some(b)) = (path.starts_with("/parca/"), &body)
+                    && let Some(r) = head.lines().find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("range: bytes=")
+                            .map(String::from)
+                    })
+                {
+                    let (f, t) = r.split_once('-').unwrap();
+                    let (f, t): (usize, usize) = (f.parse().unwrap(), t.parse().unwrap());
+                    let t = t.min(b.len() - 1);
+                    // İlk istenen büyük parça bir kez yarıda kesilir: yalnızca o parça yinelenir.
+                    let cut = path.contains("kopuk") && f == 0 && t > 0 && {
+                        let mut h = seen.lock().unwrap();
+                        let first = !h.iter().any(|x| x == "koptu");
+                        if first {
+                            h.push("koptu".into());
+                        }
+                        first
+                    };
+                    let end = if cut { t / 2 } else { t };
+                    let mut out = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {f}-{t}/{}\r\nConnection: close\r\n\r\n",
+                        t + 1 - f,
+                        b.len()
+                    )
+                    .into_bytes();
+                    out.extend_from_slice(&b[f..=end]);
+                    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                    let _ = s.write_all(&out).await;
+                    return;
+                }
                 let resp = match body {
                     Some(b) => {
                         let mut r = format!(
@@ -485,5 +517,71 @@ async fn auto_update_is_off_by_default_and_never_installs_new_tools() {
     m.set_tools_config(cfg).unwrap();
     assert!(m.auto_update_tools().await.is_empty());
     assert!(!m.tools_managed_dir().exists());
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// Büyük araç parçalarla iner, kopan parça yinelenir; aynı anda gelen iki istek dosyayı iki kez
+/// indirmez ve ilerleme dışarıdan görülür.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn big_tool_is_fetched_in_parts_once_and_reports_progress() {
+    let tmp = std::env::temp_dir().join(format!("akis-i11-parca-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let store = Store::open(&tmp.join("akis.db")).unwrap();
+    let m = Manager::new(Arc::new(store), tmp.join("dl")).unwrap();
+
+    let mut tool = b"#!/bin/sh\necho ffprobe version 9.1\nexit 0\n".to_vec();
+    tool.extend((0..9_000_001u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+    let routes: Routes = Arc::default();
+    let (base, hits) = serve(routes.clone()).await;
+    let path = "/parca/kopuk/ffprobe";
+    routes.lock().unwrap().insert(path.into(), tool.clone());
+    routes.lock().unwrap().insert(
+        "/SUMS".into(),
+        format!("{}  ffprobe\n", sha(&tool)).into_bytes(),
+    );
+    let src = ToolSource {
+        url: format!("{base}{path}"),
+        sums_url: format!("{base}/SUMS"),
+        sums_name: "ffprobe".into(),
+        ..Default::default()
+    };
+    let watch = tokio::spawn(async {
+        let mut best = 0;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            let now = tool_installs()
+                .into_iter()
+                .find(|i| i.kind == ToolKind::Ffprobe);
+            match now {
+                Some(i) => {
+                    assert!(i.total.is_none_or(|t| i.done <= t), "{i:?}");
+                    best = best.max(i.done);
+                }
+                None if best > 0 => return best,
+                None => {}
+            }
+        }
+    });
+    let (a, b) = tokio::join!(
+        m.update_tool_from(ToolKind::Ffprobe, &src),
+        m.update_tool_from(ToolKind::Ffprobe, &src)
+    );
+    let mut got = [a.unwrap().outcome, b.unwrap().outcome];
+    got.sort_by_key(|o| *o == UpdateOutcome::UpToDate);
+    assert_eq!(got, [UpdateOutcome::Installed, UpdateOutcome::UpToDate]);
+    assert_eq!(
+        fs::read(m.tools_managed_dir().join("ffprobe")).unwrap(),
+        tool
+    );
+    // Boyut sorusu + 5 parça + kopan parçanın yinelenmesi.
+    let asked = hits.lock().unwrap().iter().filter(|p| *p == path).count();
+    assert_eq!(asked, 7);
+    let best = tokio::time::timeout(std::time::Duration::from_secs(5), watch)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(best > 2_000_000, "ilerleme görülmedi: {best}");
     let _ = fs::remove_dir_all(&tmp);
 }

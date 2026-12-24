@@ -13,7 +13,9 @@ use akis_core::manager::gallery::{
 };
 use akis_core::manager::grabber::{UrlTargetKind, classify_url_target};
 use akis_core::manager::streams::{LiveRecordOutcome, StreamDownloadOutcome};
-use akis_core::manager::tools::{ToolKind, ToolStatus, ToolUpdate, ToolsConfig, rollback_binary};
+use akis_core::manager::tools::{
+    ToolInstall, ToolKind, ToolStatus, ToolUpdate, ToolsConfig, rollback_binary, tool_installs,
+};
 use akis_core::manager::video::{
     PlaylistPage, VideoDownloadRequest, VideoInfo, VideoPreferences, estimate_clip_size,
     looks_like_video_url, shorten_title_for_path,
@@ -106,6 +108,12 @@ pub async fn tools_pick_ytdlp_config(app: AppHandle) -> Option<String> {
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Süren araç kurulumları ve ne kadarının indiği.
+#[tauri::command]
+pub fn tools_installing() -> Vec<ToolInstall> {
+    tool_installs()
 }
 
 /// Aracı resmî kaynağından SHA-256 listesiyle doğrulayıp kurar ya da günceller (I11).

@@ -15,8 +15,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -120,6 +122,63 @@ impl Drop for ToolUseGuard {
             }
         }
     }
+}
+
+/// Süren kurulum. Pencere ya da sekme kapansa da kurulum sürer; arayüz ilerlemeyi buradan okur.
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolInstall {
+    pub kind: ToolKind,
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+static INSTALLING: Mutex<Vec<ToolInstall>> = Mutex::new(Vec::new());
+
+/// Şu an kurulan ya da güncellenen araçlar.
+pub fn tool_installs() -> Vec<ToolInstall> {
+    INSTALLING.lock().unwrap().clone()
+}
+
+fn note_install(kind: ToolKind, done: u64, total: Option<u64>) {
+    if let Some(i) = INSTALLING
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|i| i.kind == kind)
+    {
+        (i.done, i.total) = (done, total);
+    }
+}
+
+struct InstallMark(ToolKind);
+
+impl InstallMark {
+    fn new(kind: ToolKind) -> Self {
+        INSTALLING.lock().unwrap().push(ToolInstall {
+            kind,
+            done: 0,
+            total: None,
+        });
+        Self(kind)
+    }
+}
+
+impl Drop for InstallMark {
+    fn drop(&mut self) {
+        INSTALLING.lock().unwrap().retain(|i| i.kind != self.0);
+    }
+}
+
+/// Aynı araç aynı anda bir kez kurulur; ikinci istek ilkini bekler ve onun kopyasını bulur.
+fn install_lock(kind: ToolKind) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<ToolKind, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .entry(kind)
+        .or_default()
+        .clone()
 }
 
 pub fn is_tool_in_use(kind: ToolKind) -> bool {
@@ -524,6 +583,10 @@ pub struct ToolUpdate {
 const SUMS_LIMIT: usize = 256 * 1024;
 const BINARY_LIMIT: usize = 512 * 1024 * 1024;
 const FETCH_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+/// Araç dosyası bu boyda parçalarla, aynı anda `PARTS_AT_ONCE` bağlantıdan alınır: FFmpeg'in
+/// kaynağı tek bağlantıya çok yavaş veriyor.
+const PART: u64 = 2 * 1024 * 1024;
+const PARTS_AT_ONCE: usize = 6;
 /// Kendiliğinden güncelleme en çok günde bir denetler.
 const AUTO_UPDATE_EVERY_SECS: i64 = 24 * 60 * 60;
 const AUTO_UPDATE_KEY: &str = "helper_tools_last_auto_update";
@@ -878,11 +941,131 @@ pub(super) async fn fetch_limited(
     url: url::Url,
     limit: usize,
 ) -> Result<Vec<u8>, String> {
-    let shown = url.to_string();
-    let mut resp = tokio::time::timeout(FETCH_STALL, client.get(url).send())
+    let resp = send(client.get(url.clone()), &url).await?;
+    read_body(resp, &url, limit, &|_, _| ()).await
+}
+
+async fn send(req: reqwest::RequestBuilder, url: &url::Url) -> Result<reqwest::Response, String> {
+    tokio::time::timeout(FETCH_STALL, req.send())
         .await
-        .map_err(|_| format!("{shown}: yanıt gelmedi"))?
-        .map_err(|e| format!("{shown}: {e}"))?;
+        .map_err(|_| format!("{url}: yanıt gelmedi"))?
+        .map_err(|e| format!("{url}: {e}"))
+}
+
+/// Dosyayı parça parça alır; sunucu parça vermiyorsa ya da parçalar sürekli kopuyorsa tek
+/// bağlantıyla baştan. Bütünlüğü çağıran SHA-256 ile denetler.
+async fn fetch_file(
+    client: &reqwest::Client,
+    url: url::Url,
+    limit: usize,
+    kind: ToolKind,
+) -> Result<Vec<u8>, String> {
+    let note = |done, total| note_install(kind, done, total);
+    let first = send(client.get(url.clone()).header("Range", "bytes=0-0"), &url).await?;
+    let total = match first.status().as_u16() {
+        206 => range_total(&first),
+        _ => return read_body(first, &url, limit, &note).await,
+    };
+    // Yönlendirme bir kez izlenir; parçalar son adresten istenir.
+    let at = first.url().clone();
+    drop(first);
+    if let Some(total) = total {
+        if total > limit as u64 {
+            return Err(format!("{url}: dosya beklenenden büyük"));
+        }
+        match fetch_parts(client, &at, total, kind).await {
+            Ok(body) => return Ok(body),
+            Err(e) => log::warn!("parçalı indirme olmadı, tek bağlantıyla deneniyor: {e}"),
+        }
+    }
+    let resp = send(client.get(url.clone()), &url).await?;
+    read_body(resp, &url, limit, &note).await
+}
+
+/// `Content-Range: bytes 0-0/<toplam>`.
+fn range_total(r: &reqwest::Response) -> Option<u64> {
+    let v = r.headers().get("content-range")?.to_str().ok()?;
+    v.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+async fn fetch_parts(
+    client: &reqwest::Client,
+    url: &url::Url,
+    total: u64,
+    kind: ToolKind,
+) -> Result<Vec<u8>, String> {
+    let done = Arc::new(AtomicU64::new(0));
+    note_install(kind, 0, Some(total));
+    let jobs: Vec<_> = (0..total.div_ceil(PART))
+        .map(|i| {
+            let (client, url, done) = (client.clone(), url.clone(), done.clone());
+            let (from, to) = (i * PART, ((i + 1) * PART).min(total) - 1);
+            async move {
+                let mut last = String::new();
+                for attempt in 0..3u32 {
+                    tokio::time::sleep(std::time::Duration::from_millis(400) * attempt).await;
+                    let before = AtomicU64::new(0);
+                    let got = |n: u64| {
+                        before.fetch_add(n, Ordering::Relaxed);
+                        note_install(kind, done.fetch_add(n, Ordering::Relaxed) + n, Some(total));
+                    };
+                    match fetch_part(&client, &url, from, to, &got).await {
+                        Ok(b) => return Ok(b),
+                        Err(e) => last = e,
+                    }
+                    done.fetch_sub(before.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+                Err(last)
+            }
+        })
+        .collect();
+    let mut parts = futures_util::stream::iter(jobs).buffered(PARTS_AT_ONCE);
+    let mut out = Vec::with_capacity(total as usize);
+    while let Some(p) = parts.next().await {
+        out.extend_from_slice(&p?);
+    }
+    Ok(out)
+}
+
+async fn fetch_part(
+    client: &reqwest::Client,
+    url: &url::Url,
+    from: u64,
+    to: u64,
+    got: &(dyn Fn(u64) + Sync),
+) -> Result<Vec<u8>, String> {
+    let req = client
+        .get(url.clone())
+        .header("Range", format!("bytes={from}-{to}"));
+    let resp = send(req, url).await?;
+    let starts = resp
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with(&format!("bytes {from}-")));
+    if resp.status().as_u16() != 206 || !starts {
+        return Err(format!("{url}: HTTP {}", resp.status().as_u16()));
+    }
+    let want = (to - from + 1) as usize;
+    let seen = AtomicU64::new(0);
+    let body = read_body(resp, url, want, &|n, _| {
+        got(n - seen.swap(n, Ordering::Relaxed));
+    })
+    .await?;
+    if body.len() != want {
+        return Err(format!("{url}: parça yarım kaldı"));
+    }
+    Ok(body)
+}
+
+/// Gövdeyi `limit` baytı aşmadan okur; her parçada (inen, toplam) bildirilir.
+async fn read_body(
+    mut resp: reqwest::Response,
+    shown: &url::Url,
+    limit: usize,
+    note: &(dyn Fn(u64, Option<u64>) + Sync),
+) -> Result<Vec<u8>, String> {
+    let total = resp.content_length();
     if !resp.status().is_success() {
         return Err(format!("{shown}: HTTP {}", resp.status().as_u16()));
     }
@@ -900,6 +1083,7 @@ pub(super) async fn fetch_limited(
             return Err(format!("{shown}: dosya beklenenden büyük"));
         }
         out.extend_from_slice(&chunk);
+        note(out.len() as u64, total);
     }
     Ok(out)
 }
@@ -961,6 +1145,9 @@ impl Manager {
             return Err(busy());
         }
         let mut file_url = source_url(&src.url).map_err(refused)?;
+        let lock = install_lock(kind);
+        let _one = lock.lock().await;
+        let _mark = InstallMark::new(kind);
         let plain = file_url.scheme() == "http" || src.sums_url.starts_with("http:");
         let client = self.network().client_with(plain, &[], None)?;
         let sums_url = if src.follow_latest {
@@ -990,7 +1177,7 @@ impl Manager {
             });
         }
 
-        let body = fetch_limited(&client, file_url, BINARY_LIMIT)
+        let body = fetch_file(&client, file_url, BINARY_LIMIT, kind)
             .await
             .map_err(refused)?;
         verify_sha256_bytes(&body, &expected).map_err(refused)?;

@@ -431,7 +431,7 @@ pub async fn done_act(
 ) -> Result<(), String> {
     let path = files::done_path(&m, id)?;
     match action.as_str() {
-        "open" => crate::open_path(&path)?,
+        "open" => crate::open_path(&path, crate::lang::is_en(&app))?,
         "reveal" => crate::reveal(&path).map_err(err)?,
         _ => return Err("Bilinmeyen eylem.".into()),
     }

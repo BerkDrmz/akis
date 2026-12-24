@@ -110,10 +110,11 @@ export function VideoTab({ initialUrl, dir, onDir, prefs, savePrefs, tools, queu
   // Adresle açıldıysa (ya da araçlar yeni kurulduysa) beklemeden çözümlenir.
   const auto = useRef(false);
   useEffect(() => {
-    if (!ready || auto.current || !url.trim()) return;
+    // Elle yazılırken ilk harfte aranmaz; Enter ya da "Videoyu bul" beklenir.
+    if (!ready || auto.current || !url.trim() || url !== initialUrl) return;
     auto.current = true;
     void probe(url, prefs.cookie_browser, prefs.cookie_profile);
-  }, [ready, url, probe, prefs.cookie_browser, prefs.cookie_profile]);
+  }, [ready, url, initialUrl, probe, prefs.cookie_browser, prefs.cookie_profile]);
   // Pencere kapanınca süren çözümleme durur.
   useEffect(
     () => () => {

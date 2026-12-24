@@ -29,11 +29,12 @@ export interface QualityOption {
 /** Dikey videoda da "1080p" kısa kenardır (yt-dlp `res` ile aynı). */
 const res = (f: VideoFormat) => (f.width && f.height ? Math.min(f.width, f.height) : (f.height ?? 0));
 
-/** Çekirdeğin seçimiyle aynı sıra: çözünürlük, kare hızı, H.264, doğrudan dosya (akış değil), sonra bit hızı. */
+/** Çekirdeğin seçimiyle aynı sıra: çözünürlük, kare hızı, MP4, doğrudan dosya (akış değil), H.264, sonra bit hızı. */
 function pick(list: VideoFormat[]): VideoFormat | null {
   const h264 = (f: VideoFormat) => (f.vcodec?.startsWith("avc1") ? 1 : 0);
+  const mp4 = (f: VideoFormat) => (f.ext === "mp4" ? 1 : 0);
   const direct = (f: VideoFormat) => (f.protocol.includes("m3u8") ? 0 : 1);
-  return [...list].sort((a, b) => res(b) - res(a) || (b.fps ?? 0) - (a.fps ?? 0) || h264(b) - h264(a) || direct(b) - direct(a) || (b.tbr_kbps ?? 0) - (a.tbr_kbps ?? 0))[0] ?? null;
+  return [...list].sort((a, b) => res(b) - res(a) || (b.fps ?? 0) - (a.fps ?? 0) || mp4(b) - mp4(a) || direct(b) - direct(a) || h264(b) - h264(a) || (b.tbr_kbps ?? 0) - (a.tbr_kbps ?? 0))[0] ?? null;
 }
 
 export function bestAudio(info: VideoInfo): VideoFormat | null {

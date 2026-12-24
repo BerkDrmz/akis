@@ -209,7 +209,7 @@ pub async fn preview_download(m: State<'_, Mgr>, id: DownloadId) -> Result<Previ
     let m = m.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let p = m.preview(id).map_err(err)?;
-        crate::open_path(&p.path)?;
+        crate::open_path(&p.path, crate::lang::is_en_pref(m.preferences().language))?;
         Ok(p)
     })
     .await

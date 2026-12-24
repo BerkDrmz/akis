@@ -5,6 +5,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { GalleryTab } from "@/components/GalleryTab";
 import { PlaylistTab } from "@/components/video/PlaylistTab";
 import { missingTools, SetupCard } from "@/components/video/SetupCard";
+import { useInstalls } from "@/components/video/useInstalls";
 import { ToolsTab } from "@/components/video/ToolsTab";
 import { VideoTab } from "@/components/video/VideoTab";
 import { engine, errorText, type ActiveLiveRecording, type ToolStatus, type VideoPreferences } from "@/lib/engine";
@@ -71,10 +72,12 @@ export function VideoDialog({
     });
   }, []);
 
+  const installs = useInstalls(reloadTools);
+
   if (toolsOnly)
     return (
       <Dialog title={t("Video araçları", "Video tools")} onClose={onClose} className="max-w-2xl">
-        <ToolsTab onChanged={() => {}} />
+        <ToolsTab installs={installs} onChanged={() => {}} />
       </Dialog>
     );
 
@@ -123,14 +126,14 @@ export function VideoDialog({
           </div>
         ))}
 
-        {setup && <SetupCard tools={tools} onDone={reloadTools} />}
+        {setup && <SetupCard tools={tools} installs={installs} onDone={reloadTools} />}
         {!shared && tab !== "tools" && !error && (
           <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" aria-hidden /> {t("Hazırlanıyor…", "Getting ready…")}</p>
         )}
         {shared && tab === "video" && <VideoTab {...shared} savePrefs={savePrefs} onNotice={setNotice} onLive={(r) => setLive((cur) => [...cur, r])} onTools={() => setTab("tools")} />}
         {shared && tab === "playlist" && <PlaylistTab {...shared} />}
         {tab === "gallery" && <GalleryTab initialUrl={initialTab === "gallery" ? initialUrl : undefined} defaultDir={dir} onNotice={(m) => (setError(null), setNotice(m))} onError={(m) => (setNotice(null), setError(m))} />}
-        {tab === "tools" && <ToolsTab onChanged={reloadTools} />}
+        {tab === "tools" && <ToolsTab installs={installs} onChanged={reloadTools} />}
       </div>
     </Dialog>
   );

@@ -144,7 +144,8 @@ impl VideoSpec {
 
 /// Biçim seçimi, sıralama ve son işlem argümanları.
 ///
-/// Aynı çözünürlükte H.264 + AAC yeğlenir: macOS ve Windows'un kendi oynatıcılarında açılır.
+/// Aynı çözünürlükte MP4 (H.264, yoksa AV1) + AAC yeğlenir: sistemin kendi oynatıcısında açılır.
+/// VP9 yalnızca başka seçenek yoksa alınır; MKV olur ve QuickTime onu açamaz.
 /// `max_height` yt-dlp'nin sıralamasına verilir; o yükseklik yoksa altındaki en yakını seçilir.
 pub fn selection_args(spec: &VideoSpec, ffmpeg: bool) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
@@ -215,7 +216,7 @@ pub fn selection_args(spec: &VideoSpec, ffmpeg: bool) -> Vec<String> {
                 .map_or_else(|| "res".into(), |h| format!("res:{h}"));
             push(&[
                 "-S",
-                &format!("{res},fps,vcodec:h264,channels:2,acodec:m4a"),
+                &format!("{res},fps,vext,proto,vcodec:h264,channels:2,acodec:m4a"),
             ]);
         } else {
             push(&["-S", "channels:2,acodec:m4a"]);
@@ -272,8 +273,17 @@ fn safe_token(s: &str) -> bool {
 pub(super) struct Tools {
     pub ytdlp: PathBuf,
     pub ffmpeg: Option<PathBuf>,
+    /// FFmpeg'in yanında FFprobe var mı (yt-dlp yalnızca orada arar).
+    pub probe: bool,
     pub js: Option<PathBuf>,
     pub config: Option<PathBuf>,
+}
+
+fn has_ffprobe(ffmpeg: &Path) -> bool {
+    ToolKind::Ffprobe
+        .bin_names()
+        .iter()
+        .any(|n| ffmpeg.with_file_name(n).is_file())
 }
 
 pub(super) const NO_YTDLP: &str =
@@ -285,9 +295,11 @@ impl Manager {
         let cfg = self.tools_config();
         let mdir = self.tools_managed_dir();
         let find = |k| find_tool(k, &cfg, Some(&mdir)).map(|(p, _)| p);
+        let ffmpeg = find(ToolKind::Ffmpeg);
         Some(Tools {
             ytdlp: find(ToolKind::YtDlp)?,
-            ffmpeg: find(ToolKind::Ffmpeg),
+            probe: ffmpeg.as_deref().is_some_and(has_ffprobe),
+            ffmpeg,
             js: find(ToolKind::JsRuntime),
             config: cfg
                 .yt_dlp_config_path
@@ -647,7 +659,10 @@ fn run_once(
         "--print",
         "after_move:AKISFILE\t%(filepath)s",
     ]);
-    cmd.args(selection_args(&job.spec, job.tools.ffmpeg.is_some()));
+    let mut spec = job.spec.clone();
+    // Kapak FFprobe ister; o yoksa (henüz kurulmadıysa) video kapaksız iner, iş yarıda kalmaz.
+    spec.embed_thumbnail &= job.tools.probe;
+    cmd.args(selection_args(&spec, job.tools.ffmpeg.is_some()));
     if job.limit_bps > 0 {
         cmd.arg("--limit-rate").arg(job.limit_bps.to_string());
     }
@@ -947,6 +962,8 @@ pub fn classify(stderr: &str, ffmpeg: bool) -> DownloadError {
     let has = |xs: &[&str]| xs.iter().any(|x| low.contains(x));
     let (code, why) = if has(&["no space left"]) {
         (Code::DiskFull, "Diskte yer kalmadı.")
+    } else if has(&["is not a valid url"]) {
+        (Code::VideoUnsupported, "Bu geçerli bir adres değil.")
     } else if has(&["ffmpeg", "ffprobe"]) && has(&["not found", "not installed", "install"]) {
         (Code::VideoTool, "FFmpeg kurulu değil.")
     } else if has(&["requested format is not available"]) && !ffmpeg {
@@ -1145,7 +1162,7 @@ mod tests {
         };
         let a = selection_args(&hd, true).join(" ");
         assert!(
-            a.contains("-f bv*+ba/b") && a.contains("res:1080,fps,vcodec:h264"),
+            a.contains("-f bv*+ba/b") && a.contains("res:1080,fps,vext,proto,vcodec:h264"),
             "{a}"
         );
         assert!(a.contains("--merge-output-format mp4/mkv") && a.contains("--embed-thumbnail"));
@@ -1198,6 +1215,10 @@ mod tests {
         );
         assert_eq!(
             code("ERROR: Unsupported URL: https://x.test/"),
+            Code::VideoUnsupported
+        );
+        assert_eq!(
+            code("ERROR: [generic] 'h' is not a valid URL"),
             Code::VideoUnsupported
         );
         assert_eq!(

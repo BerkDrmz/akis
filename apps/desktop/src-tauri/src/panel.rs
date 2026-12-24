@@ -294,7 +294,7 @@ pub async fn panel_open_file(
 ) -> Result<(), String> {
     let path = files::done_path(&m, id)?;
     hide(&app, false);
-    crate::open_path(&path)
+    crate::open_path(&path, crate::lang::is_en(&app))
 }
 
 #[tauri::command]
