@@ -417,6 +417,84 @@ async fn ramp_backs_off_when_more_connections_slow_down() {
     }
 }
 
+/// Otomatik kip: bağlantı başına sınırlı sunucuda bağlantı eklemek hızı artırır; 8'den 16'ya
+/// çıkılır, sayı hatırlanır ve sonraki indirme 16 ile başlar. Kullanıcının verdiği sayı değişmez.
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_adds_connections_while_they_help() {
+    let body = content(64 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            rate: MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-auto");
+    let dir = fixture.path().to_path_buf();
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let mut times = Vec::new();
+    for (name, connections) in [("a1.bin", None), ("a2.bin", None), ("a3.bin", Some(8))] {
+        let rec = m
+            .add(AddRequest {
+                url: lab.url(name),
+                expected_sha256: Some(sha(&body)),
+                settings: DownloadSettings {
+                    connections,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        let t = Instant::now();
+        let done = finished(&mut rx, rec.id).await;
+        assert_eq!(done.status, Status::Done, "{:?}", done.error);
+        times.push(t.elapsed());
+        let h = &m.hosts().unwrap()[0];
+        assert_eq!((h.best_connections, h.max_connections), (Some(16), None));
+    }
+    // 8 × 1 MB/s ile 8 sn, 16 ile 4 sn.
+    assert!(times[0] < Duration::from_millis(7000), "{times:?}");
+    assert!(times[1] < Duration::from_millis(5500), "{times:?}");
+    assert!(times[2] > Duration::from_millis(7000), "{times:?}");
+}
+
+/// Otomatik kip: 8'den fazlasını cezalandıran sunucuda deneme hemen bırakılır, 8'e dönülür ve
+/// sınır öğrenilir.
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_goes_back_when_more_connections_hurt() {
+    let body = content(64 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            rate: MB,
+            crowd_over: 8,
+            crowd_rate: 50 << 10,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-auto-crowd");
+    let dir = fixture.path().to_path_buf();
+    let m = manager(&dir);
+    let mut rx = m.subscribe();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("b.bin"),
+            expected_sha256: Some(sha(&body)),
+            ..Default::default()
+        })
+        .unwrap();
+    let t = Instant::now();
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    // 16'da kalsaydı 16 × 50 KB/s ile ~60 sn.
+    assert!(t.elapsed() < Duration::from_secs(13), "{:?}", t.elapsed());
+    let h = &m.hosts().unwrap()[0];
+    assert_eq!((h.best_connections, h.max_connections), (None, Some(8)));
+}
+
 /// Uzak sunucuda kademe 8'den başlar: 4'ten fazlasını cezalandıran sunucuda dayanak, ilk
 /// bağlantının tek başına aldığı hızdır; yine 4'e dönülür ve sınır öğrenilir.
 #[tokio::test(flavor = "multi_thread")]

@@ -63,6 +63,17 @@ const RAMP_SETTLE: Duration = Duration::from_millis(300);
 /// Hız toparlanmadıysa bir basamak daha inmeden önce tanınan ek süre: sunucu kapanan
 /// bağlantıyı ancak sonraki bir iki yazmasında fark eder.
 const RAMP_PATIENCE: Duration = Duration::from_millis(700);
+/// Otomatik kipte Akış'ın kendi çıktığı en yüksek bağlantı sayısı. Daha fazlasını birçok sunucu
+/// kötüye kullanım sayar; isteyen kullanıcı sayıyı kendisi verir.
+pub const AUTO_MAX_CONNECTIONS: usize = 16;
+/// Otomatik kipte bir sayının hızı bu kadar ölçülür.
+const AUTO_MEASURE: Duration = Duration::from_secs(1);
+/// Kalan süre bundan kısaysa yeni bağlantı denenmez: ölçüm bitmeden indirme biter.
+const AUTO_MIN_LEFT: f64 = 4.0;
+/// Bağlantılar iki katına çıkınca toplam hız en az bu kadar artmalı; artmazsa eski sayıya dönülür.
+const AUTO_GAIN: f64 = 1.25;
+/// Yeni bağlantılar bu sürede veri almazsa (bölünecek iş kalmadı) deneme bırakılır.
+const AUTO_WAIT: Duration = Duration::from_secs(5);
 /// Tam bağlantı sayısında toplam hız dayanağın bu oranının altına düşerse (sunucu çok
 /// bağlantıyı cezalandırıyor) bağlantılar azaltılır.
 const RAMP_WORSE: f64 = 0.5;
@@ -162,6 +173,9 @@ pub struct DownloadOptions {
     /// Sunucu bu indirmenin bağlantı sayısını daha önce sorunsuz kaldırdı: kademede ilk
     /// ölçümden sonra basamaksız tam sayıya çıkılır (ceza denetimi sürer).
     pub ramp_jump: bool,
+    /// Otomatik bağlantı sayısı: `connections` ile başlanır; bağlantı eklemek hızı artırıyorsa bu
+    /// sayıya kadar çıkılır, artırmıyorsa geri dönülür. `None`: sayı sabittir.
+    pub auto_max: Option<usize>,
     /// "Durdur ve sakla" (C02): sonu olmayan akışta `cancel` ile birlikte kurulursa indirme
     /// duraklamaz, o ana kadar gelen kısım bitmiş dosya olarak yayımlanır.
     pub keep: Arc<AtomicBool>,
@@ -193,6 +207,8 @@ pub struct RunReport {
     pub limit: Option<usize>,
     /// Aynı anda veri alan en çok bağlantı.
     pub peak: Option<usize>,
+    /// Otomatik kipte denenip en iyi bulunan bağlantı sayısı.
+    pub best: Option<usize>,
     /// 429 veya 503 görüldü.
     pub rate_limited: bool,
     /// Sunucunun istediği bekleme (saniye).
@@ -239,6 +255,7 @@ impl DownloadOptions {
             server_time: false,
             ramp: false,
             ramp_jump: false,
+            auto_max: None,
             keep: Arc::default(),
             ftp_active: false,
             report: Arc::default(),
@@ -1060,6 +1077,7 @@ pub async fn run(
                 report: opts.report.clone(),
                 ramp: opts.ramp,
                 ramp_jump: opts.ramp_jump,
+                auto_max: opts.auto_max.map(|n| n.min(max)).filter(|n| *n > conns),
                 ttfb,
                 limiter: opts.limiter.clone(),
             };
@@ -1872,6 +1890,8 @@ struct Ctx {
     ramp: bool,
     /// Kademe ilk ölçümden sonra basamaksız tam sayıya çıkar (sunucu bu sayıyı kaldırdı).
     ramp_jump: bool,
+    /// Otomatik kipte çıkılabilecek en yüksek bağlantı sayısı.
+    auto_max: Option<usize>,
     /// Yoklamanın ilk yanıt süresi.
     ttfb: Duration,
     /// Bağlantı üst sınırı: kademeli açılış fazla bağlantının hızı düşürdüğünü görünce
@@ -1983,6 +2003,8 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         // Kademeli açılış: sınır henüz görülmediyse az bağlantıyla başlanır.
         let ramping = ctx.ramp && !ctx.limit_hit.load(Ordering::Relaxed) && conns > RAMP_START;
         let start = match ramping {
+            // Sunucu bu sayıyı daha önce kaldırdı: basamak beklenmez, ceza denetimi sürer.
+            true if ctx.ttfb >= RAMP_FAR && ctx.ramp_jump => conns,
             true if ctx.ttfb >= RAMP_FAR => RAMP_START_FAR.min(conns),
             true => RAMP_START,
             false => conns,
@@ -1992,14 +2014,11 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
             let mut p = ctx.planner.lock().unwrap();
             // Yoklama dosyanın başını getirdiyse o kısım ilk işçinin: istek beklemeden akar.
             let head = ctx.head.lock().unwrap().take();
-            let head_seg = head.as_ref().and_then(|(_, n)| p.reserve_head(*n, conns));
+            let head_seg = head.as_ref().and_then(|(_, n)| p.reserve_head(*n, start));
             // Baş bağlantısının payı ayrıldıysa kalan alan diğerlerinindir.
             let own = usize::from(p.has_follow());
-            let mut v = if ramping {
-                p.initial_ramp(conns - own, start - own)
-            } else {
-                p.initial(conns - own)
-            };
+            // Sonra açılacak bağlantılar işi bunlardan böler ([`Planner::grow`]).
+            let mut v = p.initial(start - own);
             if let Some(h) = head_seg {
                 *ctx.head.lock().unwrap() = head;
                 v.insert(0, h);
@@ -2076,8 +2095,19 @@ async fn ramp(
         Reference,
         Grow,
         Check,
-        Down { bad: f64 },
+        Down {
+            bad: f64,
+        },
+        /// Otomatik kip: sürdürülen sayının hızı.
+        Base,
+        /// Otomatik kip: bağlantılar `prev`'den artırıldı, eski hız `base`.
+        Trial {
+            prev: usize,
+            base: f64,
+            at: Instant,
+        },
     }
+    let settle = (ctx.ttfb * 5).clamp(Duration::from_millis(500), Duration::from_secs(2));
     let mut phase = Phase::Reference;
     let mut spawned = start;
     let mut level = conns;
@@ -2096,9 +2126,11 @@ async fn ramp(
     let mut reference_from = Instant::now();
     let mut samples: std::collections::VecDeque<(Instant, u64)> = Default::default();
     let mut since: Option<Instant> = None;
-    let spawn_up_to = |tasks: &mut Vec<_>, spawned: &mut usize, n: usize| {
+    // `rate`: sürenlerin ölçülen toplam hızı; yeni bağlantılar işi ona göre böler.
+    let spawn_up_to = |tasks: &mut Vec<_>, spawned: &mut usize, n: usize, rate: f64| {
         let have = ctx.running.load(Ordering::SeqCst);
         if n > have {
+            ctx.planner.lock().unwrap().grow(rate / have.max(1) as f64);
             ctx.running.fetch_add(n - have, Ordering::SeqCst);
             tasks.extend((*spawned..*spawned + n - have).map(|i| spawn_worker(ctx, i, None)));
             *spawned += n - have;
@@ -2129,6 +2161,12 @@ async fn ramp(
             Phase::Down { .. } => ctx.running.load(Ordering::SeqCst) <= level,
             _ => ctx.peak.load(Ordering::SeqCst) >= ctx.running.load(Ordering::SeqCst),
         };
+        if let Phase::Trial { at, .. } = phase
+            && !ready
+            && now - at > AUTO_WAIT
+        {
+            return;
+        }
         if !ready {
             since = None;
             continue;
@@ -2140,12 +2178,19 @@ async fn ramp(
             Phase::Check => RAMP_CHECK,
             // Çekilen bağlantıları sunucu hemen görmeyebilir: ölçüm biraz sonra başlar.
             Phase::Down { .. } => RAMP_SETTLE + RAMP_CHECK,
+            Phase::Base | Phase::Trial { .. } => settle + AUTO_MEASURE,
         };
-        if now - t0 < dwell {
+        // Denemede hız çöktüyse (sunucu cezalandırıyor) ölçümün bitmesi beklenmez.
+        let collapsed = matches!(phase, Phase::Trial { base, .. }
+            if now - t0 >= RAMP_CHECK
+                && rate_since(&samples, now - RAMP_CHECK) < base * RAMP_WORSE);
+        if now - t0 < dwell && !collapsed {
             continue;
         }
         let from = match phase {
             Phase::Down { .. } => (t0 + RAMP_SETTLE).max(now - RAMP_CHECK),
+            Phase::Trial { .. } if collapsed => now - RAMP_CHECK,
+            Phase::Base | Phase::Trial { .. } => t0 + settle,
             _ => t0,
         };
         let rate = rate_since(&samples, from);
@@ -2162,18 +2207,23 @@ async fn ramp(
                 } else {
                     (start * 2).min(conns)
                 };
-                spawn_up_to(tasks, &mut spawned, n);
+                // Uzak sunucuda ölçüm yeni başladı: yoklama bağlantısının hızı daha doğru.
+                let have = ctx.running.load(Ordering::SeqCst) as f64;
+                spawn_up_to(tasks, &mut spawned, n, rate.max(single * have));
             }
             Phase::Grow if ctx.running.load(Ordering::SeqCst) < conns => {
                 reference = reference.max(rate_since(&samples, reference_from));
                 let n = (ctx.running.load(Ordering::SeqCst) * 2).min(conns);
-                spawn_up_to(tasks, &mut spawned, n);
+                spawn_up_to(tasks, &mut spawned, n, reference);
             }
             Phase::Grow => {
                 reference = reference.max(rate_since(&samples, reference_from));
                 phase = Phase::Check;
             }
-            Phase::Check if rate >= reference * RAMP_WORSE => return,
+            Phase::Check if rate >= reference * RAMP_WORSE => match ctx.auto_max {
+                Some(_) => phase = Phase::Base,
+                None => return,
+            },
             Phase::Check => {
                 level = (conns / 2).max(RAMP_START);
                 ctx.cap.store(level, Ordering::SeqCst);
@@ -2197,9 +2247,45 @@ async fn ramp(
                 } else {
                     // Bağlantı azalınca da toparlanmadı: düşüş hattan; geri açılır.
                     ctx.cap.store(usize::MAX, Ordering::SeqCst);
-                    spawn_up_to(tasks, &mut spawned, conns);
+                    spawn_up_to(tasks, &mut spawned, conns, rate);
                     return;
                 }
+            }
+            Phase::Base => {
+                // Hızı kullanıcının sınırı belirliyorsa bağlantı eklemek bir şey öğretmez.
+                if ctx.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0) {
+                    continue;
+                }
+                let have = ctx.running.load(Ordering::SeqCst);
+                let max = ctx.auto_max.unwrap_or(have);
+                let left = {
+                    let p = ctx.planner.lock().unwrap();
+                    p.size() - p.done_bytes()
+                };
+                if have >= max || rate <= 0.0 || (left as f64) < rate * AUTO_MIN_LEFT {
+                    return;
+                }
+                spawn_up_to(tasks, &mut spawned, (have * 2).min(max), rate);
+                phase = Phase::Trial {
+                    prev: have,
+                    base: rate,
+                    at: now,
+                };
+            }
+            Phase::Trial { prev, base, .. } => {
+                if rate >= base * AUTO_GAIN {
+                    ctx.report.lock().unwrap().best = Some(ctx.running.load(Ordering::SeqCst));
+                    phase = Phase::Base;
+                    continue;
+                }
+                // Fazlası işe yaramadı: eklenenler çekilir, sunucu boşuna meşgul edilmez.
+                ctx.report.lock().unwrap().best = Some(prev);
+                ctx.cap.store(prev, Ordering::SeqCst);
+                ctx.wake.notify_waiters();
+                if rate < base * RAMP_WORSE {
+                    ctx.hit_limit();
+                }
+                return;
             }
         }
     }

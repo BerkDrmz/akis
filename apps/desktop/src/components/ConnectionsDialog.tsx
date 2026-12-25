@@ -27,7 +27,7 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
   const [hosts, setHosts] = useState<HostProfile[]>([]);
   const [editing, setEditing] = useState<{ index: number; site: string; draft: ConnectionDraft; certs: string[]; allowHttp: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const ids = { conns: useId(), more: useId(), mtime: useId(), http: useId(), site: useId(), dup: useId(), siteHttp: useId() };
+  const ids = { conns: useId(), auto: useId(), more: useId(), mtime: useId(), http: useId(), site: useId(), dup: useId(), siteHttp: useId() };
 
   useEffect(() => {
     engine.getPreferences().then(setPrefs);
@@ -104,6 +104,17 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
               onBlur={() => savePrefs(prefs)}
             />
           </div>
+          <label htmlFor={ids.auto} className="flex items-start gap-2 text-sm">
+            <input id={ids.auto} type="checkbox" className="mt-1" checked={prefs.auto_connections} onChange={(e) => savePrefs({ ...prefs, auto_connections: e.target.checked })} />
+            <span>
+              {t("Bağlantı sayısını kendiliğinden ayarla", "Adjust the number of connections automatically")}
+              <span className="block text-xs text-muted-foreground">
+                {prefs.auto_connections && prefs.connections < 8
+                  ? t("Varsayılan sayı 8'den küçük olduğu için artırılmaz.", "The default is below 8, so it won't be raised.")
+                  : t("İndirme sürerken bağlantı eklemek hızı artırıyorsa 16'ya kadar çıkar, artırmıyorsa geri döner. Her site için iyi sayıyı hatırlar.", "While downloading, goes up to 16 if more connections make it faster, and back down if they don't. Remembers what works for each site.")}
+              </span>
+            </span>
+          </label>
           <label htmlFor={ids.more} className="flex items-center gap-2 text-sm">
             <input id={ids.more} type="checkbox" checked={prefs.allow_more_connections} onChange={(e) => savePrefs({ ...prefs, allow_more_connections: e.target.checked })} />
             {t("32'den fazla bağlantıya izin ver (en çok 128)", "Allow more than 32 connections (up to 128)")}

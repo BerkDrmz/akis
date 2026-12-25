@@ -170,6 +170,9 @@ pub struct HostProfile {
     /// kadar kademeli açılış basamaksız yapılır (sunucu bu kadarını kaldırdı).
     #[serde(default)]
     pub proven_connections: Option<usize>,
+    /// Otomatik kipte denenip en iyi bulunan bağlantı sayısı; sonraki indirme bununla başlar.
+    #[serde(default)]
+    pub best_connections: Option<usize>,
     pub ttfb_ms: Option<u64>,
     pub protocol: Option<String>,
     pub ranges: Option<bool>,
@@ -305,6 +308,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE hosts ADD COLUMN proven_connections INTEGER;",
     // 10: sunucunun arkasındaki CDN (C03).
     "ALTER TABLE hosts ADD COLUMN cdn TEXT;",
+    // 11: otomatik kipte en iyi bulunan bağlantı sayısı.
+    "ALTER TABLE hosts ADD COLUMN best_connections INTEGER;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -385,7 +390,7 @@ fn queue(row: &Row<'_>) -> rusqlite::Result<Queue> {
     })
 }
 
-const HOST_COLUMNS: &str = "host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections, cdn";
+const HOST_COLUMNS: &str = "host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections, cdn, best_connections";
 
 fn host_profile(row: &Row<'_>) -> rusqlite::Result<HostProfile> {
     Ok(HostProfile {
@@ -399,6 +404,7 @@ fn host_profile(row: &Row<'_>) -> rusqlite::Result<HostProfile> {
         updated_at: row.get(7)?,
         proven_connections: row.get::<_, Option<i64>>(8)?.map(|v| v as usize),
         cdn: row.get(9)?,
+        best_connections: row.get::<_, Option<i64>>(10)?.map(|v| v as usize),
     })
 }
 
@@ -878,10 +884,10 @@ impl Store {
     pub fn put_host(&self, p: &HostProfile) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                "INSERT INTO hosts (host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections, cdn)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                "INSERT INTO hosts (host, max_connections, ttfb_ms, protocol, ranges, backoff_until, backoff_level, updated_at, proven_connections, cdn, best_connections)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(host) DO UPDATE SET max_connections = excluded.max_connections,
-                   proven_connections = excluded.proven_connections,
+                   proven_connections = excluded.proven_connections, best_connections = excluded.best_connections,
                    ttfb_ms = excluded.ttfb_ms, protocol = excluded.protocol, ranges = excluded.ranges,
                    backoff_until = excluded.backoff_until, backoff_level = excluded.backoff_level,
                    updated_at = excluded.updated_at, cdn = excluded.cdn",
@@ -895,7 +901,8 @@ impl Store {
                     p.backoff_level as i64,
                     now_ms(),
                     p.proven_connections.map(|v| v as i64),
-                    p.cdn
+                    p.cdn,
+                    p.best_connections.map(|v| v as i64)
                 ],
             )
         })?;
@@ -1451,12 +1458,14 @@ mod tests {
             host: "Ex.com".into(),
             max_connections: Some(2),
             proven_connections: Some(16),
+            best_connections: Some(12),
             ..Default::default()
         })
         .unwrap();
         let h = s.host("EX.COM").unwrap().unwrap();
         assert_eq!(h.max_connections, Some(2));
         assert_eq!(h.proven_connections, Some(16));
+        assert_eq!(h.best_connections, Some(12));
         assert_eq!(s.hosts().unwrap().len(), 1);
         assert!(s.forget_host("ex.com").unwrap());
         assert!(s.hosts().unwrap().is_empty());

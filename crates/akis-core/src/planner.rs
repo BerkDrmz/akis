@@ -95,10 +95,8 @@ pub struct Planner {
     free: Vec<(u64, u64)>,
     done_bytes: u64,
     next_id: SegId,
-    /// Kademeli açılışta atanmamış alan bu büyüklükte parçalarla verilir: sonradan açılan
-    /// bağlantılar da ilk dağıtımdaki kadar iş alır, parçalar eşit kalır, sonda geç biten
-    /// bağlantı olmaz.
-    share: Option<u64>,
+    /// Bağlantı eklenirken ölçülmemiş parçalar için hız tahmini ([`Self::grow`]).
+    guess: Option<f64>,
     /// Dosyanın başını getiren segmentin devamı: o bitince aynı bağlantı sürdürür. Böylece
     /// ilk bağlantının toplam payı da diğerlerininki kadar olur.
     follow: Option<(SegId, u64, u64)>,
@@ -128,7 +126,7 @@ impl Planner {
             free,
             done_bytes,
             next_id: 0,
-            share: None,
+            guess: None,
             follow: None,
         }
     }
@@ -232,18 +230,13 @@ impl Planner {
         self.cfg.guard = self.cfg.guard.max(256 << 10);
     }
 
-    /// Kademeli açılış: dosya `conns` bağlantıya göre eşit bölünür, ilk `start` parça hemen
-    /// verilir, gerisi atanmamış kalır; sonra gelen bağlantılar `next` ile aynı büyüklükte
-    /// parçalar alır.
-    pub fn initial_ramp(&mut self, conns: usize, start: usize) -> Vec<Assignment> {
-        let all = self.initial(conns);
-        for a in all.iter().skip(start) {
-            self.abort(a.seg);
+    /// İndirme sürerken bağlantı eklenecek. Yeni bağlantı işini sürenlerden böler; hızı henüz
+    /// ölçülmemiş parçalar da `rate` (bağlantı başına tahmin, bayt/sn) ile bölünebilir. Kesim
+    /// yeni bağlantının gecikmesini saydığı için geç açılan da ötekilerle birlikte biter.
+    pub fn grow(&mut self, rate: f64) {
+        if rate > 0.0 {
+            self.guess = Some(rate);
         }
-        if !self.cfg.sequential {
-            self.share = all.first().map(|a| a.end - a.start);
-        }
-        all.into_iter().take(start).collect()
     }
 
     /// Dosyanın başı `[0, n)` zaten gelen bir yanıttan okunacaksa o kısmı segment yapar
@@ -305,7 +298,7 @@ impl Planner {
             let piece = if self.cfg.sequential {
                 Some(self.cfg.chunk.max(self.cfg.min_split))
             } else {
-                self.share
+                None
             };
             let end = match piece {
                 Some(n) => {
@@ -326,13 +319,16 @@ impl Planner {
         let rates: Vec<f64> = self.segs.iter().map(|s| rate(s.id)).collect();
         let measured: Vec<f64> = rates.iter().copied().filter(|r| *r > 0.0).collect();
         // Çalanın hızı bilinmez; diğer bağlantıların ortalaması varsayılır.
-        let thief = measured.iter().sum::<f64>() / measured.len().max(1) as f64;
+        let thief = match measured.len() {
+            0 => self.guess.unwrap_or(0.0),
+            n => measured.iter().sum::<f64>() / n as f64,
+        };
         let mut best: Option<(usize, f64, u64, f64, f64)> = None;
         for (i, s) in self.segs.iter().enumerate() {
             let remaining = s.end.saturating_sub(s.pos);
             let pending = rates[i] <= 0.0;
             let r = if pending { thief } else { rates[i] };
-            if r <= 0.0 || (pending && !s.stolen) {
+            if r <= 0.0 || (pending && !s.stolen && self.guess.is_none()) {
                 continue;
             }
             let wait = if pending && s.pos == s.start {
@@ -493,24 +489,45 @@ mod tests {
         assert_eq!((n.start, n.end), (8 * MB, 9 * MB + MB / 4));
     }
 
+    /// Sonradan eklenen bağlantılar sürenlerin işini böler; geç başladıkları hâlde hepsi birlikte
+    /// biter. Hız henüz ölçülmediyse tahmin kullanılır.
     #[test]
-    fn ramp_hands_out_equal_pieces_later() {
-        let mut p = Planner::new(64 * MB, PlanConfig::default(), &[]);
-        let a = p.initial_ramp(8, 2);
-        assert_eq!(
-            a.iter().map(|x| (x.start, x.end)).collect::<Vec<_>>(),
-            [(0, 8 * MB), (8 * MB, 16 * MB)]
-        );
-        // Sonradan açılanlar da 8 MB'lık parçalar alır, dosyanın kalanını değil.
-        for i in 2..8 {
-            let n = p.next(|_| 0.0).unwrap();
-            assert_eq!((n.start, n.end), (i * 8 * MB, (i + 1) * 8 * MB));
+    fn added_connections_split_running_ones_and_finish_together() {
+        let cfg = PlanConfig {
+            delay_secs: 0.15,
+            ..Default::default()
+        };
+        let mut p = Planner::new(96 * MB, cfg, &[]);
+        let first = p.initial(8);
+        assert!(p.next(|_| 0.0).is_none());
+        for a in &first {
+            p.accept(a.seg, 64 << 10);
         }
-        assert!(p.next(|_| 0.0).is_none());
-        // Küçük dosyada istenenden az parça çıkar; hepsi hemen verilir.
-        let mut p = Planner::new(MB, PlanConfig::default(), &[]);
-        assert_eq!(p.initial_ramp(8, 4).len(), 1);
-        assert!(p.next(|_| 0.0).is_none());
+        let rate = 2.0 * MB as f64;
+        p.grow(rate);
+        for _ in 0..8 {
+            p.next(|_| 0.0).expect("bölünmeli");
+        }
+        let segs = p.segments();
+        assert_eq!(segs.len(), 16);
+        for w in segs.windows(2) {
+            assert_eq!(w[0].end, w[1].start);
+        }
+        let ends: Vec<f64> = segs
+            .iter()
+            .map(|s| {
+                let wait = if first.iter().any(|a| a.seg == s.id) {
+                    0.0
+                } else {
+                    0.15
+                };
+                wait + (s.end - s.pos) as f64 / rate
+            })
+            .collect();
+        let (lo, hi) = ends
+            .iter()
+            .fold((f64::MAX, 0.0f64), |(l, h), e| (l.min(*e), h.max(*e)));
+        assert!(hi - lo < 0.02, "{lo} – {hi}");
     }
 
     #[test]

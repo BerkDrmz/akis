@@ -46,7 +46,7 @@ const USAGE: &str = "kullanım:
            verilirse yalnızca o dosyaları indirip açar, CRC-32 ile doğrular
   akis where URL|ID             sunucunun yeri: ülke, yakın/orta/uzak, yerel ağ, proxy, CDN
   akis cert URL [--trust]       sitenin sertifikası; --trust yalnızca bu parmak izine güvenir
-  akis prefs [set] [--connections N] [--allow-more on|off] [--ignore-mtime on|off]
+  akis prefs [set] [--connections N] [--auto-connections on|off] [--allow-more on|off] [--ignore-mtime on|off]
              [--duplicates ask|number|replace|reuse] [--category-folders on|off]
              [--mark-origin on|off] [--server-time on|off]
              (mark-origin: internetten gelme işareti; server-time: dosya tarihi sunucununki)
@@ -331,7 +331,7 @@ fn parse(raw: &[String]) -> Args {
                 )
             }
             "--aria2-secret" => a.aria2_secret = Some(val()),
-            "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders"
+            "--auto-connections" | "--allow-more" | "--ignore-mtime" | "--duplicates" | "--category-folders"
             | "--mark-origin" | "--server-time" => {
                 let v = val();
                 a.switches
@@ -1337,6 +1337,7 @@ async fn main() {
                 }
                 for (k, v) in &a.switches {
                     match k.as_str() {
+                        "auto-connections" => p.auto_connections = on_off(v),
                         "allow-more" => p.allow_more_connections = on_off(v),
                         "ignore-mtime" => p.ignore_mtime = on_off(v),
                         "duplicates" => p.duplicates = dup_policy(v),

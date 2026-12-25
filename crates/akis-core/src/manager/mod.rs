@@ -148,6 +148,10 @@ pub struct AddRequest {
 pub struct Preferences {
     /// Varsayılan bağlantı sayısı (1–32; kilit açıksa 128).
     pub connections: usize,
+    /// Bağlantı sayısı kendiliğinden ayarlanır: `connections` ile başlanır, hız artıyorsa
+    /// [`download::AUTO_MAX_CONNECTIONS`]'a kadar çıkılır. `connections` 8'den küçükse bilerek
+    /// kısılmış sayılır ve artırılmaz.
+    pub auto_connections: bool,
     /// 32'den fazla bağlantıya izin.
     pub allow_more_connections: bool,
     /// Devam ederken dosyanın yalnızca değişiklik tarihi farklıysa aynı dosya sayılır (C10).
@@ -266,6 +270,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             connections: download::DEFAULT_CONNECTIONS,
+            auto_connections: true,
             allow_more_connections: false,
             ignore_mtime: false,
             duplicates: DuplicatePolicy::Ask,
@@ -1304,8 +1309,19 @@ impl Manager {
         // açılır.
         opts.ramp = profile.as_ref().and_then(|p| p.max_connections).is_none();
         let proven = profile.as_ref().and_then(|p| p.proven_connections);
+        let auto = prefs.auto_connections
+            && eff.connections.is_none()
+            && opts.ramp
+            && prefs.connections >= download::DEFAULT_CONNECTIONS;
+        let best = profile.as_ref().and_then(|p| p.best_connections);
+        opts.auto_max = auto.then_some(download::AUTO_MAX_CONNECTIONS);
         opts.connections = match eff.connections {
             Some(n) => n,
+            // Bu sunucuda en iyi sayı daha önce bulunduysa onunla başlanır.
+            None if auto => best
+                .unwrap_or(0)
+                .min(download::AUTO_MAX_CONNECTIONS)
+                .max(prefs.connections),
             // Kullanıcı sayı vermediyse sunucunun öğrenilen sınırı da gözetilir (C06).
             None => profile
                 .and_then(|p| p.max_connections)
@@ -1648,8 +1664,12 @@ impl Manager {
         if result.is_ok() && r.limit.is_none() {
             p.proven_connections = p.proven_connections.max(r.peak);
         }
+        if let Some(n) = r.best {
+            p.best_connections = Some(n);
+        }
         if r.limit.is_some() {
             p.proven_connections = None;
+            p.best_connections = None;
         }
         let refused = matches!(result, Err(DownloadError::RateLimited { .. }));
         if refused {

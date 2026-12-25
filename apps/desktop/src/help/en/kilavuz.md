@@ -149,6 +149,7 @@ You can also add a new category from the file info window.
 In the [Connections and site rules](akis:connections) window:
 
 - **Default number of connections**: how many connections one download opens at the same time. Akış learns what works well on each server; they appear in the **Learned servers** list.
+- **Adjust the number of connections automatically** (on by default): while downloading, Akış tries more connections. It goes up to 16 if that makes the download faster, goes back down if it doesn't, and remembers the good number for that site. If you set the default below 8, Akış won't raise it.
 - **Site rules**: the number of connections, browser identity, request headers, or proxy for a site. Order matters: put the narrow rule above the broad one.
 - **When the same link is added again**: ask, open / resume the existing one, download a new copy, or replace the old one.
 

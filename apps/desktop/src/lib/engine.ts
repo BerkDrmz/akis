@@ -281,6 +281,8 @@ export type Language = "system" | "tr" | "en";
 
 export interface Preferences {
   connections: number;
+  /** Hız artıyorsa bağlantı sayısı kendiliğinden artar. */
+  auto_connections: boolean;
   allow_more_connections: boolean;
   ignore_mtime: boolean;
   duplicates: DuplicatePolicy;

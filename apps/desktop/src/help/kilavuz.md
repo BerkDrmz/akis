@@ -149,6 +149,7 @@ Yeni kategoriyi dosya bilgisi penceresinden de ekleyebilirsiniz.
 [Bağlantılar ve site kuralları](akis:connections) penceresinde:
 
 - **Varsayılan bağlantı sayısı**: bir indirmenin aynı anda açacağı bağlantı. Akış her sunucuda neyin iyi çalıştığını öğrenir; **Öğrenilen sunucular** listesinde görünür.
+- **Bağlantı sayısını kendiliğinden ayarla** (açık gelir): Akış indirme sürerken daha çok bağlantı dener. Hız artıyorsa 16'ya kadar çıkar, artmıyorsa geri döner ve o site için iyi sayıyı hatırlar. Varsayılan sayıyı 8'den küçük yaparsanız artırmaz.
 - **Site kuralları**: bir site için bağlantı sayısı, tarayıcı kimliği, istek başlıkları ya da proxy. Sıra önemlidir: dar kuralı genişin üstüne koyun.
 - **Aynı bağlantı yeniden eklenince**: sor, var olanı aç / sürdür, yeni kopya ya da eskisinin yerine indir.
 
