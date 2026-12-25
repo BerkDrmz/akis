@@ -97,6 +97,9 @@ export function extractExtension(filename, rawUrl) {
   return base.slice(dot + 1).toLowerCase();
 }
 
+/** Tarayıcının zararlı bulduğu dosyalar (`DownloadItem.danger`): uyarısı kaybolmasın diye orada kalır. */
+const DANGEROUS = ["url", "content", "host", "unwanted", "accountCompromise"];
+
 /**
  * L02 yakalama kararı: tüm koşullar ve yönlendirme zinciri denetlenir.
  * Dönen `{ capture: boolean, reason: string }` günlükte ve panelde gösterilir.
@@ -110,11 +113,15 @@ export function shouldCaptureDownload({
   filename = "",
   fileSize = -1,
   altBypass = false,
+  danger = "safe",
   en = false,
 }) {
   const cfg = { ...DEFAULT_CONFIG, ...(config || {}) };
   if (altBypass) {
     return { capture: false, reason: tr(en, "Alt/Option+tık ile atlandı", "Bypassed with Alt/Option+click") };
+  }
+  if (DANGEROUS.includes(danger)) {
+    return { capture: false, reason: tr(en, "Tarayıcı bu dosyayı tehlikeli buldu", "The browser flagged this file as dangerous") };
   }
   if (!cfg.enabled) {
     return { capture: false, reason: tr(en, "Tarayıcı yakalaması kapalı", "Browser capture is disabled") };
@@ -247,8 +254,12 @@ export function isSegment(url, mime = "") {
 export function handoffVerdict(state, expectedSize = -1) {
   if (!state) return "bad";
   if (state.status === "failed" || state.page) return "bad";
+  // Sunucu devamını vermedi: Akış yeni bağlantı bekliyor, sağlam kopya tarayıcıda.
+  if (state.status === "paused" && state.error) return "bad";
   if (expectedSize > 0 && state.size > 0 && state.size !== expectedSize) return "bad";
   if (state.status === "done" || state.status === "queued") return "ok";
+  // Tek kullanımlık adres: sunucu yalnızca dosyanın başını verdi, gerisini henüz kabul etmedi.
+  if (state.status === "running" && state.confirmed === false) return "wait";
   // Tarayıcı boyu söylemediyse küçük bir yanıt oturum sayfası olabilir; bitince belli olur.
   const enough = expectedSize > 0 ? 1 : 256 * 1024;
   return state.status === "running" && state.downloaded >= enough ? "ok" : "wait";

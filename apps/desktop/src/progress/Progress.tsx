@@ -1,3 +1,4 @@
+import { progressBatch } from "@/lib/progress";
 import { useCallback, useEffect, useId, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronUp, EyeOff, Pause, Play, RefreshCw, RotateCcw, Save, ShieldAlert, X } from "lucide-react";
 import { FileGlyph } from "@/components/add/parts";
@@ -104,24 +105,24 @@ export function Progress() {
     }).catch(() => {});
     throttleApi.quota().then(setQuota).catch(() => {});
     load();
+    const progress = progressBatch((batch) => {
+      const e = batch.get(id);
+      if (!e) return;
+      setRecord((r) =>
+        // Durum değiştikten sonra gelen gecikmiş ilerleme sonucu geri almasın.
+        r?.status === "running" ? { ...r, downloaded: e.downloaded, size: e.total ?? r.size, name: e.name ?? r.name } : r,
+      );
+      setBps(e.bps);
+      setConnsCount(e.connections);
+      if (e.detail !== undefined) setDetail(e.detail);
+    });
     const off = engine.onEvent((e) => {
       if (e.kind === "progress" && e.id === id) {
-        setRecord((r) =>
-          r
-            ? {
-                ...r,
-                downloaded: e.downloaded,
-                size: e.total ?? r.size,
-                name: e.name ?? r.name,
-              }
-            : r,
-        );
-        setBps(e.bps);
-        setConnsCount(e.connections);
-        if (e.detail !== undefined) setDetail(e.detail);
+        progress.push(e);
       } else if (e.kind === "updated" && e.record.id === id) {
         setRecord(e.record);
         if (e.record.status !== "running") {
+          progress.drop(id);
           setBps(0);
           setConnsCount(0);
           if (e.record.status !== "done") {
@@ -149,6 +150,7 @@ export function Progress() {
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      progress.stop();
       off.then((f) => f());
       window.removeEventListener("keydown", onKey);
     };
@@ -365,7 +367,7 @@ export function Progress() {
                 onClick={() => setTab("connections")}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                  tab === "connections" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  tab === "connections" ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {t("Bağlantılar", "Connections")}
@@ -382,7 +384,7 @@ export function Progress() {
                 onClick={() => setTab("limit")}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                  tab === "limit" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  tab === "limit" ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {t("Hız sınırı", "Speed limit")}
@@ -397,7 +399,7 @@ export function Progress() {
                 onClick={() => setTab("after")}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                  tab === "after" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  tab === "after" ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {t("Bitince", "When done")}

@@ -155,7 +155,7 @@ function Panel({ x, y, alt, entries, onClose, label, root, onBack }: { x: number
         exit={{ opacity: 0, scale: 0.98 }}
         transition={{ duration: 0.12, ease: [0.2, 0.9, 0.3, 1] }}
         style={{ left: pos.left, top: pos.top, transformOrigin: pos.origin, maxHeight: `calc(100vh - ${PAD * 2}px)` }}
-        className="fixed z-[60] min-w-56 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/85 p-1 text-13 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
+        className="fixed z-[60] min-w-56 overflow-y-auto overscroll-contain cam-menu rounded-2xl p-1.5 text-13 outline-none"
       >
         {entries.map((e, i) =>
           e === "sep" ? (
@@ -217,9 +217,9 @@ function Row({ id, index, item, active, open, onHover, onChoose }: { id: string;
       onMouseDown={(e) => e.preventDefault()}
       onClick={onChoose}
       className={cn(
-        "flex h-7 cursor-default items-center gap-2.5 rounded-lg px-2.5 select-none",
+        "flex h-7.5 cursor-default items-center gap-2.5 rounded-[10px] px-2.5 select-none",
         item.disabled && "opacity-40",
-        !item.disabled && (active || open) && (item.danger ? "bg-destructive/12 text-destructive" : "bg-primary text-primary-foreground [&_kbd]:text-primary-foreground/75 [&_svg]:text-primary-foreground"),
+        !item.disabled && (active || open) && (item.danger ? "bg-destructive/12 text-destructive" : "bg-dugme text-dugme-yazi [&_kbd]:text-dugme-yazi/75 [&_svg]:text-dugme-yazi"),
         !item.disabled && !(active || open) && item.danger && "text-destructive",
       )}
     >

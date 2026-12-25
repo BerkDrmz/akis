@@ -86,6 +86,13 @@ test("L02 yakalama koşulları: tür, boyut, duraklatma, alt alan adı, yönlend
 test("tarayıcı kendi kopyasını ancak Akış gerçekten indirirken bırakır", () => {
   assert.equal(handoffVerdict({ status: "running", downloaded: 0, size: null }), "wait");
   assert.equal(handoffVerdict({ status: "running", downloaded: 10, size: 100 }, 100), "ok");
+  // Tek kullanımlık adres: baş geldi ama ikinci istek henüz kabul edilmedi.
+  const head = { status: "running", downloaded: 10, size: 100 };
+  assert.equal(handoffVerdict({ ...head, confirmed: false }, 100), "wait");
+  assert.equal(handoffVerdict({ ...head, confirmed: true }, 100), "ok");
+  assert.equal(handoffVerdict({ status: "done", downloaded: 100, size: 100, confirmed: false }, 100), "ok");
+  assert.equal(handoffVerdict({ status: "paused", downloaded: 10, size: 100, error: "süresi dolmuş" }, 100), "bad");
+  assert.equal(handoffVerdict({ status: "paused", downloaded: 10, size: 100, error: null }, 100), "wait");
   // Boy bilinmiyorken ilk baytlar bir şey kanıtlamaz.
   assert.equal(handoffVerdict({ status: "running", downloaded: 10, size: null }), "wait");
   assert.equal(handoffVerdict({ status: "running", downloaded: 300_000, size: null }), "ok");
@@ -96,6 +103,13 @@ test("tarayıcı kendi kopyasını ancak Akış gerçekten indirirken bırakır"
   // Boy bilinmiyor ama dosya yerine web sayfası inmiş.
   assert.equal(handoffVerdict({ status: "done", downloaded: 7, size: 7, page: true }, -1), "bad");
   assert.equal(handoffVerdict(null), "bad");
+});
+
+test("tarayıcının tehlikeli bulduğu dosya tarayıcıda kalır", () => {
+  const ask = (danger) => shouldCaptureDownload({ config: DEFAULT_CONFIG, url: "https://a.org/x.zip", filename: "x.zip", danger });
+  assert.equal(ask("content").capture, false);
+  assert.equal(ask("safe").capture, true);
+  assert.equal(ask(undefined).capture, true);
 });
 
 test("L04 PDF/ses/video yakalama; Drive yazdırma ve gömülü görüntüleyici hariç", () => {

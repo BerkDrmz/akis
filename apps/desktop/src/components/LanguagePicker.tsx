@@ -21,7 +21,7 @@ export function LanguagePicker({ value, onChange }: { value: Language; onChange:
           lang={o.value}
           className={cn(
             "cursor-pointer rounded-md px-3 py-1 text-13 transition-colors focus-within:ring-2 focus-within:ring-ring",
-            chosen === o.value ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            chosen === o.value ? "bg-secili font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
           )}
         >
           <input type="radio" name={name} value={o.value} checked={chosen === o.value} onChange={() => onChange(o.value)} className="sr-only" />

@@ -22,7 +22,7 @@
       }
     });
 
-  document.addEventListener("click", (e) => e.altKey && void ask({ type: "alt_bypass" }), true);
+  document.addEventListener("click", (e) => e.isTrusted && e.altKey && void ask({ type: "alt_bypass" }), true);
 
   let cfg = { video_button_size: "auto", hide_video_fullscreen: true, button_off: false };
   const mounted = new Map();
@@ -242,8 +242,9 @@
       menu.replaceChildren(...items);
     };
 
-    pill.addEventListener("click", async () => {
-      if (moved || pill.dataset.state !== "idle") return;
+    pill.addEventListener("click", async (e) => {
+      // Sayfanın kendi betiği düğmeye basamasın.
+      if (!e.isTrusted || moved || pill.dataset.state !== "idle") return;
       if (isOpen()) return close();
       const mine = ++opened;
       const src = video.currentSrc || video.src || "";

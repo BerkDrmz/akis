@@ -109,7 +109,7 @@ export function VideoDialog({
               onClick={() => (setTab(id), setNotice(null), setError(null))}
               className={cn(
                 "flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                tab === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                tab === id ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Icon className="size-3.5" aria-hidden /> {label}
@@ -122,7 +122,7 @@ export function VideoDialog({
 
         {live.map((x) => (
           <div key={x.id} className="flex items-center gap-2.5 rounded-lg bg-rose-500/8 px-3 py-2 text-xs ring-1 ring-rose-500/20 ring-inset">
-            <Radio className="size-4 shrink-0 animate-pulse text-rose-600 dark:text-rose-400" aria-hidden />
+            <Radio className="size-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{t("Kaydediliyor: ", "Recording: ")}<span className="font-medium">{x.title}</span></span>
             <Button size="sm" variant="secondary" onClick={() => void engine.videoLiveStop(x.id).then(() => setNotice(t("Kayıt durduruluyor…", "Stopping the recording…")), (e) => setError(errorText(e)))}>
               <Square aria-hidden /> {t("Durdur ve kaydet", "Stop and save")}

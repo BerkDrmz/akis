@@ -15,6 +15,9 @@ pub fn sanitize(raw: &str) -> Option<String> {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
     let mut s: String = base
         .chars()
+        // Yazı yönünü çeviren görünmez karakterler uzantıyı saklar: `fatura<U+202E>fdp.exe`
+        // ekranda `faturaexe.pdf` görünür.
+        .filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         .map(|c| match c {
             '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
             c if c.is_control() => '_',
@@ -43,6 +46,88 @@ pub fn sanitize(raw: &str) -> Option<String> {
     Some(s)
 }
 
+/// Başlığın metni: UTF-8 değilse Türkçe Windows (cp1254) sayılır; eski siteler adı öyle yollar.
+pub fn header_text(raw: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(raw) {
+        return s.to_string();
+    }
+    raw.iter()
+        .map(|b| match b {
+            0xD0 => 'Ğ',
+            0xDD => 'İ',
+            0xDE => 'Ş',
+            0xF0 => 'ğ',
+            0xFD => 'ı',
+            0xFE => 'ş',
+            0x91 | 0x92 => '\'',
+            0x93 | 0x94 => '"',
+            0x96 => '–',
+            0x97 => '—',
+            b => char::from(*b),
+        })
+        .collect()
+}
+
+/// Düz `filename` değeri: tarayıcılar gibi `%C3%96dev.zip` ve `=?UTF-8?B?…?=` biçimleri açılır.
+fn decode_plain(v: &str) -> String {
+    if let Some(s) = decode_words(v) {
+        return s;
+    }
+    // Yalnızca geçerli UTF-8 çıkıyorsa: `%100 indirim.zip` olduğu gibi kalır.
+    match percent_decode_str(v).decode_utf8() {
+        Ok(s) if v.contains('%') && !s.contains(char::is_control) => s.into_owned(),
+        _ => v.to_string(),
+    }
+}
+
+/// RFC 2047 sözcükleri (`=?UTF-8?B?…?=`, `=?UTF-8?Q?…?=`); UTF-8 dışı ya da bozuksa `None`.
+fn decode_words(v: &str) -> Option<String> {
+    let mut out = Vec::new();
+    let mut rest = v.trim();
+    if !rest.starts_with("=?") {
+        return None;
+    }
+    while !rest.is_empty() {
+        let mut p = rest.strip_prefix("=?")?.splitn(3, '?');
+        let (charset, enc, tail) = (p.next()?, p.next()?, p.next()?);
+        let (text, next) = tail.split_once("?=")?;
+        if !charset.eq_ignore_ascii_case("utf-8") {
+            return None;
+        }
+        match enc {
+            "B" | "b" => out.extend(base64(text)?),
+            "Q" | "q" => {
+                let t = text.replace('%', "%25").replace('_', " ").replace('=', "%");
+                out.extend(percent_decode_str(&t));
+            }
+            _ => return None,
+        }
+        rest = next.trim_start();
+    }
+    String::from_utf8(out).ok()
+}
+
+fn base64(s: &str) -> Option<Vec<u8>> {
+    let (mut out, mut acc, mut bits) = (Vec::new(), 0u32, 0);
+    for b in s.trim_end_matches('=').bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = acc << 6 | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
 /// `Content-Disposition` başlığından ad (RFC 6266; `filename*` önceliklidir).
 pub fn from_content_disposition(header: &str) -> Option<String> {
     let mut plain = None;
@@ -60,7 +145,7 @@ pub fn from_content_disposition(header: &str) -> Option<String> {
                 return Some(n);
             }
         } else if k == "filename" {
-            plain = sanitize(v.trim_matches('"'));
+            plain = sanitize(&decode_plain(v.trim_matches('"')));
         }
     }
     plain
@@ -164,6 +249,10 @@ mod tests {
         assert_eq!(sanitize("../../etc/passwd").as_deref(), Some("passwd"));
         assert_eq!(sanitize("..\\..\\x.exe").as_deref(), Some("x.exe"));
         assert_eq!(sanitize("..").as_deref(), None);
+        assert_eq!(
+            sanitize("fatura\u{202e}fdp.exe").as_deref(),
+            Some("faturafdp.exe")
+        );
         assert_eq!(sanitize("a\u{0}b?.txt").as_deref(), Some("a_b_.txt"));
     }
 
@@ -183,9 +272,25 @@ mod tests {
     fn content_disposition_prefers_extended() {
         let h = "attachment; filename=\"a.bin\"; filename*=UTF-8''%C3%A7i%C3%A7ek.zip";
         assert_eq!(from_content_disposition(h).as_deref(), Some("çiçek.zip"));
+        let f = |v: &str| from_content_disposition(&format!("attachment; filename=\"{v}\""));
+        assert_eq!(f("r.pdf").as_deref(), Some("r.pdf"));
         assert_eq!(
-            from_content_disposition("inline; filename=\"r.pdf\"").as_deref(),
-            Some("r.pdf")
+            f("%C3%96dev%20%C5%9Fablon.zip").as_deref(),
+            Some("Ödev şablon.zip")
         );
+        assert_eq!(f("%100 indirim.zip").as_deref(), Some("%100 indirim.zip"));
+        assert_eq!(f("%2e%2e%2fgizli").as_deref(), Some("gizli"));
+        assert_eq!(f("=?UTF-8?B?w5ZkZXYuemlw?=").as_deref(), Some("Ödev.zip"));
+        assert_eq!(
+            f("=?utf-8?Q?=C3=96dev_1.zip?=").as_deref(),
+            Some("Ödev 1.zip")
+        );
+    }
+
+    #[test]
+    fn old_turkish_encoding_is_readable() {
+        let raw = b"\xd6dev \xfeablon\xfd \xddL\xd0.zip";
+        assert_eq!(header_text(raw), "Ödev şablonı İLĞ.zip");
+        assert_eq!(header_text("çiçek".as_bytes()), "çiçek");
     }
 }

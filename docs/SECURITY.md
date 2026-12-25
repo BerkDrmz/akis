@@ -29,6 +29,25 @@ Kapsam: `MDM-GELISTIRME-PROMPTU.md` §10. Swift 0.7.0'ın katı varsayılanları
 - Zorunlu izinler: `contextMenus`, `nativeMessaging`, `storage` (Swift sürümündeki gibi dar).
 - İsteğe bağlı: `downloads` (otomatik yakalama), `cookies`, `webRequest`, `scripting`, `optional_host_permissions`.
 - Video düğmesi betiği yalnızca izin verilen sitelerde enjekte edilir.
+- Düğme yalnızca gerçek tıklamayla çalışır (`isTrusted`): sayfanın kendi betiği indirme başlatamaz. Sayfadan gelen hiçbir ad HTML olarak yazılmaz.
+- Sayfaya yerleşen betik yalnızca bağlantı ekleyebilir ve video bilgisi sorabilir; ayar, silme ve eşleştirme yalnızca uzantının kendi panelinden gelir (`FROM_PAGE`).
+
+## Uzaktan kontrol ve yerel sunucular
+
+- Telefon sayfası dışarıdan gelen her adı (dosya, kuyruk, cihaz) yalnızca metin olarak yazar. Ayrıca içerik kuralı (CSP) satır içi betiği, başka siteye isteği ve sayfanın başka sayfaya gömülmesini engeller: ad HTML içerse bile kod çalışmaz (`remote_page_cannot_run_foreign_code`). 0.8.3 ve öncesinde kötü niyetli bir dosya adı bu sayfada kod çalıştırabiliyordu.
+- Eşleştirme kodu 6 hanedir, 5 dakika ve tek kullanım geçerlidir; 5 yanlış denemede iptal olur (`a_pairing_code_cannot_be_guessed_by_trying`).
+- Torrent "İzle" adresi yalnızca `127.0.0.1`'dedir ve her açılışta değişen 128 bitlik anahtar taşır: açık bir web sayfası adresi tahmin edip neyin indiğini öğrenemez.
+- Otomasyon API'si ve aria2 RPC `Origin` başlığı taşıyan her isteği (web sayfaları) reddeder ve gizli anahtar ister.
+
+## İndirme sırasında kimlik bilgisi
+
+- Yönlendirmeler tek tek izlenir. Başka sunucuya ya da porta geçince `Authorization`, proxy bilgisi ve tarayıcıdan gelen çerez bırakılır; sunucunun verdiği çerez yalnızca kendi sitesine geri gider, diske yazılmaz ve indirme bitince silinir (`cookies.rs`).
+- Şifresiz bağlantıda parola, sunucu sormadan gönderilmez; sunucu Digest ya da NTLM istiyorsa parolanın kendisi ağdan hiç geçmez, yalnızca özeti gider (`auth.rs`, `tests/logins.rs`).
+
+## İnen dosyanın denetimi
+
+- Belge gibi görünen program (`fatura.pdf` adlı `.exe`) ve imzasız ya da imzası bozuk macOS programı Ayrıntılar'da uyarı alır; denetim yereldir, dosya ya da özeti hiçbir yere gönderilmez (`safety.rs`).
+- Uzantıyı gizleyen yazı yönü karakterleri dosya adından atılır.
 
 ## Dosya sistemi
 

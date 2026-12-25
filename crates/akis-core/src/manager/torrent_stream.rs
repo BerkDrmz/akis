@@ -2,7 +2,7 @@
 //! sunan yerel akış sunucusu (§13 #31).
 //!
 //! - Yalnızca `127.0.0.1` üzerinde dinler ve harici web sayfalarının (`Origin`) erişimini 403 ile reddeder.
-//! - `GET /stream/{torrent_id}/{file_index}` ve `HEAD` isteklerinde RFC 7233 `Range: bytes=start-end`
+//! - `GET /stream/{anahtar}/{torrent_id}/{file_index}` ve `HEAD` isteklerinde RFC 7233 `Range: bytes=start-end`
 //!   (`206 Partial Content` + `Content-Range` + `Accept-Ranges: bytes`) destekler.
 //! - İstenen torrenti otomatik olarak sıralı indirme (`sequential = true`) kipine alır.
 //! - Yalnızca doğrulanıp diske yazılmış parçalar gönderilir: inmemiş parçada beklenir ve motor
@@ -44,12 +44,18 @@ pub enum WatchTarget {
 #[derive(Clone)]
 pub struct TorrentStreamServer {
     pub addr: SocketAddr,
+    /// Adresin tahmin edilemeyen parçası. Bir web sayfası `<video src>` ile `Origin` başlığı
+    /// olmadan istek atabilir; anahtarı bilmeden hangi torrentin indiğini öğrenemez.
+    key: Arc<str>,
     stop_tx: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }
 
 impl TorrentStreamServer {
     pub fn stream_url(&self, torrent_id: u64, file_index: usize) -> String {
-        format!("http://{}/stream/{torrent_id}/{file_index}", self.addr)
+        format!(
+            "http://{}/stream/{}/{torrent_id}/{file_index}",
+            self.addr, self.key
+        )
     }
 
     /// Sonunda dosya adı olan adres: oynatıcı türü ve başlığı buradan tanır.
@@ -181,6 +187,11 @@ impl Manager {
             .map_err(|e| ManagerError::Refused(e.to_string()))?;
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let mgr = Arc::clone(self);
+        let mut secret = [0u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut secret)
+            .map_err(|_| ManagerError::Refused("Rastgele anahtar üretilemedi.".into()))?;
+        let key: Arc<str> = hex::encode(secret).into();
+        let expected = key.clone();
 
         tokio::spawn(async move {
             loop {
@@ -188,9 +199,9 @@ impl Manager {
                     _ = &mut stop_rx => break,
                     res = listener.accept() => {
                         let Ok((stream, _)) = res else { break };
-                        let m = mgr.clone();
+                        let (m, key) = (mgr.clone(), expected.clone());
                         tokio::spawn(async move {
-                            let _ = handle_stream_req(m, stream).await;
+                            let _ = handle_stream_req(m, &key, stream).await;
                         });
                     }
                 }
@@ -199,12 +210,13 @@ impl Manager {
 
         Ok(TorrentStreamServer {
             addr,
+            key,
             stop_tx: Arc::new(Mutex::new(Some(stop_tx))),
         })
     }
 }
 
-async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(), ()> {
+async fn handle_stream_req(mgr: Arc<Manager>, key: &str, mut sock: TcpStream) -> Result<(), ()> {
     let mut buf = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
     let head_end = loop {
@@ -251,7 +263,11 @@ async fn handle_stream_req(mgr: Arc<Manager>, mut sock: TcpStream) -> Result<(),
         return Ok(());
     }
 
-    let Some(rest) = path.strip_prefix("/stream/") else {
+    let Some(rest) = path
+        .strip_prefix("/stream/")
+        .and_then(|p| p.strip_prefix(key))
+        .and_then(|p| p.strip_prefix('/'))
+    else {
         let _ = sock
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;

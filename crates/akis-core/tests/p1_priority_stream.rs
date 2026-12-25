@@ -75,6 +75,10 @@ async fn p2_torrent_http_range_stream_server_for_vlc_mpv() {
         .unwrap();
     assert_eq!(cors.status().as_u16(), 403);
 
+    // Bir web sayfasındaki `<video src>` Origin göndermez: anahtarsız adres hiçbir şey söylememeli
+    let guessed = format!("http://{}/stream/{}/0", srv.addr, rec.id);
+    assert_eq!(http.get(&guessed).send().await.unwrap().status(), 404);
+
     // RFC 7233 206 Partial Content isteği
     let resp = http
         .get(&url)

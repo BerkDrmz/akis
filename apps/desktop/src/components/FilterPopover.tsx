@@ -66,7 +66,7 @@ export function FilterPopover({ id, x, y, value, items, ctx, onChange, onClose }
       exit={{ opacity: 0, y: -2, scale: 0.99 }}
       transition={{ duration: 0.14, ease: [0.2, 0.9, 0.3, 1] }}
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-[60] w-64 rounded-xl border border-border/80 bg-background/90 p-2.5 text-13 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] outline-none backdrop-blur-xl backdrop-saturate-150"
+      className="fixed z-[60] w-64 cam-menu rounded-2xl p-2.5 text-13 outline-none"
     >
       <div className="mb-2 flex items-center justify-between px-0.5">
         <h3 id={titleId} className="text-xs font-semibold">{t(`${def.long ?? def.label} süzgeci`, `${def.long ?? def.label} filter`)}</h3>

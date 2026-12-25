@@ -48,6 +48,19 @@ M3–M7 ve P1/P2 diyalogları eklendikten sonra ilk ölçümde ana JS paketi 566
 
 > Not: Masaüstü etkileşimli oturumda ölçüldüğünde `GPU` katmanı (~19 MB) toplam WebView belleğini 152,3 MB (bütçenin ~2,3 MB üstü) ve kısa süreli CPU sıçramasını etkileyebilir; tam sessiz ortamda `scripts/perf.py` ile yeniden doğrulanmalıdır.
 
+## Enerji ölçümü (0.8.4, 2026-12-25)
+
+Apple M4, macOS 27.3, yayın derlemesi, pencere önde. Dört sürecin (çekirdek ve üç WebKit süreci) toplamı; CPU `ps -o cputime` farkı, GPU `ioreg` `accumulatedGPUTime` farkı. Yüzdeler tek çekirdeğe göredir.
+
+| Durum | CPU | GPU |
+|---|---:|---:|
+| Boşta, pencere açık (25 sn) | %0,04 | %0,00 |
+| Üç dosya ~70 MB/sn ile inerken (16 sn) | %12,2 (arayüz %2,4, gerisi veriyi alıp diske yazmak) | %0,26 |
+
+- İlerleme en çok saniyede bir çizilir, pencere görünmüyorken hiç çizilmez (`lib/progress.ts`).
+- Sürekli dönen canlandırma ve arka plan bulanıklığı (`backdrop-filter`) yoktur; üstteki ışık sabit bir renk geçişidir.
+- Açılıştan sonraki ilk ~20 saniyede açılış işleri sürer; boştaki ölçüm bunlar bitince yapılır.
+
 ### Tepside bellek (P01)
 
 Ana pencere 5 dakika gizli kalınca kapatılır, WebContent süreci biter; çekirdek, GPU ve ağ yardımcıları sürer. Debug derlemesi, boş liste, `/startup` ile gizli açılış, `AKIS_PARK_SECS=40`, `footprint -p`:

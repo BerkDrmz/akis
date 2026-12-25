@@ -76,8 +76,34 @@ impl PartFile {
         write_all_at(&self.file, buf, offset)
     }
 
+    /// Veriyi, dosyanın yayımlanmasından önce diske gönderir. macOS'ta `F_BARRIERFSYNC`: elektrik
+    /// kesilse bile adı değişmiş ama içi eksik dosya kalmaz; `F_FULLFSYNC` gibi diskin bütün
+    /// önbelleğinin boşalması beklenmez. Desteklemeyen diskte tam yazdırma.
     pub fn sync(&self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: açık dosya tanıtıcısı; çağrı bellek almaz.
+            if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_BARRIERFSYNC) } != -1 {
+                return Ok(());
+            }
+        }
+        #[cfg(windows)]
+        set_sparse(&self.file, false);
         self.file.sync_data()
+    }
+
+    /// İndirme bitti, dosya yayımlanacak. Windows'ta yazdırma beklenmez: yöneticinin işi
+    /// (`manager/settle.rs`); burada yalnızca seyrek işareti kalkar, kullanıcı sıradan bir
+    /// dosya görür. Öbür sistemlerde [`Self::sync`].
+    pub fn finish(&self) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            set_sparse(&self.file, false);
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        self.sync()
     }
 
     pub fn set_len(&self, len: u64) -> io::Result<()> {
@@ -138,7 +164,41 @@ fn preallocate(f: &File, size: u64) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn preallocate(f: &File, size: u64) -> io::Result<()> {
+    if f.metadata()?.len() < size {
+        // NTFS ileri konuma yazılınca aradaki boşluğu önce sıfırla doldurur: parçalı indirmede
+        // dosya iki kez yazılmış olur. Seyrek dosyada doldurmaz. Desteklemeyen diskte (FAT)
+        // çağrı başarısız olur, eskisi gibi sürer.
+        set_sparse(f, true);
+    }
+    f.set_len(size)
+}
+
+/// Dosyanın seyrek işaretini koyar ya da kaldırır; olmazsa dosya olduğu gibi kalır.
+#[cfg(windows)]
+fn set_sparse(f: &File, on: bool) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+    let flag = u8::from(on);
+    let mut got = 0u32;
+    // SAFETY: açık dosya tanıtıcısı; girdi bir baytlık `FILE_SET_SPARSE_BUFFER`, çıktı yok.
+    unsafe {
+        DeviceIoControl(
+            f.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            (&raw const flag).cast(),
+            1,
+            std::ptr::null_mut(),
+            0,
+            &raw mut got,
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn preallocate(f: &File, size: u64) -> io::Result<()> {
     f.set_len(size)
 }
@@ -251,6 +311,11 @@ pub struct Finish<'a> {
     pub origin: Option<&'a str>,
     /// Dosyanın değişiklik (ve olan sistemlerde oluşturma) tarihi bu olur: sunucunun tarihi.
     pub time: Option<std::time::SystemTime>,
+}
+
+/// Yayımlanmış dosyanın bellekte bekleyen kısmını diske yazdırır.
+pub fn flush(path: &Path) -> io::Result<()> {
+    OpenOptions::new().write(true).open(path)?.sync_data()
 }
 
 /// Geçici dosyayı hedefe atomik taşır; aynı ad varsa numaralı ad seçer. Son yolu döndürür.

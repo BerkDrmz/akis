@@ -35,6 +35,8 @@ pub const SEND_CHUNK_BYTES: usize = 4 * 1024 * 1024; // 4 MiB (N03)
 pub const DNSSD_SERVICE_TYPE: &str = "_akis._tcp.local.";
 pub const DISCOVERY_LINGER_SECS: i64 = 60;
 const PAIRING_TTL_SECS: i64 = 300;
+/// Bu kadar yanlış denemede kod iptal olur: 6 hane, sınırsız denemeyle dakikalar içinde bulunur.
+const PAIRING_MAX_WRONG: u8 = 5;
 const MAX_HTTP_BODY: usize = 6 * 1024 * 1024; // 4 MiB chunk + başlık/JSON payı
 
 const REMOTE_CONFIG_KEY: &str = "remote_config";
@@ -161,6 +163,7 @@ pub struct SendOutcome {
 struct ActivePairing {
     code: String,
     expires_at: i64,
+    wrong: u8,
 }
 
 /// Yarım kalmış gelen dosya. `.akis-incoming/<kimlik>.json` olarak `.part` dosyasının yanında
@@ -353,6 +356,7 @@ impl RemoteServerHandle {
         *self.pairing.lock().unwrap() = Some(ActivePairing {
             code: code.clone(),
             expires_at,
+            wrong: 0,
         });
         let host = host_hint.unwrap_or("127.0.0.1");
         let port = self.addr.port();
@@ -1227,8 +1231,10 @@ async fn handle_remote_conn(
     }
 
     // 1. Genel (kimlik doğrulamasız) uçlar: mobil arayüz `/`, `/api/about`, `/api/pair`.
-    if method == "GET" && (path == "/" || path == "/index.html") {
-        write_html(&mut stream, 200, MOBILE_WEB_UI).await;
+    if method == "GET"
+        && let Some((content_type, body)) = page_file(&path)
+    {
+        write_page(&mut stream, content_type, body).await;
         return Ok(());
     }
 
@@ -1265,13 +1271,14 @@ async fn handle_remote_conn(
             .unwrap_or("Telefon");
         let valid = {
             let mut g = pairing.lock().unwrap();
-            if let Some(ref active) = *g {
-                if now_unix() <= active.expires_at && constant_time_eq(&active.code, code) {
-                    *g = None; // Tek kullanımlık
-                    true
-                } else {
-                    false
+            if let Some(active) = g.as_mut() {
+                let ok = now_unix() <= active.expires_at && constant_time_eq(&active.code, code);
+                active.wrong += u8::from(!ok);
+                // Tek kullanımlık; çok yanlış denemede de iptal olur.
+                if ok || active.wrong >= PAIRING_MAX_WRONG {
+                    *g = None;
                 }
+                ok
             } else {
                 false
             }
@@ -1707,86 +1714,42 @@ async fn write_json(stream: &mut RemoteIo, status: u16, val: &Value) {
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;
     let _ = stream.write_all(&body).await;
 }
 
-async fn write_html(stream: &mut RemoteIo, status: u16, html: &str) {
+async fn write_page(stream: &mut RemoteIo, content_type: &str, body: &str) {
     let head = format!(
-        "HTTP/1.1 {status} OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        html.len()
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nContent-Security-Policy: {PAGE_CSP}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(html.as_bytes()).await;
+    let _ = stream.write_all(body.as_bytes()).await;
 }
 
 /// N01: Telefondan veya LAN'daki başka bir cihazdan erişilen yerleşik hafif web arayüzü.
-const MOBILE_WEB_UI: &str = r#"<!doctype html>
-<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Akış — Uzaktan Kontrol</title>
-<style>
-:root{color-scheme:light dark;--bg:#0f172a;--card:#1e293b;--fg:#f8fafc;--mut:#94a3b8;--pri:#38bdf8;--bd:#334155}
-@media(prefers-color-scheme:light){:root{--bg:#f8fafc;--card:#fff;--fg:#0f172a;--mut:#475569;--pri:#0284c7;--bd:#cbd5e1}}
-body{margin:0;font:14px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);padding:16px;max-width:720px;margin-inline:auto}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
-input,button{font:inherit;border-radius:8px;padding:8px 12px;border:1px solid var(--bd);background:transparent;color:inherit}
-button{background:var(--pri);color:#fff;border:0;cursor:pointer;font-weight:600}
-button.sec{background:transparent;color:inherit;border:1px solid var(--bd)}
-.row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--bd)}
-.row:last-child{border:0}.mut{color:var(--mut);font-size:12px}.flex{display:flex;gap:8px;flex-wrap:wrap}
-</style></head><body>
-<h2>Akış Uzaktan Kontrol</h2>
-<div id="pairBox" class="card">
-  <p class="mut">Eşleştirmek için Akış'taki 6 haneli kodu girin:</p>
-  <div class="flex"><input id="code" placeholder="6 haneli kod" inputmode="numeric"><input id="dname" placeholder="Cihaz adı" value="Telefon"><button onclick="pair()">Eşleştir</button></div>
-</div>
-<div id="app" style="display:none">
-  <div class="card">
-    <div class="flex"><input id="url" style="flex:1" placeholder="URL veya magnet:? yapıştırın"><button onclick="addUrl()">Ekle</button></div>
-    <div class="flex" style="margin-top:8px"><input type="file" id="tfile" accept=".torrent"><button class="sec" onclick="uploadTorrent()">.torrent ekle</button><button class="sec" onclick="forgetSelf()" style="margin-left:auto">Bu cihazı unut</button></div>
-  </div>
-  <div class="card"><strong>Kuyruklar</strong><div id="queues"></div></div>
-  <div class="card"><strong>İndirmeler</strong><div id="list"></div></div>
-</div>
-<script>
-let tok = localStorage.getItem('akis_remote_tok') || '';
-const H = () => ({'Authorization':'Bearer '+tok,'Content-Type':'application/json'});
-async function pair(){
-  const r = await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code.value,name:dname.value})});
-  const d = await r.json(); if(!r.ok) return alert(d.error||'Hata');
-  tok = d.token; localStorage.setItem('akis_remote_tok', tok); init();
+/// Betik ve biçem ayrı dosyadır: [`PAGE_CSP`] satır içi koda hiç izin vermez.
+fn page_file(path: &str) -> Option<(&'static str, &'static str)> {
+    Some(match path {
+        "/" | "/index.html" => (
+            "text/html; charset=utf-8",
+            include_str!("remote_page/index.html"),
+        ),
+        "/app.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("remote_page/app.js"),
+        ),
+        "/app.css" => (
+            "text/css; charset=utf-8",
+            include_str!("remote_page/app.css"),
+        ),
+        _ => return None,
+    })
 }
-async function forgetSelf(){
-  await fetch('/api/forget-self',{method:'POST',headers:H()});
-  tok=''; localStorage.removeItem('akis_remote_tok'); location.reload();
-}
-async function addUrl(){
-  if(!url.value.trim()) return;
-  await fetch('/api/add',{method:'POST',headers:H(),body:JSON.stringify({url:url.value.trim()})});
-  url.value=''; refresh();
-}
-async function uploadTorrent(){
-  const f = tfile.files[0]; if(!f) return;
-  const b = new Uint8Array(await f.arrayBuffer()); let s=''; b.forEach(x=>s+=String.fromCharCode(x));
-  await fetch('/api/add',{method:'POST',headers:H(),body:JSON.stringify({torrent_base64:btoa(s)})});
-  tfile.value=''; refresh();
-}
-async function act(id,a){await fetch('/api/downloads/'+id+'/'+a,{method:'POST',headers:H()});refresh();}
-async function qact(id,a){await fetch('/api/queues/'+id+'/'+a,{method:'POST',headers:H()});refresh();}
-async function refresh(){
-  const [dr,qr] = await Promise.all([fetch('/api/downloads',{headers:H()}),fetch('/api/queues',{headers:H()})]);
-  if(dr.status===401){tok='';localStorage.removeItem('akis_remote_tok');return init();}
-  const d = await dr.json(); const q = await qr.json();
-  queues.innerHTML = (q.queues||[]).map(x=>`<div class="row"><span>${x.name}</span><div class="flex"><button class="sec" onclick="qact(${x.id},'start')">Başlat</button><button class="sec" onclick="qact(${x.id},'stop')">Durdur</button></div></div>`).join('');
-  list.innerHTML = (d.items||[]).map(x=>`<div class="row"><div><div>${x.name||x.url}</div><div class="mut">${x.status}</div></div><div class="flex"><button class="sec" onclick="act(${x.id},'pause')">Duraklat</button><button class="sec" onclick="act(${x.id},'resume')">Sürdür</button></div></div>`).join('')||'<p class="mut">İndirme yok.</p>';
-}
-function init(){
-  pairBox.style.display = tok ? 'none' : 'block';
-  app.style.display = tok ? 'block' : 'none';
-  if(tok){refresh(); setInterval(refresh, 4000);}
-}
-init();
-</script></body></html>"#;
+
+/// Sayfanın içerik kuralı: yalnızca kendi betiği ve biçemi çalışır, başka siteye istek gitmez,
+/// başka sayfanın içine gömülemez. Bir ad yanlışlıkla HTML olarak yazılsa bile kod çalışmaz.
+const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'";

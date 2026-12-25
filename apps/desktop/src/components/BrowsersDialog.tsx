@@ -45,7 +45,7 @@ function ExtensionSteps({ b, run }: { b: BrowserStatus; run: (job: Promise<void>
   const steps: Step[] = safari ? safariSteps : [
     {
       text: t(`${b.name} içinde uzantılar sayfasını aç`, `Open the extensions page in ${b.name}`),
-      hint: t("Sayfa açılmazsa bu adresi adres çubuğuna yapıştır:", "If the page doesn't open, paste this into the address bar:"),
+      hint: t("Sayfa açılmazsa bu adresi adres çubuğuna yapıştırın:", "If the page doesn't open, paste this into the address bar:"),
       copy: page,
       action: { label: t("Sayfayı aç", "Open page"), go: () => run(engine.browserOpenExtensions(b.id)) },
     },
@@ -427,7 +427,7 @@ export function BrowsersDialog({ onClose }: { onClose: () => void }) {
                       onClick={() => void saveCfg({ ...cfg, video_button_size: s.id })}
                       className={cn(
                         "rounded-md px-2.5 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        cfg.video_button_size === s.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                        cfg.video_button_size === s.id ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
                       {s.label}

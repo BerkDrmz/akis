@@ -65,12 +65,12 @@ function Finished({ it, act }: { it: Item; act: (p: Promise<unknown>) => void })
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
           />
         ) : (
-          <motion.span key="glyph" initial={{ opacity: 0 }} animate={{ opacity: view ? 1 : 0.5 }} className={cn(!view && "animate-pulse")}>
+          <motion.span key="glyph" initial={{ opacity: 0 }} animate={{ opacity: view ? 1 : 0.5 }} >
             <FileGlyph category={it.category} className="size-14" />
           </motion.span>
         )}
       </AnimatePresence>
-      <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-lg bg-background/80 px-2 py-1 text-11 text-muted-foreground opacity-0 shadow-sm backdrop-blur transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+      <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-lg bg-background/95 px-2 py-1 text-11 text-muted-foreground opacity-0 shadow-sm transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
         <Eye className="size-3" aria-hidden /> {quick ? t("Hızlı Bakış", "Quick Look") : t("Aç", "Open")}
         <span aria-hidden>·</span>
         <Hand className="size-3" aria-hidden /> {t("Sürükleyin", "Drag")}

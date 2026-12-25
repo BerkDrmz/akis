@@ -69,10 +69,13 @@ const LazyServerMapDialog = lazy(() => import("@/components/ServerMapDialog"));
 
 const mac = navigator.platform.includes("Mac");
 import { Button } from "@/components/ui/button";
+import { Glow, LiveHero, useLive } from "@/components/LiveHero";
+import { progressBatch } from "@/lib/progress";
+import { useFullscreen } from "@/lib/fullscreen";
 import { IconSelect } from "@/components/ui/icon-select";
 import { ICONS, Segmented } from "@/components/add/parts";
 import { engine, errorText, isAddError, isFtp, isZip, MAIN_QUEUE, MIN_PREVIEW, type AddRequest, type AddSummary, type AfterPending, type Category, type CnlSubmission, type DropPayload, type DuplicatePolicy, type EngineEvent, type FixKind, type GallerySpec, type ImportedList, type Preferences, type Prefill, type Queue, type Record } from "@/lib/engine";
-import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, type Item, type Sort, type View } from "@/lib/view";
+import { canKeep, canPause, canResume, displayName, inView, matchesSearch, nextSort, sameView, sortItems, toItem, unfinishedFirst, type Item, type Sort, type View } from "@/lib/view";
 import { cn, formatSpeed } from "@/lib/utils";
 import { draggingOut, dragOutEnded } from "@/lib/drag";
 import { t, plural } from "@/lib/i18n";
@@ -350,6 +353,18 @@ export default function App() {
     takeBrowserInbox();
     const offCnlReq = engine.onCnlRequest((sub) => setCnlQueue((q) => (q.some((x) => x.id === sub.id) ? q : [...q, sub])));
     const offCnlOpen = engine.onCnlOpen((sub) => setGrabber({ cnl: sub }));
+    // İlerleme olayları indirme başına saniyede iki kez gelir. Hepsi toplanıp saniyede bir kez ve
+    // yalnızca pencere görünürken çizilir (docs/PERF.md).
+    const progress = progressBatch((batch) =>
+      setItems((l) =>
+        l.map((x) => {
+          const e = batch.get(x.id);
+          // Sonuçtan sonra gelen gecikmiş ilerleme durumu geri almasın.
+          if (!e || x.status !== "running") return x;
+          return { ...x, downloaded: e.downloaded, size: e.total ?? x.size, bps: e.bps, live: e.connections, name: e.name ?? x.name, stage: e.detail?.stage, items: e.detail?.items };
+        }),
+      ),
+    );
     const off = engine.onEvent((e: EngineEvent) => {
       switch (e.kind) {
         case "prefill":
@@ -399,15 +414,11 @@ export default function App() {
           });
           return;
         case "progress":
-          setItems((l) =>
-            l.map((x) =>
-              // Sonuçtan sonra gelen gecikmiş ilerleme durumu geri almasın.
-              x.id !== e.id || x.status !== "running" ? x : { ...x, downloaded: e.downloaded, size: e.total ?? x.size, bps: e.bps, live: e.connections, name: e.name ?? x.name, stage: e.detail?.stage, items: e.detail?.items },
-            ),
-          );
+          progress.push(e);
       }
     });
     return () => {
+      progress.stop();
       off.then((f) => f());
       offDrop.then((f) => f());
       offDropState.then((f) => f());
@@ -701,7 +712,7 @@ export default function App() {
   const inScope = useMemo(() => items.filter((it) => inView(it, view, queues) && matchesSearch(it, search.trim())), [items, view, queues, search]);
   // Sütun sıralaması ve süzgeçleri yalnızca tabloda görünür; sade listede uygulanmaz.
   const visible = useMemo(
-    () => (simple ? sortItems(inScope, null, view, ctx) : sortItems(inScope.filter((it) => matchesFilters(it, filters, ctx)), sort, view, ctx)),
+    () => (simple ? unfinishedFirst(sortItems(inScope, null, view, ctx)) : sortItems(inScope.filter((it) => matchesFilters(it, filters, ctx)), sort, view, ctx)),
     [simple, inScope, filters, sort, view, ctx],
   );
   const filterCount = simple ? 0 : activeCount(filters);
@@ -710,6 +721,9 @@ export default function App() {
     const active = items.filter((i) => i.status === "running");
     return { active: active.length, bps: active.reduce((s, i) => s + i.bps, 0), missing: items.filter((i) => i.missing).length, done: items.filter((i) => i.status === "done").length };
   }, [items]);
+
+  const live = useLive(totals.active);
+  const fullscreen = useFullscreen();
 
   /** Sütun düzeni (B02); `persist` ile tercihe yazılır. Gizlenen sütunun süzgeci kalkar. */
   function setColumns(cols: Col[], persist = true) {
@@ -1187,7 +1201,7 @@ export default function App() {
 
   return (
     <div
-      className="relative flex h-full flex-col"
+      className="relative isolate flex h-full flex-col bg-zemin"
       onDragOver={(e) => {
         // Satır sürükleme (kuyruğa taşıma) dışındaki metin/bağlantı bırakmaları.
         const t = e.dataTransfer.types;
@@ -1224,10 +1238,18 @@ export default function App() {
           />
         </Suspense>
       )}
-      <header aria-label={t("Bağlantı ekleme ve araçlar", "Add link and tools")} className="flex items-center gap-3 border-b border-border px-4 py-2.5" data-tauri-drag-region>
-        <AppIcon className="size-6 shrink-0" />
-        <h1 className="text-base font-semibold">Akış</h1>
-        <form onSubmit={add} className="ml-2 flex min-w-0 flex-1 gap-2">
+      <Glow items={items} live={live} />
+      {/* macOS'ta pencere düğmeleri bu çubuğun solunda durur (tauri.conf.json: titleBarStyle). */}
+      <header aria-label={t("Bağlantı ekleme ve araçlar", "Add link and tools")} className={cn("flex items-center gap-2.5 px-4 py-2.5", mac && !fullscreen && "pl-[88px]")} data-tauri-drag-region>
+        {mac ? (
+          <h1 className="sr-only">Akış</h1>
+        ) : (
+          <>
+            <AppIcon className="size-6 shrink-0" />
+            <h1 className="mr-1 text-base font-semibold">Akış</h1>
+          </>
+        )}
+        <form onSubmit={add} className="flex min-w-0 flex-1 gap-2">
           <label htmlFor="url" className="sr-only">{t("İndirme bağlantısı", "Download link")}</label>
           <input
             id="url"
@@ -1237,7 +1259,7 @@ export default function App() {
             placeholder={t("İndirmek istediğiniz dosyanın ya da videonun bağlantısını yapıştırın", "Paste the link of the file or video you want")}
             title={t(`Birden fazla bağlantıyı boşlukla ayırın (${modKey}L)`, `Separate several links with spaces (${modKey}L)`)}
             spellCheck={false}
-            className="h-9 min-w-0 flex-1 rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="cam h-9 min-w-0 flex-1 rounded-full px-4 text-sm outline-none placeholder:text-foreground/55 focus-visible:ring-2 focus-visible:ring-ring"
           />
           {!simple && (
             <>
@@ -1264,12 +1286,12 @@ export default function App() {
         </form>
         {simple ? (
           <>
-            <Button variant="secondary" className="shrink-0" onClick={() => setVideoDialog({ tab: "video" })}>
+            <Button variant="ghost" className="cam shrink-0" onClick={() => setVideoDialog({ tab: "video" })}>
               <Film aria-hidden /> {t("Video indir", "Download video")}
             </Button>
             <Button
               variant="ghost"
-              className="shrink-0 gap-1.5 px-2.5"
+              className="cam shrink-0 gap-1.5 px-3.5"
               aria-haspopup="menu"
               aria-expanded={!!mainMenu}
               onClick={(e) => {
@@ -1350,7 +1372,7 @@ export default function App() {
       </header>
 
       {prefill && (
-        <p className="mx-4 mt-2 flex items-center gap-2 rounded-md bg-secondary px-3 py-2 text-xs text-secondary-foreground">
+        <p className="mx-4 mt-2 flex items-center gap-2 rounded-2xl bg-kart px-3.5 py-2 shadow-[0_0_0_0.5px_var(--cizgi)] text-xs text-secondary-foreground">
           <span className="min-w-0 flex-1 truncate">
             {t("Başka bir programdan geldi", "Came from another app")}{prefill.name ? t(` · ad: ${prefill.name}`, ` · name: ${prefill.name}`) : ""}{prefill.dir ? t(` · klasör: ${prefill.dir}`, ` · folder: ${prefill.dir}`) : ""}. {target === "now" ? t("Onaylamak için İndir'e basın.", "Press Download to confirm.") : t("Onaylamak için Sıraya ekle'ye basın.", "Press Add to queue to confirm.")}
           </span>
@@ -1363,7 +1385,7 @@ export default function App() {
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            className="mx-4 mt-2 flex items-center gap-2 rounded-lg bg-primary/8 px-3 py-2 text-xs ring-1 ring-primary/15 ring-inset"
+            className="mx-4 mt-2 flex items-center gap-2 rounded-2xl bg-primary/10 px-3.5 py-2 text-xs ring-1 ring-primary/15 ring-inset"
           >
             <ClipboardPaste className="size-4 shrink-0 text-primary" aria-hidden />
             <span className="min-w-0 flex-1 truncate">
@@ -1387,11 +1409,13 @@ export default function App() {
       </AnimatePresence>
       <UpdateBanner />
       {error && (
-        <p role="alert" className="mx-4 mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <p role="alert" className="mx-4 mt-2 flex items-start gap-2 rounded-2xl bg-destructive/12 px-3.5 py-2 text-sm text-destructive">
           <span className="flex-1">{error}</span>
           <button type="button" onClick={() => setError(null)} aria-label={t("Kapat", "Close")}><X className="size-4" /></button>
         </p>
       )}
+
+      {simple && <LiveHero items={items} live={live} bps={totals.bps} />}
 
       <div className="flex min-h-0 flex-1">
         {!simple && !sidebar.hidden && (
@@ -1414,10 +1438,10 @@ export default function App() {
           </>
         )}
 
-        <main aria-label={t("İndirme listesi", "Download list")} className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main aria-label={t("İndirme listesi", "Download list")} className={cn("flex min-w-0 flex-1 flex-col overflow-hidden", !simple && "bg-kart shadow-[0_0_0_0.5px_var(--cizgi)]", !simple && !sidebar.hidden && "rounded-tl-[18px]")}>
           {simple ? (
             items.length > 0 && (
-              <div className="flex min-h-13 min-w-0 items-center gap-2 px-5 pt-3 pb-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")} onKeyDown={onToolbarKey}>
+              <div className="flex min-h-12 min-w-0 items-center gap-2 px-4 py-1.5" role="toolbar" aria-label={t("İndirme eylemleri", "Download actions")} onKeyDown={onToolbarKey}>
                 {selectedItems.length > 1 ? (
                   <>
                     <p className="mr-auto text-sm font-medium tabular-nums">{t(`${selectedItems.length} indirme seçili`, `${selectedItems.length} downloads selected`)}</p>
@@ -1478,7 +1502,7 @@ export default function App() {
                         placeholder={t("Ara", "Search")}
                         title={`${modKey}F`}
                         spellCheck={false}
-                        className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-8 w-full rounded-full bg-dolgu pr-3 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     </div>
                   </>
@@ -1509,7 +1533,7 @@ export default function App() {
                   onKeyDown={(e) => e.key === "Escape" && setSearch("")}
                   placeholder={t(`Ara  ${modKey}F`, `Search  ${modKey}F`)}
                   spellCheck={false}
-                  className="h-8 w-full rounded-md border border-border bg-transparent pr-2 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-8 w-full rounded-full bg-dolgu pr-3 pl-8 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
               <Button variant="ghost" size="sm" className="px-2 @5xl:px-3" disabled={!resumable.length} onClick={() => resumable.forEach((x) => act(engine.resume(x.id)))} title={t("Seçilenleri sürdür (Boşluk)", "Resume selected (Space)")} aria-label={t("Sürdür", "Resume")}>
@@ -1765,7 +1789,7 @@ export default function App() {
             />
           )}
 
-          <footer role="status" className="flex items-center gap-3 border-t border-border px-4 py-1.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
+          <footer role="status" className="flex items-center gap-3 px-5 py-1.5 text-xs text-muted-foreground tabular-nums" aria-live="polite">
             {!simple && <span className="shrink-0 whitespace-nowrap">
               {t(`${visible.length} gösteriliyor`, `${visible.length} shown`)}{selectedItems.length ? t(` · ${selectedItems.length} seçili`, ` · ${selectedItems.length} selected`) : ""}
               {!sameView(view, { kind: "all" }) || search.trim() ? t(` · toplam ${items.length}`, ` · ${items.length} total`) : ""}
@@ -1776,7 +1800,7 @@ export default function App() {
               </button>
             )}
             {info && <span className="min-w-0 truncate text-foreground" title={info}>{info}</span>}
-            <span className={cn("ml-auto shrink-0 whitespace-nowrap", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? t(`${totals.active} indirme sürüyor · ${formatSpeed(totals.bps)}`, `${totals.active} downloading · ${formatSpeed(totals.bps)}`) : t("Boşta", "Idle")}</span>
+            <span className={cn("ml-auto shrink-0 whitespace-nowrap", totals.active > 0 && "text-foreground")}>{totals.active > 0 ? (simple ? "" : t(`${totals.active} indirme sürüyor · ${formatSpeed(totals.bps)}`, `${totals.active} downloading · ${formatSpeed(totals.bps)}`)) : t("Boşta", "Idle")}</span>
             <SpeedLimitButton refreshKey={settings} onMore={() => setSettings("throttle")} />
           </footer>
         </main>
@@ -2048,7 +2072,7 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="pointer-events-none absolute inset-2 z-40 grid place-items-center rounded-2xl border-2 border-dashed border-primary/60 bg-background/80 backdrop-blur-sm"
+            className="pointer-events-none absolute inset-2 z-40 grid place-items-center rounded-2xl border-2 border-dashed border-primary/60 bg-background/92"
           >
             <div className="grid place-items-center gap-2 text-center">
               <span className="grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary"><ArrowDownToLine className="size-7" aria-hidden /></span>

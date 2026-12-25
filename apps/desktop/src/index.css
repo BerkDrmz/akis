@@ -1,25 +1,36 @@
 @import "tailwindcss";
 
 @theme {
-  --color-background: oklch(0.985 0 0);
-  --color-foreground: oklch(0.2 0 0);
-  --color-muted: oklch(0.95 0 0);
-  --color-muted-foreground: oklch(0.5 0 0);
-  --color-border: oklch(0.9 0 0);
-  --color-primary: oklch(0.55 0.17 250);
-  --color-primary-foreground: oklch(0.99 0 0);
-  --color-secondary: oklch(0.94 0.01 250);
-  --color-secondary-foreground: oklch(0.25 0 0);
-  --color-accent: oklch(0.94 0.01 250);
-  --color-accent-foreground: oklch(0.25 0 0);
-  --color-destructive: oklch(0.58 0.22 27);
-  --color-success: oklch(0.6 0.15 150);
-  --color-ring: oklch(0.55 0.17 250 / 0.5);
-  /* Tema metrikleri (O02): `--theme-radius` 8px iken Tailwind varsayılanlarıyla bire bir aynı. */
-  --radius-sm: calc(var(--theme-radius, 8px) * 0.5);
-  --radius-md: calc(var(--theme-radius, 8px) * 0.75);
-  --radius-lg: var(--theme-radius, 8px);
-  --radius-xl: calc(var(--theme-radius, 8px) * 1.5);
+  /* Akış temasının renkleri (`theme.rs`): tema yüklenene kadarki ilk çizim. */
+  --color-background: #ffffff;
+  --color-foreground: #14161a;
+  --color-muted: #eff0f3;
+  --color-muted-foreground: #5b616c;
+  --color-border: #dfe2e7;
+  --color-primary: #0069d9;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #ecf1f9;
+  --color-secondary-foreground: #1f2329;
+  --color-accent: #ecf1f9;
+  --color-accent-foreground: #1f2329;
+  --color-destructive: #d0342a;
+  --color-success: #178046;
+  --color-ring: #0069d980;
+  /* Yüzeyler (Canlı Işık tasarımı): zemin, üstündeki kartlar, denetim dolguları. Hepsi temanın
+     renklerinden türer; hazır ve kullanıcı temaları kendi tonunda kalır. */
+  --color-zemin: color-mix(in srgb, var(--color-foreground) 5%, var(--color-background));
+  --color-kart: var(--color-background);
+  --color-secili: var(--color-background);
+  --color-dolgu: color-mix(in oklab, var(--color-foreground) 8%, transparent);
+  --color-dolgu-koyu: color-mix(in oklab, var(--color-foreground) 13%, transparent);
+  --color-cizgi-dolu: color-mix(in oklab, var(--color-foreground) 17%, transparent);
+  --color-dugme: var(--color-primary);
+  --color-dugme-yazi: var(--color-primary-foreground);
+  /* Tema metrikleri (O02): varsayılan 12px. */
+  --radius-sm: calc(var(--theme-radius, 12px) * 0.5);
+  --radius-md: calc(var(--theme-radius, 12px) * 0.75);
+  --radius-lg: var(--theme-radius, 12px);
+  --radius-xl: calc(var(--theme-radius, 12px) * 1.5);
   /* Çok yazı sistemli yazı tipi yedeği (O05: Latin, Türkçe, Arapça/Farsça, Sinhala, CJK, Kiril). */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Geeza Pro", "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "Sinhala Sangam MN", "Noto Sans", "Noto Sans Arabic", "Noto Sans Sinhala", "Noto Sans CJK SC", system-ui, sans-serif;
   /* Yazı boyutu (O01): `--yazi` arayüzden gelir (1 = %100). */
@@ -43,16 +54,74 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-background: oklch(0.17 0 0);
-    --color-foreground: oklch(0.95 0 0);
-    --color-muted: oklch(0.23 0 0);
-    --color-muted-foreground: oklch(0.65 0 0);
-    --color-border: oklch(0.3 0 0);
-    --color-secondary: oklch(0.26 0.01 250);
-    --color-secondary-foreground: oklch(0.92 0 0);
-    --color-accent: oklch(0.26 0.01 250);
-    --color-accent-foreground: oklch(0.92 0 0);
+    --color-background: #17191e;
+    --color-foreground: #f3f4f6;
+    --color-muted: #25282f;
+    --color-muted-foreground: #a2a8b3;
+    --color-border: #33373f;
+    --color-primary: #4a9dff;
+    --color-primary-foreground: #06162b;
+    --color-secondary: #232b3a;
+    --color-secondary-foreground: #eaecf0;
+    --color-accent: #232b3a;
+    --color-accent-foreground: #eaecf0;
+    --color-destructive: #ff6a60;
+    --color-success: #3ccb80;
+    --color-ring: #4a9dff80;
   }
+}
+
+:root {
+  --cizgi: color-mix(in oklab, var(--color-foreground) 12%, transparent);
+  /* Cam yüzey: arkası (sabit ışık) zaten yumuşak bir geçiş olduğu için `backdrop-filter` gerekmez;
+     aynı görünür, ekran kartını yormaz. */
+  --cam: color-mix(in oklab, var(--color-background) 62%, transparent);
+  --cam-kenar: rgb(255 255 255 / 0.75);
+}
+html[data-karanlik] {
+  --color-zemin: color-mix(in srgb, black 32%, var(--color-background));
+  --color-kart: color-mix(in srgb, var(--color-foreground) 4%, var(--color-background));
+  --color-secili: color-mix(in srgb, var(--color-foreground) 24%, var(--color-background));
+  --color-dolgu: color-mix(in oklab, var(--color-foreground) 13%, transparent);
+  --color-dolgu-koyu: color-mix(in oklab, var(--color-foreground) 20%, transparent);
+  --cam: color-mix(in oklab, var(--color-foreground) 11%, transparent);
+  --cam-kenar: rgb(255 255 255 / 0.16);
+}
+/* Akış teması: koyu görünümde yazı mavisi açık, düğme mavisi koyudur (ikisi de okunaklı). */
+html[data-theme="akis"][data-karanlik] { --color-dugme: #0a6fe8; --color-dugme-yazi: #ffffff; }
+
+@utility cam {
+  background-color: var(--cam);
+  box-shadow: inset 0 0 0 0.75px var(--cam-kenar), 0 0 0 0.5px var(--cizgi), 0 4px 14px -8px rgb(0 0 0 / 0.25);
+}
+@utility cam-menu {
+  background-color: color-mix(in oklab, var(--color-background) 97%, transparent);
+  box-shadow: inset 0 0 0 0.75px var(--cam-kenar), 0 0 0 0.5px rgb(0 0 0 / 0.18), 0 18px 48px -14px rgb(0 0 0 / 0.4);
+}
+html[data-high-contrast] .cam { background-color: var(--color-background); box-shadow: 0 0 0 1px var(--color-border); }
+
+/* Canlı ışık: üç sabit renk geçişi; yalnızca açılırken ve sönerken saydamlığı değişir. */
+.isik {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 300px;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.8s ease-out, visibility 0s 0.8s;
+  background:
+    radial-gradient(62% 105% at 8% -12%, color-mix(in oklab, var(--isik-a) 62%, transparent), transparent 72%),
+    radial-gradient(60% 105% at 94% -10%, color-mix(in oklab, var(--isik-b) 58%, transparent), transparent 72%),
+    radial-gradient(46% 62% at 52% 22%, color-mix(in oklab, var(--isik-c) 26%, transparent), transparent 75%);
+}
+.isik[data-canli] { opacity: 0.85; visibility: visible; transition: opacity 0.8s ease-out; }
+html[data-karanlik] .isik[data-canli] { opacity: 0.6; }
+html[data-hafif] .isik, html[data-high-contrast] .isik { display: none; }
+/* Sistem ayarı "Saydamlığı azalt". */
+@media (prefers-reduced-transparency: reduce) {
+  .isik { display: none; }
+  .cam, .cam-menu { background-color: var(--color-background); }
 }
 
 html, body, #root { height: 100%; }

@@ -37,7 +37,7 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
             onClick={() => onChange(o.id)}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-              on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              on ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {o.icon && <o.icon className="size-3.5" aria-hidden />}

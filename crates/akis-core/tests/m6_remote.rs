@@ -414,3 +414,100 @@ async fn n03_incoming_transfer_survives_receiver_restart_and_rejects_bad_chunks(
     srv.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Kuyruk ve dosya adları dışarıdan gelir (XSS): sayfa hiçbirini HTML olarak yazmaz, satır içi kod
+/// içermez ve içerik kuralı yabancı betiği engeller.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_page_cannot_run_foreign_code() {
+    let dir = std::env::temp_dir().join(format!("akis-m6-xss-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let m = Manager::new(Arc::new(Store::in_memory().unwrap()), dir.clone()).unwrap();
+    let srv = m.start_remote_server("127.0.0.1", 0).await.unwrap();
+    let http = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let mut all = String::new();
+    for (path, kind) in [
+        ("", "text/html"),
+        ("app.js", "text/javascript"),
+        ("app.css", "text/css"),
+    ] {
+        let r = http
+            .get(format!("https://{}/{path}", srv.addr))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{path}");
+        let h = |k: &str| r.headers()[k].to_str().unwrap().to_string();
+        assert!(h("content-type").starts_with(kind), "{path}");
+        assert_eq!(h("x-content-type-options"), "nosniff");
+        let csp = h("content-security-policy");
+        assert!(csp.contains("default-src 'none'") && csp.contains("script-src 'self'"));
+        assert!(!csp.contains("unsafe"), "{csp}");
+        all.push_str(&r.text().await.unwrap());
+    }
+    for bad in [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "onclick=",
+        "onerror=",
+        "style=",
+    ] {
+        assert!(!all.contains(bad), "{bad}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Eşleştirme kodu 6 hanedir: aynı ağdaki biri denemekle bulamasın, birkaç yanlışta iptal olur.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pairing_code_cannot_be_guessed_by_trying() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = Manager::new(
+        Arc::new(Store::in_memory().unwrap()),
+        dir.path().to_path_buf(),
+    )
+    .unwrap();
+    let srv = mgr.start_remote_server("127.0.0.1", 0).await.unwrap();
+    let http = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let base = format!("https://{}/api/pair", srv.addr);
+    let attempt = async |code: &str| {
+        http.post(&base)
+            .body(serde_json::json!({ "code": code, "name": "x" }).to_string())
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let wrong = |right: &str| {
+        if right == "000000" {
+            "000001"
+        } else {
+            "000000"
+        }
+    };
+
+    // Birkaç yazım yanlışı kodu bozmaz.
+    let code = srv.generate_pairing_code(None).code;
+    for _ in 0..4 {
+        assert_eq!(attempt(wrong(&code)).await, 401);
+    }
+    assert_eq!(attempt(&code).await, 200);
+
+    // Beşinci yanlıştan sonra doğru kod da geçmez; yeni kod gerekir.
+    let code = srv.generate_pairing_code(None).code;
+    for _ in 0..5 {
+        assert_eq!(attempt(wrong(&code)).await, 401);
+    }
+    assert_eq!(attempt(&code).await, 401);
+    let fresh = srv.generate_pairing_code(None).code;
+    assert_eq!(attempt(&fresh).await, 200);
+    srv.stop();
+}

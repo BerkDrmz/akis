@@ -165,3 +165,9 @@ export const canPause = (it: Item) => it.status === "running" || isResting(it);
 /** "Durdur ve sakla" (C02): boyutu bilinmeyen (sonu olmayan) süren akış; gelen kısım dosya olur. */
 export const canKeep = (it: Pick<Item, "status" | "size" | "downloaded" | "settings">) => it.status === "running" && !it.settings.gallery && it.size == null && it.downloaded > 0;
 export const canResume = (it: Item) => !it.needs_link && (it.status === "paused" || it.status === "failed" || (it.status === "queued" && !isResting(it)));
+
+/** Sade listede bitmeyenler önde, bitenler arkada; her grup kendi sırasını korur. */
+export function unfinishedFirst(items: Item[]): Item[] {
+  const open = items.filter((x) => x.status !== "done");
+  return open.length && open.length < items.length ? [...open, ...items.filter((x) => x.status === "done")] : items;
+}

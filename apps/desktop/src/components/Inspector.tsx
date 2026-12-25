@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Activity, ExternalLink, Film, FolderOpen, HatGlasses, Images, Info, Pause, Play, Save, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
+import { Activity, ExternalLink, Film, FolderOpen, HatGlasses, Images, Info, Pause, Play, Save, ShieldAlert, ShieldCheck, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import { ErrorCard } from "@/components/ErrorCard";
 import { PreviewCard } from "@/components/PreviewCard";
 import { ServerPlace } from "@/components/ServerPlace";
 import { Button } from "@/components/ui/button";
 import { field } from "@/components/ui/dialog";
-import { engine, errorText, type Category, type FixKind, type Queue } from "@/lib/engine";
+import { engine, errorText, type Category, type FileSafety, type FixKind, type Queue } from "@/lib/engine";
 import { explanationOf, useExplanations } from "@/lib/explain";
 import { plural, t } from "@/lib/i18n";
 import { categoryName, queueName } from "@/lib/names";
@@ -178,12 +178,14 @@ function Single({
         {it.error && !x && it.status !== "failed" && <p className="mt-1 text-xs text-muted-foreground">{it.error}</p>}
         {pct !== null && it.status !== "done" && (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-            <div className={cn("h-full rounded-full transition-[width]", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
+            <div className={cn("h-full rounded-full", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
           </div>
         )}
       </div>
 
       {x && it.status !== "done" && it.status !== "running" && <ErrorCard x={it.settings.gallery ? { ...x, fixes: x.fixes.filter((f) => f.kind !== "certificate") } : x} raw={it.error} soft={it.status !== "failed"} onFix={fix} />}
+
+      {it.status === "done" && it.path && !it.missing && <Safety key={it.path} path={it.path} />}
 
       <div className="flex flex-wrap gap-1.5 empty:hidden [&>button]:flex-1">
         {canPause(it) && <Button size="sm" variant="secondary" onClick={() => act(engine.pause(it.id))}><Pause aria-hidden /> {t("Durdur", "Pause")}</Button>}
@@ -250,5 +252,31 @@ function Single({
         )}
       </div>
     </aside>
+  );
+}
+
+/** Program dosyasının yerel güvenlik denetimi: imzalayanı ya da tehlikeyi söyler; belgelerde boş. */
+function Safety({ path }: { path: string }) {
+  const [r, setR] = useState<FileSafety | null>(null);
+  useEffect(() => {
+    let live = true;
+    engine.checkFile(path).then((x) => live && setR(x), () => {});
+    return () => void (live = false);
+  }, [path]);
+  if (!r) return null;
+  if (r.danger)
+    return (
+      <p role="alert" className="flex gap-2 rounded-lg bg-destructive/10 p-2.5 text-xs text-destructive">
+        <ShieldAlert className="mt-px size-4 shrink-0" aria-hidden />
+        {r.finding === "broken_signature"
+          ? t("Bu programın imzası bozuk; sonradan değiştirilmiş olabilir. Yeniden indirin ya da silin.", "This program's signature is broken; it may have been changed. Download it again or delete it.")
+          : t("Bu dosya belge gibi görünüyor ama aslında bir program. Beklemediğiniz bir dosyaysa silin.", "This file looks like a document but is actually a program. Delete it if you did not expect it.")}
+      </p>
+    );
+  return (
+    <p className="-mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+      {r.signer ? <ShieldCheck className="size-3.5 shrink-0 text-success" aria-hidden /> : <ShieldAlert className="size-3.5 shrink-0" aria-hidden />}
+      {r.signer ? t(`İmzalayan: ${r.signer}`, `Signed by ${r.signer}`) : t("Geliştiricisi doğrulanamadı", "Developer could not be verified")}
+    </p>
   );
 }

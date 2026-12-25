@@ -58,10 +58,77 @@ pub fn on_finished(app: &AppHandle, record: Record) {
         return;
     };
     let m = mgr_state.inner().clone();
+    let app = app.clone();
     // §13 #18 içerik dizini + işlem hattı: `akis serve` ile aynı çekirdek yolu.
     tauri::async_runtime::spawn(async move {
+        if let Some(path) = record.path.clone() {
+            let en = crate::lang::is_en_pref(m.preferences().language);
+            let av = m.antivirus_config();
+            let warning = tokio::task::spawn_blocking(move || warning(&path, &av, en))
+                .await
+                .ok()
+                .flatten();
+            if let Some(text) = warning {
+                let name = record.name.clone().unwrap_or_default();
+                crate::shell::notify_notice(&app, &format!("{name}: {text}"));
+                let title = crate::lang::t(en, "Dikkat: tehlikeli dosya", "Warning: unsafe file");
+                let kind = crate::notify::Kind::Failed { id: record.id };
+                crate::notify::show(&app, title, &format!("{name}: {text}"), kind);
+            }
+        }
         m.after_finished(record).await;
     });
+}
+
+/// Biten dosyada kullanıcıya söylenecek tehlike: kılık değiştirmiş ya da bozuk imzalı program,
+/// tarama açıksa virüs tarayıcısının bulduğu.
+fn warning(path: &std::path::Path, av: &AntivirusConfig, en: bool) -> Option<String> {
+    use akis_core::manager::pipeline::AvVerdict;
+    use akis_core::safety::{Finding, inspect};
+    match inspect(path) {
+        Some(r) if r.finding == Finding::BrokenSignature => {
+            return Some(broken_text(en).to_string());
+        }
+        Some(r) if r.danger => return Some(danger_text(en).to_string()),
+        _ => {}
+    }
+    if !av.enabled || find_antivirus_scanner(av).is_none() {
+        return None;
+    }
+    let r = scan_file_antivirus(path, av);
+    (r.verdict == AvVerdict::Infected).then(|| {
+        let what = crate::lang::t(
+            en,
+            "virüs taraması tehdit buldu",
+            "the virus scan found a threat",
+        );
+        format!("{what} ({})", r.detail)
+    })
+}
+
+pub fn danger_text(en: bool) -> &'static str {
+    crate::lang::t(
+        en,
+        "Bu dosya kendini belge gibi gösteriyor ama aslında bir program. Güvenliğiniz için açılmadı; beklemediğiniz bir dosyaysa silin.",
+        "This file pretends to be a document but is actually a program. It was not opened for your safety; delete it if you did not expect it.",
+    )
+}
+
+fn broken_text(en: bool) -> &'static str {
+    crate::lang::t(
+        en,
+        "Bu programın imzası bozuk: imzalandıktan sonra değiştirilmiş olabilir. Yeniden indirin ya da silin.",
+        "This program's signature is broken: it may have been changed after it was signed. Download it again or delete it.",
+    )
+}
+
+/// Ayrıntı panelindeki güvenlik satırı; yalnızca bu bilgisayarda bakılır.
+#[tauri::command]
+pub async fn check_file(path: std::path::PathBuf) -> Option<akis_core::safety::Report> {
+    tokio::task::spawn_blocking(move || akis_core::safety::inspect(&path))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
@@ -125,7 +192,11 @@ pub async fn pipeline_pick_scanner(app: AppHandle) -> Option<String> {
     let en = lang::is_en(&app);
     app.dialog()
         .file()
-        .set_title(t(en, "Antivirüs tarayıcısı seç", "Select antivirus scanner"))
+        .set_title(t(
+            en,
+            "Antivirüs tarayıcısı seç",
+            "Select antivirus scanner",
+        ))
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned())
@@ -241,10 +312,7 @@ pub fn stats_summary(m: State<'_, Mgr>, window: StatsWindow) -> Result<StatsSumm
 }
 
 #[tauri::command]
-pub fn download_timeline(
-    m: State<'_, Mgr>,
-    id: DownloadId,
-) -> Result<Vec<TimelineEvent>, String> {
+pub fn download_timeline(m: State<'_, Mgr>, id: DownloadId) -> Result<Vec<TimelineEvent>, String> {
     m.download_timeline(id).map_err(err)
 }
 
@@ -496,7 +564,10 @@ pub async fn sync_export_encrypted(
             "Save encrypted sync file",
         ))
         .set_file_name("akis.akis-sync")
-        .add_filter(t(en, "Akış şifreli eşitleme", "Akış encrypted sync"), &["akis-sync"])
+        .add_filter(
+            t(en, "Akış şifreli eşitleme", "Akış encrypted sync"),
+            &["akis-sync"],
+        )
         .blocking_save_file()
         .and_then(|p| p.into_path().ok())
     else {
@@ -526,7 +597,10 @@ pub async fn sync_import_encrypted(
             "Şifreli eşitleme dosyası seç",
             "Select encrypted sync file",
         ))
-        .add_filter(t(en, "Akış şifreli eşitleme", "Akış encrypted sync"), &["akis-sync"])
+        .add_filter(
+            t(en, "Akış şifreli eşitleme", "Akış encrypted sync"),
+            &["akis-sync"],
+        )
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())
     else {
@@ -680,7 +754,11 @@ pub async fn plugins_pick_bundle(
     let Some(path) = app
         .dialog()
         .file()
-        .set_title(t(en, "İmzalı eklenti paketi seç", "Select a signed plugin package"))
+        .set_title(t(
+            en,
+            "İmzalı eklenti paketi seç",
+            "Select a signed plugin package",
+        ))
         .add_filter(t(en, "Akış eklentisi", "Akış plugin"), &[PLUGIN_BUNDLE_EXT])
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())

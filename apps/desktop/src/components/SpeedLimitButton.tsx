@@ -193,7 +193,7 @@ export function SpeedLimitButton({ refreshKey, onMore }: { refreshKey: unknown; 
             exit={{ opacity: 0, y: 2, scale: 0.99 }}
             transition={{ duration: 0.14, ease: [0.2, 0.9, 0.3, 1] }}
             style={{ right: pos.right, bottom: pos.bottom }}
-            className="fixed z-[60] w-60 rounded-xl border border-border/80 bg-background/90 p-1.5 text-13 text-foreground shadow-[0_16px_48px_-12px_rgb(0_0_0/0.35),0_0_0_0.5px_rgb(0_0_0/0.04)] backdrop-blur-xl backdrop-saturate-150"
+            className="fixed z-[60] w-60 cam-menu rounded-2xl p-1.5 text-13 text-foreground"
           >
             <h3 id={titleId} className="px-2 pt-1 pb-1.5 text-xs font-semibold">{t("Genel hız sınırı", "Global speed limit")}</h3>
             {option("none", t("Sınırsız", "Unlimited"), () => apply(0))}

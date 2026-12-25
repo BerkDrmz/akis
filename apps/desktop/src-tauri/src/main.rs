@@ -309,6 +309,9 @@ pub(crate) fn open_path(path: &std::path::Path, en: bool) -> Result<(), String> 
         )
         .into());
     }
+    if akis_core::safety::is_dangerous(path) {
+        return Err(pipeline_ui::danger_text(en).into());
+    }
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(path).status();
     #[cfg(windows)]
@@ -850,6 +853,7 @@ fn main() {
             undo_window_ms,
             pause_all,
             open_file,
+            pipeline_ui::check_file,
             refresh_link,
             update_download_settings,
             pause_download,

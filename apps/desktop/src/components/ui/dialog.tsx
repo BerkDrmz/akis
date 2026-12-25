@@ -147,7 +147,7 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/35 p-6 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/30 p-6"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -160,7 +160,7 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative max-h-[calc(100dvh-3rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-border bg-background p-5 shadow-[0_24px_64px_-16px_rgb(0_0_0/0.35)] outline-none",
+          "relative max-h-[calc(100dvh-3rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-[26px] bg-background p-5 shadow-[0_0_0_0.5px_rgb(0_0_0/0.16),inset_0_0_0_0.75px_var(--cam-kenar),0_28px_72px_-18px_rgb(0_0_0/0.42)] outline-none",
           // Alçak pencerede içerik kayar; data-dialog-footer ile işaretli düğme satırı hep görünür kalır.
           // Satır panelin alt boşluğuna (p-5) uzanır; altından kayan içerik görünmez.
           "[&_[data-dialog-footer]]:sticky [&_[data-dialog-footer]]:-bottom-5 [&_[data-dialog-footer]]:z-10 [&_[data-dialog-footer]]:-mb-5 [&_[data-dialog-footer]]:bg-background [&_[data-dialog-footer]]:pb-7",
@@ -187,5 +187,5 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
   );
 }
 
-export const field = "h-9 w-full rounded-md border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
-export const area = "min-h-16 w-full rounded-md border border-border bg-transparent px-3 py-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring";
+export const field = "h-9 w-full rounded-lg border border-border bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
+export const area = "min-h-16 w-full rounded-lg border border-border bg-transparent px-3 py-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring";

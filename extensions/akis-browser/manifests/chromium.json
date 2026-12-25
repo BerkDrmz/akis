@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Akış",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlOeEG28P1FWcZ8qAOhv/8Tj25TBKavUEtTzF+XdCE4TEJJVcK+40ZM2dfWMDMx+oQaklhd2R1+qKzVTKAZmx7LLgbB0YumviT154lnZ8VsL4V8za+HtolhkN0fcZpljh8P8frJEmMJXWkjjEOq6UKxaqZUo33BntvE05yxpIcyqZ+cNRjHPRjeo9PG2KdyiMoswil6W9TDiJ0CDxu34WMxcGxPwQpcg98rgWbz0rSoQCtntu3l9nJMqnr8MJ0gL974GRvL1xXnEgkxLw8kmE/sjKkKM5wNov0q6tdXMS9bLqBexOMg72cjMooJNZ1z0C9FXDdr+Xs3OeZ2dxqsNcbQIDAQAB",
   "description": "Tarayıcıdaki indirmeleri ve videoları Akış indirme yöneticisine gönderir.",
   "permissions": [

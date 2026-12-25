@@ -211,7 +211,7 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
             onClick={() => setTab("debrid")}
             className={cn(
               "flex-1 rounded-md px-3 py-1.5 font-medium transition-colors",
-              tab === "debrid" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              tab === "debrid" ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <Cloud className="mr-1.5 inline h-3.5 w-3.5" />
@@ -224,7 +224,7 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
             onClick={() => setTab("logins")}
             className={cn(
               "flex-1 rounded-md px-3 py-1.5 font-medium transition-colors",
-              tab === "logins" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              tab === "logins" ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <KeyRound className="mr-1.5 inline h-3.5 w-3.5" />
@@ -237,7 +237,7 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
             onClick={() => setTab("s3")}
             className={cn(
               "flex-1 rounded-md px-3 py-1.5 font-medium transition-colors",
-              tab === "s3" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              tab === "s3" ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <Database className="mr-1.5 inline h-3.5 w-3.5" />

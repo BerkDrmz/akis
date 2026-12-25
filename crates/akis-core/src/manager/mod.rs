@@ -56,6 +56,7 @@ pub mod torrent;
 pub mod torrent_rss;
 pub mod torrent_stream;
 pub mod torrent_watch;
+mod settle;
 mod transfer;
 mod trash;
 pub mod video;
@@ -484,6 +485,7 @@ impl Manager {
         };
         if owner.is_some() || store.path().is_none() {
             store.recover()?;
+            settle::check(&store);
         }
         crate::net::prewarm();
         let (events, _) = broadcast::channel(512);
@@ -1151,6 +1153,13 @@ impl Manager {
         }
     }
 
+    /// Süren indirmede sunucu dosyanın başından sonrasını da verdi mi? (Tek kullanımlık adres
+    /// ikinci isteği reddeder.) Sürmeyen ya da böyle izlenmeyen indirmede `true`.
+    pub fn server_confirmed(&self, id: DownloadId) -> bool {
+        let report = self.keeps.lock().unwrap().get(&id).map(|k| k.1.clone());
+        report.is_none_or(|r| !r.lock().unwrap().unconfirmed)
+    }
+
     pub fn pause(&self, id: DownloadId) -> bool {
         match self.active.lock().unwrap().get(&id) {
             Some(c) => {
@@ -1484,6 +1493,7 @@ impl Manager {
                 !requeue && bucket.quota_hit() && matches!(result, Err(DownloadError::Paused));
             let _ = match &result {
                 Ok(o) => {
+                    settle::mark(&me.store, id, &o.path);
                     let r = me.store.finish(id, &o.path, o.size, &o.sha256, &o.checks);
                     me.save_sync_stamp(
                         id,
@@ -1511,6 +1521,7 @@ impl Manager {
                         }
                     }
                     me.after_finish(id);
+                    settle::settle(&me.store, id, &o.path);
                     r
                 }
                 Err(DownloadError::Paused) if requeue => {

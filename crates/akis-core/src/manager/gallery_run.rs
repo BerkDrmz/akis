@@ -432,6 +432,13 @@ impl Manager {
                 let cancel = cancel.clone();
                 running.push(async move {
                     let r = download::run(opts, Some(tx), cancel).await;
+                    // Resimler küçük: Windows'ta beklenmeyen yazdırma arkadan yapılır.
+                    if cfg!(windows)
+                        && let Ok(o) = &r
+                    {
+                        let path = o.path.clone();
+                        std::thread::spawn(move || crate::storage::flush(&path));
+                    }
                     ((img, name, id), r)
                 });
             }

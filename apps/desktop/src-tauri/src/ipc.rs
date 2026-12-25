@@ -707,16 +707,21 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                 "running": true,
             }))
         }
-        IpcRequest::DownloadState { id } => match find(&mgr, id) {
-            Ok(r) => IpcResponse::ok(serde_json::json!({
-                "status": r.status,
-                "downloaded": r.downloaded,
-                "size": r.size,
-                "error": r.error,
-                "page": page_instead_of_file(&r),
-            })),
-            Err(e) => IpcResponse::err(e, false),
-        },
+        IpcRequest::DownloadState { id } => {
+            // Kayıttan önce okunur: indirme arada biterse son durum kaçmasın.
+            let confirmed = mgr.server_confirmed(id);
+            match find(&mgr, id) {
+                Ok(r) => IpcResponse::ok(serde_json::json!({
+                    "status": r.status,
+                    "downloaded": r.downloaded,
+                    "size": r.size,
+                    "error": r.error,
+                    "page": page_instead_of_file(&r),
+                    "confirmed": confirmed,
+                })),
+                Err(e) => IpcResponse::err(e, false),
+            }
+        }
         IpcRequest::VideoInfo { .. } => IpcResponse::err("beklenmeyen istek", false),
         IpcRequest::OpenVideo { url } => {
             deliver(app, InboxItem::Video { url });

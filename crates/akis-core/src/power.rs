@@ -179,7 +179,15 @@ mod imp {
 }
 
 /// Dosyayı veya klasörü varsayılan uygulamasıyla açar.
+///
+/// Kendini belge gibi gösteren programı açmaz ([`crate::safety`]).
 pub fn open_path(path: &Path) -> io::Result<()> {
+    if crate::safety::is_dangerous(path) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "dosya kendini belge gibi gösteren bir program",
+        ));
+    }
     let mut c = if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
         c.arg(path);

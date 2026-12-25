@@ -135,7 +135,7 @@ export function HelpDialog({ doc, topic, heading, onClose, onAction }: { doc: He
                   className={cn(
                     "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-13 leading-snug outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                     x.id === shown.id
-                      ? "bg-background font-medium text-foreground shadow-sm ring-1 ring-border"
+                      ? "bg-secili font-medium text-foreground shadow-sm ring-1 ring-border"
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                   )}
                 >

@@ -20,11 +20,35 @@ export const ICONS: Record<string, LucideIcon> = {
   general: Folder,
 };
 
-/** Kategoriye göre dosya simgesi; büyük, yumuşak renkli kare. */
-export function FileGlyph({ category, className }: { category: string | null; className?: string }) {
+/** Türün rengi: simgenin geçişi (açık, koyu). Canlı ışık da bu renklerden gelir. */
+const HUES: Record<string, [string, string]> = {
+  video: ["#ff7a59", "#f0386b"],
+  music: ["#ffb02e", "#ff7a00"],
+  images: ["#4bd98f", "#12a06a"],
+  compressed: ["#8d7bff", "#5b45e8"],
+  programs: ["#35c3f0", "#0a7aff"],
+  documents: ["#6ea8ff", "#2f6be6"],
+  ebooks: ["#d9a066", "#a86428"],
+  "disk-images": ["#8794ab", "#525f78"],
+  "ai-models": ["#e07bff", "#9b3df0"],
+  "cad-3d": ["#3fd6c6", "#0e938c"],
+  torrents: ["#5ccf6b", "#22883d"],
+  general: ["#98a2b3", "#667085"],
+};
+const huesOf = (category: string | null) => HUES[category ?? "general"] ?? HUES.general;
+/** Işığın rengi; gri türlerde canlı bir mavi (gri ışık kirli görünür). */
+export const glowOf = (category: string | null) => (["general", "disk-images"].includes(category ?? "general") ? "#6f8bff" : huesOf(category)[0]);
+
+/** Kategoriye göre dosya simgesi; türün renginde kare. `failed`: hata rengi. */
+export function FileGlyph({ category, className, failed }: { category: string | null; className?: string; failed?: boolean }) {
   const Icon = (category && ICONS[category]) || File;
+  const [a, b] = huesOf(category);
   return (
-    <span className={cn("grid size-12 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15 ring-inset", className)} aria-hidden>
+    <span
+      className={cn("grid size-12 shrink-0 place-items-center rounded-2xl text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.45)]", failed && "bg-destructive/12 text-destructive shadow-none", className)}
+      style={failed ? undefined : { background: `linear-gradient(150deg, ${a}, ${b})` }}
+      aria-hidden
+    >
       <Icon className="size-6" strokeWidth={1.6} />
     </span>
   );
@@ -48,7 +72,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
     <div
       role="radiogroup"
       aria-label={label}
-      className={cn("inline-flex rounded-xl bg-muted p-1", className)}
+      className={cn("inline-flex rounded-full bg-dolgu p-[3px]", className)}
       onKeyDown={(e) => {
         // Radyo grubu: ok tuşları seçimi değiştirir, odak seçilene geçer.
         const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
@@ -72,11 +96,11 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
-              "relative h-7 rounded-lg px-3 text-13 font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "relative h-7 rounded-full px-3.5 text-13 font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {on && <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-lg bg-background shadow-sm ring-1 ring-border" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
+            {on && <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-full bg-secili shadow-[0_1px_3px_rgb(0_0_0/0.16),0_0_0_0.5px_rgb(0_0_0/0.05)]" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
             <span className="relative flex items-center gap-1.5 [&_svg]:size-3.5">{o.label}</span>
           </button>
         );

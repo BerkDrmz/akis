@@ -1121,6 +1121,27 @@ impl Store {
         Ok(raw.and_then(|v| serde_json::from_str(&v).ok()))
     }
 
+    /// Adı `prefix` ile başlayan ayarlar; çözülemeyen atlanır.
+    pub fn settings_with_prefix<T: serde::de::DeserializeOwned>(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<T>, StoreError> {
+        let raw: Vec<String> = self.with(|c| {
+            let mut st =
+                c.prepare("SELECT value FROM settings WHERE substr(key, 1, length(?1)) = ?1")?;
+            st.query_map([prefix], |r| r.get(0))?.collect()
+        })?;
+        Ok(raw
+            .iter()
+            .filter_map(|v| serde_json::from_str(v).ok())
+            .collect())
+    }
+
+    pub fn remove_setting(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM settings WHERE key = ?1", [key]))?;
+        Ok(())
+    }
+
     pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<(), StoreError> {
         let json =
             serde_json::to_string(value).map_err(|e| StoreError::Io(std::io::Error::other(e)))?;

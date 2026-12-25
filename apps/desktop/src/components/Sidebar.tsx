@@ -102,7 +102,7 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
     return (
       <li
         data-queue={drop && v.kind === "queue" ? v.id : undefined}
-        className={cn("group flex min-w-0 items-center rounded-md pr-1 text-sm", active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}
+        className={cn("group flex min-w-0 items-center rounded-[10px] pr-1 text-sm", active ? "bg-dolgu font-medium" : "hover:bg-dolgu/50")}
         onContextMenu={
           onMenu
             ? (e) => {
@@ -121,8 +121,8 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
             : undefined
         }
       >
-        <button type="button" data-nav-item className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-current={active ? "page" : undefined} onClick={() => onView(v)}>
-          <span className="shrink-0 text-muted-foreground [&_svg]:size-4" aria-hidden>{icon}</span>
+        <button type="button" data-nav-item className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-current={active ? "page" : undefined} onClick={() => onView(v)}>
+          <span className="shrink-0 text-primary [&_svg]:size-4" aria-hidden>{icon}</span>
           <span className="min-w-0 flex-1 truncate">{label}</span>
           <span className="text-xs tabular-nums text-muted-foreground">{count(v)}</span>
         </button>
@@ -132,7 +132,7 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
   };
   const heading = (text: string, action?: ReactNode) => (
     <div className="mt-4 mb-1 flex items-center px-2">
-      <h2 className="text-11 font-semibold tracking-wide text-muted-foreground uppercase">{text}</h2>
+      <h2 className="text-11h font-semibold text-muted-foreground">{text}</h2>
       <span className="ml-auto">{action}</span>
     </div>
   );
@@ -156,7 +156,7 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
   };
 
   return (
-    <nav aria-label={t("Görünümler", "Views")} style={{ width }} onKeyDown={onNavKey} className="flex shrink-0 flex-col overflow-y-auto border-r border-border px-2 py-3">
+    <nav aria-label={t("Görünümler", "Views")} style={{ width }} onKeyDown={onNavKey} className="flex shrink-0 flex-col overflow-y-auto px-2.5 pt-1 pb-3">
       <ul className="grid gap-0.5">
         {node({ kind: "all" }, <Layers />, t("Tümü", "All"))}
         {node({ kind: "unfinished" }, <CircleDashed />, t("Bitmemiş", "Unfinished"))}
@@ -170,8 +170,8 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
         </Button>,
       )}
       <ul className="grid gap-0.5">
-        {queues.map((q) =>
-          node(
+        {queues.map((q) => (
+          <Fragment key={q.id}>{node(
             { kind: "queue", id: q.id },
             q.kind === "sync" ? <RefreshCw /> : <ListOrdered />,
             queueName(q),
@@ -213,8 +213,8 @@ export function Sidebar({ width, items, queues, categories, view, onView, onStar
             </span>,
             (ids) => onDropToQueue(q, ids),
             onQueueMenu && ((x, y) => onQueueMenu(q, x, y)),
-          ),
-        )}
+          )}</Fragment>
+        ))}
       </ul>
 
       {heading(

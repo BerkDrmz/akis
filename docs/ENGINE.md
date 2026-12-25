@@ -76,7 +76,7 @@ Benchmark senaryoları `MDM-GELISTIRME-PROMPTU.md` §11'deki 7 senaryodur; `crat
 Mister Download Manager 0.5.2'nin komut satırıyla (`misterdownloadmanager-cli get`) aynı dosya, aynı yerel sunucuda karşılaştırıldı; sonuçlar `PERF.md` "İndirme hızı" bölümünde. Bulunup düzeltilenler:
 
 - **Bitişteki özet yazılımla hesaplanıyordu.** `sha2` 0.10 burada işlemcinin SHA komutlarını kullanmıyordu (~500 MB/s); 200 MB'ta indirme sonrası ~400 ms bekleme. SHA-1/256/512 artık `ring` ile (ARMv8 / SHA-NI): 71 ms. Okuma ayrı iş parçacığında, hesapla üst üste biner (3 × 1 MB arabellek). MD5 ve CRC32 değişmedi.
-- **`fsync` ile özet aynı anda** ve `spawn_blocking` içinde; ikisi de eskiden async iş parçacığını kilitliyordu.
+- **Diske yazdırma ile özet aynı anda** ve `spawn_blocking` içinde; ikisi de eskiden async iş parçacığını kilitliyordu.
 - **Bağlantılar aralıklı açılıyordu** (`30 ms × sıra`): 16 bağlantıda son bağlantı ~450 ms geç başlıyor, 16 bağlantı 8'den yavaş kalıyordu. Artık hepsi aynı anda açılır; işçi istemcileri de kendi görevlerinde paralel kurulur. Fazlasını istemeyen sunucuyu sınır öğrenmesi (C06) yakalar.
 - **Hız tablosu kilidi:** her parçada ortak `rates` kilidi alınıyordu; artık bağlantı başına en çok 100 ms'de bir.
 - **HTTP/2 uyarlanır pencere** (`http2_adaptive_window`): sabit 2 MB akış penceresi uzak ve hızlı sunucuda bağlantı başına hızı `pencere / RTT` ile sınırlıyordu.
@@ -114,6 +114,27 @@ Tercih `auto_connections` (varsayılan açık). İndirmeye ya da siteye sayı ve
 Yerel ölçüm: 200 MB, bağlantı başına 2 MB/sn, 150 ms gecikme: sabit 8 ile 13,0 sn; otomatikte ilk indirme 8,0 sn, aynı siteden sonraki 6,7 sn. Hattın toplamı 12 MB/sn ile sınırlıysa fark yok (10,3 sn). 8'den fazlasını cezalandıran sunucuda 150 MB'lık ilk indirme ~1,3 sn uzar, sonrakiler uzamaz. Testler: `auto_adds_connections_while_they_help`, `auto_goes_back_when_more_connections_hurt`.
 
 Kademede sonradan açılan bağlantılar da artık eşit parça almaz, işi sürenlerden gecikmeyi sayarak böler: geç açılan ötekilerle birlikte biter (16 bağlantıda 3,76 → 3,65 sn). Daha önce 16'yı kaldırmış uzak sunucuda bağlantıların hepsi birden açılır.
+
+### Otomatik kipte erken artırma (2026-12-25)
+
+- Hız bağlantı sayısıyla birlikte artıyorsa sunucu bağlantı başına sınırlıyordur. Bu, ilk 200 ms'lik ölçümde anlaşılır ve 16 bağlantı hemen denenir (`EARLY_CHECK`, `EARLY_SCALE`); eskiden ~1,5 sn beklenirdi. 100 MB, bağlantı başına 2 MB/sn: 4,5 → 3,6 sn.
+- Deneme yalnızca en az 4 saniyesi kalan indirmede yapılır (`AUTO_MIN_LEFT`). Çok bağlantıyı cezalandıran sunucuda toparlanmak ~1 sn sürer ve kısa indirmede geri kazanılamaz (50 MB: 4,3 sn yerine 3,4 sn).
+- **Windows'ta yazma:** `.part` dosyası seyrek açılır; NTFS ileri konuma yazarken aradaki boşluğu sıfırla doldurmaz, dosya iki kez yazılmaz. Dolunca seyrek işareti kalkar.
+- **Windows'ta bitiş:** dosya yayımlanır, diske yazdırma arkadan sürer (`manager/settle.rs`); 200 MB'ta yavaş diskte ~3 sn kazandırır. Yazdırma bitene kadar kayıtta işaret durur. O birkaç saniyede elektrik giderse sonraki açılışta dosya SHA-256 özetiyle denetlenir, tutmayan "doğrulanamadı" olur ve baştan indirme önerilir. macOS'ta bitişte sıra güvencesi (`F_BARRIERFSYNC`) alınır, beklenmez.
+- Denendi, geri alındı: indirme sürerken arkadan diske yazdırmak. NTFS o sırada yeni yazmaları bekletir; bağlantı başına sınırlı 100 MB 5,3 sn'den 6,8 sn'ye çıktı, öbür testlerde kazanç olmadı.
+
+### Tarayıcının indirdiği her şeyi indirmek (2026-12-25)
+
+Chrome ile 22 alışılmadık yerel sunucuda yan yana denendi; Akış'ın takıldıkları kapatıldı (`tests/like_browser.rs`):
+
+- **Aralıklı isteği reddeden sunucu ve boş dosya:** yoklama 400, 403, 405, 406, 416, 500 ya da 501 alırsa bir kez de aralıksız istenir.
+- **Yönlendirmede verilen çerez:** yönlendirmeler `Req::send` içinde adım adım izlenir; çerez yalnızca kendi sitesine geri gider ve indirme bitince silinir (`cookies.rs`).
+- **Yolda sıkıştırılan yanıt:** gzip ve deflate inerken açılır. `.gz`, `.tgz`, `.svgz` dosyalarına dokunulmaz; başlık yanlışsa içerik olduğu gibi yazılır.
+- **Adlar:** cp1254, yüzde kodlu ve RFC 2047 biçimindeki `filename` değerleri okunur.
+- **Tek kullanımlık adres:** sunucu ikinci isteği kabul edene kadar uzantı tarayıcıdaki kopyayı bırakmaz. Elle yapıştırılan, 2 MB'tan büyük ve ikinci isteği reddeden adres hâlâ inmez; çok bağlantıdan vazgeçmek gerekirdi.
+- **Bitiş:** macOS'ta `F_FULLFSYNC` yerine `F_BARRIERFSYNC`; yoklamanın tamamını getirdiği küçük dosyada başka bağlantı açılmaz.
+
+Tıklamadan dosyanın hazır olmasına kadar (Chrome tek başına / uzantı ve Akış; ortanca, 5 deneme): 0,1 MB 0,22 / 0,17 sn; 2 MB 0,21 / 0,18 sn; 20 MB 0,24 / 0,24 sn; 200 MB 0,41 / 0,39 sn. Bağlantı başına 2 MB/sn sınırında 20 MB, tek deneme: 10,2 / 1,6 sn.
 
 ## Hız sınırı altında (2026-12-17)
 

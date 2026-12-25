@@ -120,6 +120,7 @@ export function TorrentDialog({
   // Motor çalışırken ilerleme, hız ve eşler her saniye tazelenir.
   useEffect(() => {
     const timer = setInterval(() => {
+      if (document.hidden) return;
       engine
         .torrentList()
         .then(setList)
@@ -366,7 +367,7 @@ export function TorrentDialog({
             onClick={() => setMainTab(id)}
             className={cn(
               "flex-1 rounded-md px-3 py-1.5 font-medium transition-colors",
-              mainTab === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              mainTab === id ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <Icon className="mr-1.5 inline h-3.5 w-3.5" />

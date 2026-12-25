@@ -359,6 +359,13 @@ impl Network {
         self.build_client(allow_insecure_http, trusted, seen, None, READ_LIMIT)
     }
 
+    /// Yönlendirmeyi kendisi izlemeyen istemci: indirme adım adım izler ve aradaki sunucuların
+    /// verdiği çerezleri taşır (`download::Req`).
+    pub(crate) fn client_stepwise(&self, trusted: &[String]) -> Result<reqwest::Client, NetError> {
+        let none = reqwest::redirect::Policy::none();
+        self.build_with(none, trusted, None, READ_LIMIT)
+    }
+
     /// Eşleşmiş cihaza dosya gönderen istemci: yanıtı uzun sürebilir.
     pub fn client_for_peer(&self, pinned: &[String]) -> Result<reqwest::Client, NetError> {
         self.build_client(false, pinned, None, None, PEER_READ_LIMIT)
@@ -393,6 +400,16 @@ impl Network {
                 a.follow()
             }
         });
+        self.build_with(policy, trusted, seen, read_limit)
+    }
+
+    fn build_with(
+        &self,
+        policy: reqwest::redirect::Policy,
+        trusted: &[String],
+        seen: Option<Seen>,
+        read_limit: Duration,
+    ) -> Result<reqwest::Client, NetError> {
         let mut b = reqwest::Client::builder()
             .redirect(policy)
             .user_agent(USER_AGENT)

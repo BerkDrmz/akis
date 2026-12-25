@@ -46,7 +46,7 @@ export function WhenPicker({ value, onChange, className }: { value: When; onChan
               {t("Mac o saatte açık ve uyanık olmalı; Akış açık kalmalı.", "Your Mac must be on and awake then, with Akış open.")}
             </>
           ) : (
-            t("Saati 21:30 gibi yaz.", "Enter a time like 21:30.")
+            t("Saati 21:30 gibi yazın.", "Enter a time like 21:30.")
           )}
         </p>
       )}

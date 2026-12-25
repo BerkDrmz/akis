@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Akış — Uzaktan Kontrol</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<h1 data-t="title"></h1>
+<form id="pairBox" class="card" hidden>
+  <p class="mut" data-t="pairHint"></p>
+  <div class="flex">
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required data-p="code">
+    <input id="dname" required data-p="device">
+    <button data-t="pair"></button>
+  </div>
+</form>
+<main id="app" hidden>
+  <form id="addBox" class="card">
+    <div class="flex"><input id="url" class="wide" required data-p="url"><button data-t="add"></button></div>
+    <div class="flex">
+      <label class="btn sec"><span data-t="torrent"></span><input type="file" id="tfile" accept=".torrent"></label>
+      <button type="button" id="forget" class="sec end" data-t="forget"></button>
+    </div>
+  </form>
+  <p id="note" class="card" role="status" hidden></p>
+  <section class="card"><h2 data-t="downloads"></h2><div id="list"></div></section>
+  <section class="card"><h2 data-t="queuesTitle"></h2><div id="queues"></div></section>
+</main>
+</body>
+</html>

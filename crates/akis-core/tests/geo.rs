@@ -43,6 +43,8 @@ async fn local_server_cdn_is_learned_from_the_download() {
         content(200_000),
         Faults {
             extra_headers: vec![("cf-ray".into(), "8a1b2c3d4e-IST".into())],
+            // "İndirmeden önce" sorusu, küçük dosya bitmeden yetişsin.
+            latency: Duration::from_millis(500),
             ..Default::default()
         },
     )

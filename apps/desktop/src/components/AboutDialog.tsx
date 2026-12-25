@@ -115,7 +115,7 @@ export function AboutDialog({ tab: initial = "akis", onClose }: { tab?: AboutTab
             onClick={() => setTab(tb.id)}
             className={cn(
               "rounded-md px-3 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-              tab === tb.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              tab === tb.id ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {tb.label}

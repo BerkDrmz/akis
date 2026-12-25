@@ -64,7 +64,7 @@ export function IconSelect({
           }
         }}
         className={cn(
-          "inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-sm text-foreground outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring",
+          "inline-flex h-9 items-center gap-1.5 rounded-full bg-dolgu px-3 text-sm text-foreground outline-none transition-colors hover:bg-dolgu-koyu focus-visible:ring-2 focus-visible:ring-ring",
           className,
         )}
       >

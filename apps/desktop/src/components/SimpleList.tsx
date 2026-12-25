@@ -10,8 +10,12 @@ import { cn, formatBytes, formatSpeed } from "@/lib/utils";
 import { busyText, canPause, canResume, displayName, etaText, hostOf, itemsText, statusText, type Item } from "@/lib/view";
 import { t } from "@/lib/i18n";
 
-/** Satır yüksekliği %100 yazı boyutunda. */
-const ROW_BASE = 76;
+/** Satır ve grup başlığı yüksekliği %100 yazı boyutunda. */
+const ROW_BASE = 72;
+const HEAD_BASE = 34;
+/** Kartlar arasındaki boşluk ve listenin alt payı. */
+const GAP = 6;
+const END = 12;
 const OVERSCAN = 4;
 
 type Props = {
@@ -61,11 +65,20 @@ function describe(it: Item): string {
 
 /**
  * Sade görünümün listesi: her satır bir indirme, yanında o an yapılacak iş. Ayrıntılı tablo ve
- * sütunlar gelişmiş görünümde (`DownloadTable`). Görünenler çizilir; 10.000 kayıtta da akıcıdır.
+ * sütunlar gelişmiş görünümde (`DownloadTable`). Bitmeyenler ve bitenler ayrı kartlardadır; `items`
+ * bitmeyenler önde olacak biçimde gelir. Görünenler çizilir; 10.000 kayıtta da akıcıdır.
  */
 export function SimpleList(p: Props) {
   const { items, selected, focus, onSelect } = p;
-  const ROW = Math.round(ROW_BASE * Math.max(1, useAppearance().text / 100));
+  const scale = Math.max(1, useAppearance().text / 100);
+  const ROW = Math.round(ROW_BASE * scale);
+  // Bitmeyenlerin sayısı; iki grup da doluysa başlıkları çizilir.
+  const open = items.findIndex((x) => x.status === "done");
+  const split = open < 0 ? items.length : open;
+  const HEAD = split > 0 && split < items.length ? Math.round(HEAD_BASE * scale) : 0;
+  /** Satırın listedeki yeri. */
+  const yOf = (i: number) => i * ROW + HEAD + (HEAD && i >= split ? HEAD + GAP : 0);
+  const total = items.length ? yOf(items.length - 1) + ROW + END : 0;
   useExplanations();
   const scroller = useRef<HTMLDivElement>(null);
   const anchor = useRef<number | null>(null);
@@ -89,11 +102,13 @@ export function SimpleList(p: Props) {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || at < 0) return;
-    const y = at * ROW;
-    if (y < el.scrollTop) el.scrollTop = y;
+    const y = yOf(at);
+    // Grubun ilk satırında başlık da görünsün.
+    const from = at === 0 || at === split ? y - HEAD : y;
+    if (from < el.scrollTop) el.scrollTop = from;
     else if (y + ROW > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW - el.clientHeight;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, ROW]);
+  }, [focus, ROW, split]);
 
   const range = (from: number, to: number) => new Set(items.slice(Math.min(from, to), Math.max(from, to) + 1).map((x) => x.id));
 
@@ -122,7 +137,7 @@ export function SimpleList(p: Props) {
     const it = items[at];
     const menu = () => {
       const r = scroller.current!.getBoundingClientRect();
-      p.onMenu(it, r.left + 72, r.top + (at + 1) * ROW - scroller.current!.scrollTop - 8);
+      p.onMenu(it, r.left + 72, r.top + yOf(at) + ROW - scroller.current!.scrollTop - 8);
     };
     if (e.key === "ArrowDown") go(at + 1, e.shiftKey);
     else if (e.key === "ArrowUp") go(at < 0 ? 0 : at - 1, e.shiftKey);
@@ -156,8 +171,13 @@ export function SimpleList(p: Props) {
     return null;
   }
 
-  const first = Math.max(0, Math.floor(top / ROW) - OVERSCAN);
+  // Başlıklar için pay bırakılır: birkaç satır fazla çizmek, eksik çizmekten iyidir.
+  const first = Math.max(0, Math.floor((top - HEAD * 2 - GAP) / ROW) - OVERSCAN);
   const last = Math.min(items.length, Math.ceil((top + height) / ROW) + OVERSCAN);
+  const groups = [
+    { from: 0, to: split, title: t("Bitmeyenler", "Unfinished") },
+    { from: split, to: items.length, title: t("Bitenler", "Finished") },
+  ].filter((g) => g.to > g.from);
 
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
@@ -171,8 +191,18 @@ export function SimpleList(p: Props) {
         aria-activedescendant={at >= first && at < last ? `akis-satir-${focus}` : undefined}
         onKeyDown={key}
         className="group/list relative outline-none"
-        style={{ height: items.length * ROW }}
+        style={{ height: total }}
       >
+        {groups.map((g) => (
+          <div key={g.title} aria-hidden>
+            {HEAD > 0 && (
+              <p className="absolute inset-x-8 flex items-end pb-1.5 text-12h font-semibold text-muted-foreground" style={{ top: yOf(g.from) - HEAD, height: HEAD }}>
+                {g.title}
+              </p>
+            )}
+            <div className="absolute inset-x-4 rounded-[20px] bg-kart shadow-[0_0_0_0.5px_var(--cizgi)]" style={{ top: yOf(g.from), height: (g.to - g.from) * ROW }} />
+          </div>
+        ))}
         {items.slice(first, last).map((it, n) => {
           const i = first + n;
           const sel = selected.has(it.id);
@@ -203,20 +233,25 @@ export function SimpleList(p: Props) {
                 p.onMenu(it, e.clientX, e.clientY);
               }}
               className={cn(
-                "absolute inset-x-3 flex items-center gap-3.5 rounded-xl px-3",
-                sel ? "bg-primary/10" : "hover:bg-accent/50",
+                "absolute inset-x-4 flex items-center gap-3.5 px-3.5",
+                (i === 0 || i === split) && "rounded-t-[20px]",
+                (i === split - 1 || i === items.length - 1) && "rounded-b-[20px]",
+                // Satırlar arası ince çizgi, adın hizasından başlar.
+                i !== 0 && i !== split && "before:absolute before:top-0 before:right-3.5 before:left-[68px] before:h-px before:origin-top before:scale-y-50 before:bg-cizgi-dolu",
+                sel ? "bg-primary/12" : "hover:bg-dolgu/40",
                 focus === it.id && "group-focus-visible/list:ring-2 group-focus-visible/list:ring-ring",
               )}
-              style={{ top: i * ROW + 2, height: ROW - 4 }}
+              style={{ top: yOf(i), height: ROW }}
             >
-              <FileGlyph category={it.category} className={cn("size-10 rounded-xl [&_svg]:size-5", it.status === "failed" && "bg-destructive/10 text-destructive ring-destructive/15", it.missing && "opacity-50")} />
+              <FileGlyph category={it.category} failed={it.status === "failed"} className={cn("size-10 rounded-[12px] [&_svg]:size-5", it.missing && "opacity-50 grayscale")} />
               <div role="gridcell" className="grid min-w-0 flex-1 gap-1">
-                <p className="truncate text-sm font-medium" title={displayName(it)}>{displayName(it)}</p>
+                <p className="truncate text-sm font-semibold" title={displayName(it)}>{displayName(it)}</p>
                 {unfinished && (
-                  <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={t("İlerleme", "Progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct === null ? undefined : Math.round(pct)}>
+                  <div className="h-[5px] overflow-hidden rounded-full bg-dolgu" role="progressbar" aria-label={t("İlerleme", "Progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct === null ? undefined : Math.round(pct)}>
+                    {/* Animasyonsuz: her güncellemede bir kez çizilir. Boyut bilinmiyorsa parça her seferinde ilerler. */}
                     <div
-                      className={cn("h-full rounded-full transition-[width] duration-300", it.status === "running" ? "bg-primary" : "bg-muted-foreground/60", pct === null && "w-1/3 animate-pulse")}
-                      style={pct === null ? undefined : { width: `${pct}%` }}
+                      className={cn("h-full rounded-full", it.status === "running" ? "bg-primary" : "bg-muted-foreground/60")}
+                      style={pct === null ? { width: "25%", marginLeft: `${(Math.floor(Date.now() / 1000) % 4) * 25}%` } : { width: `${pct}%` }}
                     />
                   </div>
                 )}
@@ -225,10 +260,10 @@ export function SimpleList(p: Props) {
                   {text}
                 </p>
               </div>
-              {it.status === "running" && pct !== null && <span className="w-11 shrink-0 text-right text-sm font-medium tabular-nums">{t(`%${Math.floor(pct)}`, `${Math.floor(pct)}%`)}</span>}
+              {it.status === "running" && pct !== null && <span className="w-11 shrink-0 text-right text-sm font-semibold tabular-nums">{t(`%${Math.floor(pct)}`, `${Math.floor(pct)}%`)}</span>}
               <div role="gridcell" className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
                 {action && (
-                  <Button size="sm" variant="secondary" className={cn("max-w-52", action.primary && it.status !== "done" && "bg-primary text-primary-foreground hover:bg-primary/90")} tabIndex={-1} onClick={action.run}>
+                  <Button size="sm" variant="secondary" className={cn("max-w-52", action.primary && it.status !== "done" && "bg-dugme text-dugme-yazi hover:bg-dugme hover:brightness-110")} tabIndex={-1} onClick={action.run}>
                     {it.status !== "done" && <action.icon aria-hidden />}
                     <span className="truncate">{action.label}</span>
                   </Button>

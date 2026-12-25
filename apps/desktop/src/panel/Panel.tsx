@@ -1,3 +1,4 @@
+import { progressBatch } from "@/lib/progress";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, ArrowDownToLine, CheckCircle2, FileQuestion, FolderOpen, Pause, Play, RotateCw, TriangleAlert } from "lucide-react";
@@ -69,12 +70,18 @@ export function Panel() {
   useEffect(() => {
     load();
     loadExplanations();
+    const progress = progressBatch((batch) =>
+      setLive((m) => {
+        const n = new Map(m);
+        for (const e of batch.values()) n.set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage, items: e.detail?.items });
+        return n;
+      }),
+    );
     const subs = [
       engine.onEvent((e) => {
         if (e.kind === "progress") {
           if (!known.current.has(e.id)) return reload();
-          if (document.hidden) return;
-          setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage, items: e.detail?.items }));
+          progress.push(e);
         } else if (e.kind === "updated" || e.kind === "removed" || e.kind === "resync") {
           reload();
         }
@@ -90,6 +97,7 @@ export function Panel() {
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("keydown", onKey);
     return () => {
+      progress.stop();
       subs.forEach((p) => p.then((f) => f()));
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("keydown", onKey);
@@ -221,14 +229,10 @@ function Bar({ pct, busy, className, label }: { pct: number | null; busy?: boole
       className={cn("relative overflow-hidden rounded-full bg-foreground/[0.08]", className)}
     >
       {busy ? (
-        <motion.div
-          className="absolute inset-y-0 w-1/3 rounded-full bg-primary/80"
-          initial={{ x: "-100%" }}
-          animate={{ x: "300%" }}
-          transition={{ duration: 1.4, ease: "easeInOut", repeat: Infinity }}
-        />
+        // Sürekli animasyon yok (docs/PERF.md): parça her güncellemede bir adım ilerler.
+        <div className="absolute inset-y-0 w-1/4 rounded-full bg-primary/80" style={{ left: `${(Math.floor(Date.now() / 1000) % 4) * 25}%` }} />
       ) : (
-        <div className="h-full rounded-full bg-primary transition-[width] duration-500 ease-out" style={{ width: `${pct ?? 0}%` }} />
+        <div className="h-full rounded-full bg-primary" style={{ width: `${pct ?? 0}%` }} />
       )}
     </div>
   );

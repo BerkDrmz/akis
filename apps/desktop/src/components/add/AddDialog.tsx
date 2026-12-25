@@ -283,7 +283,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                       onChange={(e) => (setText(e.target.value), setFromClipboard(false))}
                       spellCheck={false}
                       rows={5}
-                      placeholder={t("Bağlantıları yapıştır ya da buraya bırak.\nDüz liste, forum iletisi, HTML — içindeki adresler bulunur.", "Paste links or drop them here.\nPlain list, forum post, HTML — addresses inside are found.")}
+                      placeholder={t("Bağlantıları yapıştırın ya da buraya bırakın.\nDüz liste, forum iletisi, HTML — içindeki adresler bulunur.", "Paste links or drop them here.\nPlain list, forum post, HTML — addresses inside are found.")}
                       className="block w-full resize-none rounded-xl border border-border bg-muted/30 px-4 py-3 font-mono text-12h leading-relaxed outline-none placeholder:font-sans placeholder:text-13 focus-visible:border-primary/50 focus-visible:bg-background focus-visible:ring-4 focus-visible:ring-ring/25"
                     />
                     {fromClipboard && (
@@ -458,7 +458,7 @@ export function AddDialog({ queues, initialText, initialList, initialTab, initia
                   {t("Mac o saatte açık ve uyanık olmalı; Akış açık kalmalı.", "Your Mac must be on and awake then, with Akış open.")}
                 </span>
               ) : (
-                <span>{t("Saati 21:30 gibi yaz.", "Enter a time like 21:30.")}</span>
+                <span>{t("Saati 21:30 gibi yazın.", "Enter a time like 21:30.")}</span>
               )}
             </div>
           )}

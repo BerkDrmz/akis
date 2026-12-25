@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Akış",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Tarayıcıdaki indirmeleri ve videoları Akış indirme yöneticisine gönderir.",
   "browser_specific_settings": {
     "gecko": {

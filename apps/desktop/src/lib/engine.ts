@@ -1042,6 +1042,11 @@ export interface LiveDetail {
 }
 
 /** Tek indirme bitince yapılacak iş (`progress.rs`, C04). */
+export interface FileSafety {
+  finding: "disguised" | "double_extension" | "broken_signature" | "unsigned" | "signed";
+  danger: boolean;
+  signer: string | null;
+}
 export type AfterDownload = "nothing" | "open_file" | "reveal_folder" | "quit" | "sleep" | "hibernate" | "shutdown";
 
 /** İlerleme penceresi ayarları (`progress.rs`, C01, C04). */
@@ -1269,6 +1274,8 @@ export const engine = {
   undoWindowMs: () => invoke<number>("undo_window_ms"),
   pauseAll: () => invoke<number>("pause_all"),
   openFile: (path: string) => invoke<void>("open_file", { path }),
+  /** Yerel güvenlik denetimi; söylenecek bir şey yoksa `null`. */
+  checkFile: (path: string) => invoke<FileSafety | null>("check_file", { path }),
   relocate: (id: number, dir: string | null, name: string | null) => invoke<Record>("relocate_download", { id, dir, name }),
   redownload: (id: number) => invoke<Record>("redownload", { id }),
   checksums: (id: number, algos: Algo[]) => invoke<Sum[]>("compute_checksums", { id, algos }),

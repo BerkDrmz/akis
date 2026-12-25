@@ -1,3 +1,4 @@
+import { progressBatch } from "@/lib/progress";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AppWindow, Pause, Play, X } from "lucide-react";
@@ -93,15 +94,23 @@ export function Mini() {
 
   useEffect(() => {
     void load().catch(() => {});
+    const progress = progressBatch((batch) =>
+      setLive((m) => {
+        const n = new Map(m);
+        for (const e of batch.values()) n.set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage, items: e.detail?.items });
+        return n;
+      }),
+    );
     const sub = engine.onEvent((e) => {
       if (e.kind === "progress") {
         if (!known.current.has(e.id)) return reload();
-        setLive((m) => new Map(m).set(e.id, { downloaded: e.downloaded, total: e.total, bps: e.bps, stage: e.detail?.stage, items: e.detail?.items }));
+        progress.push(e);
       } else if (e.kind === "updated" || e.kind === "removed" || e.kind === "resync") {
         reload();
       }
     });
     return () => {
+      progress.stop();
       void sub.then((f) => f());
       window.clearTimeout(timer.current);
       timer.current = undefined;
@@ -111,7 +120,7 @@ export function Mini() {
   // Torrentler olay yollamaz: inen varken saniyede bir, yokken seyrek bakılır.
   const torrentLive = snap.torrents.some((x) => x.state === "downloading");
   useEffect(() => {
-    const id = window.setInterval(reload, torrentLive ? 1000 : 4000);
+    const id = window.setInterval(() => document.hidden || reload(), torrentLive ? 1000 : 4000);
     return () => window.clearInterval(id);
   }, [reload, torrentLive]);
 
@@ -235,7 +244,7 @@ function Row({ x, onToggle }: { x: Item; onToggle: () => void }) {
             className="pointer-events-none mt-1 h-[3px] overflow-hidden rounded-full bg-foreground/[0.08]"
           >
             <div
-              className={cn("h-full rounded-full transition-[width] duration-500 ease-out", running ? "bg-primary" : "bg-foreground/25", pct === null && running && "animate-pulse")}
+              className={cn("h-full rounded-full", running ? "bg-primary" : "bg-foreground/25", pct === null && running && "opacity-50")}
               style={{ width: `${pct ?? (running ? 100 : 0)}%` }}
             />
           </div>

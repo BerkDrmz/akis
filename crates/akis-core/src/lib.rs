@@ -1,8 +1,10 @@
 //! Akış indirme çekirdeği. Mimari: `docs/ARCHITECTURE.md`, motor: `docs/ENGINE.md`.
 
+mod auth;
 pub mod browser;
 pub mod categories;
 pub mod checksum;
+mod cookies;
 pub mod download;
 pub mod ef2;
 pub mod explain;
@@ -16,6 +18,7 @@ pub mod net;
 pub mod planner;
 pub mod power;
 pub mod rules;
+pub mod safety;
 pub mod schedule;
 pub mod secrets;
 pub mod state;

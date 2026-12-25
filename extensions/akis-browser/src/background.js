@@ -194,15 +194,21 @@ async function addDownload({ url, referrer = null, filename = null, incognito = 
   });
 }
 
-/** Akış'taki kayıt gerçekten iniyor mu? En çok ~6 sn bakılır; hâlâ hazırlanıyorsa Akış'a güvenilir. */
+/**
+ * Akış'taki kayıt gerçekten iniyor mu? En çok ~6 sn bakılır; hâlâ hazırlanıyorsa Akış'a güvenilir.
+ * Sunucu dosyanın yalnızca başını verdiyse ~12 sn beklenir (Chrome 15 sn'de beklemeyi bırakır) ve
+ * devamı gelmezse dosya tarayıcıda kalır.
+ */
 async function reallyStarted(id, expectedSize) {
-  for (let i = 0; i < 24; i++) {
+  const began = Date.now();
+  for (;;) {
     const r = await sendNative({ op: "download_state", id });
     const v = handoffVerdict(r.ok ? r.data : null, expectedSize);
     if (v !== "wait") return v === "ok";
+    const onlyHead = r.data.confirmed === false;
+    if (Date.now() - began > (onlyHead ? 12_000 : 6000)) return !onlyHead;
     await sleep(250);
   }
-  return true;
 }
 
 /** Yakalama kararı ve devir (L02, L03, L10, L11, B16). Akış aldıysa `true`. */
@@ -220,6 +226,7 @@ async function takeOver(item) {
     filename: name || "",
     fileSize: item.totalBytes ?? -1,
     altBypass: Date.now() < altBypassUntil,
+    danger: item.danger,
     en: isEn(),
   });
   if (!decision.capture) {

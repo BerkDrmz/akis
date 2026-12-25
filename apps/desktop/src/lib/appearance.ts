@@ -58,7 +58,9 @@ function resolveDark(scheme: ColorScheme): boolean {
 function applyThemeTokens(a: Appearance, theme: ResolvedTheme | null) {
   if (!theme) return;
   const root = document.documentElement;
-  const pal = resolveDark(a.scheme) ? theme.dark : theme.light;
+  const dark = resolveDark(a.scheme);
+  const pal = dark ? theme.dark : theme.light;
+  root.toggleAttribute("data-karanlik", dark);
   root.style.setProperty("--color-background", pal.background);
   root.style.setProperty("--color-foreground", pal.foreground);
   root.style.setProperty("--color-muted", pal.muted);

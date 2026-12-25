@@ -30,6 +30,25 @@ Bağlantı başına hız sınırı olan testlerde fark sınırlı kalır, çünk
 - Yalnızca hız ölçüldü; özellikler ya da kullanım kolaylığı karşılaştırılmadı.
 - Ölçümü Akış'ı geliştiren taraf yaptı. Betik açık, kendiniz de deneyebilirsiniz.
 
+## Internet Download Manager (IDM) ile
+
+25 Aralık 2026'da, bir Windows 11 ARM sanal makinesinde, IDM'nin 30 günlük deneme sürümüyle ölçüldü. İki program da kendi varsayılan ayarıyla çalıştı ve aynı yerel sunucudan indirdi.
+
+| Test | Akış 0.8.4 | IDM | Tur |
+| --- | ---: | ---: | ---: |
+| 2 MB'lık küçük dosya | **0,07 sn** | 0,11 sn | 5 |
+| 20 MB | **1,50 sn** | 2,16 sn | 5 |
+| 200 MB, sınırsız hız | **0,55 sn** | 4,40 sn | 5 / 4 |
+| 100 MB, bağlantı başına 2 MB/sn | **3,71 sn** | 7,93 sn | 4 |
+| 50 MB, çok bağlantıyı yavaşlatan site | **3,40 sn** | 4,25 sn | 4 |
+
+- Süre, programın sunucuya ilk isteğinden dosyanın yerine konmasına kadardır; ortancadır. Programın açılması sayılmaz: IDM x86 yazılımıdır, ARM'de öykünmeyle açılır ve bu ona haksızlık olurdu.
+- 200 MB'ta IDM'nin süresi diskin o anki yüküne göre çok oynadı (1,7 – 8,1 sn). En iyi turu bile Akış'ın ortancasından uzundur. IDM bu testte tek başına, disk sakinken de ölçüldü; tablodaki sayı odur.
+- 200 MB'ta Akış'ın bir turu 2,9 sn sürdü; ortanca bundan etkilenmez.
+- Windows'ta Akış, dosyayı yerine koyduktan sonra diske son boşaltmayı arka planda yapar; bu süre tabloya girmez. Bu arada elektrik giderse sonraki açılışta dosya SHA-256 ile denetlenir. IDM'nin bu adımda ne yaptığı bilinmiyor.
+- IDM art arda uzun koşularda birkaç kez yanıt vermedi. O turlar sayılmadı, IDM yeniden başlatılıp test yinelendi.
+- Ölçümü Akış'ı geliştiren taraf yaptı. Gerçek internette sonuç siteye ve hatta göre değişir.
+
 ## Kendiniz deneyin
 
 Yalnızca `127.0.0.1` üzerinde çalışır, yaklaşık altı dakika sürer:

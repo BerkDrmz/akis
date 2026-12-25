@@ -269,6 +269,36 @@ impl Planner {
         Some(self.new_seg(0, end))
     }
 
+    /// Dosyanın başını getiren yanıtın payı: `conns` bağlantıya düşen eşit pay, en az `min`.
+    /// Sıralı kipte yalnızca `min`; sonraki parçalar sırayla dağıtılır.
+    pub fn head_share(&self, min: u64, conns: usize) -> u64 {
+        if self.cfg.sequential {
+            return min;
+        }
+        let total: u64 = self.free.iter().map(|(a, b)| b - a).sum();
+        self.align_up(total.div_ceil(conns.max(1) as u64)).max(min)
+    }
+
+    /// Atanmamış alan tam `at`'te başlıyorsa oradan bir parça (en çok `end`'e kadar): açık duran
+    /// yanıt yeni istek açmadan sürer.
+    pub fn take_at(&mut self, at: u64, end: u64) -> Option<Assignment> {
+        let i = self.free.iter().position(|&(a, _)| a == at)?;
+        let (a, b) = self.free[i];
+        let mut to = b.min(end);
+        if self.cfg.sequential {
+            to = to.min(self.align_up(a + self.cfg.chunk.max(self.cfg.min_split)));
+        }
+        if to <= a {
+            return None;
+        }
+        if to >= b {
+            self.free.remove(i);
+        } else {
+            self.free[i].0 = to;
+        }
+        Some(self.new_seg(a, to))
+    }
+
     /// Dosya başının devamı ilk bağlantıya ayrıldı mı.
     pub fn has_follow(&self) -> bool {
         self.follow.is_some()

@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 
 function Way({ icon, title, text, children }: { icon: ReactNode; title: string; text: string; children: ReactNode }) {
   return (
-    <li className="flex flex-col rounded-2xl border border-border p-4 text-left">
+    <li className="flex flex-col rounded-[22px] bg-kart p-4.5 text-left shadow-[0_0_0_0.5px_var(--cizgi)]">
       <span className="grid size-9 place-items-center rounded-xl bg-primary/10 text-primary [&_svg]:size-4.5" aria-hidden>
         {icon}
       </span>
@@ -39,7 +39,7 @@ export function Welcome({ onPaste, onVideo, onBrowser }: { onPaste: () => void; 
   return (
     <div id="download-list" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
       <div className="mx-auto flex min-h-full max-w-3xl flex-col justify-center px-6 py-8">
-        <h2 className="text-xl font-semibold tracking-tight text-balance">{t("Ne indirmek istiyorsunuz?", "What do you want to download?")}</h2>
+        <h2 className="text-26 font-bold tracking-[-0.025em] text-balance">{t("Ne indirmek istiyorsunuz?", "What do you want to download?")}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{t("Üç yolu var; hangisi kolayınıza gelirse.", "There are three ways; pick whichever suits you.")}</p>
         <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Way icon={<Link2 />} title={t("Bir dosya", "A file")} text={t("Dosyanın bağlantısını kopyalayın, yukarıdaki kutuya yapıştırın, İndir'e basın.", "Copy the file's link, paste it in the box above and press Download.")}>

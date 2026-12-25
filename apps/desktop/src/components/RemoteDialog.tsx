@@ -113,7 +113,7 @@ export function RemoteDialog({
               onClick={() => setTab(id)}
               className={cn(
                 "flex-1 rounded-md px-3 py-1.5 font-medium transition-colors",
-                tab === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                tab === id ? "bg-secili text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Icon className="mr-1.5 inline h-3.5 w-3.5" />

@@ -507,7 +507,7 @@ pub(crate) async fn run(
     }
     {
         let part = part.clone();
-        tokio::task::spawn_blocking(move || part.sync())
+        tokio::task::spawn_blocking(move || part.finish())
             .await
             .map_err(|e| std::io::Error::other(e.to_string()))??;
     }

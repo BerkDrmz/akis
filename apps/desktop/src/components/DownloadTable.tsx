@@ -420,7 +420,7 @@ export function DownloadTable({ items, ctx, columns, onColumns, onHeaderMenu, on
         onClick={onColumnsDialog}
         aria-label={t("Sütunlar", "Columns")}
         title={t("Sütunlar: göster, gizle, sırala", "Columns: show, hide, reorder")}
-        className="absolute top-1 right-1 z-20 grid size-6 place-items-center rounded-md bg-background/80 text-muted-foreground outline-none backdrop-blur hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="absolute top-1 right-1 z-20 grid size-6 place-items-center rounded-md bg-background/95 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Columns3 className="size-3.5" aria-hidden />
       </button>
@@ -631,7 +631,7 @@ function Cell({ c, colIndex, it, ctx, pct, statusShown }: { c: Col; colIndex: nu
             <div className="grid min-w-0 flex-1 gap-0.5">
               <span data-fit className="truncate text-11 leading-none text-muted-foreground">{statusText(it)}</span>
               <div className="h-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={t("İlerleme", "Progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-                <div className={cn("h-full rounded-full transition-[width] duration-300", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
+                <div className={cn("h-full rounded-full", it.status === "running" ? "bg-primary" : "bg-muted-foreground")} style={{ width: `${pct}%` }} />
               </div>
             </div>
           )}

@@ -22,11 +22,9 @@ Dosyalar, videolar, müzikler ve torrentler tek listede.
 - **Tarayıcıyla çalışır.** Bir kez bağlayın, tıkladığınız dosyalar kendiliğinden Akış'a gelsin.
 - **Türkçe ve İngilizce,** açık ve koyu görünümlü.
 
-| Ana ekran | Video indirme |
+| Ana ekran | Açık görünüm |
 | --- | --- |
-| ![Ana ekran](docs/resimler/ana-ekran.jpg) | ![Video indirme penceresi](docs/resimler/video.jpg) |
-
-![Açık görünüm](docs/resimler/liste-acik.jpg)
+| ![Ana ekran](docs/resimler/ana-ekran.jpg) | ![Açık görünümde indirme listesi](docs/resimler/liste-acik.jpg) |
 
 ## Mister Download Manager ile hız karşılaştırması
 
@@ -42,6 +40,20 @@ Akış 0.8.3 ile [Mister Download Manager](https://github.com/anefzaoui/misterdo
 | Bağlantı başına hız sınırı, 8 bağlantı | **6,69 sn** | 7,15 sn | Akış %7 daha kısa sürede |
 
 Altı testin bütün turlarında Akış önce bitirdi. Fark en çok, fazla bağlantıya kızan sitelerde, küçük dosyalarda ve hızlı bağlantılarda açılıyor. Bağlantı başına hızı sınırlayan sitelerde ise hızı site belirler, bu yüzden fark daha küçüktür. Karşılaştırmada iki program da aynı bağlantı sayısını kullanır. Günlük kullanımda Akış bu sayıyı kendisi ayarlar: bağlantı eklemek hızı artırıyorsa 16'ya kadar çıkar, artırmıyorsa geri döner. Ölçümün nasıl yapıldığı ve sınırları: [docs/KARSILASTIRMA.md](docs/KARSILASTIRMA.md).
+
+## Internet Download Manager ile hız karşılaştırması
+
+Akış 0.8.4 ile Internet Download Manager (IDM), aynı Windows sanal makinesinde, ikisi de kendi varsayılan ayarıyla ölçüldü. Süreler ortancadır; kısa olan iyidir.
+
+| Durum | Akış | IDM |
+| --- | ---: | ---: |
+| Küçük dosya, 2 MB | **0,07 sn** | 0,11 sn |
+| 20 MB dosya | **1,5 sn** | 2,2 sn |
+| 200 MB, sınırsız hız | **0,6 sn** | 4,4 sn |
+| 100 MB, bağlantı başına hız sınırı | **3,7 sn** | 7,9 sn |
+| 50 MB, çok bağlantıyı yavaşlatan site | **3,4 sn** | 4,2 sn |
+
+Süre, programın ilk isteğinden dosyanın yerine konmasına kadardır. Ayrıntılar ve sınırlar: [docs/KARSILASTIRMA.md](docs/KARSILASTIRMA.md).
 
 ## Kurulum
 

@@ -56,7 +56,7 @@ export function SegmentMap({ downloaded, total, detail, running, failed, classNa
                   <div
                     key={`d-${i}-${a}`}
                     className={cn(
-                      "absolute inset-y-0 transition-[width] duration-150",
+                      "absolute inset-y-0",
                       failed ? "bg-destructive/80" : running ? "bg-primary" : "bg-muted-foreground/75",
                     )}
                     style={{ left: `${left}%`, width: `${Math.min(100 - left, width)}%` }}
@@ -80,7 +80,7 @@ export function SegmentMap({ downloaded, total, detail, running, failed, classNa
           ) : (
             <div
               className={cn(
-                "h-full transition-[width] duration-150",
+                "h-full",
                 failed ? "bg-destructive/80" : running ? "bg-primary" : "bg-muted-foreground/75",
               )}
               style={{ width: `${pct ?? 0}%` }}
@@ -90,7 +90,7 @@ export function SegmentMap({ downloaded, total, detail, running, failed, classNa
           <div
             className={cn(
               "h-full w-1/3 rounded-full",
-              failed ? "bg-destructive/70" : running ? "animate-pulse bg-primary/70" : "bg-muted-foreground/50",
+              failed ? "bg-destructive/70" : running ? "bg-primary/70" : "bg-muted-foreground/50",
             )}
           />
         )}
