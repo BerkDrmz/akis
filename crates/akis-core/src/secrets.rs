@@ -222,7 +222,9 @@ pub fn scope_for(db: Option<&Path>, secrets_env: Option<&str>) -> SecretScope {
     let Some(db) = db else {
         return SecretScope::Memory;
     };
-    if app_db_path().is_some_and(|app| same_file(db, &app)) {
+    if app_db_path()
+        .is_some_and(|app| same_file(db, &app) || same_file(db, &app.with_file_name("akis.fjall")))
+    {
         return SecretScope::App;
     }
     match secrets_env.map(str::trim) {

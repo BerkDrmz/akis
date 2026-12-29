@@ -492,6 +492,7 @@ impl Manager {
         rec.web_seeds = self.allowed_web_seeds(&meta.web_seeds);
         list.insert(0, rec.clone());
         self.save_torrents(&list)?;
+        self.bt.changed.notify_one();
         Ok(rec)
     }
 
@@ -617,6 +618,7 @@ impl Manager {
         };
         list.insert(0, rec.clone());
         self.save_torrents(&list)?;
+        self.bt.changed.notify_one();
         Ok(rec)
     }
 
@@ -817,6 +819,7 @@ impl Manager {
         rec.state = state;
         let out = rec.clone();
         self.save_torrents(&list)?;
+        self.bt.changed.notify_one();
         Ok(out)
     }
 

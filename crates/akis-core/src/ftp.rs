@@ -29,8 +29,8 @@ use tokio_rustls::TlsConnector;
 
 use crate::checksum;
 use crate::download::{
-    DownloadError, DownloadOptions, LinkInfo, LiveConn, LiveDetail, Outcome, Progress, ResumeState,
-    claim_part, save_resume, state_path,
+    Checkpoint, DownloadError, DownloadOptions, LinkInfo, LiveConn, LiveDetail, Outcome, Progress,
+    ResumeState, claim_part, save_resume, state_path,
 };
 use crate::explain::Code;
 use crate::name;
@@ -1096,17 +1096,21 @@ pub(crate) async fn run(
                 limit: Mutex::new(None),
                 last_error: Mutex::new(None),
             });
-            let save = |p: &Planner| {
-                save_resume(
-                    &state,
-                    &ResumeState {
-                        url: st.t.public.clone(),
-                        size,
-                        etag: None,
-                        last_modified: mtime.clone(),
-                        done: p.done_ranges(),
-                    },
-                )
+            let checkpoint = Arc::new(Checkpoint::new(part.clone(), state.clone()));
+            let save = || {
+                let done = planner.lock().unwrap().done_ranges();
+                if part.order_writes().is_ok() {
+                    save_resume(
+                        &state,
+                        &ResumeState {
+                            url: st.t.public.clone(),
+                            size,
+                            etag: None,
+                            last_modified: mtime.clone(),
+                            done,
+                        },
+                    )
+                }
             };
             let reporter = {
                 let (sh, tx, name, protocol) = (
@@ -1115,7 +1119,7 @@ pub(crate) async fn run(
                     file_name.clone(),
                     proto.clone(),
                 );
-                let save_state = (state.clone(), st.t.public.clone(), mtime.clone());
+                let save_state = (checkpoint.clone(), st.t.public.clone(), mtime.clone());
                 ::tokio::spawn(async move {
                     let mut last = (Instant::now(), sh.received.load(Ordering::Relaxed));
                     let mut tick = 0u32;
@@ -1170,16 +1174,13 @@ pub(crate) async fn run(
                         }
                         tick += 1;
                         if tick.is_multiple_of(8) {
-                            save_resume(
-                                &save_state.0,
-                                &ResumeState {
-                                    url: save_state.1.clone(),
-                                    size,
-                                    etag: None,
-                                    last_modified: save_state.2.clone(),
-                                    done: ranges,
-                                },
-                            );
+                            save_state.0.start(ResumeState {
+                                url: save_state.1.clone(),
+                                size,
+                                etag: None,
+                                last_modified: save_state.2.clone(),
+                                done: ranges,
+                            });
                         }
                     }
                 })
@@ -1192,7 +1193,8 @@ pub(crate) async fn run(
                         Ok(s) => s,
                         Err(e) => {
                             reporter.abort();
-                            save(&planner.lock().unwrap());
+                            checkpoint.finish().await;
+                            save();
                             return Err(e.into_error());
                         }
                     },
@@ -1214,12 +1216,14 @@ pub(crate) async fn run(
                     )
                 {
                     reporter.abort();
-                    save(&planner.lock().unwrap());
+                    checkpoint.finish().await;
+                    save();
                     return Err(err.unwrap());
                 }
                 if round == 2 {
                     reporter.abort();
-                    save(&planner.lock().unwrap());
+                    checkpoint.finish().await;
+                    save();
                     return Err(err.unwrap_or(DownloadError::Network(
                         Code::Network,
                         "FTP aktarımı tamamlanamadı".into(),
@@ -1228,13 +1232,14 @@ pub(crate) async fn run(
                 ::tokio::time::sleep(Duration::from_secs(1)).await;
             }
             reporter.abort();
+            checkpoint.finish().await;
             {
                 let mut r = opts.report.lock().unwrap();
                 r.peak = Some(sh.peak.load(Ordering::SeqCst));
                 r.limit = *sh.limit.lock().unwrap();
             }
             if cancel.load(Ordering::Relaxed) {
-                save(&planner.lock().unwrap());
+                save();
                 return Err(DownloadError::Paused);
             }
             size

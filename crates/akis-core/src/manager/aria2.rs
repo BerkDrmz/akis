@@ -989,6 +989,8 @@ fn build_add_request(
         .filter(|g| g.len() == 16 && g.bytes().all(|b| b.is_ascii_hexdigit()))
         .cloned();
     let req = AddRequest {
+        hold: false,
+        adopt: None,
         url: primary,
         dir: opts.get("dir").map(PathBuf::from),
         name: opts.get("out").cloned(),

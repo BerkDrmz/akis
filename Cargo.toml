@@ -2,6 +2,11 @@
 resolver = "3"
 members = ["crates/akis-core", "crates/akis-lab", "crates/akis-cli",
     "apps/desktop/src-tauri"]
+exclude = ["vendor/fjall"]
+
+# fjall 3.1.13, günlüğü erken yenileyen üç satırlık farkla (`vendor/fjall/AKIS.md`).
+[patch.crates-io]
+fjall = { path = "vendor/fjall" }
 
 [workspace.package]
 version = "0.8.0-dev"

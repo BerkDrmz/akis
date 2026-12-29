@@ -100,6 +100,18 @@ export function extractExtension(filename, rawUrl) {
 /** Tarayıcının zararlı bulduğu dosyalar (`DownloadItem.danger`): uyarısı kaybolmasın diye orada kalır. */
 const DANGEROUS = ["url", "content", "host", "unwanted", "accountCompromise"];
 
+/** Tarayıcının indirmek yerine sekmede açabildiği türler: tıklamak indirme demek değildir. */
+const OPENS_IN_TAB = ["pdf", "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "mp4", "m4v", "webm", "mov", "mkv"];
+
+/**
+ * Tıklanan bağlantı, tarayıcı indirmeyi bildirmeden Akış'ta başlatılabilir mi? Yalnız indirme olduğu
+ * belli olanlar: tarayıcı aynı adresi kendisi de ister, boşa giden istek sayfa açtırmasın.
+ */
+export function canStartEarly({ url, filename = "", download = false }) {
+  if (!/^https?:\/\//i.test(url || "")) return false;
+  return download || !OPENS_IN_TAB.includes(extractExtension(filename, url));
+}
+
 /**
  * L02 yakalama kararı: tüm koşullar ve yönlendirme zinciri denetlenir.
  * Dönen `{ capture: boolean, reason: string }` günlükte ve panelde gösterilir.
@@ -263,6 +275,28 @@ export function handoffVerdict(state, expectedSize = -1) {
   // Tarayıcı boyu söylemediyse küçük bir yanıt oturum sayfası olabilir; bitince belli olur.
   const enough = expectedSize > 0 ? 1 : 256 * 1024;
   return state.status === "running" && state.downloaded >= enough ? "ok" : "wait";
+}
+
+/** Bu boya kadar dosyayı önce tarayıcı indirir (bkz. `background.js`, `browserFirst`). */
+export const RACE_LIMIT = 32 * 1024 * 1024;
+
+/**
+ * Tarayıcı bu hızla giderse kaç ms'de bitirir? `track`: `[ms, bayt]` örnekleri; Chrome ilerlemeyi
+ * ~0,5 sn'de bir bildirdiğinden örnek yalnız yeni bilgi gelince eklenir. Son ~1 sn'ye bakılır.
+ */
+export function timeLeft(track, size) {
+  const [at, got] = track.at(-1);
+  const from = track.findLast(([t]) => at - t >= 1000) ?? track[0];
+  return got >= size ? 0 : ((size - got) * (at - from[0])) / Math.max(1, got - from[1]);
+}
+
+/**
+ * Baştan başlamak ~2 sn sürer: tarayıcı 2 sn sonra hâlâ 4 sn'den uzaksa Akış alır. Bağlantı yavaş
+ * başlar, ilk saniye yanıltır; o anda ancak açıkça takılmışsa (12 sn'den uzak) alır.
+ */
+export function stalled(track, size) {
+  const age = track.at(-1)[0], left = timeLeft(track, size);
+  return (age >= 2000 && left >= 4000) || (age >= 1000 && left >= 12_000);
 }
 
 /** L06: Akış/medya türünü uzantı, MIME veya ilk birkaç KB içerikten (HLS/DASH) tanır. */

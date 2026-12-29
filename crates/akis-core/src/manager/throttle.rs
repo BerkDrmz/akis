@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{DownloadId, Manager, ManagerError, QueueId, Status, now_ms};
 
 const THROTTLE_CONFIG_KEY: &str = "throttle_config";
-const QUOTA_LEDGER_KEY: &str = "quota_ledger";
+pub(crate) const QUOTA_LEDGER_KEY: &str = "quota_ledger";
 const MAX_LEDGER_ENTRIES: usize = 512;
 /// Kota dolu beklerken pencerenin kayıp kaymadığına bakma aralığı.
 const QUOTA_POLL: Duration = Duration::from_secs(1);
@@ -140,6 +140,17 @@ pub fn current_local_hour() -> u8 {
     jiff::ZonedDateTime::now().hour().clamp(0, 23) as u8
 }
 
+impl ThrottleConfig {
+    /// Saat profili yoksa ilk indirmeyi zaman dilimi yüklemesiyle bekletme.
+    pub(super) fn window_hour(&self) -> u8 {
+        if self.enabled && !self.windows.is_empty() {
+            current_local_hour()
+        } else {
+            0
+        }
+    }
+}
+
 struct BucketState {
     rate_bps: u64,
     tokens: f64,
@@ -177,6 +188,15 @@ impl TokenBucket {
         self.quota
             .as_ref()
             .is_some_and(|q| q.hit.load(Ordering::SeqCst))
+    }
+
+    /// Aynı baytın iki kez gelebileceği ek bir isteğe yalnızca sınırsız
+    /// aktarımda izin ver. Kota veya hız sınırı sonradan da açılabilir.
+    pub(crate) fn unlimited(&self) -> bool {
+        self.rate_bps() == 0
+            && self.quota.as_ref().is_none_or(|q| {
+                q.meter.left.load(Ordering::SeqCst) == u64::MAX && !q.hit.load(Ordering::SeqCst)
+            })
     }
 
     /// Bu sınırlayıcıdan geçip kotaya sayılan bayt.
@@ -308,7 +328,7 @@ impl Manager {
     pub fn set_throttle_config(&self, cfg: ThrottleConfig) -> Result<ThrottleConfig, ManagerError> {
         self.store.set_setting(THROTTLE_CONFIG_KEY, &cfg)?;
         self.flush_quota();
-        let hour = current_local_hour();
+        let hour = cfg.window_hour();
         for (&id, (qid, bucket)) in self.limiters.lock().unwrap().iter() {
             bucket.set_rate_bps(effective_limit_bps(&cfg, id, *qid, hour));
         }
@@ -340,6 +360,12 @@ impl Manager {
         bytes: u64,
         at_ms: i64,
     ) -> Result<QuotaStatus, ManagerError> {
+        let ledger = self.updated_ledger(bytes, at_ms);
+        self.store.set_setting(QUOTA_LEDGER_KEY, &ledger)?;
+        Ok(self.quota_status_at(at_ms))
+    }
+
+    fn updated_ledger(&self, bytes: u64, at_ms: i64) -> Vec<QuotaSample> {
         let mut ledger = self
             .store
             .setting::<Vec<QuotaSample>>(QUOTA_LEDGER_KEY)
@@ -370,8 +396,46 @@ impl Manager {
             let drain = ledger.len() - MAX_LEDGER_ENTRIES;
             ledger.drain(0..drain);
         }
-        self.store.set_setting(QUOTA_LEDGER_KEY, &ledger)?;
-        Ok(self.quota_status_at(at_ms))
+        ledger
+    }
+
+    // Başarılı aktarımın son kota dilimini bitişle aynı kalıcı işlemde sakla.
+    // Başka bir indirme arada defteri güncelleyemez. Hata olursa sayacı geri koy.
+    #[cfg(fjall)]
+    pub(super) fn finish_with_quota(
+        &self,
+        id: DownloadId,
+        out: &crate::download::Outcome,
+        uncounted: u64,
+        mut metadata: crate::state::FinishMetadata,
+    ) -> Result<(), crate::state::StoreError> {
+        let meter = &self.quota_meter;
+        let _guard = meter.flush.lock().unwrap();
+        let bytes = meter
+            .pending
+            .swap(0, Ordering::SeqCst)
+            .saturating_add(uncounted);
+        let result = (|| {
+            if bytes > 0 {
+                metadata.ledger = Some(serde_json::to_string(
+                    &self.updated_ledger(bytes, now_ms()),
+                )?);
+            }
+            self.store.finish_with_metadata(id, out, metadata)
+        })();
+        if result.is_err() {
+            meter.pending.fetch_add(bytes, Ordering::SeqCst);
+        }
+        let status = self.quota_status();
+        meter.left.store(
+            if status.enabled && status.max_bytes > 0 {
+                status.remaining_bytes
+            } else {
+                u64::MAX
+            },
+            Ordering::SeqCst,
+        );
+        result
     }
 
     /// C12: Mevcut dönen saat penceresinde kullanılan ve kalan kotayı döner.

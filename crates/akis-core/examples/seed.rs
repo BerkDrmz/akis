@@ -1,7 +1,7 @@
 //! Performans ölçümü için sahte kayıtlarla dolu bir veritabanı (`docs/PERF.md`).
 //!
 //! ```text
-//! cargo run -p akis-core --release --example seed -- YOL/akis.db [ADET]
+//! cargo run -p akis-core --release --example seed -- YOL/deneme.fjall [ADET]
 //! ```
 //!
 //! Kayıtlar bitmiş ya da başarısız durumdadır; hiçbiri ağa çıkmaz. Dosyalar diske yazılmaz.
@@ -24,7 +24,10 @@ const KINDS: &[&str] = &[
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let db = PathBuf::from(args.next().ok_or("kullanım: seed YOL/akis.db [ADET]")?);
+    let db = PathBuf::from(
+        args.next()
+            .ok_or("kullanım: seed YOL/deneme.fjall [ADET]")?,
+    );
     let n: usize = args
         .next()
         .map(|v| v.parse())
@@ -53,23 +56,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         ids.push(store.insert(&d, status)?.id);
     }
-    drop(store);
-    // Boyut ve zamanları tek işlemde çeşitlendir; liste sütunları gerçekçi görünsün.
-    let mut c = rusqlite::Connection::open(&db)?;
-    let tx = c.transaction()?;
-    {
-        let mut st = tx.prepare(
-            "UPDATE downloads SET size = ?2, downloaded = ?2, created_at = created_at - ?3,
-             finished_at = CASE status WHEN 'done' THEN created_at - ?3 + 60000 ELSE NULL END,
-             error = CASE status WHEN 'failed' THEN 'sunucu yanıtı: HTTP 404' ELSE NULL END
-             WHERE id = ?1",
-        )?;
-        for (k, id) in ids.iter().enumerate() {
-            let size = 1_000_i64 * ((k as i64 * 7919) % 900_000 + 1);
-            st.execute(rusqlite::params![id, size, k as i64 * 37_000])?;
-        }
+    for (k, id) in ids.iter().enumerate() {
+        let size = 1_000_u64 * ((k as u64 * 7919) % 900_000 + 1);
+        store.update_progress(*id, size, Some(size), None)?;
     }
-    tx.commit()?;
     println!("{n} kayıt: {}", db.display());
     Ok(())
 }

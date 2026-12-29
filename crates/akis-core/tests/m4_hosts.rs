@@ -18,19 +18,34 @@ fn path_scoped_logins_match_longest_prefix_and_vault_hides_secrets() {
     mgr.set_secret_store(vault.clone());
 
     // Kök + yol kapsamlı HTTP ve FTP girişleri (H03)
-    mgr.save_login_scoped("https://files.example.org/a", None, "kok", "p0")
-        .unwrap();
-    mgr.save_login_scoped("https://files.example.org/", Some("/ozel"), "ozel_u", "p1")
-        .unwrap();
+    mgr.save_login_scoped(
+        "https://files.example.org/a",
+        None,
+        "kok",
+        "gizli-parola-0-kasada",
+    )
+    .unwrap();
+    mgr.save_login_scoped(
+        "https://files.example.org/",
+        Some("/ozel"),
+        "ozel_u",
+        "gizli-parola-1-kasada",
+    )
+    .unwrap();
     mgr.save_login_scoped(
         "https://files.example.org/",
         Some("/ozel/derin/"),
         "derin_u",
-        "p2",
+        "gizli-parola-2-kasada",
     )
     .unwrap();
-    mgr.save_login_scoped("ftp://mirror.example.org/", Some("/vip"), "ftp_vip", "p3")
-        .unwrap();
+    mgr.save_login_scoped(
+        "ftp://mirror.example.org/",
+        Some("/vip"),
+        "ftp_vip",
+        "gizli-parola-3-kasada",
+    )
+    .unwrap();
 
     // En uzun yol öneki kazanır; sınır denetimi `/ozel2`yi `/ozel` ile eşleştirmez!
     assert_eq!(
@@ -81,7 +96,7 @@ fn path_scoped_logins_match_longest_prefix_and_vault_hides_secrets() {
     let enc_bytes = fs::read(&vault_path).unwrap();
     let enc_lossy = String::from_utf8_lossy(&enc_bytes);
     assert!(!enc_lossy.contains("SUPER_SECRET_RD_TOKEN_999"));
-    assert!(!enc_lossy.contains("p2"));
+    assert!(!enc_lossy.contains("gizli-parola-2-kasada"));
 
     // Resmi olmayan HTTPS dışı adres reddedilir
     assert!(validate_official_auth_url(DebridProvider::TorBox, "https://torbox.app/login").is_ok());

@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use akis_core::manager::adopt::Adopt;
+use akis_core::manager::hold::HOLD_LIMIT;
 use akis_core::manager::tools::ToolKind;
 use akis_core::manager::video::{AudioOutputFormat, VideoDownloadRequest, VideoFormat, VideoInfo};
 use akis_core::rules::RuleProxy;
@@ -49,22 +51,25 @@ fn find(mgr: &Mgr, id: DownloadId) -> Result<Record, String> {
 }
 
 /// Tarayıcının kendi kopyasını bırakmadan denettiği indirmeler: başlangıç ve beklenen boy.
-static TRIALS: Mutex<BTreeMap<DownloadId, (Instant, u64)>> = Mutex::new(BTreeMap::new());
+static TRIALS: Mutex<BTreeMap<DownloadId, (Instant, u64, Duration)>> = Mutex::new(BTreeMap::new());
 /// `background.js` `reallyStarted` ~6 sn bakar; sonrası olağan bir indirmedir.
 const TRIAL: Duration = Duration::from_secs(8);
 
-fn begin_trial(id: DownloadId, size: u64) {
+/// `download_state` yanıtının en uzun bekletilmesi.
+const MAX_STATE_WAIT: Duration = Duration::from_secs(1);
+
+fn begin_trial(id: DownloadId, size: u64, limit: Duration) {
     let mut t = TRIALS.lock().unwrap();
-    t.retain(|_, (at, _)| at.elapsed() < TRIAL);
-    t.insert(id, (Instant::now(), size));
+    t.retain(|_, (at, _, limit)| at.elapsed() < *limit);
+    t.insert(id, (Instant::now(), size, limit));
 }
 
 /// Site dosyayı yalnızca tarayıcıya veriyorsa indirme orada sürer, uzantı buradaki kaydı atar.
 /// Kullanıcı için bir şey başarısız olmadığından bildirim, pencere ve bitiş işleri de çalışmaz.
 pub fn rejected_trial(rec: &Record) -> bool {
     let trial = TRIALS.lock().unwrap().get(&rec.id).copied();
-    trial.is_some_and(|(at, size)| {
-        at.elapsed() < TRIAL
+    trial.is_some_and(|(at, size, limit)| {
+        at.elapsed() < limit
             && match rec.status {
                 Status::Failed => true,
                 Status::Done => {
@@ -142,6 +147,13 @@ pub fn browser_inbox_take() -> Vec<InboxItem> {
     std::mem::take(&mut *INBOX.lock().unwrap())
 }
 
+/// Tarayıcının bitirdiği dosya (`downloads.search` yanıtındaki yol ve boy).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Adopted {
+    path: PathBuf,
+    size: u64,
+}
+
 /// Uzantının kendini tanıttığı alanlar.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Hello {
@@ -159,6 +171,9 @@ pub enum IpcRequest {
     /// İndirmenin gerçekten başlayıp başlamadığı; tarayıcı kendi kopyasını buna göre bırakır.
     DownloadState {
         id: DownloadId,
+        /// İlk veri gelene (ya da indirme bitene) kadar yanıt en çok bu kadar bekletilir (ms).
+        #[serde(default)]
+        wait_ms: Option<u64>,
     },
     /// Sayfadaki videonun sunduğu kaliteler.
     VideoInfo {
@@ -184,6 +199,10 @@ pub enum IpcRequest {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Tarayıcıda bir dosya bağlantısına basıldı: sunucuya boş bağlantı hazırlanır, istek gitmez.
+    Warm {
+        url: String,
+    },
     AddDownload {
         url: String,
         #[serde(default)]
@@ -205,6 +224,25 @@ pub enum IpcRequest {
         #[serde(default)]
         note: Option<String>,
         /// Tarayıcının kendi kopyası hâlâ duruyor (bkz. [`rejected_trial`]); bildirdiği boy, yoksa 0.
+        #[serde(default)]
+        trial_size: Option<u64>,
+        /// Bağlantıya tıklandı, tarayıcı indirmeyi henüz onaylamadı: iner ama yayımlanmaz.
+        #[serde(default)]
+        hold: bool,
+        /// Tarayıcının kendisinin bitirdiği dosya: ağdan inmez, listeye alınır.
+        #[serde(default)]
+        adopt: Option<Adopted>,
+    },
+    /// Bu adres listede var mı? Uzantı, dosyayı tarayıcıda bitirmeden önce sorar.
+    Known {
+        url: String,
+    },
+    /// Tarayıcı, `hold` ile başlayan indirmeyi onayladı (`approve`) ya da onaylamadı.
+    Settle {
+        id: DownloadId,
+        approve: bool,
+        #[serde(default)]
+        filename: Option<String>,
         #[serde(default)]
         trial_size: Option<u64>,
     },
@@ -589,6 +627,20 @@ async fn handle_bytes(app: &AppHandle, batches: &Mutex<BatchBuffer>, bytes: &[u8
     if let IpcRequest::VideoInfo { url } = req {
         return video_info(app, &url).await;
     }
+    if let IpcRequest::DownloadState {
+        id,
+        wait_ms: Some(ms),
+    } = req
+        && let Some(mgr) = app.try_state::<Mgr>().map(|m| m.inner().clone())
+    {
+        let until = Instant::now() + Duration::from_millis(ms).min(MAX_STATE_WAIT);
+        while Instant::now() < until
+            && mgr.is_active(id)
+            && !(mgr.server_confirmed(id) && mgr.live_bytes(id).is_some_and(|l| l.0 > 0))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
     dispatch(app, batches, req)
 }
 
@@ -707,14 +759,15 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                 "running": true,
             }))
         }
-        IpcRequest::DownloadState { id } => {
+        IpcRequest::DownloadState { id, .. } => {
             // Kayıttan önce okunur: indirme arada biterse son durum kaçmasın.
             let confirmed = mgr.server_confirmed(id);
+            let live = mgr.live_bytes(id);
             match find(&mgr, id) {
                 Ok(r) => IpcResponse::ok(serde_json::json!({
                     "status": r.status,
-                    "downloaded": r.downloaded,
-                    "size": r.size,
+                    "downloaded": live.map_or(r.downloaded, |l| l.0.max(r.downloaded)),
+                    "size": live.and_then(|l| l.1).or(r.size),
                     "error": r.error,
                     "page": page_instead_of_file(&r),
                     "confirmed": confirmed,
@@ -786,6 +839,14 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                 "recent": panel.recent.iter().map(summarize).collect::<Vec<_>>(),
             }))
         }
+        IpcRequest::Known { url } => match mgr.store().find_by_url(&url) {
+            Ok(l) => IpcResponse::ok(serde_json::json!({ "known": !l.is_empty() })),
+            Err(e) => IpcResponse::err(e.to_string(), false),
+        },
+        IpcRequest::Warm { url } => {
+            mgr.warm(&url);
+            IpcResponse::ok(serde_json::json!({}))
+        }
         IpcRequest::AddDownload {
             url,
             referrer,
@@ -798,6 +859,8 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
             queue,
             note,
             trial_size,
+            hold,
+            adopt,
         } => {
             let cfg = bstate.get();
             if let Some(ref r) = referrer
@@ -841,6 +904,11 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                 queue,
                 note,
                 on_duplicate: Some(DuplicatePolicy::Ask),
+                hold,
+                adopt: adopt.map(|a| Adopt {
+                    path: a.path,
+                    size: a.size,
+                }),
                 ..Default::default()
             };
             match add_from_browser(&mgr, add_req) {
@@ -848,7 +916,7 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                     if let Some(size) = trial_size
                         && !existing
                     {
-                        begin_trial(rec.id, size);
+                        begin_trial(rec.id, size, if hold { HOLD_LIMIT } else { TRIAL });
                     }
                     IpcResponse::ok(serde_json::json!({
                         "id": rec.id,
@@ -858,6 +926,28 @@ fn dispatch(app: &AppHandle, batches: &Mutex<BatchBuffer>, req: IpcRequest) -> I
                     }))
                 }
                 Err(e) => IpcResponse::err(e.to_string(), false),
+            }
+        }
+        IpcRequest::Settle {
+            id,
+            approve,
+            filename,
+            trial_size,
+        } => {
+            if !approve {
+                let mgr = mgr.inner().clone();
+                tauri::async_runtime::spawn(async move { mgr.drop_held(id).await });
+                return IpcResponse::ok(serde_json::json!({}));
+            }
+            if !mgr.is_held(id) {
+                return IpcResponse::err("onay bekleyen indirme yok", false);
+            }
+            // Dosya hemen yayımlanabilir: bitiş bildirimi denemeyi görsün.
+            begin_trial(id, trial_size.unwrap_or(0), TRIAL);
+            if mgr.release(id, filename.as_deref()) {
+                IpcResponse::ok(serde_json::json!({ "id": id }))
+            } else {
+                IpcResponse::err("onay bekleyen indirme yok", false)
             }
         }
         IpcRequest::AddBatch {

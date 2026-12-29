@@ -54,7 +54,7 @@ use crate::net::{Network, Proxy, RedirectGuard};
 /// Torrent başına en çok bağlı eş.
 const MAX_PEERS: usize = 40;
 /// Aynı anda kurulmaya çalışılan bağlantı.
-const MAX_HALF_OPEN: usize = 8;
+const MAX_HALF_OPEN: usize = 24;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// İstek bekleyen eş bu sürede hiç blok göndermezse bırakılır.
@@ -71,6 +71,19 @@ const UPLOAD_SLOTS: usize = 8;
 const MAX_ACTIVE_BYTES: u64 = 128 * 1024 * 1024;
 const MIN_PIPELINE: usize = 16;
 const MAX_PIPELINE: usize = 256;
+/// İlk saniye dolmadan, yalnızca zamanında gelen isteklerle pencereyi büyüt.
+/// Yavaş eş ve küçük reqq bildiren istemci gereğinden çok blok tutmasın.
+fn startup_pipeline(depth: usize, downloaded: u64, elapsed: Duration, reqq: usize) -> usize {
+    let blocks = downloaded / u64::from(BLOCK_LEN);
+    let early = elapsed < Duration::from_secs(1)
+        && blocks >= (depth / 2) as u64
+        && downloaded as f64 >= (depth as f64 * f64::from(BLOCK_LEN)) * elapsed.as_secs_f64();
+    if early {
+        (depth * 2).min(128).min(reqq).max(depth)
+    } else {
+        depth
+    }
+}
 const MAX_UPLOAD_QUEUE: usize = 256;
 const PERSIST_EVERY: Duration = Duration::from_secs(3);
 /// Bilinen eş adresi üst sınırı (kötü niyetli PEX / tracker belleği şişirmesin).
@@ -122,6 +135,8 @@ struct NatSlot {
 
 #[derive(Default)]
 pub struct BtEngine {
+    /// Torrent eklendi ya da başlatıldı: motor saniyelik turunu beklemeden bakar.
+    pub(super) changed: Notify,
     /// Torrent listesinin oku-değiştir-yaz kilidi (motor ve kullanıcı komutları çakışmasın).
     pub(super) list_lock: Mutex<()>,
     running: AtomicBool,
@@ -621,6 +636,9 @@ impl State {
                     if a.blocks[b] != DONE
                         && a.blocks[b] < 3
                         && !outstanding.contains_key(&(*idx, begin))
+                        // Aynı çağrıda ilk adımda seçilmiş olabilir. Henüz eşin
+                        // bekleyen isteklerine girmedi, ikinci kez istenmemeli.
+                        && !out.iter().any(|&(i, off, _)| i == *idx && off == begin)
                     {
                         a.blocks[b] += 1;
                         out.push((*idx, begin, Self::block_len(&meta, *idx as usize, b)));
@@ -681,14 +699,14 @@ impl State {
     /// WebSeed'in sıradaki işi. Önce ardışık yeni parçalar, kalmadıysa bırakılmış bloklar
     /// (en çok `free_blocks`). Oynatıcı izlerken tersi: takılan bir sunucunun bıraktığı parça
     /// sona kalırsa film orada durur.
-    fn pick_web(&mut self, free_blocks: usize) -> Vec<(u32, u32, u32)> {
+    fn pick_web(&mut self, max_run: u64, free_blocks: usize) -> Vec<(u32, u32, u32)> {
         if self.sequential {
             let left = self.pick_free(free_blocks);
             if !left.is_empty() {
                 return left;
             }
         }
-        let run = self.pick_run(WEBSEED_MAX_RUN);
+        let run = self.pick_run(max_run);
         if run.is_empty() {
             self.pick_free(free_blocks)
         } else {
@@ -1129,6 +1147,8 @@ pub(super) struct Session {
     peer_id: [u8; 20],
     stop: AtomicBool,
     stop_notify: Notify,
+    peers_ready: Notify,
+    download_complete: Notify,
     st: Mutex<State>,
     files: Mutex<Files>,
     book: Mutex<PeerBook>,
@@ -1203,6 +1223,9 @@ impl Session {
             if self.allowed(&a) && book.add(a) {
                 n += 1;
             }
+        }
+        if n > 0 {
+            self.peers_ready.notify_one();
         }
         n
     }
@@ -1443,7 +1466,10 @@ impl Manager {
         tokio::spawn(async move {
             loop {
                 me.bt_tick().await;
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::select! {
+                    _ = me.bt.changed.notified() => {}
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                }
             }
         });
     }
@@ -1998,6 +2024,8 @@ impl Manager {
             peer_id: new_peer_id(),
             stop: AtomicBool::new(false),
             stop_notify: Notify::new(),
+            peers_ready: Notify::new(),
+            download_complete: Notify::new(),
             st: Mutex::new(st),
             files: Mutex::new(Files::new(
                 spans,
@@ -2303,7 +2331,11 @@ async fn connector_loop(s: Arc<Session>, mgr: Arc<Manager>) {
                 book.tasks.insert(k, h.abort_handle());
             }
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::select! {
+            _ = s.peers_ready.notified() => {}
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            _ = s.stop_notify.notified() => return,
+        }
     }
 }
 
@@ -2425,6 +2457,9 @@ async fn connect_peer(s: Arc<Session>, mgr: Arc<Manager>, a: SocketAddr) {
             } else {
                 book.failed(a);
             }
+            drop(book);
+            // Boşalan yere sıradaki eş hemen denenir.
+            s.peers_ready.notify_one();
         }
     }
 }
@@ -2735,8 +2770,12 @@ async fn nat_loop(
 const WEBSEED_KEY_BASE: u64 = 1 << 62;
 /// WebSeed adresi başına eşzamanlı istek.
 const WEBSEED_WORKERS: usize = 4;
-/// Tek istekte en çok bu kadar bayt (büyük parça bölünür).
-const WEBSEED_MAX_RUN: u64 = 4 * 1024 * 1024;
+/// Tek istekte istenen bayt: `START` ile başlar, sunucunun hızına göre değişir.
+const WEBSEED_START_RUN: u64 = 4 * 1024 * 1024;
+const WEBSEED_MIN_RUN: u64 = 1024 * 1024;
+const WEBSEED_MAX_RUN: u64 = 8 * 1024 * 1024;
+/// Koşu bundan kısa sürdüyse sonraki uzatılır.
+const WEBSEED_RUN_TIME: Duration = Duration::from_secs(3);
 /// Sıralı indirmede (oynatıcı izlerken) koşu sınırı: hız bütün isteklere bölünür; uzun koşular
 /// uzaktaki veriyi taşırken oynatıcının beklediği parça geç gelir.
 const WEBSEED_STREAM_RUN: u64 = 512 * 1024;
@@ -2756,6 +2795,8 @@ enum WebErr {
     Retry(String),
     /// Kalıcı (404, aralık desteği yok, bozuk veri): bu WebSeed bırakılır.
     Fatal(String),
+    /// Torrent durdu ya da diske yazılamadı.
+    Stop,
 }
 
 /// WebSeed ya da yönlendirme hedefi herkese açık bir HTTP(S) adresi mi?
@@ -2857,7 +2898,8 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
             have: meta.count(),
             ..Default::default()
         });
-    let per_run = (WEBSEED_MAX_RUN.min(meta.piece_len) / u64::from(BLOCK_LEN)).max(1) as usize;
+    let mut max_run = WEBSEED_START_RUN;
+    let per_run = (WEBSEED_START_RUN.min(meta.piece_len) / u64::from(BLOCK_LEN)).max(1) as usize;
     let mut backoff = Duration::from_secs(5);
     loop {
         if s.stopped() || s.web_off.lock().unwrap().contains(&key) {
@@ -2868,7 +2910,7 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
             if st.phase != Phase::Downloading || st.error.is_some() {
                 Vec::new()
             } else {
-                st.pick_web(per_run)
+                st.pick_web(max_run, per_run)
             }
         };
         if blocks.is_empty() {
@@ -2877,52 +2919,39 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
         }
         let mut result = Ok(());
         let mut done = 0usize;
+        let began = Instant::now();
         for run in contiguous_runs(&blocks, meta.piece_len) {
             let start = u64::from(run[0].0) * meta.piece_len + u64::from(run[0].1);
             let len: u64 = run.iter().map(|b| u64::from(b.2)).sum();
             // Susan sunucu 10 sn'de bırakılır; üst üste olursa daha uzun beklenir.
             let idle = (backoff * 2).min(WEBSEED_TIMEOUT);
-            let data = match webseed_fetch(&client, &files, start, len, idle).await {
-                Ok(d) => d,
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
+            let mut sink = WebSink {
+                s: &s,
+                mgr: &mgr,
+                key,
+                blocks: &run,
+                done: 0,
+                part: Vec::new(),
             };
-            let mut at = 0usize;
-            for &(idx, begin, blen) in &run {
-                let chunk = &data[at..at + blen as usize];
-                at += blen as usize;
-                done += 1;
-                s.down_total.fetch_add(u64::from(blen), Ordering::Relaxed);
-                let wait = s.download.reserve(chunk.len());
-                if !wait.is_zero() {
-                    tokio::time::sleep(wait).await;
-                }
-                let r = {
-                    let mut st = s.st.lock().unwrap();
-                    if let Some(v) = st.peers.get_mut(&key) {
-                        v.web_total += u64::from(blen);
-                    }
-                    st.on_block(idx, begin, chunk, key)
-                };
-                if let BlockResult::Complete(buf, from) = r {
-                    let sole = from.iter().all(|k| *k == key);
-                    if verify_piece(&s, &mgr, idx, buf, from).await.is_err() {
-                        return;
-                    }
-                    if sole && !s.st.lock().unwrap().have[idx as usize] {
-                        result = Err(WebErr::Fatal("WebSeed bozuk veri gönderdi".into()));
-                        break;
-                    }
-                }
-            }
+            result = webseed_fetch(&client, &files, start, len, idle, &mut sink).await;
+            done += sink.done;
             if result.is_err() {
                 break;
             }
         }
         match result {
-            Ok(()) => backoff = Duration::from_secs(5),
+            Ok(()) => {
+                backoff = Duration::from_secs(5);
+                // İstekler arasındaki gidiş dönüş boş geçer: hızlı sunucudan daha uzun, yavaş
+                // sunucudan (parçaları eşlerden saklamasın) daha kısa koşu istenir.
+                let took = began.elapsed();
+                if took < WEBSEED_RUN_TIME {
+                    max_run = (max_run * 2).min(WEBSEED_MAX_RUN);
+                } else if took > 4 * WEBSEED_RUN_TIME {
+                    max_run = (max_run / 2).max(WEBSEED_MIN_RUN);
+                }
+            }
+            Err(WebErr::Stop) => return,
             Err(e) => {
                 // Teslim edilmemiş bloklar başkasına (eşe ya da başka WebSeed'e) bırakılır.
                 {
@@ -2932,6 +2961,7 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
                     }
                 }
                 match e {
+                    WebErr::Stop => return,
                     WebErr::Fatal(msg) => {
                         log::info!("torrent #{}: WebSeed bırakıldı ({base}): {msg}", s.id);
                         s.web_off.lock().unwrap().insert(key);
@@ -2953,6 +2983,74 @@ async fn webseed_loop(s: Arc<Session>, mgr: Arc<Manager>, slot: usize, base: Str
     }
 }
 
+/// İnen veriyi geldikçe bloklara böler; biten parça istek sürerken doğrulanıp yazılır.
+struct WebSink<'a> {
+    s: &'a Arc<Session>,
+    mgr: &'a Arc<Manager>,
+    key: u64,
+    blocks: &'a [(u32, u32, u32)],
+    /// Teslim edilen blok sayısı.
+    done: usize,
+    /// Yarım kalan blok.
+    part: Vec<u8>,
+}
+
+impl WebSink<'_> {
+    async fn push(&mut self, mut data: &[u8]) -> Result<(), WebErr> {
+        while !data.is_empty() {
+            let Some(&(_, _, len)) = self.blocks.get(self.done) else {
+                return Err(WebErr::Retry("fazla veri".into()));
+            };
+            let len = len as usize;
+            if self.part.is_empty() && data.len() >= len {
+                let (block, rest) = data.split_at(len);
+                data = rest;
+                self.deliver(block).await?;
+                continue;
+            }
+            let take = (len - self.part.len()).min(data.len());
+            self.part.extend_from_slice(&data[..take]);
+            data = &data[take..];
+            if self.part.len() == len {
+                let mut block = std::mem::take(&mut self.part);
+                let r = self.deliver(&block).await;
+                block.clear();
+                self.part = block;
+                r?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn deliver(&mut self, block: &[u8]) -> Result<(), WebErr> {
+        let (s, key) = (self.s, self.key);
+        let (idx, begin, len) = self.blocks[self.done];
+        self.done += 1;
+        s.down_total.fetch_add(u64::from(len), Ordering::Relaxed);
+        let wait = s.download.reserve(block.len());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+        let r = {
+            let mut st = s.st.lock().unwrap();
+            if let Some(v) = st.peers.get_mut(&key) {
+                v.web_total += u64::from(len);
+            }
+            st.on_block(idx, begin, block, key)
+        };
+        if let BlockResult::Complete(buf, from) = r {
+            let sole = from.iter().all(|k| *k == key);
+            if verify_piece(s, self.mgr, idx, buf, from).await.is_err() {
+                return Err(WebErr::Stop);
+            }
+            if sole && !s.st.lock().unwrap().have[idx as usize] {
+                return Err(WebErr::Fatal("WebSeed bozuk veri gönderdi".into()));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Torrent içindeki `[start, start+len)` aralığını dosya dosya WebSeed'den indirir.
 async fn webseed_fetch(
     client: &reqwest::Client,
@@ -2960,9 +3058,10 @@ async fn webseed_fetch(
     start: u64,
     len: u64,
     idle: Duration,
-) -> Result<Vec<u8>, WebErr> {
+    sink: &mut WebSink<'_>,
+) -> Result<(), WebErr> {
+    const ZEROS: [u8; BLOCK_LEN as usize] = [0; BLOCK_LEN as usize];
     let end = start + len;
-    let mut out = Vec::with_capacity(len as usize);
     for f in files {
         if f.len == 0 || f.offset + f.len <= start || f.offset >= end {
             continue;
@@ -2970,38 +3069,34 @@ async fn webseed_fetch(
         let a = start.max(f.offset) - f.offset;
         let b = end.min(f.offset + f.len) - f.offset;
         if f.pad {
-            out.resize(out.len() + (b - a) as usize, 0);
+            let mut left = b - a;
+            while left > 0 {
+                let n = left.min(ZEROS.len() as u64);
+                sink.push(&ZEROS[..n as usize]).await?;
+                left -= n;
+            }
             continue;
         }
-        let r = tokio::time::timeout(
-            WEBSEED_TIMEOUT,
-            webseed_get(client, &f.url, a, b, idle, &mut out),
-        )
-        .await;
-        match r {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(e),
-            Err(_) => return Err(WebErr::Retry("zaman aşımı".into())),
-        }
+        webseed_get(client, &f.url, a, b, idle, sink).await?;
     }
-    if out.len() as u64 != len {
-        return Err(WebErr::Retry("eksik veri".into()));
-    }
-    Ok(out)
+    Ok(())
 }
 
 /// Tek dosyanın `[a, b)` aralığı; sunucu aralığı tam olarak döndürmeli. `idle` boyunca hiç veri
-/// göndermeyen sunucu geçici hata sayılır.
+/// göndermeyen ya da toplamda [`WEBSEED_TIMEOUT`] bekleten sunucu geçici hata sayılır (hız
+/// sınırının ve diskin payı sunucuya yazılmaz).
 async fn webseed_get(
     client: &reqwest::Client,
     url: &str,
     a: u64,
     b: u64,
     idle: Duration,
-    out: &mut Vec<u8>,
+    sink: &mut WebSink<'_>,
 ) -> Result<(), WebErr> {
     let silent = |_| WebErr::Retry("sunucu yanıt vermiyor".into());
     let want = (b - a) as usize;
+    let mut left = WEBSEED_TIMEOUT;
+    let mut asked = Instant::now();
     let req = client
         .get(url)
         .header(reqwest::header::RANGE, format!("bytes={a}-{}", b - 1))
@@ -3032,18 +3127,25 @@ async fn webseed_get(
     }
     let mut got = 0usize;
     while got < want {
-        match tokio::time::timeout(idle, resp.chunk())
+        left = left.saturating_sub(asked.elapsed());
+        if left.is_zero() {
+            return Err(WebErr::Retry("zaman aşımı".into()));
+        }
+        asked = Instant::now();
+        let chunk = tokio::time::timeout(idle.min(left), resp.chunk())
             .await
-            .map_err(silent)?
-        {
+            .map_err(silent)?;
+        left = left.saturating_sub(asked.elapsed());
+        match chunk {
             Ok(Some(c)) => {
                 let take = (want - got).min(c.len());
-                out.extend_from_slice(&c[..take]);
                 got += take;
+                sink.push(&c[..take]).await?;
             }
             Ok(None) => break,
             Err(e) => return Err(WebErr::Retry(e.to_string())),
         }
+        asked = Instant::now();
     }
     if got < want {
         return Err(WebErr::Retry("yanıt kısa kaldı".into()));
@@ -3054,7 +3156,11 @@ async fn webseed_get(
 async fn maintenance_loop(s: Arc<Session>, mgr: Arc<Manager>) {
     let mut last_persist = Instant::now();
     loop {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::select! {
+            _ = s.download_complete.notified() => {}
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            _ = s.stop_notify.notified() => return,
+        }
         if s.stopped() {
             return;
         }
@@ -3576,12 +3682,14 @@ async fn handle_message(
             }
             let r = s.st.lock().unwrap().on_block(index, begin, &data, p.key);
             match r {
-                BlockResult::Ignored | BlockResult::Stored => {
-                    let _ = requested;
-                }
+                BlockResult::Ignored => return Ok(()),
+                BlockResult::Stored => {}
                 BlockResult::Complete(buf, from) => {
                     verify_piece(s, mgr, index, buf, from).await?;
                 }
+            }
+            if requested && p.ticks <= 1 && p.pipeline < 128 {
+                p.pipeline = startup_pipeline(p.pipeline, p.down, p.sample.0.elapsed(), p.reqq);
             }
         }
         Message::Port(port) => {
@@ -3653,19 +3761,26 @@ async fn verify_piece(
         data.chunks(BLOCK_LEN as usize).map(sha1_digest).collect()
     };
     let suspects = s.suspect.lock().unwrap().remove(&index);
+    let compare_blocks = suspects.is_some();
     let s2 = s.clone();
     let v2 = meta.v2.get(index as usize).copied();
     let piece_len = meta.piece_len as usize;
     let r = tokio::task::spawn_blocking(move || -> io::Result<Checked> {
-        let hashes = block_hashes(&data);
         let ok = match v2 {
             Some((h, true)) => merkle_root_bep52(&data) == h,
             Some((h, false)) => piece_hash_v2(&data, piece_len) == h,
             None => sha1_digest(&data) == expected,
         };
         if !ok {
-            return Ok((None, hashes));
+            return Ok((None, block_hashes(&data)));
         }
+        // Sağlam parçayı ikinci kez blok blok özetlemek yalnızca daha önce
+        // bozuk parça gönderen eşler karşılaştırılacaksa gerekir.
+        let hashes = if compare_blocks {
+            block_hashes(&data)
+        } else {
+            Vec::new()
+        };
         s2.files
             .lock()
             .unwrap()
@@ -3680,6 +3795,9 @@ async fn verify_piece(
             {
                 let mut st = s.st.lock().unwrap();
                 st.on_verified(index, true);
+                if st.verifying.is_empty() && st.active.is_empty() && !st.missing_wanted() {
+                    s.download_complete.notify_one();
+                }
                 if !created.is_empty() {
                     st.urgent = true;
                 }
@@ -3757,7 +3875,7 @@ fn handle_extended(
                 p.client = c;
             }
             if let Some(q) = eh.reqq {
-                p.reqq = (q as usize).clamp(4, MAX_PIPELINE);
+                p.reqq = (q as usize).clamp(1, MAX_PIPELINE);
             }
             p.ext = eh;
             if let Some(v) = s.st.lock().unwrap().peers.get_mut(&p.key) {
@@ -4113,7 +4231,7 @@ fn refill(s: &Session, p: &mut Peer, out: &mut Vec<u8>) {
         return;
     }
     let target = p.pipeline.min(p.reqq);
-    if p.outstanding.len() + 4 > target && !p.outstanding.is_empty() {
+    if p.outstanding.len() + (target / 4).clamp(1, 4) > target && !p.outstanding.is_empty() {
         return;
     }
     let n = target.saturating_sub(p.outstanding.len());
@@ -4227,6 +4345,30 @@ mod tests {
     }
 
     #[test]
+    fn startup_pipeline_grows_on_delivery_and_respects_peer_capacity() {
+        let bytes = 8 * u64::from(BLOCK_LEN);
+        let fast = Duration::from_millis(50);
+        assert_eq!(startup_pipeline(16, bytes - 1, fast, 100), 16);
+        assert_eq!(startup_pipeline(16, bytes, fast, 100), 32);
+        assert_eq!(startup_pipeline(16, bytes, fast, 20), 20);
+        assert_eq!(
+            startup_pipeline(16, bytes, Duration::from_millis(900), 100),
+            16
+        );
+    }
+
+    #[test]
+    fn endgame_does_not_repeat_a_block_from_the_current_batch() {
+        let mut st = picker(vec![FilePriority::Normal]);
+        let empty = HashMap::new();
+        let first = st.pick(&[0x80], 1, &empty);
+        st.release(first[0].0, first[0].1);
+        assert_eq!(st.pick(&[0x80], 16, &empty), first);
+        // Başka eşten ikinci kez istenmesi ise bitiş kipinde hâlâ mümkün.
+        assert_eq!(st.pick(&[0x80], 16, &empty), first);
+    }
+
+    #[test]
     fn high_priority_pieces_come_first_and_low_last() {
         use FilePriority::{High, Low, Normal};
         let prio = vec![Low, Low, Normal, Normal, High, High, Normal, Low];
@@ -4263,11 +4405,11 @@ mod tests {
     #[test]
     fn web_seed_runs_are_short_while_streaming() {
         let mut st = picker(vec![FilePriority::Normal; 300]);
-        assert_eq!(st.pick_run(WEBSEED_MAX_RUN).len(), 256);
+        assert_eq!(st.pick_run(WEBSEED_START_RUN).len(), 256);
         let mut st = picker(vec![FilePriority::Normal; 300]);
         st.sequential = true;
         st.focus = Some(100);
-        let run: Vec<u32> = st.pick_run(WEBSEED_MAX_RUN).iter().map(|b| b.0).collect();
+        let run: Vec<u32> = st.pick_run(WEBSEED_START_RUN).iter().map(|b| b.0).collect();
         assert_eq!(run, (100..132).collect::<Vec<u32>>());
     }
 
@@ -4275,17 +4417,21 @@ mod tests {
     fn released_pieces_come_back_first_while_streaming() {
         let mut st = picker(vec![FilePriority::Normal; 300]);
         st.sequential = true;
-        let first = st.pick_web(8);
+        let first = st.pick_web(WEBSEED_START_RUN, 8);
         assert_eq!((first[0].0, first.len()), (0, 32));
         // Takılan sunucu 4. parçadan sonrasını bırakır: yeni koşu değil, bunlar alınır.
         for &(i, b, _) in &first[4..] {
             st.release(i, b);
         }
-        let next: Vec<u32> = st.pick_web(8).iter().map(|b| b.0).collect();
+        let next: Vec<u32> = st
+            .pick_web(WEBSEED_START_RUN, 8)
+            .iter()
+            .map(|b| b.0)
+            .collect();
         assert_eq!(next, (4..12).collect::<Vec<u32>>());
         // Oynatıcı ileri sardıysa bırakılanlardan da ona yakın olan önce gelir.
         st.focus = Some(20);
-        assert_eq!(st.pick_web(8)[0].0, 20);
+        assert_eq!(st.pick_web(WEBSEED_START_RUN, 8)[0].0, 20);
     }
 
     #[test]

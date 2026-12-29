@@ -345,9 +345,43 @@
     });
   }
 
+  function fileLink(e) {
+    if (!e.isTrusted || e.altKey) return null;
+    const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.href);
+    const filename = a && clickedFile(a);
+    return filename ? { url: a.href, filename, download: a.hasAttribute("download"), a } : null;
+  }
+  /** Dosya bağlantısına basılıyor: Akış sunucuya bağlanmış olsun. İstek gitmez. */
+  function warmUp(e) {
+    const f = !e.button && fileLink(e);
+    if (f) void ask({ type: "warm", url: f.url, filename: f.filename });
+  }
+  let hover = 0;
+  /** Fare dosya bağlantısının üstünde durdu; geçip giden fare sayılmaz. */
+  function hoverUp(e) {
+    clearTimeout(hover);
+    if (e.pointerType === "touch") return;
+    const f = fileLink(e);
+    if (f) hover = setTimeout(() => void ask({ type: "warm", url: f.url, filename: f.filename }), 60);
+  }
+  /**
+   * Tıklandı: Akış inmeye tarayıcıyla aynı anda başlar, dosyayı ancak tarayıcı indirmeyi onaylayınca
+   * yayımlar. Tıklama engellenmez; sayfa kendisi ele aldıysa hiç başlanmaz.
+   */
+  function startEarly(e) {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const f = fileLink(e);
+    // Başka siteye sayfanın adresi verilmez: tarayıcının kuralı (Referrer-Policy) burada bilinmez.
+    const own = f && new URL(f.url).origin === location.origin && !/no-referrer/.test(f.a.referrerPolicy + f.a.rel.replace("noreferrer", "no-referrer"));
+    if (f) void ask({ type: "early", url: f.url, filename: f.filename, download: f.download, referrer: own ? location.href.split("#")[0] : null });
+  }
+
   void ask({ type: "get_config", url: location.href }).then((r) => {
     if (r?.config) cfg = { ...cfg, ...r.config, button_off: Boolean(r.button_off) };
     if (r?.click_capture) addEventListener("click", catchClick);
+    addEventListener("pointerdown", warmUp, { passive: true, capture: true });
+    addEventListener("pointerover", hoverUp, { passive: true, capture: true });
+    if (!r?.click_capture) addEventListener("click", startEarly);
     void refresh();
     new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true });
     for (const ev of ["play", "loadedmetadata"]) document.addEventListener(ev, later, true);

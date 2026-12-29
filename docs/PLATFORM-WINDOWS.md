@@ -15,7 +15,7 @@ Kapsam: Windows derlemesi ve elle deneme. Windows'a özgü kod `#[cfg(windows)]`
 
 - UTM'de QEMU ARM64 sanal makine, Windows 11 ARM64, 4 GB bellek, 3D hızlandırma yok (konuk araçlarındaki ekran sürücüsü yalnızca görüntü verir). Bu, P08'in "grafik kartı olmayan makine" durumudur.
 - Exe'yi aktarmak için klasörden ISO: `hdiutil makehybrid -iso -joliet -default-volume-name AKIS -o akis-win.iso <klasör>`, UTM'de CD olarak takılır.
-- Akış geçici veriyle açılır: PowerShell'de `$env:AKIS_DB='C:\AkisTest\d\akis.db'; $env:AKIS_DOWNLOADS='C:\AkisTest\dl'`, ilk açılış penceresini atlamak için `C:\AkisTest\d\kurulum.json` içine `{"done":true}`.
+- Akış geçici veriyle açılır: PowerShell'de `$env:AKIS_DB='C:\AkisTest\d\akis.fjall'; $env:AKIS_DOWNLOADS='C:\AkisTest\dl'`, ilk açılış penceresini atlamak için `C:\AkisTest\d\kurulum.json` içine `{"done":true}`.
 - Hata ayıklama derlemesi yanında günlük konsolu açar; günlük dosyası `C:\AkisTest\d\günlük\akis.log`.
 
 ## Deneme sonuçları (2026-12-12, Windows 11 ARM64 26300, WebView2 159)

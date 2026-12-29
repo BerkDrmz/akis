@@ -236,3 +236,86 @@ async fn unquoted_etag_does_not_look_like_a_changed_file() {
         assert!(overfetch(sent, 16 * MB) <= 0.01);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_stall_resumes_at_first_missing_byte() {
+    let fixture = support::fixture("cached-stall");
+    let body = content(12 * MB);
+    let sha = hex::encode(Sha256::digest(&body));
+    let lab = akis_lab::start_tls(
+        body,
+        Faults {
+            stall_every: 1,
+            stall_after: 6 * MB,
+            faults_first: 1,
+            extra_headers: vec![("Age".into(), "7".into())],
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut opts = DownloadOptions::new(lab.url("test.bin"), fixture.path());
+    opts.trusted_certs = vec![hex::encode(Sha256::digest(&lab.cert_der))];
+    opts.auto_max = Some(8);
+    opts.ramp = true;
+    opts.expected_sha256 = Some(sha.clone());
+    let out = tokio::time::timeout(
+        Duration::from_secs(8),
+        download::run(opts, None, Arc::default()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(out.sha256, sha);
+    let requests = lab.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].header("range"), Some("bytes=6291456-12582911"));
+    assert_eq!(lab.sent.load(std::sync::atomic::Ordering::Relaxed), 12 * MB);
+}
+
+/// Uygulama birden ölürse (hiçbir kapanış adımı çalışmaz) son ~1 sn dışında her şey korunur;
+/// bitince kayıt dosyası klasörde kalmaz.
+#[tokio::test(flavor = "multi_thread")]
+async fn sudden_death_keeps_all_but_the_last_second() {
+    let fixture = support::fixture("engine-olum");
+    let dir = fixture.path();
+    let body = content(24 * MB);
+    let lab = start(
+        body.clone(),
+        Faults {
+            rate: 2 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut o = DownloadOptions::new(lab.url("dosya.bin"), dir);
+    o.allow_insecure_http = true;
+    o.connections = 4;
+    // Süreç ölümü yerine diskin o anki kopyası: önce kayıt, sonra veri alınır.
+    let copy = support::fixture("engine-olum-kopya");
+    let image = copy.path().to_path_buf();
+    let (from, to) = (dir.to_path_buf(), image.clone());
+    let snapshot = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+        let state = download::state_path(&from, "dosya.bin");
+        std::fs::copy(&state, to.join(state.file_name().unwrap())).unwrap();
+        std::fs::copy(
+            from.join("dosya.bin.akis.part"),
+            to.join("dosya.bin.akis.part"),
+        )
+        .unwrap();
+    });
+    let run = |o: DownloadOptions| download::run(o, None, Arc::new(AtomicBool::new(false)));
+    run(o.clone()).await.expect("ilk indirme");
+    snapshot.await.unwrap();
+    assert!(!download::state_path(dir, "dosya.bin").exists());
+
+    let lab = start(body.clone(), Faults::default()).await;
+    o.url = lab.url("dosya.bin");
+    o.dir = image.clone();
+    let out = run(o).await.expect("devam");
+    assert_eq!(std::fs::read(&out.path).unwrap(), body);
+    // 2,6 sn'de ~20 MB inmişti; en az 1,5 sn'lik (12 MB) kısmı yeniden istenmez.
+    let sent = lab.sent.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(sent < 12 * MB, "{} MB yeniden indi", sent / MB);
+    assert!(!download::state_path(&image, "dosya.bin").exists());
+}

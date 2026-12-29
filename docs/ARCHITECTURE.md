@@ -14,7 +14,7 @@ crates/akis-core  ← iş mantığının tamamı, UI'den bağımsız
  ├─ transport   HTTP/1.1 + HTTP/2 (reqwest/hyper, rustls), FTP/FTPS; WebDAV ve S3 (imzalı adres) HTTP üstünden (`manager/cloud.rs`); SFTP sistemin OpenSSH istemcisiyle (`manager/sftp.rs`); HTTP/3 `h3`/`quinn` ile (`manager/http3.rs`, `Alt-Svc` öğrenilen sunucuda, TCP'ye düşerek)
  ├─ storage     .akis.part dosyası, konumlu yazma, önceden ayırma, atomik yayımlama
  ├─ integrity   SHA-256 akışı, beklenen özet, sunucu özetleri
- ├─ state       SQLite (WAL) durum deposu ve olay günlüğü
+ ├─ state       Fjall (Linux: SQLite) durum deposu ve olay günlüğü
  └─ download    her indirme bir tokio görevi (actor); kanallarla konuşur
 crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 ```
@@ -54,9 +54,12 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 
 ## Durum deposu (0.8.0-dev)
 
-- `akis-core::state::Store`: SQLite, WAL, `synchronous=NORMAL`, yabancı anahtarlar açık. Göçler `user_version` ile sırayla uygulanır; daha yeni şemalı veritabanı açılmaz (eski sürüm yeni veriyi bozmasın).
+- `akis-core::state::Store`: macOS ve Windows'ta Fjall (`state/`), Linux'ta SQLite (`state.rs`; WAL, `synchronous=NORMAL`). Fjall'da bütün indirme kayıtları bellektedir, her değişiklik önce günlüğe yazılır; macOS'ta diske inmesi beklenir (`SyncAll`), Windows'ta tek tek değişiklikler işletim sistemine bırakılır, biten indirme arkadan kalıcılaştırılır (`manager/settle.rs`). Günlük 1 MB'ı geçince kayıtlar sıkıştırılmış tabloya iner (`Engine::tidy`, `vendor/fjall/AKIS.md`). Depoyu tek süreç açar; öbürleri Unix soketi ya da Windows'ta adlandırılmış kanal üzerinden ona sorar (`state/ipc*.rs`). Daha yeni şemalı depo açılmaz.
+- **Sahip değişimi (`state/ipc.rs`):** depoyu açan süreç kapanınca, ona bağlı süreç kilidi alıp depoyu kendisi açar. Sahibine hiç ulaşmamış istek yeniden gönderilir; ulaşıp yanıtı yiten istek yalnız okuma ise yinelenir, yazma yinelenmez.
+- **Fjall ve SQLite** (`state/bench.rs`; Mac, 5.000 kayıt, eşit kalıcılık, ortanca, SQLite / Fjall): ekleme 7,9 / 1,1 ms, ilerleme 4,0 / 1,0, bitirme 7,1 / 3,0, ayar yazma 3,0 / 3,0, 50 kayıtlık liste 3,1 / 0,008, bütün liste 5,1 / 0,7, disk 1,59 / 1,12 MB. Açılışta SQLite önde: 1,0 / 12,5 ms, çünkü Fjall'da bütün liste açılışta belleğe alınır.
+- **Windows'ta eski kayıtlar (`state/import.rs`):** `akis.db` varsa ve Fjall deposu yoksa ilk açılışta taşınır. Eski dosyanın kopyası alınır, yeni depo ara klasörde kurulur, yeniden açılıp kayıt kayıt karşılaştırılır, sonra tek adımda yerine konur. Eski dosya silinmez ve değişmez; taşıma tutmazsa uygulama boş profil açmaz, hata verir.
 - Tablolar: `downloads` (liste), `events` (olay günlüğü: added, running, paused, done, failed; kayıtla birlikte silinir).
-- Konum: macOS `~/Library/Application Support/local.akis.downloads/akis.db` (Linux `$XDG_DATA_HOME`, Windows `%APPDATA%`); `AKIS_DB` önceliklidir. Uygulama ve CLI aynı dosyayı kullanır.
+- Konum: macOS `~/Library/Application Support/local.akis.downloads/akis.fjall` (Linux `$XDG_DATA_HOME`, Windows `%APPDATA%\local.akis.downloads\akis.fjall`; Linux'ta dosya `akis.db`); `AKIS_DB` önceliklidir. Uygulama ve CLI aynı depoyu kullanır.
 - **Sahiplik kilidi:** `<db>.lock` üzerinde özel kilit tutan süreç sahiptir. Yalnızca sahip açılışta "running" kalan kayıtları "paused" yapar; böylece uygulama açıkken çalışan CLI uygulamanın indirmelerini durdurmuş saymaz. Başka süreçte "running" görünen kayıt silinemez ve sürdürülemez.
 - Gerçek devam bilgisi `.akis.part.json` yan dosyasındadır; depodaki `downloaded` saniyede en çok bir kez yazılan yaklaşık değerdir.
 - `Manager` her indirmeyi kendi görevinde çalıştırır; sonuç önce depoya yazılır, sonra `Updated` olayı yayımlanır. Arayüz kayıtları olay geldikçe yerine koyar; geride kalırsa (`resync`) listeyi depodan yeniden okur.
@@ -137,6 +140,7 @@ crates/akis-cli  ← aynı çekirdek, uygulamadan bağımsız komut satırı
 
 - Masaüstü `src-tauri/src/login.rs`: `login_item`, `set_login_item`, `open_login_items_settings`. Durum veritabanında tutulmaz; her okumada işletim sisteminden gelir (`on`, `off`, `needs_approval`, `unavailable`). Kullanıcı öğeyi sistem ayarlarından kapatırsa Genel penceresi odağa dönünce bunu gösterir.
 - macOS: `SMAppService.agentServiceWithPlistName`; plist `tauri.conf.json` → `bundle.macOS.files` ile pakete girer ve Akış'ı `/startup` ile başlatır. Paket dışında (geliştirme kipi) "kullanılamaz" döner. Kayıt anında `RunAtLoad` ikinci bir süreç başlatır; tek örnek eklentisi bunu çalışan Akış'a devreder, ikinci süreç veritabanını açmadan çıkar.
+- Kapanırken yeniden açılma: veritabanı kilidi hâlâ eski süreçteyse yeni süreç onun yanıt vermesini ya da kapanmasını 1 sn'ye dek bekler ve her 20 ms'de kilidi yeniden dener (`Store::open`). 0.8.9'dan önce kilit yalnız bir kez deneniyordu; eski süreç bu arada kapanınca açılış "dosya yok" hatasıyla bitiyordu.
 - Ana pencere gizli yaratılır (`visible: false`); `setup` onu `/startup` ve `/exit` dışında gösterir. `/startup` ilk açılışta pencereyi göstermez; menü çubuğunda sürme kapalıysa simge durumuna küçültür.
 
 ## Dock ve genel kısayol (0.8.0-dev, M2)

@@ -698,6 +698,8 @@ async fn route_api(
                 (n, None) => n,
             };
             match mgr.add(AddRequest {
+                hold: false,
+                adopt: None,
                 url: req_body.url,
                 dir: req_body.dir,
                 name: req_body.name,
@@ -747,6 +749,8 @@ async fn route_api(
             let mut skipped = 0usize;
             for u in all_urls {
                 match mgr.add(AddRequest {
+                    hold: false,
+                    adopt: None,
                     url: u,
                     dir: b.dir.clone(),
                     name: None,

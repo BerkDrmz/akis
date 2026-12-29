@@ -138,6 +138,55 @@ impl Hasher {
     }
 }
 
+/// Yeni bir indirmede sadece yazması biten, kesintisiz aralığı sırayla oku.
+/// İlerideki segmentleri bellekte tutmaz. Özet, tam dosya boyutuna gelince hazırdır.
+pub(crate) struct PrefixHash {
+    file: File,
+    pos: u64,
+    hash: Hasher,
+    buf: Vec<u8>,
+}
+
+impl PrefixHash {
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            file: File::open(path)?,
+            pos: 0,
+            hash: Hasher::new(Algo::Sha256),
+            buf: vec![0; 1 << 20],
+        })
+    }
+
+    pub(crate) fn advance(&mut self, end: u64) -> io::Result<()> {
+        while self.pos < end {
+            let n = (end - self.pos).min(self.buf.len() as u64) as usize;
+            self.file.read_exact(&mut self.buf[..n])?;
+            self.hash.update(&self.buf[..n]);
+            self.pos += n as u64;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self, size: u64) -> io::Result<Vec<(Algo, String)>> {
+        if self.pos > size || self.file.metadata()?.len() != size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "dosya boyutu değişti",
+            ));
+        }
+        // Son dilim zaten ayrılmış tampona sığıyorsa yeni bir okuma
+        // iş parçacığı açmadan aynı dosya imlecinden tamamla.
+        if size - self.pos <= self.buf.len() as u64 {
+            self.advance(size)?;
+            return Ok(vec![(Algo::Sha256, self.hash.finish())]);
+        }
+        // Son eksik segment kapanınca ardında büyük bir hazır alan kalabilir.
+        // Aynı imleçten, okuma ile hesabı örtüştüren normal yolla devam et.
+        drop(self.buf);
+        hash_open(self.file, vec![Algo::Sha256], vec![self.hash], None)
+    }
+}
+
 /// Dosyayı bir kez okuyup istenen özetleri hesaplar (küçük harf onaltılık, istenen sırayla).
 /// `stop` true olunca `Interrupted` hatasıyla bırakır.
 pub fn hash_file(
@@ -151,8 +200,38 @@ pub fn hash_file(
             list.push(*a);
         }
     }
-    let mut hs: Vec<Hasher> = list.iter().map(|a| Hasher::new(*a)).collect();
+    let mut hs: Vec<_> = list.iter().map(|a| Hasher::new(*a)).collect();
     let mut f = File::open(path)?;
+    // Tek okuma tamponuna sığan dosyada paralel okuyucu kazandırmaz.
+    // Boyutu yalnızca yol seçmek için kullan, sonuna kadar oku.
+    if f.metadata()?.len() <= 1 << 20 {
+        let mut buf = vec![0; 64 << 10];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "durduruldu"));
+            }
+            for h in &mut hs {
+                h.update(&buf[..n]);
+            }
+        }
+        return Ok(list
+            .into_iter()
+            .zip(hs.into_iter().map(Hasher::finish))
+            .collect());
+    }
+    hash_open(f, list, hs, stop)
+}
+
+fn hash_open(
+    mut f: File,
+    list: Vec<Algo>,
+    mut hs: Vec<Hasher>,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> io::Result<Vec<(Algo, String)>> {
     let stopped = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
     // Okuma ayrı iş parçacığında: disk okurken özet hesaplanır (iki iş üst üste biner).
     // Arabellekler iki kanal arasında döner; bellek en fazla 3 MB.
@@ -188,7 +267,9 @@ pub fn hash_file(
         // Okuyucu kanal kapanınca çıkar (erken bırakışta da).
         drop(free_tx);
         drop(full_rx);
-        let read = reader.join().unwrap_or(Ok(()));
+        let read = reader
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("özet okuyucusu durdu")));
         result.and(read)
     })?;
     Ok(list
@@ -302,9 +383,45 @@ mod tests {
         assert_eq!(r[0].1, hex::encode(Sha256::digest(&body)));
         assert_eq!(r[1].1, hex::encode(Sha512::digest(&body)));
         assert_eq!(r[2].1, hex::encode(Md5::digest(&body)));
+        let mut prefix = PrefixHash::open(&p).unwrap();
+        prefix.advance(20_017).unwrap();
+        prefix.advance(3 << 20).unwrap();
+        prefix.advance(3 << 20).unwrap();
+        assert_eq!(prefix.finish(body.len() as u64).unwrap()[0], r[0]);
+        let short = PrefixHash::open(&p).unwrap();
+        assert!(short.finish(body.len() as u64 - 1).is_err());
         let stop = std::sync::atomic::AtomicBool::new(true);
         let e = hash_file(&p, &[Algo::Sha256], Some(&stop)).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn short_files_and_final_prefix_buffer_match_the_whole_file() {
+        let fixture = crate::test_support::fixture("sum-boundary");
+        let p = fixture.path().join("veri.bin");
+        let mib = 1 << 20;
+        let body: Vec<_> = (0..=mib).map(|i| (i % 251) as u8).collect();
+        for n in [0, 1, 56_748, 65_537, mib, mib + 1] {
+            std::fs::write(&p, &body[..n]).unwrap();
+            let sum = hash_file(&p, &[Algo::Sha256, Algo::Sha256], None).unwrap();
+            assert_eq!(
+                sum,
+                [(Algo::Sha256, hex::encode(sha2::Sha256::digest(&body[..n])))]
+            );
+            for pos in [0, n.min(1), n] {
+                let mut prefix = PrefixHash::open(&p).unwrap();
+                prefix.advance(pos as u64).unwrap();
+                assert_eq!(prefix.finish(n as u64).unwrap(), sum);
+            }
+        }
+        std::fs::write(&p, b"short").unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(true);
+        assert_eq!(
+            hash_file(&p, &[Algo::Sha256], Some(&stop))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
     }
 
     #[test]

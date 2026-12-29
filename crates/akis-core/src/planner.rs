@@ -93,14 +93,24 @@ pub struct Planner {
     segs: Vec<Seg>,
     /// Sıralı, kesişmeyen atanmamış aralıklar.
     free: Vec<(u64, u64)>,
+    /// İşçi aldı ama konumlu yazma henüz bitmedi. Bu aralıklar ne
+    /// sürdürülebilir ne de bütünlük hesabına katılabilir.
+    writing: Vec<(u64, u64)>,
     done_bytes: u64,
     next_id: SegId,
     /// Bağlantı eklenirken ölçülmemiş parçalar için hız tahmini ([`Self::grow`]).
     guess: Option<f64>,
+    /// Sunucunun bağlantı sınırı görüldü ([`Planner::cautious`]).
+    wary: bool,
     /// Dosyanın başını getiren segmentin devamı: o bitince aynı bağlantı sürdürür. Böylece
     /// ilk bağlantının toplam payı da diğerlerininki kadar olur.
     follow: Option<(SegId, u64, u64)>,
+    /// Sonu öne alınmış segmentler: sahibi yanıtı yarıda bırakır (HTTP/1.1'de bağlantı kapanır).
+    cut: Vec<SegId>,
 }
+
+/// Çok hızlı bağlantının ezilmiş akıştan alacağı en küçük parça.
+const FAST_PIECE: u64 = 8 << 10;
 
 impl Planner {
     /// `done` daha önce tamamlanmış aralıklardır (devam etme). Sıralı ve kesişmez olmalıdır.
@@ -124,10 +134,13 @@ impl Planner {
             cfg,
             segs: Vec::new(),
             free,
+            writing: Vec::new(),
             done_bytes,
             next_id: 0,
             guess: None,
+            wary: false,
             follow: None,
+            cut: Vec::new(),
         }
     }
 
@@ -225,9 +238,16 @@ impl Planner {
     /// Seyrek ve iri iş çalma: parçalar en az `min_split`, kalan süre en az 1,5 sn, koruma
     /// payı en az 256 KiB. Bağlantı sınırlı sunucuda her kesim bir yeniden bağlanmadır.
     pub fn cautious(&mut self) {
+        self.wary = true;
         self.cfg.steal_min = self.cfg.steal_min.max(self.cfg.min_split);
         self.cfg.min_steal_eta = self.cfg.min_steal_eta.max(1.5);
         self.cfg.guard = self.cfg.guard.max(256 << 10);
+    }
+
+    /// Otomatik kip tek bağlantıya döndü. Yeni işçi beklenmezken her
+    /// bitişik boşluğu bir istekte al. Mevcut atamalara ve yazılara dokunma.
+    pub(crate) fn finish_contiguous(&mut self) {
+        self.cfg.sequential = false;
     }
 
     /// İndirme sürerken bağlantı eklenecek. Yeni bağlantı işini sürenlerden böler; hızı henüz
@@ -236,6 +256,16 @@ impl Planner {
     pub fn grow(&mut self, rate: f64) {
         if rate > 0.0 {
             self.guess = Some(rate);
+        }
+    }
+
+    /// Yolda kayıp bütün bağlantıları bodur bıraktı ([`Self::grow`]'dan sonra). Taze bağlantı,
+    /// ağır akanın elindeki küçük parçayı da böler; kalan süre eşiği değişmez. Bağlantı sınırlı
+    /// sunucuda ([`Self::cautious`]) iş çalma seyrek kalır.
+    pub(crate) fn relieve(&mut self, rate: f64) {
+        self.grow(rate);
+        if !self.wary {
+            self.cfg.steal_min = self.cfg.steal_min.min(64 << 10);
         }
     }
 
@@ -299,6 +329,54 @@ impl Planner {
         Some(self.new_seg(a, to))
     }
 
+    /// `at`'te başlayan segmentin yanıtı henüz gelmediyse işi açık duran ilk yanıta geçer: veri
+    /// zaten o bağlantıdan akıyor, yeni yanıtı beklemek boşa süredir. Eski sahibi segmentini
+    /// bulamayınca başka işe bakar.
+    pub(crate) fn take_unstarted(&mut self, at: u64, end: u64) -> Option<Assignment> {
+        let i = self
+            .segs
+            .iter()
+            .position(|s| s.start == at && s.pos == at && s.end <= end)?;
+        let s = self.segs.remove(i);
+        Some(self.new_seg(at, s.end))
+    }
+
+    /// Başka atanmamış iş kalmadıysa en çok `max` baytı kalan etkin segmentler: `(seg, konum,
+    /// bitiş)`. Susan kuyruğu boştaki bağlantı ikinci kez isteyebilir (bkz. [`Self::rescue`]).
+    pub(crate) fn tails(&self, max: u64) -> Vec<(SegId, u64, u64)> {
+        if !self.free.is_empty() || self.follow.is_some() {
+            return Vec::new();
+        }
+        self.segs
+            .iter()
+            .filter(|s| s.pos < s.end && s.end - s.pos <= max)
+            .map(|s| (s.id, s.pos, s.end))
+            .collect()
+    }
+
+    /// Susan `seg`'in sahibi `keep` bayt daha tutar, kalanı ayrı bir segment olur.
+    pub(crate) fn split_after(&mut self, seg: SegId, keep: u64) -> Option<Assignment> {
+        let align = self.cfg.align.max(1);
+        let s = self.segs.iter_mut().find(|s| s.id == seg)?;
+        let cut = (s.pos + keep).div_ceil(align) * align;
+        if cut >= s.end {
+            return None;
+        }
+        let end = std::mem::replace(&mut s.end, cut);
+        self.cut.push(seg);
+        Some(self.new_seg(cut, end))
+    }
+
+    /// `seg`'in kuyruğu başka bağlantıdan eksiksiz geldi: hâlâ alınmamış kısmı yazılmak üzere
+    /// ayırır ve segmenti kapatır. Sahibi sonraki baytlarında segmentini bulamaz ve durur.
+    /// Bu arada bölündüyse ya da bittiyse `None`; yazılmış baytlara dokunulmaz.
+    pub(crate) fn rescue(&mut self, seg: SegId, end: u64) -> Option<Accept> {
+        let s = self.segs.iter().find(|s| s.id == seg && s.end == end)?;
+        let len = s.end - s.pos;
+        self.cut.push(seg);
+        Some(self.begin_write(seg, len))
+    }
+
     /// Dosya başının devamı ilk bağlantıya ayrıldı mı.
     pub fn has_follow(&self) -> bool {
         self.follow.is_some()
@@ -320,20 +398,61 @@ impl Planner {
     /// hızla ve ilk yanıt süresi eklenerek değerlendirilir (aynı anda boşalan birkaç bağlantı
     /// aynı kuyruğu paylaşabilsin).
     pub fn next(&mut self, rate: impl Fn(SegId) -> f64) -> Option<Assignment> {
+        self.next_with(self.cfg, 0.0, rate)
+    }
+
+    /// Bağlantısı açık işçiye iş: isteğin yanıtı kurulumsuz, tek gidiş dönüşte (`rtt` sn) gelir.
+    /// Kalan süre eşiği ilk bağlantının süresine göre tutulursa uzak sunucuda son saniyelerde
+    /// boşa çıkan bağlantılar bekler ve dosyayı en yavaşı bitirir.
+    ///
+    /// `own`: bu bağlantının son işteki hızı (bilinmiyorsa 0). Ötekilerden çok hızlıysa onların
+    /// bekleyeceği küçük parçalar da bölünür; yoksa dosyayı saniyelerce en ağırı bitirir.
+    pub fn next_open(
+        &mut self,
+        rtt: f64,
+        own: f64,
+        rate: impl Fn(SegId) -> f64,
+    ) -> Option<Assignment> {
+        let mut cfg = self.cfg;
+        // Bağlantı sınırlı sunucuda ([`Self::cautious`]) iş çalma seyrek kalır; kapatıldıysa hiç
+        // yapılmaz.
+        if self.wary || cfg.min_steal_eta.is_infinite() {
+            return self.next_with(cfg, 0.0, rate);
+        }
+        cfg.min_steal_eta = cfg.min_steal_eta.min((4.0 * rtt).max(0.3));
+        cfg.guard_secs = cfg.guard_secs.min(rtt.max(0.1));
+        cfg.delay_secs = cfg.delay_secs.min(1.25 * rtt);
+        cfg.steal_min = cfg.steal_min.min(64 << 10);
+        self.next_with(cfg, own, rate)
+    }
+
+    /// `seg` bitti; sonu daha önce öne alınmış mıydı?
+    pub(crate) fn was_cut(&mut self, seg: SegId) -> bool {
+        let n = self.cut.len();
+        self.cut.retain(|s| *s != seg);
+        self.cut.len() != n
+    }
+
+    fn next_with(
+        &mut self,
+        cfg: PlanConfig,
+        own: f64,
+        rate: impl Fn(SegId) -> f64,
+    ) -> Option<Assignment> {
         if self.free.is_empty() {
             self.release_follow(None);
         }
         if let Some(&(a, b)) = self.free.first() {
             // Sıralı kipte en öndeki boşluktan bir parça; kalan sonra.
-            let piece = if self.cfg.sequential {
-                Some(self.cfg.chunk.max(self.cfg.min_split))
+            let piece = if cfg.sequential {
+                Some(cfg.chunk.max(cfg.min_split))
             } else {
                 None
             };
             let end = match piece {
                 Some(n) => {
                     let c = self.align_up(a + n);
-                    if c + self.cfg.min_split / 2 < b { c } else { b }
+                    if c + cfg.min_split / 2 < b { c } else { b }
                 }
                 None => b,
             };
@@ -345,15 +464,15 @@ impl Planner {
             return Some(self.new_seg(a, end));
         }
         // İş çalma: kalan süresi en uzun segment.
-        let min_piece = self.cfg.steal_min;
+        let min_piece = cfg.steal_min;
         let rates: Vec<f64> = self.segs.iter().map(|s| rate(s.id)).collect();
         let measured: Vec<f64> = rates.iter().copied().filter(|r| *r > 0.0).collect();
-        // Çalanın hızı bilinmez; diğer bağlantıların ortalaması varsayılır.
-        let thief = match measured.len() {
+        // Çalanın hızı bilinmiyorsa diğer bağlantıların ortalaması varsayılır.
+        let thief = own.max(match measured.len() {
             0 => self.guess.unwrap_or(0.0),
             n => measured.iter().sum::<f64>() / n as f64,
-        };
-        let mut best: Option<(usize, f64, u64, f64, f64)> = None;
+        });
+        let mut best: Option<(usize, f64, u64, f64, f64, u64)> = None;
         for (i, s) in self.segs.iter().enumerate() {
             let remaining = s.end.saturating_sub(s.pos);
             let pending = rates[i] <= 0.0;
@@ -362,27 +481,33 @@ impl Planner {
                 continue;
             }
             let wait = if pending && s.pos == s.start {
-                self.cfg.delay_secs
+                cfg.delay_secs
             } else {
                 0.0
             };
-            let guard = self.cfg.guard.max((r * self.cfg.guard_secs) as u64);
+            // Sahibi çalandan çok yavaş: parçanın küçüklüğü değil, bekletecek süre önemli.
+            let (floor, min_piece) = if !pending && own >= r * 4.0 {
+                (cfg.guard.min(FAST_PIECE), min_piece.min(FAST_PIECE))
+            } else {
+                (cfg.guard, min_piece)
+            };
+            let guard = floor.max((r * cfg.guard_secs) as u64);
             if remaining < guard + 2 * min_piece {
                 continue;
             }
             let eta = wait + remaining as f64 / r;
-            if eta < self.cfg.min_steal_eta {
+            if eta < cfg.min_steal_eta {
                 continue;
             }
             if best.is_none_or(|(_, k, ..)| eta > k) {
-                best = Some((i, eta, guard, r, wait));
+                best = Some((i, eta, guard, r, wait, min_piece));
             }
         }
-        let (i, _, guard, owner, wait) = best?;
+        let (i, _, guard, owner, wait, min_piece) = best?;
         let (pos, end) = (self.segs[i].pos, self.segs[i].end);
         // Kesim, iki tarafın aynı anda bitmesi için: hızlarla orantılı (yavaş sahip az tutar) ve
         // çalan, isteğinin ilk baytı gelene kadar beklediği için sahibin payı o süre kadar fazla.
-        let late = (self.cfg.delay_secs - wait).max(0.0);
+        let late = (cfg.delay_secs - wait).max(0.0);
         let keep = (((end - pos) as f64 + late * thief) * owner / (owner + thief)) as u64;
         let cut = self
             .align_up(pos + keep.max(guard))
@@ -391,6 +516,7 @@ impl Planner {
             return None;
         }
         self.segs[i].end = cut;
+        self.cut.push(self.segs[i].id);
         let a = self.new_seg(cut, end);
         if let Some(s) = self.segs.last_mut() {
             s.stolen = true;
@@ -421,6 +547,45 @@ impl Planner {
             len: take,
             stop,
         }
+    }
+
+    /// Yazma sırasında segment bölünebilir. Aralığı önce ayır, tamamlanmayı
+    /// işçi kilit dışında diske yazdıktan sonra bildir.
+    pub(crate) fn begin_write(&mut self, seg: SegId, len: u64) -> Accept {
+        let a = self.accept(seg, len);
+        if a.len != 0 {
+            self.done_bytes -= a.len;
+            self.writing.push((a.offset, a.offset + a.len));
+        }
+        a
+    }
+
+    pub(crate) fn finish_write(&mut self, a: Accept, ok: bool) {
+        let end = a.offset + a.len;
+        let i = self
+            .writing
+            .iter()
+            .position(|&r| r == (a.offset, end))
+            .expect("ayrılmış yazma aralığı");
+        self.writing.swap_remove(i);
+        if ok {
+            self.done_bytes += a.len;
+        } else {
+            self.release(a.offset, end);
+        }
+    }
+
+    /// Dosyanın sıfırdan başlayarak eksiksiz yazılmış bölümünün sonu.
+    pub(crate) fn written_prefix(&self) -> u64 {
+        self.free
+            .first()
+            .map(|r| r.0)
+            .into_iter()
+            .chain(self.follow.map(|(_, a, _)| a))
+            .chain(self.segs.iter().map(|s| s.pos))
+            .chain(self.writing.iter().map(|r| r.0))
+            .min()
+            .unwrap_or(self.size)
     }
 
     /// Segmentin henüz alınmamış bayt sayısı (segment bittiyse `None`).
@@ -464,6 +629,7 @@ impl Planner {
     /// Tamamlanan aralıklar (devam etme durumu için). `[0,size)` eksi atanmamış ve segmentlerin kalanı.
     pub fn done_ranges(&self) -> Vec<(u64, u64)> {
         let mut holes: Vec<(u64, u64)> = self.free.clone();
+        holes.extend_from_slice(&self.writing);
         holes.extend(self.follow.map(|(_, a, b)| (a, b)));
         holes.extend(
             self.segs
@@ -493,6 +659,24 @@ mod tests {
     use proptest::prelude::*;
 
     const MB: u64 = 1 << 20;
+
+    #[test]
+    fn single_worker_finishes_large_contiguous_tail_without_repeating_requests() {
+        let cfg = PlanConfig {
+            sequential: true,
+            chunk: 64 * MB,
+            ..Default::default()
+        };
+        let mut p = Planner::new(1120 * MB, cfg, &[(0, 16 * MB), (68 * MB, 80 * MB)]);
+        p.finish_contiguous();
+        let gap = p.next(|_| 0.0).unwrap();
+        assert_eq!((gap.start, gap.end), (16 * MB, 68 * MB));
+        p.accept(gap.seg, gap.end - gap.start);
+        let rest = p.next(|_| 0.0).unwrap();
+        assert_eq!((rest.start, rest.end), (80 * MB, 1120 * MB));
+        p.accept(rest.seg, rest.end - rest.start);
+        assert!(p.is_complete());
+    }
 
     #[test]
     fn sequential_hands_out_ordered_chunks() {
@@ -558,6 +742,28 @@ mod tests {
             .iter()
             .fold((f64::MAX, 0.0f64), |(l, h), e| (l.min(*e), h.max(*e)));
         assert!(hi - lo < 0.02, "{lo} – {hi}");
+    }
+
+    #[test]
+    fn out_of_order_and_failed_writes_never_advance_the_hash_or_resume_over_a_hole() {
+        let mut p = Planner::new(2 * MB, PlanConfig::default(), &[]);
+        let segs = p.initial(2);
+        let first = p.begin_write(segs[0].seg, MB);
+        let last = p.begin_write(segs[1].seg, MB);
+        assert!(p.done_ranges().is_empty());
+        p.finish_write(last, true);
+        assert_eq!(p.written_prefix(), 0);
+        assert_eq!(p.done_ranges(), vec![(MB, 2 * MB)]);
+        assert!(!p.is_complete());
+        p.finish_write(first, false);
+        assert_eq!(p.written_prefix(), 0);
+        assert_eq!(p.done_bytes(), MB);
+        let retry = p.next(|_| 0.0).unwrap();
+        let head = p.begin_write(retry.seg, MB);
+        assert_eq!(p.written_prefix(), 0);
+        p.finish_write(head, true);
+        assert_eq!(p.written_prefix(), 2 * MB);
+        assert!(p.is_complete());
     }
 
     #[test]
@@ -805,6 +1011,68 @@ mod tests {
         assert_eq!(segs[1].end, stolen.end);
     }
 
+    fn open_segments(size: u64, n: usize) -> (Planner, Vec<Assignment>) {
+        let mut p = Planner::new(size, PlanConfig::default(), &[]);
+        let first = p.next(|_| 0.0).unwrap();
+        let mut all = vec![first];
+        for i in 1..n as u64 {
+            let last = all.last().unwrap().seg;
+            let keep = size / n as u64;
+            all.push(p.split_after(last, keep).unwrap());
+            assert_eq!(all[i as usize].end, size);
+        }
+        (p, all)
+    }
+
+    #[test]
+    fn rescued_tail_is_written_once_and_its_owner_stops() {
+        let (mut p, segs) = open_segments(2 * MB, 2);
+        let (a, b) = (segs[0].seg, segs[1].seg);
+        assert!(p.tails(MB / 2).is_empty(), "uzun kuyruk sigortalanmaz");
+        let acc = p.begin_write(b, 700 * 1024);
+        p.finish_write(acc, true);
+        let (seg, from, end) = p.tails(MB / 2)[0];
+        assert_eq!((seg, end), (b, 2 * MB));
+        // Asıl bağlantı bu arada biraz daha yazdı: yalnız kalan kısım alınır.
+        let acc = p.begin_write(b, 10_000);
+        p.finish_write(acc, true);
+        let got = p.rescue(seg, end).unwrap();
+        assert_eq!((got.offset, got.len), (from + 10_000, end - from - 10_000));
+        p.finish_write(got, true);
+        assert!(p.remaining(b).is_none());
+        assert!(p.rescue(seg, end).is_none(), "ikinci kurtarma yazmaz");
+        let late = p.begin_write(b, 4096);
+        assert!(late.len == 0 && late.stop);
+        let acc = p.begin_write(a, MB);
+        p.finish_write(acc, true);
+        assert!(p.is_complete());
+    }
+
+    #[test]
+    fn tail_split_meanwhile_is_not_rescued() {
+        let (mut p, segs) = open_segments(2 * MB, 2);
+        let (seg, _, end) = p.tails(2 * MB)[1];
+        assert_eq!(seg, segs[1].seg);
+        p.split_after(seg, MB / 4).unwrap();
+        assert!(p.rescue(seg, end).is_none());
+    }
+
+    #[test]
+    fn only_an_unstarted_neighbour_moves_to_the_open_response() {
+        let (mut p, segs) = open_segments(2 * MB, 2);
+        let at = segs[1].start;
+        assert!(p.take_unstarted(at + 1, 2 * MB).is_none());
+        let moved = p.take_unstarted(at, 2 * MB).unwrap();
+        assert_eq!((moved.start, moved.end), (at, 2 * MB));
+        assert!(p.remaining(segs[1].seg).is_none());
+        let acc = p.begin_write(moved.seg, 1000);
+        p.finish_write(acc, true);
+        assert!(
+            p.take_unstarted(at, 2 * MB).is_none(),
+            "başlamış iş taşınmaz"
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
         #[test]
@@ -818,5 +1086,53 @@ mod tests {
             let (written, _) = simulate(size, conns, head, speeds, drops);
             prop_assert!(written.iter().all(|&n| n == 1));
         }
+    }
+
+    #[test]
+    fn open_connections_share_the_last_seconds() {
+        // Uzak sunucu: ilk yanıt 0,54 sn (kurulum dahil), gidiş dönüş 0,135 sn.
+        let cfg = PlanConfig {
+            min_steal_eta: 1.62,
+            guard_secs: 0.5,
+            delay_secs: 0.54,
+            steal_min: 256 << 10,
+            ..Default::default()
+        };
+        let mut p = Planner::new(2_000_000, cfg, &[]);
+        let owner = p.initial(1)[0].seg;
+        p.accept(owner, 1_000_000);
+        // 1 MB/sn'de 1 sn iş: yeni bağlantı yetişemez, açık olan yetişir.
+        assert!(p.next(|_| 1e6).is_none());
+        let a = p.next_open(0.135, 0.0, |_| 1e6).expect("bölünmeli");
+        assert!(a.end == 2_000_000 && a.start > 1_500_000);
+        assert!(p.was_cut(owner) && !p.was_cut(owner));
+        // Ezilmiş akışın elindeki son parça: denk bağlantı bölmez, çok hızlısı neredeyse hepsini alır.
+        let mut q = Planner::new(120_000, cfg, &[]);
+        let crushed = q.initial(1)[0].seg;
+        assert!(q.next_open(0.135, 0.0, |_| 40e3).is_none());
+        let a = q.next_open(0.135, 2e6, |_| 40e3).expect("alınmalı");
+        assert!(a.start < 24_000 && a.end == 120_000, "{a:?}");
+        assert!(q.was_cut(crushed));
+        // Küçük dosyada parça alt sınırı çalma sınırından küçüktür; bu, temkinli kip değildir.
+        let small = PlanConfig {
+            min_split: 16 << 10,
+            ..cfg
+        };
+        let mut s = Planner::new(500_000, small, &[]);
+        let slow = s.initial(1)[0].seg;
+        assert!(s.next(|_| 100e3).is_none());
+        // Yolda kayıp varsa taze bağlantı küçük parçayı da böler.
+        s.relieve(100e3);
+        assert!(s.next(|_| 100e3).is_some_and(|a| a.end == 500_000));
+        assert!(s.was_cut(slow));
+        let mut s = Planner::new(500_000, small, &[]);
+        s.initial(1);
+        s.cautious();
+        s.relieve(100e3);
+        assert!(s.next(|_| 100e3).is_none());
+        // Bağlantı sınırlı sunucuda sık kesim yok.
+        p.cautious();
+        assert!(p.next_open(0.135, 9e6, |_| 1e6).is_none());
+        assert!(p.next_open(0.135, 0.0, |_| 1e6).is_none());
     }
 }

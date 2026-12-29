@@ -226,7 +226,7 @@ async function renderSettings(panel) {
   const setting = (key) => (v) => send({ type: "update_settings", patch: { [key]: v } });
   panel.append(
     toggle(t("Dosyaları Akış indirsin", "Let Akış download files"), t("Kapatınca indirmeler tarayıcıda kalır.", "When off, downloads stay in the browser."), !(cfg.paused_browsers || []).includes(status?.browserId), (v) => send({ type: "set_paused", paused: !v })),
-    toggle(watch ? t("Videoların yanında İndir düğmesi", "Download button next to videos") : t("Dosyaları yakala, videolara İndir düğmesi koy", "Catch files and add a Download button to videos"), t("Bütün sitelere erişim izni ister.", "Asks for access to all sites."), sites, permit(everywhere)),
+    toggle(watch ? t("Videoların yanında İndir düğmesi", "Download button next to videos") : t("Dosyaları yakala, videolara İndir düğmesi koy", "Catch files and add a Download button to videos"), t("Bütün sitelere erişim izni ister. İndirmeler de daha erken başlar.", "Asks for access to all sites. Downloads also start sooner."), sites, permit(everywhere)),
     toggle(t("Oturum açtığım sitelerden de indir", "Also download from sites I'm signed in to"), t("Çerezler yalnızca bu bilgisayardaki Akış'a verilir.", "Cookies go only to Akış on this computer."), cookies, (on) => permit(on ? { permissions: ["cookies"], origins: ALL_SITES } : { permissions: ["cookies"] })(on)),
     ...(watch ? [toggle(t("Tarayıcıda açılan PDF ve medyayı da al", "Also take PDFs and media the browser opens"), sites ? null : t("Önce yukarıdaki site izni gerekir.", "Needs the site permission above first."), cfg.capture_inline, setting("capture_inline"))] : []),
   );

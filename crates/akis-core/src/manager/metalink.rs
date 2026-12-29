@@ -484,6 +484,8 @@ impl Manager {
             };
             let secondary: Vec<String> = mf.mirrors.iter().skip(1).map(|m| m.url.clone()).collect();
             let rec = self.add(AddRequest {
+                hold: false,
+                adopt: None,
                 url: primary.url.clone(),
                 dir: dir.clone(),
                 name: Some(mf.name),

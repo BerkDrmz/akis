@@ -4,6 +4,7 @@
 //! Safari, Chrome, Edge, Brave, Arc, Vivaldi, Opera ve Firefox için o sürümün UA'sı kurulur.
 //! Bulunamazsa ya da başka sistemlerde güncel bir Chrome UA'sı kullanılır.
 
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -86,6 +87,17 @@ pub fn fallback() -> String {
 pub fn default_user_agent() -> String {
     static UA: OnceLock<String> = OnceLock::new();
     UA.get_or_init(|| detect().unwrap_or_else(fallback)).clone()
+}
+
+pub(crate) fn prewarm() {
+    #[cfg(target_os = "macos")]
+    {
+        static START: std::sync::Once = std::sync::Once::new();
+        START.call_once(|| {
+            // İş parçacığı açılamazsa ilk istek aynı değeri kendisi bulur.
+            let _ = std::thread::Builder::new().spawn(default_user_agent);
+        });
+    }
 }
 
 #[cfg(target_os = "macos")]

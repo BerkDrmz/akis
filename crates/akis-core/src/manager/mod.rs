@@ -5,6 +5,7 @@
 //! çağrılmalıdır (görev başlatırlar).
 
 mod adding;
+pub mod adopt;
 pub mod api;
 mod archive;
 pub mod aria2;
@@ -29,7 +30,9 @@ mod files;
 pub mod gallery;
 pub mod gallery_run;
 pub mod grabber;
+pub mod hold;
 pub mod hosts;
+pub(crate) mod http3;
 pub mod importers;
 pub mod integrity;
 pub mod mcp;
@@ -42,11 +45,11 @@ mod preview;
 pub mod priority;
 pub mod protocol_cache;
 pub mod protocols;
-pub(crate) mod http3;
-pub(crate) mod sftp;
 mod queues;
 pub mod remote;
 mod remote_cert;
+mod settle;
+pub(crate) mod sftp;
 pub mod stats;
 pub mod streams;
 pub mod sync;
@@ -56,7 +59,6 @@ pub mod torrent;
 pub mod torrent_rss;
 pub mod torrent_stream;
 pub mod torrent_watch;
-mod settle;
 mod transfer;
 mod trash;
 pub mod video;
@@ -104,7 +106,7 @@ pub const NETWORK_KEY: &str = "network";
 pub const RULES_KEY: &str = "site_rules";
 pub const PREFS_KEY: &str = "preferences";
 pub const CATEGORIES_KEY: &str = "categories";
-const SYNC_STAMPS_KEY: &str = "sync_stamps";
+pub(crate) const SYNC_STAMPS_KEY: &str = "sync_stamps";
 
 /// Aynı adres yeniden eklenince ne yapılır (A13).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +143,10 @@ pub struct AddRequest {
     pub note: Option<String>,
     /// Bu ekleme için yinelenen bağlantı kararı; yoksa genel tercih.
     pub on_duplicate: Option<DuplicatePolicy>,
+    /// Hemen iner ama [`Manager::release`] gelmeden yayımlanmaz (bkz. [`hold`]).
+    pub hold: bool,
+    /// Ağdan inmez: tarayıcının bitirdiği bu dosya listeye alınır (bkz. [`adopt`]).
+    pub adopt: Option<adopt::Adopt>,
 }
 
 /// Genel indirme tercihleri.
@@ -149,7 +155,7 @@ pub struct AddRequest {
 pub struct Preferences {
     /// Varsayılan bağlantı sayısı (1–32; kilit açıksa 128).
     pub connections: usize,
-    /// Bağlantı sayısı kendiliğinden ayarlanır: `connections` ile başlanır, hız artıyorsa
+    /// Bağlantı sayısı kendiliğinden ayarlanır: hız artıyorsa
     /// [`download::AUTO_MAX_CONNECTIONS`]'a kadar çıkılır. `connections` 8'den küçükse bilerek
     /// kısılmış sayılır ve artırılmaz.
     pub auto_connections: bool,
@@ -396,6 +402,10 @@ pub struct Manager {
     /// Sürenlerin "durdur ve sakla" bayrağı (C02).
     #[allow(clippy::type_complexity)]
     keeps: Mutex<HashMap<DownloadId, (Arc<AtomicBool>, Arc<Mutex<download::RunReport>>)>>,
+    /// Tarayıcının onayını bekleyen indirmeler.
+    held: Mutex<HashMap<DownloadId, Arc<hold::Hold>>>,
+    /// Tarayıcının bitirdiği, listeye alınacak dosyalar.
+    adopts: Mutex<HashMap<DownloadId, adopt::Adopt>>,
     /// Sürenlerin son segment / bağlantı görünümü (C01 ilerleme penceresi).
     live: Mutex<HashMap<DownloadId, download::LiveDetail>>,
     /// Gizli pencereden gelen indirmelerin yalnızca bellekte tutulan çerez başlıkları (B16).
@@ -449,6 +459,15 @@ pub struct Manager {
     probe_turn: Arc<std::sync::atomic::AtomicU64>,
 }
 
+/// Diski bekleyen kısa iş. Çok iş parçacıklı çalışma zamanında bu iş parçacığının sırasındaki
+/// görevler (az önce başlatılan indirme) beklemesin diye başka iş parçacığına geçer.
+fn off_worker<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
 impl Manager {
     /// Veritabanının sahibi olunabildiyse yarım kalmış "running" kayıtları duraklatılmışa çevirir.
     /// Aynı veritabanını kullanan başka bir Akış süreci (uygulama veya CLI) çalışıyorsa onun
@@ -499,6 +518,11 @@ impl Manager {
             .filter(|r| r.validate().is_ok())
             .collect();
         let prefs: Preferences = store.setting(PREFS_KEY)?.unwrap_or_default();
+        // Tarayıcı bilgisini okumak macOS'ta birkaç süreç açar. İlk
+        // indirmeyi bekletmeden yerel önbelleği hazırlayalım.
+        if prefs.user_agent == UaMode::Browser {
+            crate::browser::prewarm();
+        }
         let cats = store
             .setting::<Vec<Category>>(CATEGORIES_KEY)?
             .and_then(|l| categories::normalize(l).ok())
@@ -520,6 +544,8 @@ impl Manager {
             default_dir: RwLock::new(default_dir),
             active: Mutex::default(),
             keeps: Mutex::default(),
+            held: Mutex::default(),
+            adopts: Mutex::default(),
             live: Mutex::default(),
             private_headers: Mutex::default(),
             zip_cancel: AtomicBool::new(false),
@@ -552,9 +578,17 @@ impl Manager {
             probe_turn: Arc::default(),
         });
         if owns {
+            me.drop_unapproved();
             me.purge_deleted(i64::MAX);
         }
         Ok(me)
+    }
+
+    /// İndirilmesi beklenen adresin sunucusuna boş bağlantı hazırlar ([`Network::warm`]).
+    pub fn warm(&self, url: &str) {
+        if let Ok(url) = reqwest::Url::parse(url) {
+            self.network().warm(&url);
+        }
     }
 
     pub fn network(&self) -> Network {
@@ -903,6 +937,23 @@ impl Manager {
         }
         settings.validate()?;
         let prefs = self.preferences();
+        // Onay kapısı yalnız düz HTTP(S) indirmesindedir. "Değiştir" eski dosyayı onaydan önce
+        // çöpe atardı.
+        if req.hold
+            && (req.queue
+                || !url.starts_with("http")
+                || settings.video.is_some()
+                || settings.gallery.is_some()
+                || req.on_duplicate.unwrap_or(prefs.duplicates) == DuplicatePolicy::Replace)
+        {
+            return Err(ManagerError::Busy);
+        }
+        if let Some(a) = &req.adopt {
+            if req.hold || req.queue || !url.starts_with("http") || settings.video.is_some() {
+                return Err(ManagerError::Busy);
+            }
+            adopt::check(a).map_err(|_| ManagerError::Busy)?;
+        }
         let mut name = req.name.as_deref().and_then(crate::name::sanitize);
 
         let existing = self.store.find_by_url(&url)?;
@@ -973,7 +1024,25 @@ impl Manager {
         } else {
             Vec::new()
         };
-        let rec = self.store.insert(
+        if !req.queue
+            && req.adopt.is_none()
+            && !settings.private
+            && settings.video.is_none()
+            && settings.gallery.is_none()
+            && settings.mirrors.is_empty()
+            && let Some(target) = parsed.as_ref()
+        {
+            self.network().prepare_download(target);
+        }
+        // Hemen başlayacak indirme kaydın diske inmesini beklemez; yanıt aşağıda `confirm` ile
+        // yine kayıt kalıcı olunca döner.
+        let insert = if req.queue {
+            Store::insert
+        } else {
+            Store::insert_soon
+        };
+        let rec = insert(
+            &self.store,
             &NewDownload {
                 url,
                 dir,
@@ -1007,7 +1076,22 @@ impl Manager {
             record: rec.clone(),
         });
         if !req.queue {
+            if req.hold
+                && let Err(e) = self.hold(rec.id)
+            {
+                let _ = self.store.confirm();
+                return Err(e.into());
+            }
+            if let Some(a) = req.adopt {
+                self.adopts.lock().unwrap().insert(rec.id, a);
+            }
             self.launch(rec.clone());
+            if let Err(e) = off_worker(|| self.store.confirm()) {
+                if let Some(cancel) = self.active.lock().unwrap().get(&rec.id) {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                return Err(e.into());
+            }
         } else if let Some(q) = queue_id {
             self.pump(q);
         }
@@ -1160,6 +1244,14 @@ impl Manager {
         report.is_none_or(|r| !r.lock().unwrap().unconfirmed)
     }
 
+    /// Süren indirmede şu ana kadar gelen bayt ve dosyanın boyu; kayıttaki değer saniyede bir
+    /// yenilenir. İlk yanıt gelmediyse ya da indirme sürmüyorsa `None`.
+    pub fn live_bytes(&self, id: DownloadId) -> Option<(u64, Option<u64>)> {
+        let report = self.keeps.lock().unwrap().get(&id).map(|k| k.1.clone())?;
+        let live = report.lock().unwrap().live.clone();
+        live.map(|(n, size)| (n.load(Ordering::Relaxed), size))
+    }
+
     pub fn pause(&self, id: DownloadId) -> bool {
         match self.active.lock().unwrap().get(&id) {
             Some(c) => {
@@ -1190,6 +1282,7 @@ impl Manager {
         }
     }
 
+    #[cfg(not(fjall))]
     pub(super) fn save_sync_stamp(&self, id: DownloadId, stamp: download::SyncStamp) {
         let mut map: HashMap<DownloadId, download::SyncStamp> = self
             .store
@@ -1247,6 +1340,7 @@ impl Manager {
         }
         opts.name = rec.name.clone();
         opts.expected_sha256 = rec.expected_sha256.clone();
+        opts.hold = self.held.lock().unwrap().get(&rec.id).cloned();
         opts
     }
 
@@ -1316,32 +1410,56 @@ impl Manager {
         // IP'yi engelleyen ya da fazla bağlantıyı yavaşlatan sunucular var. Fazla bağlantı
         // toplam hızı düşürürse geri çekilip sınır öğrenilir; öğrenildiyse o sayıyla doğrudan
         // açılır.
-        opts.ramp = profile.as_ref().and_then(|p| p.max_connections).is_none();
+        let limit = profile.as_ref().and_then(|p| p.max_connections);
+        opts.ramp = limit.is_none();
         let proven = profile.as_ref().and_then(|p| p.proven_connections);
         let auto = prefs.auto_connections
             && eff.connections.is_none()
-            && opts.ramp
             && prefs.connections >= download::DEFAULT_CONNECTIONS;
         let best = profile.as_ref().and_then(|p| p.best_connections);
-        opts.auto_max = auto.then_some(download::AUTO_MAX_CONNECTIONS);
+        opts.best_connections = best;
+        // Öğrenilen sınır bir tavan. HTTP/2'de daha azıyla başlayıp en fazla
+        // bu sayıya kadar denemek mümkün. Elle seçileni motor değiştirmez.
+        opts.auto_max = auto.then_some(
+            limit
+                .unwrap_or(download::AUTO_MAX_CONNECTIONS)
+                .min(download::AUTO_MAX_CONNECTIONS),
+        );
         opts.connections = match eff.connections {
             Some(n) => n,
             // Bu sunucuda en iyi sayı daha önce bulunduysa onunla başlanır.
-            None if auto => best
+            None if auto && limit.is_none() => best
                 .unwrap_or(0)
                 .min(download::AUTO_MAX_CONNECTIONS)
                 .max(prefs.connections),
             // Kullanıcı sayı vermediyse sunucunun öğrenilen sınırı da gözetilir (C06).
-            None => profile
-                .and_then(|p| p.max_connections)
-                .map_or(prefs.connections, |l| prefs.connections.min(l.max(1))),
+            None => limit.map_or(prefs.connections, |l| prefs.connections.min(l.max(1))),
         };
         // Sunucu bu sayıyı daha önce sınır görmeden kaldırdıysa kademe basamaksız çıkar. İlk kez
         // görülen sunucuda 4 → 8 → 16 basamakları korunur: aradaki bir sınırda IP engeli olmasın.
         opts.ramp_jump = proven.is_some_and(|n| n >= opts.connections);
+        // Küçük dosyayı paylaşan bağlantı sayısı da öğrenilerek artar: sunucunun sorunsuz
+        // kaldırdığının iki katı (4, 8 …), öğrenilmiş sınırın ve kullanıcının sayısının altında.
+        opts.fan = proven
+            .map_or(download::FAN_UNKNOWN, |n| {
+                (n * 2).next_power_of_two().max(download::FAN_UNKNOWN)
+            })
+            .min(limit.unwrap_or(usize::MAX))
+            .min(opts.connections);
         // Sunucu aynı portta `h3` bildirdiyse önce HTTP/3 denenir (#1).
         opts.http3 = self.http3_for(&url);
         opts
+    }
+
+    /// Aynı sunucudan süren ya da sırada bekleyen başka indirme var mı.
+    fn others_on(&self, id: DownloadId, host: &str) -> bool {
+        self.store.active(200).is_ok_and(|(all, _)| {
+            all.iter().any(|r| {
+                r.id != id
+                    && url::Url::parse(&r.url)
+                        .is_ok_and(|u| u.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host)))
+            })
+        })
     }
 
     fn launch(self: &Arc<Self>, rec: Record) {
@@ -1349,12 +1467,9 @@ impl Manager {
         let cancel = Arc::new(AtomicBool::new(false));
         self.active.lock().unwrap().insert(id, cancel.clone());
         let mut opts = self.options(&rec);
-        let init_bps = throttle::effective_limit_bps(
-            &self.throttle_config(),
-            id,
-            rec.queue_id,
-            throttle::current_local_hour(),
-        );
+        opts.record_device = self.store.device();
+        let cfg = self.throttle_config();
+        let init_bps = throttle::effective_limit_bps(&cfg, id, rec.queue_id, cfg.window_hour());
         let bucket = Arc::new(throttle::TokenBucket::with_quota(
             init_bps,
             self.quota_meter.clone(),
@@ -1373,19 +1488,23 @@ impl Manager {
             .ok()
             .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
         let had_progress = rec.downloaded > 0;
+        opts.series = host.as_deref().is_some_and(|h| self.others_on(id, h));
 
         let (tx, mut rx) = watch::channel(Progress::default());
         let me = self.clone();
+        // Dosya zaten diskte: site molası, kota ve proxy onu ilgilendirmez.
+        let adopting = self.adopts.lock().unwrap().remove(&id);
+        let local = adopting.is_some();
         tokio::spawn(async move {
             // Site istekleri geri çeviriyorsa sırası gelene kadar dinlenir (§4.2); veri kotası
             // doluysa pencere kayana kadar bekler (C12).
             let rested = match &host {
-                Some(h) => me.rest_site(id, h, &cancel).await,
-                None => true,
+                Some(h) if !local => me.rest_site(id, h, &cancel).await,
+                _ => true,
             };
             // Seçili uzak PAC henüz yüklenmediyse önce o yüklenir. Yüklenemezse bağlantı kapalı
             // kalır: indirme sunucuya hiç gitmeden, nedeniyle birlikte hata verir (D01).
-            if let Err(e) = me.ensure_pac_loaded().await {
+            if !local && let Err(e) = me.ensure_pac_loaded().await {
                 let _ = me.store.set_failure(
                     id,
                     Status::Failed,
@@ -1403,7 +1522,7 @@ impl Manager {
                 me.emit_record(id);
                 return;
             }
-            if !rested || !me.wait_quota(id, &cancel).await {
+            if !rested || (!local && !me.wait_quota(id, &cancel).await) {
                 let requeue = me.requeue.lock().unwrap().remove(&id);
                 let status = if requeue {
                     Status::Queued
@@ -1440,7 +1559,9 @@ impl Manager {
                             name: p.name.clone(),
                             detail: p.detail.clone(),
                         });
-                        if saved.elapsed() >= SAVE_EVERY {
+                        if saved.elapsed() >= SAVE_EVERY
+                            && !(cfg!(fjall) && p.connections == 0 && p.total == Some(p.downloaded))
+                        {
                             // Süren aktarım kota defterine saniyede bir yazılır (C12).
                             me.flush_quota();
                             let _ = me.store.update_progress(
@@ -1458,6 +1579,16 @@ impl Manager {
             };
             let report = opts.report.clone();
             let result = match (&rec.settings.video, &rec.settings.gallery) {
+                _ if local => {
+                    let dir = rec.dir.clone();
+                    drop(tx);
+                    tokio::task::spawn_blocking(move || match adopting {
+                        Some(a) => adopt::take(&a, &dir),
+                        None => Err(DownloadError::Paused),
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(std::io::Error::other(e).into()))
+                }
                 (_, Some(spec)) => {
                     let limiter = opts.limiter.clone();
                     me.run_gallery_record(&rec, spec, limiter, tx, cancel).await
@@ -1472,56 +1603,87 @@ impl Manager {
             let mut progressed = had_progress;
             if let Ok(Some(p)) = fwd.await {
                 progressed |= p.downloaded > 0;
-                let _ = me
-                    .store
-                    .update_progress(id, p.downloaded, p.total, p.name.as_deref());
+                // Başarıda boyut, ad ve indirilen baytlar bitiş kaydında zaten var.
+                if !cfg!(fjall) || result.is_err() {
+                    let _ = me
+                        .store
+                        .update_progress(id, p.downloaded, p.total, p.name.as_deref());
+                }
             }
             let report = report.lock().unwrap().clone();
-            if let Some(h) = &host {
-                me.learn(h, &report, &result);
-            }
+            let learned = host
+                .as_deref()
+                .filter(|_| !local)
+                .map(|h| me.learn(h, &report, &result));
+            #[cfg(not(fjall))]
+            drop(learned);
             me.log_report(id, &report);
             let requeue = me.requeue.lock().unwrap().remove(&id);
             // Sınırlayıcıdan geçmeyen aktarım (FTP) kotaya bitince sayılır.
+            #[cfg(not(fjall))]
             if let Ok(o) = &result
                 && bucket.quota_counted() == 0
+                && !local
             {
                 let _ = me.record_quota_bytes(o.size.saturating_sub(rec.downloaded));
             }
-            me.flush_quota();
+            if !cfg!(fjall) || result.is_err() {
+                me.flush_quota();
+            }
             let quota_paused =
                 !requeue && bucket.quota_hit() && matches!(result, Err(DownloadError::Paused));
             let _ = match &result {
                 Ok(o) => {
                     settle::mark(&me.store, id, &o.path);
-                    let r = me.store.finish(id, &o.path, o.size, &o.sha256, &o.checks);
-                    me.save_sync_stamp(
-                        id,
-                        download::SyncStamp {
-                            etag: o.etag.clone(),
-                            last_modified: o.last_modified.clone(),
-                            size: Some(o.size),
-                        },
-                    );
-                    me.reclassify(id, &o.path);
-                    // Kaynak + Referer üstverisi (#9): gizli indirmelerde (B16) diske Referer yazılmaz.
-                    if me.preferences().mark_origin && !rec.settings.private {
-                        let referer = rec
-                            .settings
-                            .headers
-                            .iter()
-                            .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
-                            .map(|(_, v)| v.as_str());
-                        if referer.is_some() {
-                            let _ = ecosystem::apply_origin_with_referrer(
-                                &o.path,
-                                Some(&rec.url),
-                                referer,
-                            );
+                    let stamp = download::SyncStamp {
+                        etag: o.etag.clone(),
+                        last_modified: o.last_modified.clone(),
+                        size: Some(o.size),
+                    };
+                    #[cfg(fjall)]
+                    let r = {
+                        let (host, protocol) = learned.map(|(h, p)| (Some(h), p)).unwrap_or_default();
+                        let uncounted = if bucket.quota_counted() == 0 && !local {
+                            o.size.saturating_sub(rec.downloaded)
+                        } else {
+                            0
+                        };
+                        let metadata = crate::state::FinishMetadata {
+                            stamp,
+                            host,
+                            protocol,
+                            ledger: None,
+                            category: me.final_category(&o.path),
+                        };
+                        me.finish_with_quota(id, o, uncounted, metadata)
+                    };
+                    #[cfg(not(fjall))]
+                    let r = {
+                        let r = me.store.finish(id, &o.path, o.size, &o.sha256, &o.checks);
+                        me.save_sync_stamp(id, stamp);
+                        me.reclassify(id, &o.path);
+                        r
+                    };
+                    if r.is_ok() {
+                        // Kaynak + Referer üstverisi (#9): gizli indirmelerde (B16) diske Referer yazılmaz.
+                        if me.preferences().mark_origin && !rec.settings.private {
+                            let referer = rec
+                                .settings
+                                .headers
+                                .iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case("referer"))
+                                .map(|(_, v)| v.as_str());
+                            if referer.is_some() {
+                                let _ = ecosystem::apply_origin_with_referrer(
+                                    &o.path,
+                                    Some(&rec.url),
+                                    referer,
+                                );
+                            }
                         }
+                        me.after_finish(id);
+                        settle::settle(&me.store, id, &o.path);
                     }
-                    me.after_finish(id);
-                    settle::settle(&me.store, id, &o.path);
                     r
                 }
                 Err(DownloadError::Paused) if requeue => {
@@ -1591,8 +1753,14 @@ impl Manager {
         });
     }
 
+    fn final_category(&self, path: &std::path::Path) -> Option<String> {
+        let name = path.file_name().map(|n| n.to_string_lossy());
+        categories::classify(&self.categories(), name.as_deref(), None).map(|c| c.id.clone())
+    }
+
     /// Ad ilk yanıtta belli olduysa ve kategori Genel kaldıysa yeniden sınıflandırır
     /// (dosya taşınmaz).
+    #[cfg(not(fjall))]
     fn reclassify(&self, id: DownloadId, path: &std::path::Path) {
         let Ok(rec) = self.store.get(id) else { return };
         if rec
@@ -1602,12 +1770,10 @@ impl Manager {
         {
             return;
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-        let cats = self.categories();
-        if let Some(c) = categories::classify(&cats, name.as_deref(), None)
-            && rec.category.as_deref() != Some(c.id.as_str())
+        if let Some(c) = self.final_category(path)
+            && rec.category.as_deref() != Some(c.as_str())
         {
-            let _ = self.store.set_category(id, Some(&c.id));
+            let _ = self.store.set_category(id, Some(&c));
         }
     }
 
@@ -1641,7 +1807,14 @@ impl Manager {
     }
 
     /// Sunucu profilini günceller: bağlantı sınırı, ilk yanıt süresi, protokol, geri çekilme.
-    fn learn(&self, host: &str, r: &RunReport, result: &Result<download::Outcome, DownloadError>) {
+    fn learn(
+        &self,
+        host: &str,
+        r: &RunReport,
+        result: &Result<download::Outcome, DownloadError>,
+    ) -> (HostProfile, Option<protocol_cache::HostProtocolProfile>) {
+        let group = cfg!(fjall) && result.is_ok();
+        let mut protocol = None;
         let mut p = self
             .store
             .host(host)
@@ -1665,7 +1838,11 @@ impl Manager {
             if r.h3_failed {
                 let _ = self.record_h3_failure(host);
             }
-            let _ = self.record_host_protocol(host, negotiated, r.alt_svc.as_deref());
+            if group {
+                protocol = Some(self.negotiated_profile(host, negotiated, r.alt_svc.as_deref()));
+            } else {
+                let _ = self.record_host_protocol(host, negotiated, r.alt_svc.as_deref());
+            }
         }
         p.ranges = r.ranges.or(p.ranges);
         if let Some(l) = r.limit {
@@ -1694,7 +1871,10 @@ impl Manager {
             p.backoff_until = None;
             p.backoff_level = 0;
         }
-        let _ = self.store.put_host(&p);
+        if !group {
+            let _ = self.store.put_host(&p);
+        }
+        (p, protocol)
     }
 
     fn log_report(&self, id: DownloadId, r: &RunReport) {

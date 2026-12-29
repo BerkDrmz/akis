@@ -71,16 +71,22 @@ async fn limited_mid_download(conns: usize) -> (f64, Vec<f64>) {
     let a = got.load(Ordering::Relaxed);
     tokio::time::sleep(Duration::from_secs(6)).await;
     let b = got.load(Ordering::Relaxed);
+    // Duraklatma sırasında bağlantı tablosu boşalabilir. Hız örnekleri
+    // de bayt sayacıyla aynı, etkin aktarım aralığından alınmalı.
+    let t1 = Instant::now();
     let _ = m.pause(rec.id);
     tokio::time::sleep(Duration::from_millis(300)).await;
     let samples = shown
         .lock()
         .unwrap()
         .iter()
-        .filter(|x| x.0 >= t0)
+        .filter(|x| x.0 >= t0 && x.0 < t1)
         .flat_map(|x| [x.1, x.2])
         .collect();
-    (b.saturating_sub(a) as f64 / 6.0, samples)
+    (
+        b.saturating_sub(a) as f64 / (t1 - t0).as_secs_f64(),
+        samples,
+    )
 }
 
 fn check(conns: usize, (rate, shown): (f64, Vec<f64>)) {

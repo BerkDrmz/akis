@@ -375,6 +375,8 @@ fn call_tool(mgr: &Arc<Manager>, name: &str, args: &Value) -> Result<Value, Stri
             }
             let rec = mgr
                 .add(AddRequest {
+                    hold: false,
+                    adopt: None,
                     url,
                     dir: args.get("dir").and_then(|v| v.as_str()).map(PathBuf::from),
                     name: args.get("name").and_then(|v| v.as_str()).map(String::from),

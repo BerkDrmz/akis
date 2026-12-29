@@ -8,7 +8,7 @@ use url::Url;
 
 use super::{Manager, ManagerError, now_ms};
 
-const HOST_PROTOCOLS_KEY: &str = "host_protocols";
+pub(crate) const HOST_PROTOCOLS_KEY: &str = "host_protocols";
 /// HTTP/3 hatasından sonra bu süre HTTP/2'de kalınır; sonra yeniden denenir (geçici UDP
 /// engeli sunucuyu kalıcı olarak HTTP/3'ten düşürmesin).
 const H3_RETRY_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
@@ -155,8 +155,21 @@ impl Manager {
         negotiated: HttpProtocol,
         alt_svc_header: Option<&str>,
     ) -> Result<HostProtocolProfile, ManagerError> {
-        let key = host.trim().to_ascii_lowercase();
+        let prof = self.negotiated_profile(host, negotiated, alt_svc_header);
         let mut map = self.host_protocols();
+        map.insert(prof.host.clone(), prof.clone());
+        self.store.set_setting(HOST_PROTOCOLS_KEY, &map)?;
+        Ok(prof)
+    }
+
+    pub(super) fn negotiated_profile(
+        &self,
+        host: &str,
+        negotiated: HttpProtocol,
+        alt_svc_header: Option<&str>,
+    ) -> HostProtocolProfile {
+        let key = host.trim().to_ascii_lowercase();
+        let map = self.host_protocols();
         let prev = map.get(&key);
         let mut failures = prev.map(|p| p.h3_failures).unwrap_or(0);
         let mut failed_at = prev.and_then(|p| p.h3_failed_at);
@@ -187,9 +200,7 @@ impl Manager {
             updated_at: now,
             h3_failed_at: failed_at,
         };
-        map.insert(key, prof.clone());
-        self.store.set_setting(HOST_PROTOCOLS_KEY, &map)?;
-        Ok(prof)
+        prof
     }
 
     /// HTTP/3 (QUIC) bağlantısı başarısız olduğunda sunucuyu zarifçe HTTP/2'ye düşürür.

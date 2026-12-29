@@ -26,6 +26,17 @@ impl Drop for Claim {
 }
 
 impl PartFile {
+    /// Şimdiye dek yazılan veri, bundan sonra yazılacak devam kaydından önce diske iner:
+    /// elektrik kesilirse kayıt, diskte olmayan bir aralığı tamam saymasın.
+    pub(crate) fn order_writes(&self) -> io::Result<()> {
+        order(&self.file)
+    }
+
+    /// Arkada yazdırma için ayrı tanıtıcı: uzun sürse de geçici adı ([`Self::claim`]) tutmaz.
+    pub(crate) fn handle(&self) -> io::Result<File> {
+        self.file.try_clone()
+    }
+
     /// Hedef klasörde `<ad>.akis.part` dosyasını bu indirme için alır (yoksa oluşturur). Aynı
     /// klasörde aynı adı süren başka bir indirme kullanıyorsa `None`: iki indirme tek geçici
     /// dosyaya yazıp birbirini bozmasın. Bu süreç içinde her yerde, Unix'te başka süreçlere
@@ -76,34 +87,44 @@ impl PartFile {
         write_all_at(&self.file, buf, offset)
     }
 
-    /// Veriyi, dosyanın yayımlanmasından önce diske gönderir. macOS'ta `F_BARRIERFSYNC`: elektrik
-    /// kesilse bile adı değişmiş ama içi eksik dosya kalmaz; `F_FULLFSYNC` gibi diskin bütün
-    /// önbelleğinin boşalması beklenmez. Desteklemeyen diskte tam yazdırma.
+    /// Publish only after the data has reached the filesystem's full sync boundary.
     pub fn sync(&self) -> io::Result<()> {
-        #[cfg(target_os = "macos")]
-        {
-            use std::os::fd::AsRawFd;
-            // SAFETY: açık dosya tanıtıcısı; çağrı bellek almaz.
-            if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_BARRIERFSYNC) } != -1 {
-                return Ok(());
-            }
-        }
         #[cfg(windows)]
         set_sparse(&self.file, false);
-        self.file.sync_data()
+        self.file.sync_all()
     }
 
-    /// İndirme bitti, dosya yayımlanacak. Windows'ta yazdırma beklenmez: yöneticinin işi
-    /// (`manager/settle.rs`); burada yalnızca seyrek işareti kalkar, kullanıcı sıradan bir
-    /// dosya görür. Öbür sistemlerde [`Self::sync`].
+    /// İndirme bitti, dosya yayımlanacak: içeriği diske inmeden asıl adını almaz. Yoksa elektrik
+    /// kesilince adı doğru, içi bozuk dosya kalır (NTFS'te görüldü). Aktarım sürerken arkadan
+    /// yazdırıldığı için (`download::Checkpoint`) burada bekleyen veri azdır.
     pub fn finish(&self) -> io::Result<()> {
-        #[cfg(windows)]
-        {
-            set_sparse(&self.file, false);
-            Ok(())
-        }
-        #[cfg(not(windows))]
         self.sync()
+    }
+
+    /// HTTP küçük dosyaları aynı dizinde yeniden adlandırır. Sıralama
+    /// engeli tek başına kalıcılık sağlamaz: PublishSync son tam yazmayı tutar.
+    pub(crate) fn prepare_publish(&self, _size: u64) -> io::Result<PublishSync> {
+        #[cfg(target_os = "macos")]
+        if _size <= 16 << 20
+            && local_apfs(&self.file)
+            && let Some(parent) = self.path.parent()
+        {
+            let directory = File::open(parent)?;
+            use std::os::unix::fs::MetadataExt;
+            if directory.metadata()?.dev() == self.file.metadata()?.dev() {
+                match drive_sync(&self.file, libc::F_BARRIERFSYNC) {
+                    Ok(()) => return Ok(PublishSync::Ordered(directory)),
+                    Err(e)
+                        if matches!(
+                            e.raw_os_error(),
+                            Some(libc::ENOTSUP | libc::EINVAL | libc::ENOTTY | libc::EOPNOTSUPP)
+                        ) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        self.finish()?;
+        Ok(PublishSync::Standard)
     }
 
     pub fn set_len(&self, len: u64) -> io::Result<()> {
@@ -313,14 +334,87 @@ pub struct Finish<'a> {
     pub time: Option<std::time::SystemTime>,
 }
 
+/// `file`'a yazılanlar, bundan sonra yazılacaklardan önce diske iner. macOS'ta diskin önbelleği
+/// boşaltılmaz, yalnız sıra korunur (ucuzdur); diğer sistemlerde yazdırmanın bitmesi beklenir.
+pub(crate) fn order(file: &File) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        if drive_sync(file, libc::F_BARRIERFSYNC).is_err() {
+            // exFAT gibi bariyersiz dosya sistemleri; gerçek disk hatası burada da görünür.
+            use std::os::fd::AsRawFd;
+            // SAFETY: tanıtıcı `file` yaşadıkça açıktır.
+            if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    file.sync_data()
+}
+
 /// Yayımlanmış dosyanın bellekte bekleyen kısmını diske yazdırır.
 pub fn flush(path: &Path) -> io::Result<()> {
     OpenOptions::new().write(true).open(path)?.sync_data()
 }
 
+#[cfg(target_os = "macos")]
+fn local_apfs(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: fstatfs başarılı olduğunda yapıyı doldurur, fd bu çağrı boyunca açık.
+    let info = unsafe {
+        if libc::fstatfs(file.as_raw_fd(), info.as_mut_ptr()) != 0 {
+            return false;
+        }
+        info.assume_init()
+    };
+    info.f_flags & libc::MNT_LOCAL as u32 != 0
+        && info
+            .f_fstypename
+            .map(|byte| byte as u8)
+            .starts_with(b"apfs\0")
+}
+
+#[cfg(target_os = "macos")]
+fn drive_sync(file: &File, command: libc::c_int) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: F_BARRIERFSYNC ve F_FULLFSYNC üçüncü argümanı kullanmaz.
+        if unsafe { libc::fcntl(file.as_raw_fd(), command, 0) } == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+#[must_use]
+pub(crate) enum PublishSync {
+    Standard,
+    #[cfg(target_os = "macos")]
+    Ordered(File),
+}
+
 /// Geçici dosyayı hedefe atomik taşır; aynı ad varsa numaralı ad seçer. Son yolu döndürür.
 /// Tarih ve işaret yazılamazsa indirme bozulmaz.
 pub fn publish(part: &Path, dir: &Path, name: &str, finish: &Finish) -> io::Result<PathBuf> {
+    publish_synced(part, dir, name, finish, PublishSync::Standard, None)
+}
+
+/// `record_device`: çağıran, dosya bitti denmeden önce bu aygıtta tam eşitleme yapacak
+/// (`Store::device`). Dosya da oradaysa klasör yalnız sıraya konur; o eşitleme ikisini birden
+/// kalıcı yapar.
+pub(crate) fn publish_synced(
+    part: &Path,
+    dir: &Path,
+    name: &str,
+    finish: &Finish,
+    sync: PublishSync,
+    record_device: Option<u64>,
+) -> io::Result<PathBuf> {
     let target = free_name(dir, name);
     fs::rename(part, &target)?;
     if let Some(t) = finish.time {
@@ -331,7 +425,47 @@ pub fn publish(part: &Path, dir: &Path, name: &str, finish: &Finish) -> io::Resu
     {
         mark_origin(&target, origin_url(url).as_deref());
     }
+    match sync {
+        PublishSync::Standard => {
+            #[cfg(unix)]
+            {
+                let directory = File::open(dir)?;
+                if !sealed_later(&directory, record_device) {
+                    directory.sync_all()?;
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = record_device;
+        }
+        // Önceki bariyer verinin addan önce kalıcılaşmasını sağlar. Dizin
+        // ve cihaz önbelleği tamamlanmadan başarı döndürme (fcntl(2)).
+        #[cfg(target_os = "macos")]
+        PublishSync::Ordered(directory) => {
+            if !sealed_later(&directory, record_device) {
+                drive_sync(&directory, libc::F_FULLFSYNC)?;
+            }
+        }
+    }
     Ok(target)
+}
+
+/// Klasörü, ardından gelecek tam eşitlemenin önüne sıralar. Olmuyorsa `false`: tam eşitleme
+/// burada yapılır.
+#[cfg(unix)]
+fn sealed_later(directory: &File, record_device: Option<u64>) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        record_device.is_some()
+            && directory.metadata().ok().map(|m| m.dev()) == record_device
+            && local_apfs(directory)
+            && drive_sync(directory, libc::F_BARRIERFSYNC).is_ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (directory, record_device);
+        false
+    }
 }
 
 /// İşarete yazılacak adres: kullanıcı adı / parola ve `#…` atılır. Ayrıştırılamazsa adres
@@ -539,6 +673,62 @@ pub fn mark_origin(_path: &Path, _source_url: Option<&str>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn small_publish_orders_data_and_preserves_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        fs::write(path.join("sample"), b"old").unwrap();
+        let part = PartFile::claim(path, "sample").unwrap().unwrap();
+        part.write_at(b"new", 0).unwrap();
+        let sync = part.prepare_publish(3).unwrap();
+        if local_apfs(&part.file) {
+            assert!(matches!(sync, PublishSync::Ordered(_)));
+        }
+        let opts = Finish {
+            origin: None,
+            time: None,
+        };
+        let result = publish_synced(part.path(), path, "sample", &opts, sync, None).unwrap();
+        assert_eq!(fs::read(path.join("sample")).unwrap(), b"old");
+        assert_eq!(fs::read(result).unwrap(), b"new");
+        assert!(!part.path().exists());
+        assert!(matches!(
+            part.prepare_publish((16 << 20) + 1).unwrap(),
+            PublishSync::Standard
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_final_sync_never_reports_publish_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = PartFile::claim(dir.path(), "sync").unwrap().unwrap();
+        part.write_at(b"content", 0).unwrap();
+        let sync = PublishSync::Ordered(File::open("/dev/null").unwrap());
+        let opts = Finish {
+            origin: None,
+            time: None,
+        };
+        assert!(publish_synced(part.path(), dir.path(), "sync", &opts, sync, None).is_err());
+    }
+
+    /// Klasör ancak kaydın aygıtındaysa sonraki tam eşitlemeye bırakılır.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn directory_sync_is_left_to_the_record_only_on_its_device() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let f = File::open(dir.path()).unwrap();
+        let dev = f.metadata().unwrap().dev();
+        assert_eq!(sealed_later(&f, Some(dev)), local_apfs(&f));
+        assert!(!sealed_later(&f, Some(dev + 1)));
+        assert!(!sealed_later(&f, None));
+        let null = File::open("/dev/null").unwrap();
+        let null_dev = null.metadata().unwrap().dev();
+        assert!(!sealed_later(&null, Some(null_dev)));
+    }
 
     #[test]
     fn binary_plist_has_header_and_trailer() {

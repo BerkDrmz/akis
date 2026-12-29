@@ -1423,6 +1423,8 @@ async fn handle_remote_conn(
             return Ok(());
         }
         let req = AddRequest {
+            hold: false,
+            adopt: None,
             url: url.trim().to_string(),
             dir: val.get("dir").and_then(|v| v.as_str()).map(PathBuf::from),
             name: val.get("name").and_then(|v| v.as_str()).map(String::from),

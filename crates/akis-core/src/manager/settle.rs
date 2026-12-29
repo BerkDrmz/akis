@@ -1,8 +1,7 @@
-//! Windows'ta biten dosyanın diske yazılmasını beklememek, güvencesini yitirmeden.
+//! Biten dosyanın ve kaydının elektrik kesintisine karşı son güvencesi (Windows).
 //!
-//! Windows yazılanı bellekte tutar; bitişte tam yazdırma 200 MB'ta yavaş diskte ~3 sn sürer.
-//! Dosya hemen yayımlanır, yazdırma arkadan sürer. O birkaç saniyede elektrik giderse adı doğru
-//! ama içi eksik dosya kalabilir. Bunun için yazdırma bitene kadar kayıtta bir işaret durur:
+//! Dosya, içeriği diske inmeden yayımlanmaz (`PartFile::finish`). "Bitti" kaydı ise veritabanının
+//! günlüğünde bekleyebilir: arkadan hemen kalıcılaştırılır. O ana dek kayıtta bir işaret durur;
 //! sonraki açılışta işaret varsa ve bilgisayar o arada yeniden başladıysa dosya, indirirken
 //! alınan SHA-256 özetiyle denetlenir. Tutmayan "doğrulanamadı" olur; dosya silinmez.
 //!
@@ -73,6 +72,10 @@ pub(super) fn settle(store: &Arc<Store>, id: DownloadId, path: &Path) {
         if storage::flush(&path).is_ok() {
             let _ = store.remove_setting(&format!("{KEY}{id}"));
         }
+        #[cfg(fjall)]
+        let _ = store.confirm();
+        #[cfg(not(fjall))]
+        store.settle();
     });
 }
 

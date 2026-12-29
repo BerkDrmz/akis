@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use crate::checksum;
 use crate::explain::Code;
 use crate::name;
-use crate::net::Network;
+use crate::net::{Finished, IdlePolicy, Network, Spare};
 use crate::planner::{Assignment, PlanConfig, Planner, SegId};
 use crate::storage::{self, PartFile};
 
@@ -39,15 +39,37 @@ const CANCEL_POLL: Duration = Duration::from_millis(50);
 const STREAM_POLL: Duration = Duration::from_millis(100);
 /// Hız ölçümü için en kısa süre.
 const RATE_WINDOW: Duration = Duration::from_millis(250);
+/// Kuyruk en az bu kadar susunca ikinci kez istenir.
+const HEDGE_QUIET: Duration = Duration::from_millis(200);
+/// Payını bitirmiş bağlantının susan kuyruk için bakma aralığı.
+const HEDGE_POLL: Duration = Duration::from_millis(30);
 /// Akış okunurken bu aralıkla uyanılır (susma ve yavaşlık denetimi).
 const TICK: Duration = Duration::from_millis(500);
 /// Yoklama dosyanın bu kadar başını ister; yanıt indirmenin ilk parçası olur. Bundan küçük
 /// dosyalar tek istekte iner.
 const PROBE_HEAD: u64 = 2 << 20;
-/// Tek kullanımlık olabilecek adreste ([`may_be_single_use`]) ilk istek dosyanın sonuna kadar
-/// açıktır (`bytes=0-`): sunucu başka istek kabul etmezse dosyanın tamamı bu yanıttan okunur.
-/// Her adreste yapılmaz: yanıt payının sonunda kesilince yoldaki veri boşa gider (≤ %1 sözü).
-const OPEN_HEAD: u64 = u64::MAX;
+/// Yeni ve otomatik indirmelerde ilk yanıt küçük bir arşivi de kapsasın.
+const AUTO_HEAD: u64 = 4 << 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstRange {
+    Bounded(u64),
+    /// Tek bağlantı yeterliyse ilk yanıt kesilmeden dosyanın sonuna kadar akar.
+    Adaptive,
+    /// İkinci isteği reddedebilecek bağlantılar için mevcut uyumluluk yolu.
+    SingleUse,
+}
+
+impl FirstRange {
+    fn head_limit(self) -> u64 {
+        match self {
+            Self::Bounded(n) => n,
+            Self::Adaptive => AUTO_HEAD,
+            Self::SingleUse => PROBE_HEAD,
+        }
+    }
+}
+
 /// Kademeli açılışta ilk bağlantı sayısı.
 const RAMP_START: usize = 4;
 /// Uzak sunucuda ilk bağlantı sayısı: orada her basamak bir ilk yanıt süresi bekletir.
@@ -81,6 +103,8 @@ const AUTO_GAIN: f64 = 1.25;
 /// Erken deneme: hız bağlantı sayısıyla birlikte artıyorsa (sunucu bağlantı başına sınırlıyor)
 /// uzun ölçüm beklenmez; bu kadarlık ölçüm yeter. Çökme de bu pencerede aranır.
 const EARLY_CHECK: Duration = Duration::from_millis(200);
+/// İlk yanıt yazılırken TCP'nin ilk hızlanma evresini ölçümün dışında bırak.
+const STARTUP_WARMUP: Duration = Duration::from_millis(75);
 /// Bağlantılar iki katına çıkınca hız en az bu kadar arttıysa sayıyla birlikte artıyordur.
 const EARLY_SCALE: f64 = 1.6;
 /// Yeni bağlantılar bu sürede veri almazsa (bölünecek iş kalmadı) deneme bırakılır.
@@ -88,6 +112,312 @@ const AUTO_WAIT: Duration = Duration::from_secs(5);
 /// Tam bağlantı sayısında toplam hız dayanağın bu oranının altına düşerse (sunucu çok
 /// bağlantıyı cezalandırıyor) bağlantılar azaltılır.
 const RAMP_WORSE: f64 = 0.5;
+/// Tek akışın hızı az önceki iyi hızın bu oranının altına inerse çökmüş sayılır.
+const FLOW_COLLAPSED: f64 = 0.35;
+/// Hepsi bodur kalan bağlantıların yanına en az bu kadar taze bağlantı açılır ([`refresh`]).
+const REFRESH: usize = 3;
+/// Taze olanlarla birlikte varılacak sayı. Ağır yolda (zlib.net, tek akış 217 KB/sn) her bağlantı aynı
+/// ağır hızla büyür: 1,5 MB 4 bağlantıyla 5,2 sn, 8 bağlantıyla 2,8 sn.
+const REFRESH_TOTAL: usize = DEFAULT_CONNECTIONS;
+/// Bağlantılar açıldıktan sonra bodurluk bu süre boyunca gözlenir.
+const REFRESH_WATCH: Duration = Duration::from_millis(2500);
+/// Hiç tanınmayan uzak sunucuda küçük dosyanın paylaştırılacağı en çok bağlantı.
+pub const FAN_UNKNOWN: usize = 4;
+/// Yavaş başlangıcı paylaşılacak en büyük dosya. Asıl sınır hattın hızı × gidiş dönüştür
+/// ([`Fan::shares`]); bu, çok hızlı hatta da ilk yanıtın sınırını aşmamak için.
+const FAN_SMALL: u64 = FAN_LARGE;
+/// Bundan büyük dosya uzak sunucudan baştan hazır bağlantılarla iner: tek akışın hızını orada
+/// hat değil gidiş dönüş ve paket kaybı sınırlar.
+const FAN_LARGE: u64 = 16 << 20;
+/// Paylaşılacak dosya, bir gidiş dönüşte hatta sığanın en çok bu kadar katı. Yavaş başlangıçta
+/// yoldaki veri en çok dosyanın yarısıdır: üç katına dek taşan kısım kuyruğa sığar. Ölçülen
+/// (1 kat / 3 kat / sınırsız, ortanca sn): sqlite.org 1,84/1,63/–, gawk (Avustralya)
+/// 3,75/3,41/3,37, haproxy.org 1,00/1,03/1,31.
+const FAN_LINES: f64 = 3.0;
+/// TCP + TLS (en az iki gidiş dönüş) bundan kısaysa paylaşmak, kazandırdığından fazlasını
+/// kayıpla geri verebilir.
+const FAN_CONNECT: Duration = Duration::from_millis(120);
+/// TCP'nin ilk turda gönderdiği veri (RFC 6928: 10 parça).
+const FIRST_WINDOW: u64 = 14_000;
+/// Sondaki susan parça en çok bu kadarsa boştaki bağlantıdan ikinci kez istenir.
+const HEDGE_MAX: u64 = 512 << 10;
+/// Boştaki bağlantı ikinci kez istediği parçayı en çok bu kadar bekler.
+const HEDGE_LIMIT: Duration = Duration::from_millis(2500);
+/// Yeniden kullanılan bağlantının ilk kurulumu bundan uzun sürdüyse sunucu uzaktır.
+const FAN_SETUP: Duration = Duration::from_millis(240);
+
+/// Bu kadar boş kalan bağlantı yeniden yavaş başlar: gönderici, gidiş dönüşten en az 200 ms uzun
+/// susunca (Linux'ta en kısa RTO payı) penceresini küçültür.
+const IDLE_WINDOW: Duration = Duration::from_millis(200);
+/// Linux'un en kısa RTO payı (200 ms) ve ölçüm payı.
+const RTO_MARGIN: Duration = Duration::from_millis(220);
+
+/// `carried` bayt taşımış bağlantının, son verisinden `idle` sonra ilk turda gönderebileceği veri.
+/// Yavaş başlangıçta pencere taşınan veri kadardır; susan gönderici onu her RTO'da yarıya indirir
+/// (RFC 2861). zlib.net'te 380 KB taşımış bağlantı 0,15 / 0,3 / 0,6 / 1,0 / 1,5 sn boşluktan sonra
+/// ilk turda 383 / 191 / 191 / 95 / 47 KB verdi.
+fn cooled(carried: u64, idle: Duration, rtt: Duration) -> u64 {
+    let halvings = idle.as_micros() / (rtt + RTO_MARGIN).as_micros();
+    (carried >> halvings.min(63)).max(FIRST_WINDOW)
+}
+
+/// Sonraki indirmeye kalan kurulum süresi: açık bağlantının kısa yanıtı `known`'ı küçültmez, bir
+/// kerelik gecikme de onu büyütmez.
+fn cold_setup(known: Duration, answered: Duration) -> Duration {
+    if answered < known * 3 / 5 {
+        known
+    } else {
+        known.min(answered)
+    }
+}
+
+/// Paylaşılan dosyada ötekiler ilk bağlantıdan bu kadar tur önce bitsin. İlk yanıt dosyanın
+/// tamamını taşır: payı bitince sunucu gereksiz veriyi yollamayı sürdürür, o sırada ötekilerin
+/// son paketleri yoldaysa hat taşar ve onlar düşer. sqlite.org, 2,8 MB, 4 bağlantı (n=8, ortanca):
+/// birlikte biterse 1,68, 0,4 tur önce 1,17, 0,8 tur önce 1,22, tek bağlantı 1,37 sn.
+/// Hattı dolduramayacak küçük dosyada oranla azalır: orada taşma yoktur, ötekilerin az veri
+/// taşıması ise sonraki dosyaya soğuk bağlantı bırakır (Debian, 57 KB: ikincisi 0,18 yerine 0,21).
+const FAN_EARLY: f64 = 0.4;
+/// Fazladan bağlantı bundan az tur kazandırıyorsa açılmaz: veri çok parçaya bölününce hepsi soğuk
+/// kalır ve sonraki dosya yavaşlar.
+const FAN_NEAR: f64 = 0.2;
+/// Paylaşmak en az bu kadar tur kazandırmalı.
+const FAN_GAIN: f64 = 0.3;
+/// Isınmış bağlantılarda maliyet yalnız isteğin kendisidir; paylaşmak, içlerinden biri önceki
+/// dosyada kayıp görüp yavaş büyüyorsa da korur.
+const FAN_GAIN_OPEN: f64 = 0.1;
+
+/// Yavaş başlangıçta her bağlantı her gidiş dönüşte ikiye katlanır: `size` bayt `n` bağlantıyla
+/// kaç turda iner? İlk bağlantı `lead` tur öndedir (ötekiler boyut öğrenilince istenir). En iyiye
+/// yakın en küçük `n` ve ilk bağlantının payı; kazandırmıyorsa `None`. `window`: ilk bağlantının
+/// ve ötekilerin her birinin ilk turda gönderebildiği. `line`: bir gidiş dönüşte hatta sığan.
+/// Isınmış bağlantıların (`window` ilk pencereden büyük) kurulum maliyeti yoktur: hepsi kullanılır.
+fn fan_plan(
+    size: u64,
+    max: usize,
+    lead: u32,
+    window: (u64, u64),
+    line: f64,
+) -> Option<(usize, f64)> {
+    if size == 0 || window.0 == 0 || window.1 == 0 {
+        return None;
+    }
+    let size = size as f64;
+    let first = window.0 as f64;
+    let early = FAN_EARLY * (size / line.max(1.0)).min(1.0);
+    let delay = f64::from(lead) + early;
+    let solo = (1.0 + size / first).log2();
+    if solo <= delay {
+        return None;
+    }
+    // k turunda w0(2^k − 1) + (n−1)w1(2^(k−delay) − 1) bayt gelir.
+    // Yardımcılar başlamadan biten işleri yukarıda eledik. Böylece her n
+    // için 30 ikili arama adımı yerine k doğrudan hesaplanabilir.
+    let discount = (-delay).exp2();
+    let rounds = |n: usize| {
+        let others = (n - 1) as f64 * window.1 as f64;
+        ((size + first + others) / (first + others * discount)).log2()
+    };
+    let max = max.min(MAX_CONNECTIONS);
+    if max < 2 {
+        return None;
+    }
+    let best = rounds(max);
+    let (n, gain) = if window.1 > FIRST_WINDOW {
+        (max, FAN_GAIN_OPEN)
+    } else {
+        ((2..=max).find(|&n| rounds(n) <= best + FAN_NEAR)?, FAN_GAIN)
+    };
+    let k = rounds(n);
+    (k + gain <= solo).then(|| (n, ((k.exp2() - 1.0) * first / size).min(1.0)))
+}
+
+/// Uzak sunucuda ilk yanıt beklenirken kurulan boş bağlantılar (yalnızca TCP + TLS). İstek
+/// ancak boyut, aralık desteği ve sürüm bilgisi öğrenilince gider; gerekmezse kapanırlar.
+struct Fan {
+    network: Network,
+    trusted: Vec<String>,
+    extra: usize,
+    /// İlk bağlantının kurulumu uzun sürdü.
+    far: Option<Arc<tokio::sync::Notify>>,
+    resolved: Option<Arc<tokio::sync::Notify>>,
+    connect_us: Option<Arc<AtomicU64>>,
+    /// Bağlantı az önce başka bir indirmeyi taşıdı.
+    reused: Option<Reused>,
+    /// Bağlantı tıklamadan önce kuruldu ([`Network::warm`]), üzerinden istek geçmedi: ilk yanıt tek
+    /// gidiş dönüştür, sonradan kurulanlar iki tur geriden gelir.
+    warm: bool,
+    /// Dizi ([`DownloadOptions::series`]): dosya bölünmez, hazır bağlantılar yalnız sigortadır.
+    whole: bool,
+    /// Önceki indirmeyi paylaşan, boşta bekleyen bağlantılar.
+    mates: Mutex<Vec<Finished>>,
+    open: Mutex<Option<(url::Origin, Vec<SpareTask>)>>,
+}
+
+/// Önceki indirmeden devralınan bağlantı.
+#[derive(Clone, Copy)]
+struct Reused {
+    /// İlk kurulduğundaki yanıt süresi.
+    cold: Duration,
+    /// İki indirme arasında boş kaldığı süre.
+    idle: Duration,
+    /// Taşıdığı veri.
+    carried: u64,
+    /// Yanında bekleyen, önceki dosyayı paylaşmış bağlantı sayısı.
+    mates: usize,
+    /// O bağlantıların her birinin en az taşıdığı veri ve en uzun boş kalma süresi.
+    shared: (u64, Duration),
+}
+
+impl Reused {
+    /// Yanıt ilk kuruluştakinden belirgin kısa: bağlantı hâlâ açık. Sunucu kapattıysa süre yine
+    /// uzundur ve bağlantı yenidir.
+    fn open(&self, answered: Duration) -> bool {
+        answered < self.cold * 3 / 5
+    }
+
+    /// Açık ve penceresi hâlâ büyük. Boş kalan göndericinin penceresi kapanır (RFC 5681, 4.1).
+    fn hot(&self, answered: Duration) -> bool {
+        self.open(answered) && self.idle < IDLE_WINDOW
+    }
+}
+
+type SpareTask = tokio::task::JoinHandle<Option<Spare>>;
+
+impl Fan {
+    fn capacity(opts: &DownloadOptions) -> usize {
+        opts.fan.min(opts.connections).saturating_sub(1)
+    }
+
+    /// Bir önceki dosyanın sıcak bağlantıları sıradaki istek için hazırsa
+    /// onlarla yarışan yeni TLS kurulumlarını başlatma. Tek bir yardımcı
+    /// veya son birkaç baytı taşıyan bir istemci bunun için yeterli değil.
+    fn fresh_count(&self, ready: usize) -> usize {
+        if ready >= 2
+            && self.reused.is_some_and(|r| {
+                r.idle < IDLE_WINDOW && r.shared.1 < IDLE_WINDOW && r.shared.0 >= 2 * FIRST_WINDOW
+            })
+        {
+            return 0;
+        }
+        self.extra.saturating_sub(ready)
+    }
+
+    fn open(&self, url: &reqwest::Url) {
+        let mut open = self.open.lock().unwrap();
+        if open.as_ref().is_some_and(|(o, _)| *o == url.origin()) {
+            return;
+        }
+        // Yalnız kök adres: istemciye dosyanın yolu ya da sorgusu verilmez.
+        let mut root = url.clone();
+        root.set_path("/");
+        root.set_query(None);
+        root.set_fragment(None);
+        let mates = std::mem::take(&mut *self.mates.lock().unwrap());
+        debug_assert!(mates.len() <= self.extra);
+        let fresh = self.fresh_count(mates.len());
+        // Isınmış olanlar önde: küçük dosyayı yalnız onlar paylaşır.
+        let mut tasks: Vec<SpareTask> = mates
+            .into_iter()
+            .map(|m| {
+                let (client, stash) = (m.client, m.stash.unwrap_or_default());
+                tokio::spawn(async move { Some(Spare { client, stash }) })
+            })
+            .collect();
+        tasks.extend((0..fresh).map(|_| {
+            let (network, trusted, root) =
+                (self.network.clone(), self.trusted.clone(), root.clone());
+            tokio::spawn(async move { network.spare_client(root, &trusted).await })
+        }));
+        if let Some((_, old)) = open.replace((url.origin(), tasks)) {
+            old.iter().for_each(|t| t.abort());
+        }
+    }
+
+    /// Ölçülen gidiş dönüş paylaşmaya değecek kadar uzun mu.
+    fn worthwhile(&self) -> bool {
+        self.connect_us
+            .as_ref()
+            .is_none_or(|us| Duration::from_micros(us.load(Ordering::Acquire)) >= FAN_CONNECT)
+    }
+
+    /// `size` baytın süresini yavaş başlangıç mı belirler? Dosya bir gidiş dönüşte hattan
+    /// geçebilecek verinin (hız × gidiş dönüş) [`FAN_LINES`] katından büyükse bağlantılar son
+    /// turda birlikte hattı taşırır; kayıp, kazanılan turdan pahalıdır.
+    fn shares(&self, size: u64, url: &reqwest::Url, answered: Duration) -> bool {
+        if self.whole
+            || self.reused.is_some_and(|r| r.hot(answered)) && self.windows(answered).1 > 1
+        {
+            return false;
+        }
+        size <= FAN_SMALL && size as f64 <= FAN_LINES * self.line(url, answered)
+    }
+
+    /// Bir gidiş dönüşte hatta sığan veri (hız × gidiş dönüş).
+    fn line(&self, url: &reqwest::Url, answered: Duration) -> f64 {
+        // İlk yanıt en az TCP, TLS ve istek turlarını, bağlantı ise TCP ve TLS turlarını sayar;
+        // ad çözümleme ya da sunucunun düşünme payı gidiş dönüşü olduğundan uzun gösteremesin.
+        let turns = if url.scheme() == "https" { 2 } else { 1 };
+        let first = if self.ready(answered) { 1 } else { turns + 1 };
+        let rtt = match self
+            .connect_us
+            .as_ref()
+            .map(|us| us.load(Ordering::Acquire))
+        {
+            Some(us) if us > 0 => (Duration::from_micros(us) / turns).min(answered / first),
+            None => answered / first,
+            _ => answered / 4,
+        };
+        self.network.line_speed() * rtt.as_secs_f64()
+    }
+
+    /// İlk istek hazır bir bağlantıdan gitti: yanıtı tek gidiş dönüştür.
+    fn ready(&self, answered: Duration) -> bool {
+        self.warm || self.reused.is_some_and(|r| r.open(answered))
+    }
+
+    /// Kaç bağlantı kullanılabilir, ötekiler ilkinden kaç tur geriden gelir; ilkinin ve ötekilerin
+    /// ilk turda gönderebileceği veri. Önceki dosyayı paylaşanlar hâlâ ılıksa yalnız onlar kullanılır.
+    fn windows(&self, answered: Duration) -> (usize, u32, (u64, u64)) {
+        if let Some(r) = (self.reused).filter(|r| r.mates > 0 && r.open(answered)) {
+            // İstek sunucuya, son veri istemciye yarımşar turda varır; ötekiler ilk yanıtı da bekler.
+            let first = cooled(r.carried, r.idle + answered, answered);
+            let others = cooled(r.shared.0, r.shared.1 + 2 * answered, answered);
+            // Pencere küçülse de bütün yardımcılar açıksa ilk istek
+            // yalnız bir tur öndedir. Yeni TLS kurulumu için tur ekleme.
+            if others > FIRST_WINDOW || self.fresh_count(r.mates) == 0 {
+                return (r.mates.min(self.extra) + 1, 1, (first, others));
+            }
+        }
+        // Tek başına kalan ılık bağlantıya güvenilmez: önceki dosyada kayıp gördüyse penceresi
+        // katlanarak değil doğrusal büyür (zlib.net'te ölçüldü: 1,33 yerine 1,72 sn).
+        let lead = 1 + u32::from(self.ready(answered));
+        (usize::MAX, lead, (FIRST_WINDOW, FIRST_WINDOW))
+    }
+
+    /// `url`'in sunucusunda hazır bekleyen (ya da kurulmakta olan) bağlantı sayısı.
+    fn waiting(&self, url: &reqwest::Url) -> usize {
+        let open = self.open.lock().unwrap();
+        (open.as_ref().filter(|(o, _)| *o == url.origin())).map_or(0, |(_, t)| t.len())
+    }
+
+    fn take(&self, url: &reqwest::Url) -> Vec<SpareTask> {
+        let mut open = self.open.lock().unwrap();
+        if open.as_ref().is_some_and(|(o, _)| *o == url.origin()) {
+            return open.take().map(|(_, t)| t).unwrap_or_default();
+        }
+        Vec::new()
+    }
+}
+
+impl Drop for Fan {
+    fn drop(&mut self) {
+        if let Some((_, tasks)) = self.open.get_mut().unwrap() {
+            tasks.iter().for_each(|t| t.abort());
+        }
+    }
+}
+
 /// Bağlantının ölçülen hızının ortak tabloya yazılma aralığı.
 const RATE_PUBLISH: Duration = Duration::from_millis(100);
 /// Diğerleri veri alırken bu kadar susan bağlantı bırakılıp yeniden açılır (MDM: ~2 sn).
@@ -166,6 +496,8 @@ pub struct DownloadOptions {
     pub plan: PlanConfig,
     /// Proxy, DNS ve bağdaştırıcı ayarları (paylaşılan çözümleyiciyle).
     pub network: Network,
+    /// Çağıran, sonucu bildirmeden önce kaydını bu aygıta tam eşitlemeyle yazar.
+    pub(crate) record_device: Option<u64>,
     /// Kullanıcının bu site için onayladığı sertifika parmak izleri (site kuralından).
     pub trusted_certs: Vec<String>,
     /// Aynı dosyanın başka adresleri (C09).
@@ -184,9 +516,16 @@ pub struct DownloadOptions {
     /// Sunucu bu indirmenin bağlantı sayısını daha önce sorunsuz kaldırdı: kademede ilk
     /// ölçümden sonra basamaksız tam sayıya çıkılır (ceza denetimi sürer).
     pub ramp_jump: bool,
-    /// Otomatik bağlantı sayısı: `connections` ile başlanır; bağlantı eklemek hızı artırıyorsa bu
-    /// sayıya kadar çıkılır, artırmıyorsa geri dönülür. `None`: sayı sabittir.
+    /// Otomatik bağlantı sayısı: bağlantı eklemek hızı artırıyorsa bu sayıya kadar
+    /// çıkılır, artırmıyorsa geri dönülür. `None`: sayı sabittir.
     pub auto_max: Option<usize>,
+    /// Uzak sunucuda küçük dosyanın yavaş başlangıcını paylaşacak en çok bağlantı (ilk dahil).
+    pub fan: usize,
+    /// Aynı sunucudan süren ya da bekleyen başka indirme var. Paylaşılan ilk yanıt yarıda
+    /// bırakıldığından HTTP/1.1'de en hızlanmış bağlantı kapanır; dizide o bağlantı saklanır.
+    pub series: bool,
+    /// Önceki otomatik ölçümde bu sunucuda yarar sağlayan bağlantı sayısı.
+    pub best_connections: Option<usize>,
     /// "Durdur ve sakla" (C02): sonu olmayan akışta `cancel` ile birlikte kurulursa indirme
     /// duraklamaz, o ana kadar gelen kısım bitmiş dosya olarak yayımlanır.
     pub keep: Arc<AtomicBool>,
@@ -199,6 +538,8 @@ pub struct DownloadOptions {
     /// Önce HTTP/3 (QUIC) denensin (#1): sunucu daha önce `Alt-Svc` ile aynı portta `h3`
     /// bildirdi. Proxy ya da bağdaştırıcı seçiliyse yok sayılır; olmazsa TCP'ye düşülür.
     pub http3: bool,
+    /// Kuruluysa dosya, tarayıcı indirmeyi onaylayana kadar asıl adını almaz.
+    pub hold: Option<Arc<crate::manager::hold::Hold>>,
     /// Sunucu bundan uzun beklemek isterse (`Retry-After`) otomatik deneme durur. Galeri kendisi
     /// beklediği için sıfır verir.
     pub max_server_wait: Duration,
@@ -217,6 +558,9 @@ pub struct RunReport {
     /// Yalnızca dosyanın başı geldi; sunucu ikinci isteği henüz kabul etmedi (tek kullanımlık
     /// adres reddeder). Uzantı, tarayıcıdaki kopyayı ancak kabul edilince bırakır.
     pub unconfirmed: bool,
+    /// Şu ana kadar gelen bayt (canlı sayaç) ve dosyanın boyu; ilk yanıt gelince dolar.
+    #[serde(skip)]
+    pub live: Option<(Arc<AtomicU64>, Option<u64>)>,
     /// Sunucu fazlasını reddettiyse aynı anda kaldırdığı bağlantı sayısı.
     pub limit: Option<usize>,
     /// Aynı anda veri alan en çok bağlantı.
@@ -234,6 +578,9 @@ pub struct RunReport {
     pub cdn: Option<String>,
     /// RFC 7838 `Alt-Svc` yanıt başlığı (#1 HTTP/2 & HTTP/3 keşfi).
     pub alt_svc: Option<String>,
+    /// Küçük dosyayı paylaşan ek istek reddedildi ve ilk yanıt bu arada bırakılmıştı.
+    #[serde(skip)]
+    pub fan_refused: bool,
     /// HTTP/3 denendi ama bağlanamadı ya da bağlantı bozuldu; indirme TCP'den sürdü (#1).
     pub h3_failed: bool,
     /// HTTP/3 hatasının açıklaması (günlük için).
@@ -261,6 +608,7 @@ impl DownloadOptions {
             allow_insecure_http: false,
             headers: Vec::new(),
             network: Network::default(),
+            record_device: None,
             plan: PlanConfig::default(),
             trusted_certs: Vec::new(),
             mirrors: Vec::new(),
@@ -270,12 +618,56 @@ impl DownloadOptions {
             ramp: false,
             ramp_jump: false,
             auto_max: None,
+            fan: FAN_UNKNOWN,
+            series: false,
+            best_connections: None,
             keep: Arc::default(),
             ftp_active: false,
             report: Arc::default(),
             limiter: None,
             http3: false,
+            hold: None,
             max_server_wait: MAX_SERVER_WAIT,
+        }
+    }
+
+    /// Uzak HTTP/2 sunucusunda dört açık akış çoğu zaman hattı doldurur.
+    /// Varsayılan sekize doğrudan çıkmak yerine önce bu hızı ölç.
+    fn connection_plan(&self, protocol: &str, ttfb: Duration) -> (usize, Option<usize>) {
+        let max = if self.allow_more_connections {
+            MAX_CONNECTIONS_UNLOCKED
+        } else {
+            MAX_CONNECTIONS
+        };
+        let mut start = self.connections.clamp(1, max);
+        if start == DEFAULT_CONNECTIONS
+            && self.auto_max.is_some_and(|n| n >= start)
+            && self.best_connections.is_none_or(|n| n < start)
+            && protocol == "HTTP/2"
+            && ttfb >= RAMP_FAR
+            && self.mirrors.is_empty()
+            && !self.plan.sequential
+        {
+            start = RAMP_START;
+        }
+        (
+            start,
+            self.auto_max.map(|n| n.min(max)).filter(|n| *n > start),
+        )
+    }
+
+    /// Kısa bir HTTP/2 aktarımında kalan birkaç MiB için yeni TCP/TLS
+    /// oturumları açmak yerine ilk bağlantıda iki akış kullan.
+    fn initial_streams(&self, conns: usize, size: u64, cached_h2: bool) -> usize {
+        if cached_h2
+            && size <= 4 * AUTO_HEAD
+            && self.connections == DEFAULT_CONNECTIONS
+            && self.auto_max.is_some()
+            && self.best_connections.is_none()
+        {
+            conns.min(2)
+        } else {
+            conns
         }
     }
 }
@@ -286,31 +678,260 @@ impl DownloadOptions {
 #[derive(Clone)]
 pub(crate) struct Http {
     tcp: reqwest::Client,
+    first_timeout: Option<Arc<AtomicBool>>,
+    // Bir kez, aynı küçük HTTP/1.1 kaynağının ilk yanıt başlıkları için.
+    idle_watch: Option<Arc<IdleWatch>>,
+    small_http1: bool,
+    fan: Option<Arc<Fan>>,
+    /// İlk bağlantının yedeğinin yeri ([`Network::reserve`]).
+    stash: Option<crate::net::Stashed>,
     h3: Option<crate::manager::http3::H3>,
     jar: Arc<crate::cookies::Jar>,
     login: Arc<crate::auth::Known>,
     allow_insecure_http: bool,
 }
 
+struct IdleWatch {
+    armed: AtomicBool,
+    limit: Duration,
+}
+
 impl Http {
     fn new(opts: &DownloadOptions) -> Result<Self, DownloadError> {
-        Ok(Self {
-            tcp: opts
-                .network
-                .client_stepwise(&opts.trusted_certs)
-                .map_err(net_error)?,
+        let tcp = opts
+            .network
+            .client_stepwise(&opts.trusted_certs)
+            .map_err(net_error)?;
+        Ok(Self::from_tcp(opts, tcp))
+    }
+
+    fn from_tcp(opts: &DownloadOptions, tcp: reqwest::Client) -> Self {
+        Self {
+            tcp,
+            first_timeout: None,
+            idle_watch: None,
+            small_http1: false,
+            fan: None,
+            stash: None,
             h3: None,
             jar: Arc::default(),
             login: Arc::default(),
             allow_insecure_http: opts.allow_insecure_http,
-        })
+        }
+    }
+
+    /// Önizleme tam adrese aittir. Başarılı bir indirmeden kalansa
+    /// yalnızca aynı kökendeki sıradaki anonim isteğe devredilebilir.
+    /// Her iki durumda da yeni bir çerez deposu ve giriş durumu kurulur.
+    fn start(
+        opts: &DownloadOptions,
+        url: &reqwest::Url,
+        use_inspection: bool,
+    ) -> Result<(Self, Option<Duration>), DownloadError> {
+        // Üzerinden hiç istek geçmemiş bağlantı ([`Network::warm`]) kimseyi tanıtmaz: tarayıcının
+        // gönderdiği başlıklarla da kullanılır.
+        let anonymous = Self::anonymous(opts);
+        if Self::can_reuse_connection(opts, url) {
+            let previous = if use_inspection && anonymous {
+                opts.network.take_inspection(url)
+            } else {
+                None
+            };
+            let reusable = previous
+                .map(|(client, setup, small)| {
+                    // Önizleme yalnız başlıkları aldı, sonra kullanıcıyı bekledi: açık olsa da
+                    // penceresi küçüktür.
+                    let carried = Reused {
+                        cold: setup,
+                        idle: IDLE_WINDOW,
+                        carried: 0,
+                        mates: 0,
+                        shared: (0, Duration::ZERO),
+                    };
+                    (
+                        client,
+                        setup,
+                        small,
+                        false,
+                        Some(carried),
+                        false,
+                        None,
+                        Vec::new(),
+                    )
+                })
+                .or_else(|| {
+                    if may_be_single_use(url) || !anonymous && !opts.network.has_warm(url) {
+                        None
+                    } else {
+                        opts.network.take_idle(url).map(|mut t| {
+                            // Hız tahminine yalnızca kullanılabilecek bağlantılar girsin.
+                            t.mates.truncate(Fan::capacity(opts));
+                            // Hiç kullanılmamış bağlantının penceresi kapalıdır.
+                            let carried = (!t.unused).then_some(Reused {
+                                cold: t.setup,
+                                idle: t.idle,
+                                carried: t.carried,
+                                mates: t.mates.len(),
+                                shared: (
+                                    t.mates.iter().map(|m| m.carried).min().unwrap_or(0),
+                                    (t.mates.iter().map(|m| m.at.elapsed()).max())
+                                        .unwrap_or_default(),
+                                ),
+                            });
+                            (
+                                t.client,
+                                t.setup,
+                                t.small_http1,
+                                t.same_small,
+                                carried,
+                                t.unused,
+                                t.stash,
+                                t.mates,
+                            )
+                        })
+                    }
+                });
+            if let Some((tcp, setup, small_http1, same_small, carried, unused, stash, mates)) =
+                reusable
+            {
+                let mut http = Self::from_tcp(opts, tcp);
+                http.stash = stash;
+                http.small_http1 = small_http1;
+                if use_inspection && url.scheme() == "https" && setup >= FAN_SETUP {
+                    // `warm` süreyi yanıtın turuyla birlikte (3/2) saklar.
+                    http.fan =
+                        Self::fan(opts, None, carried, unused.then_some(setup * 2 / 3), mates);
+                }
+                if same_small
+                    && use_inspection
+                    && !opts.http3
+                    && url.query().is_none()
+                    && setup <= Duration::from_secs(1)
+                {
+                    http.idle_watch = Some(Arc::new(IdleWatch {
+                        armed: AtomicBool::new(true),
+                        limit: setup.saturating_mul(5).max(Duration::from_secs(2)),
+                    }));
+                    http.first_timeout = Some(Arc::new(AtomicBool::new(false)));
+                }
+                return Ok((http, Some(setup)));
+            }
+        }
+        // Yeni istemci hiçbir kimlik taşımaz: tarayıcıdan gelen başlıklar (Referer, çerez)
+        // hızlı kurulumu ve boş bağlantıları kapatmaz.
+        if use_inspection
+            && url.scheme() == "https"
+            && !opts.http3
+            && !may_be_single_use(url)
+            && opts.mirrors.is_empty()
+            && matches!(
+                opts.network.config().proxy,
+                crate::net::Proxy::System | crate::net::Proxy::None
+            )
+        {
+            let first = opts
+                .network
+                .take_download_client(&opts.trusted_certs)
+                .map_err(net_error)?;
+            let mut http = Self::from_tcp(opts, first.client);
+            http.first_timeout = Some(first.timed_out);
+            http.stash = Some(first.stash);
+            http.fan = Self::fan(
+                opts,
+                Some((first.far, first.resolved, first.connect_us)),
+                None,
+                None,
+                Vec::new(),
+            );
+            return Ok((http, None));
+        }
+        Ok((Self::new(opts)?, None))
+    }
+
+    fn fan(
+        opts: &DownloadOptions,
+        first: Option<(
+            Arc<tokio::sync::Notify>,
+            Arc<tokio::sync::Notify>,
+            Arc<AtomicU64>,
+        )>,
+        reused: Option<Reused>,
+        warm: Option<Duration>,
+        mates: Vec<Finished>,
+    ) -> Option<Arc<Fan>> {
+        let extra = Fan::capacity(opts);
+        if extra == 0 || opts.auto_max.is_none() || opts.plan.sequential {
+            return None;
+        }
+        let (far, resolved, connect_us) = match first {
+            Some((a, b, c)) => (Some(a), Some(b), Some(c)),
+            None => (
+                None,
+                None,
+                warm.map(|w| Arc::new(AtomicU64::new(w.as_micros() as u64))),
+            ),
+        };
+        Some(Arc::new(Fan {
+            network: opts.network.clone(),
+            trusted: opts.trusted_certs.clone(),
+            extra,
+            far,
+            resolved,
+            connect_us,
+            reused,
+            warm: warm.is_some(),
+            whole: opts.series,
+            mates: Mutex::new(mates),
+            open: Mutex::default(),
+        }))
+    }
+
+    // Uzun süre boşta kalan hızlı HTTP/2 bağlantısında başlıklar erken
+    // gelebilir ama gövde akışı yeniden hızlanırken daha çok zaman kaybolur.
+    // Yalnız kısa sürede kurulabilen, hızlı olduğu ölçülmüş akışları erken bırak.
+    fn short_idle(protocol: &str, setup: Duration, size: u64, elapsed: Duration) -> bool {
+        protocol == "HTTP/2"
+            && setup <= 2 * RAMP_FAR
+            && size >= AUTO_HEAD
+            && Startup::fast_stream(size as f64 / elapsed.as_secs_f64().max(0.001))
+    }
+
+    // NTLM gibi bağlantıya bağlı kimlik doğrulamaları ayrı istemci kullanır.
+    fn anonymous(opts: &DownloadOptions) -> bool {
+        opts.headers
+            .iter()
+            .all(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+    }
+
+    fn can_reuse_inspection(opts: &DownloadOptions, url: &reqwest::Url) -> bool {
+        Self::anonymous(opts) && Self::can_reuse_connection(opts, url)
+    }
+
+    fn can_reuse_connection(opts: &DownloadOptions, url: &reqwest::Url) -> bool {
+        url.username().is_empty()
+            && url.password().is_none()
+            && opts.trusted_certs.is_empty()
+            && opts.mirrors.is_empty()
+            && matches!(
+                opts.network.config().proxy,
+                crate::net::Proxy::System | crate::net::Proxy::None
+            )
     }
 
     /// Aynı HTTP/3 bağlantısı ve çerezlerle başka bir TCP istemcisi (işçinin kendi bağlantısı).
     fn with_tcp(&self, tcp: reqwest::Client) -> Self {
         Self {
             tcp,
+            fan: None,
+            stash: None,
             ..self.clone()
+        }
+    }
+
+    fn with_spare(&self, spare: Spare) -> Self {
+        Self {
+            stash: Some(spare.stash),
+            ..self.with_tcp(spare.client)
         }
     }
 
@@ -327,7 +948,51 @@ impl Http {
                 Err(e) => h3.give_up(Some(&e)),
             }
         }
-        Ok(self.tcp.get(url.clone()).headers(headers).send().await?)
+        let request = self.tcp.get(url.clone()).headers(headers).send();
+        let sending = async {
+            let Some(fan) = &self.fan else {
+                return request.await;
+            };
+            let Some(far) = &fan.far else {
+                // Önce asıl GET'i ilerlet. Hazır bağlantıda istek, yardımcı
+                // TLS görevleri zamanlanmadan önce sokete verilebilsin.
+                tokio::pin!(request);
+                tokio::select! {
+                    biased;
+                    r = &mut request => return r,
+                    _ = std::future::ready(()) => fan.open(url),
+                }
+                return request.await;
+            };
+            if let (Some(resolved), Some(url::Host::Ipv4(_) | url::Host::Ipv6(_))) =
+                (&fan.resolved, url.host())
+            {
+                resolved.notify_one();
+            }
+            tokio::pin!(request);
+            tokio::select! {
+                biased;
+                r = &mut request => return r,
+                _ = far.notified() => fan.open(url),
+            }
+            request.await
+        };
+        if let (Some(watch), Some(expired)) = (&self.idle_watch, &self.first_timeout)
+            && watch.armed.swap(false, Ordering::AcqRel)
+        {
+            // Yönlendirme, giriş, yanıt gövdesi ve sonraki aralıkları kapsamaz.
+            return match tokio::time::timeout(watch.limit, sending).await {
+                Ok(result) => Ok(result?),
+                Err(_) => {
+                    expired.store(true, Ordering::Release);
+                    Err(DownloadError::Network(
+                        Code::Timeout,
+                        "Boştaki bağlantı yanıt vermedi.".into(),
+                    ))
+                }
+            };
+        }
+        Ok(sending.await?)
     }
 
     /// Sunucu giriş istedi (Digest, NTLM ya da şifresiz bağlantıda sorulmadan gönderilmeyen
@@ -786,6 +1451,38 @@ struct Probe {
 }
 
 impl Probe {
+    fn small_http1(&self) -> bool {
+        self.protocol == "HTTP/1.1"
+            && self.size.is_some_and(|n| (1..=AUTO_HEAD).contains(&n))
+            && !self.packed
+            && self.digests.is_empty()
+    }
+
+    /// Dosyanın tamamını taşıyan 200 yanıtı, hazır bekleyen bağlantılarla paylaşılsın mı.
+    fn whole_can_share(&self, fan: &Fan, answered: Duration) -> bool {
+        let (Some(size), Some(resp)) = (self.size, &self.full_body) else {
+            return false;
+        };
+        let spares = fan.waiting(&self.url);
+        let (most, lead, window) = fan.windows(answered);
+        self.protocol == "HTTP/1.1"
+            && !self.packed
+            && self.digests.is_empty()
+            && self.etag.as_deref().is_some_and(usable_in_if_range)
+            && resp.headers().get_all(header::ETAG).iter().count() == 1
+            && spares > 0
+            && fan.worthwhile()
+            && fan.shares(size, &self.url, answered)
+            && fan_plan(
+                size,
+                (spares + 1).min(most),
+                lead,
+                window,
+                fan.line(&self.url, answered),
+            )
+            .is_some()
+    }
+
     fn if_range(&self, ignore_mtime: bool) -> Option<String> {
         let strong = self.etag.clone().filter(|e| usable_in_if_range(e));
         if ignore_mtime {
@@ -826,6 +1523,28 @@ fn usable_in_if_range(etag: &str) -> bool {
     etag.len() > 2 && etag.starts_with('"') && etag.ends_with('"')
 }
 
+/// Bazı CDN'ler If-Range içeren istekleri her seferinde asıl sunucuya yollar.
+/// Önbellekten gelen sürümü yalnızca tek, güçlü bir ETag ile yerelde doğrulayabiliriz.
+fn cached_with_strong_tag(headers: &header::HeaderMap) -> bool {
+    let hit = headers
+        .get(header::AGE)
+        .is_some_and(|v| !v.is_empty() && v.as_bytes().iter().all(u8::is_ascii_digit))
+        || headers
+            .get("cf-cache-status")
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"HIT"));
+    let mut tags = headers.get_all(header::ETAG).iter();
+    hit && tags
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|tag| {
+            usable_in_if_range(tag)
+                && tag[1..tag.len() - 1]
+                    .bytes()
+                    .all(|b| b == b'!' || (b'#'..=b'~').contains(&b))
+        })
+        && tags.next().is_none()
+}
+
 /// İndirmeden önce bağlantının bilgisi (dosya bilgisi penceresi, A04).
 #[derive(Debug, Clone, Serialize)]
 pub struct LinkInfo {
@@ -847,7 +1566,7 @@ pub struct LinkInfo {
 pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Tek bir küçük istekle (`Range: bytes=0-0`) dosyanın adını, boyutunu ve türünü öğrenir.
-/// Gövde okunmaz; yeniden deneme yapılmaz.
+/// Yalnız HTTP/1.1 bağlantısını boşaltmak için tek baytlık yanıt tüketilebilir.
 pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> {
     if url::Url::parse(&opts.url).is_ok_and(|u| crate::manager::sftp::is_sftp(u.scheme())) {
         return crate::manager::sftp::inspect(opts).await;
@@ -860,14 +1579,26 @@ pub async fn inspect(opts: &DownloadOptions) -> Result<LinkInfo, DownloadError> 
             })?;
     }
     let url = check_scheme(&opts.url, opts.allow_insecure_http)?;
-    let http = Http::new(opts)?;
+    let (http, setup) = Http::start(opts, &url, false)?;
     let t0 = Instant::now();
-    let p = tokio::time::timeout(INSPECT_TIMEOUT, probe(&http, &url, &opts.headers, 0))
-        .await
-        .map_err(|_| {
-            DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
-        })??;
-    let ttfb_ms = t0.elapsed().as_millis() as u64;
+    let p = tokio::time::timeout(
+        INSPECT_TIMEOUT,
+        probe(&http, &url, &opts.headers, FirstRange::Bounded(0)),
+    )
+    .await
+    .map_err(|_| {
+        DownloadError::Network(Code::Timeout, "sunucu 20 saniyede yanıt vermedi".into())
+    })??;
+    let elapsed = t0.elapsed();
+    let ttfb_ms = elapsed.as_millis() as u64;
+    if p.url == url && p.ranges && Http::can_reuse_inspection(opts, &url) {
+        opts.network.remember_inspection(
+            &url,
+            http.tcp,
+            elapsed.max(setup.unwrap_or_default()),
+            p.small_http1(),
+        );
+    }
     let name = p.file_name(opts.name.as_deref());
     Ok(LinkInfo {
         url: p.url.to_string(),
@@ -936,7 +1667,12 @@ pub async fn check_remote_change(
     {
         let p = tokio::time::timeout(
             INSPECT_TIMEOUT,
-            probe(&Http::new(opts)?, &url, &opts.headers, 0),
+            probe(
+                &Http::new(opts)?,
+                &url,
+                &opts.headers,
+                FirstRange::Bounded(0),
+            ),
         )
         .await
         .map_err(|_| {
@@ -1064,6 +1800,20 @@ pub fn state_path(dir: &Path, name: &str) -> PathBuf {
 
 /// Bir indirmeyi baştan sona yürütür. `cancel` true olunca duraklatır ve devam bilgisini yazar.
 pub async fn run(
+    mut opts: DownloadOptions,
+    progress: Option<watch::Sender<Progress>>,
+    cancel: Arc<AtomicBool>,
+) -> Result<Outcome, DownloadError> {
+    let result = run_once(opts.clone(), progress.clone(), cancel.clone()).await;
+    let refused = std::mem::take(&mut opts.report.lock().unwrap().fan_refused);
+    if result.is_err() && refused && !cancel.load(Ordering::Relaxed) {
+        opts.fan = 1;
+        return run_once(opts, progress, cancel).await;
+    }
+    result
+}
+
+async fn run_once(
     opts: DownloadOptions,
     progress: Option<watch::Sender<Progress>>,
     cancel: Arc<AtomicBool>,
@@ -1075,7 +1825,10 @@ pub async fn run(
         return crate::ftp::run(opts, progress, cancel).await;
     }
     let url = check_scheme(&opts.url, opts.allow_insecure_http)?;
-    let mut http = Http::new(&opts)?;
+    if url.scheme() == "https" && !may_be_single_use(&url) {
+        opts.network.join_warming(&url).await;
+    }
+    let (mut http, setup_time) = Http::start(&opts, &url, true)?;
     if opts.http3 {
         http.h3 = try_http3(&opts, &url).await;
     }
@@ -1090,27 +1843,103 @@ pub async fn run(
                 .join(format!("{n}{}", storage::PART_SUFFIX))
                 .exists()
         });
-    let head = if resuming || !may_be_single_use(&url) {
-        PROBE_HEAD
+    let head = if !resuming && may_be_single_use(&url) {
+        FirstRange::SingleUse
+    } else if !resuming
+        && opts.auto_max.is_some()
+        && !opts.plan.sequential
+        && opts.mirrors.is_empty()
+    {
+        if url.scheme() == "https" && Startup::eligible(&opts) {
+            FirstRange::Adaptive
+        } else {
+            FirstRange::Bounded(AUTO_HEAD)
+        }
     } else {
-        OPEN_HEAD
+        FirstRange::Bounded(PROBE_HEAD)
     };
-    let mut probe = with_retry(&cancel, &opts.report, opts.max_server_wait, || {
-        probe(&http, &url, &opts.headers, head)
-    })
+    let head_limit = head.head_limit();
+    let reused = setup_time.is_some() && http.h3.is_none() && !may_be_single_use(&url);
+    let first_timeout = http.first_timeout.clone();
+    let mut probe = with_retry(
+        &cancel,
+        &opts.report,
+        opts.max_server_wait,
+        reused,
+        first_timeout.as_deref(),
+        || {
+            // Süresi dolmuş havuzu bırak. Yenileme de normal deneme
+            // bütçesinden düşer, ikinci kez kısa sınır uygulanmaz.
+            let reset = if http.idle_watch.is_some()
+                && first_timeout
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                http.idle_watch = None;
+                http.first_timeout = None;
+                opts.network
+                    .client_stepwise(&opts.trusted_certs)
+                    .map(|c| {
+                        http.tcp = c;
+                        http.stash = None;
+                    })
+                    .map_err(net_error)
+            } else {
+                Ok(())
+            };
+            let transport = http.clone();
+            let address = &url;
+            let headers = &opts.headers;
+            async move {
+                reset?;
+                probe(&transport, address, headers, head).await
+            }
+        },
+    )
     .await?;
-    let ttfb = t0.elapsed();
+    // Yeni işçiler yine TCP/TLS kuracak. İlk bağlantının kısalan yanıt
+    // süresi, planlayıcıya sunucu yakındaymış izlenimi vermesin.
+    let answered = t0.elapsed();
+    let ttfb = answered.max(setup_time.unwrap_or_default());
+    // Açık aralığa 200 dönen sunucu (sqlite.org) sınırlı aralığı çoğu zaman verir. Paylaşmak tur
+    // kazandırıyorsa 200 yanıtı dosyanın başı sayılır; sunucu ek isteği reddederse o bitirir.
+    // Sınırlı isteğin kendisi 200 döndüyse aynı denemeyi yineleme.
+    let whole_shared = head == FirstRange::Adaptive
+        && !http.small_http1
+        && !resuming
+        && probe.url == url
+        && !opts.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0)
+        && http
+            .fan
+            .as_ref()
+            .is_some_and(|f| probe.whole_can_share(f, answered));
+    if whole_shared {
+        probe.head_body = probe.full_body.take().zip(probe.size);
+        // Tam gövdeyi ilk işçi okuyabilir. Devam desteğini ancak doğrulanmış
+        // bir 206 yanıtı gelince raporla.
+    }
+    // Sonraki indirmeye kurulumun süresi kalır: açık bağlantının kısa yanıtı onu küçültmez,
+    // bir kerelik gecikme de kalıcı olmaz.
+    let cold = setup_time.map_or(answered, |s| cold_setup(s, answered));
+    // Sıradaki indirmeye kalacak bağlantının taşıdığı veri ve onun yanındakiler.
+    let (mut carried, mut mates) = (0, Vec::new());
+    let wait_for_range = matches!(
+        (&probe.head_body, probe.size),
+        (Some((_, n)), Some(size))
+            if size > *n || size > head_limit && opts.connections > 1
+    ) || whole_shared;
     {
         let mut r = opts.report.lock().unwrap();
         r.ttfb_ms = Some(t0.elapsed().as_millis() as u64);
         r.ranges = Some(probe.ranges);
         r.endless = probe.size.is_none() && !probe.packed;
-        // Dosyanın başı ayrı istekle geldi: gerisini de vereceği ancak ikinci istekte belli olur.
-        r.unconfirmed = matches!(
-            (&probe.head_body, probe.size),
-            (Some((_, n)), Some(size))
-                if size > *n || size > PROBE_HEAD && opts.connections > 1
-        );
+        // Tam uzunlukta bir ilk yanıt için ikinci istek hiç yapılmayabilir.
+        // Uzantı bu durumda ilerlemeyi görünce devri tamamlayabilmeli.
+        let continuous = head == FirstRange::Adaptive
+            && !may_be_single_use(&probe.url)
+            && matches!((&probe.head_body, probe.size), (Some((resp, n)), Some(size))
+                if *n == size && resp.content_length().is_none_or(|len| len == size));
+        r.unconfirmed = wait_for_range && !continuous;
         r.protocol = Some(probe.protocol.clone());
         r.cdn = probe.cdn.map(str::to_string);
         r.alt_svc = probe.alt_svc.clone();
@@ -1154,12 +1983,8 @@ pub async fn run(
     part.reserve(probe.size)?;
     let part = Arc::new(part);
     let received = Arc::new(AtomicU64::new(0));
-    let max = if opts.allow_more_connections {
-        MAX_CONNECTIONS_UNLOCKED
-    } else {
-        MAX_CONNECTIONS
-    };
-    let conns = opts.connections.clamp(1, max);
+    opts.report.lock().unwrap().live = Some((received.clone(), probe.size));
+    let (conns, auto_max) = opts.connection_plan(&probe.protocol, ttfb);
 
     let report = |p: Progress| {
         if let Some(tx) = &progress {
@@ -1184,25 +2009,160 @@ pub async fn run(
         }),
     });
 
-    let size = match (probe.size, probe.ranges) {
+    let (size, prefix) = match (probe.size, probe.ranges || whole_shared) {
         (Some(size), true) => {
             if resume.is_empty() {
                 part.set_len(size)?;
             }
             let if_range = probe.if_range(opts.ignore_mtime);
-            let main = Source::new(probe.url.clone(), opts.headers.clone(), if_range, false);
+            let mut main = Source::new(probe.url.clone(), opts.headers.clone(), if_range, false);
+            // Sürdürme, ayna, tek kullanımlık adres ve özel koşullarda sunucu doğrular.
+            if resume.is_empty()
+                && !resuming
+                && head != FirstRange::SingleUse
+                && opts.mirrors.is_empty()
+                && !opts
+                    .headers
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("if-range"))
+                && probe
+                    .head_body
+                    .as_ref()
+                    .is_some_and(|(r, _)| cached_with_strong_tag(r.headers()))
+            {
+                main.check_etag = AtomicBool::new(true);
+            }
+            // Güçlü etiketle doğrulanan CDN yanıtlarında ikinci aralık da
+            // aynı bağlantıda akabilir. Diğer bağlantılar bağımsız kalır.
+            let cached = main.check_etag.load(Ordering::Relaxed);
+            let share_h2 = head_limit == AUTO_HEAD
+                && resume.is_empty()
+                && probe.protocol == "HTTP/2"
+                && ttfb >= RAMP_FAR
+                && (size <= 64 << 20 || (cached && conns >= RAMP_START));
+            let startup = if head_limit == AUTO_HEAD
+                && !resuming
+                && resume.is_empty()
+                && size > head_limit
+                && probe
+                    .head_body
+                    .as_ref()
+                    .is_some_and(|(_, n)| *n >= head_limit && *n <= size)
+                && !may_be_single_use(&probe.url)
+            {
+                Startup::for_transfer(&opts, &probe.protocol, probe.url.scheme(), size, ttfb)
+            } else {
+                Startup::Immediate
+            };
+            let conns = opts.initial_streams(conns, size, share_h2 && cached);
+            // Uzak sunucu: boş bağlantılar hazır. Sürüm bilgisi olmayan dosya parçalanmaz;
+            // ilk yanıt dosyanın tamamını taşımalı ki sunucu ek isteği reddederse o bitirsin.
+            let whole_open = probe.head_body.as_ref().is_some_and(|(_, n)| *n == size);
+            let opened = http.fan.take();
+            let mut spares = match opened {
+                Some(ref fan)
+                    if whole_open
+                        && fan.worthwhile()
+                        && resume.is_empty()
+                        && !resuming
+                        && main.if_range.is_some()
+                        && !opts.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0) =>
+                {
+                    fan.take(&probe.url)
+                }
+                _ => Vec::new(),
+            };
+            let small = opened
+                .as_ref()
+                .is_some_and(|f| f.shares(size, &probe.url, answered));
+            let ((most, lead, window), line) = (opened.as_ref())
+                .map_or(((1, 1, (FIRST_WINDOW, FIRST_WINDOW)), 1.0), |f| {
+                    (f.windows(answered), f.line(&probe.url, answered))
+                });
+            // Arada kalan boyda dosyayı ilk akış taşır; bir hazır bağlantı, akış susarsa ya da
+            // ikinci bağlantı denenecekse diye bekler.
+            let fan = match spares.len() + 1 {
+                1 => None,
+                n if small => fan_plan(size, n.min(most), lead, window, line),
+                n if size > FAN_LARGE => Some((n, 0.0)),
+                _ => None,
+            };
+            // JoinHandle'ı bırakmak kurulumu durdurmaz. Kullanılmayacak TLS
+            // görevlerini hemen iptal et, çalışan işçilerin önüne geçmesinler.
+            if let Some((count, _)) = fan {
+                for spare in spares.drain(count.saturating_sub(1)..) {
+                    spare.abort();
+                }
+            }
+            let startup = if fan.is_some() {
+                Startup::Immediate
+            } else {
+                startup
+            };
             let mut sources = vec![main];
             if !opts.mirrors.is_empty() {
                 sources.extend(check_mirrors(&http, &sources[0], &opts, size, &cancel).await);
             }
-            let planner = Arc::new(Mutex::new(Planner::new(
-                size,
-                plan_for(opts.plan, ttfb),
-                &resume,
-            )));
+            // Beklenen özet varsa dosyayı son hâliyle yeniden doğrula.
+            // İlk yanıta sığan küçük dosyalarda da tamamlanmış MiB'ları
+            // son ağ paketini beklerken doğrula.
+            let small_auto = head == FirstRange::Adaptive && size > 1 << 20 && size <= AUTO_HEAD;
+            let pipeline = (size >= 64 << 20 || startup.compare() || small_auto)
+                && resume.is_empty()
+                && !resuming
+                && opts.expected_sha256.is_none()
+                && probe.digests.is_empty();
+            let mut plan = plan_for(opts.plan, ttfb);
+            if fan.is_some() && small {
+                plan.min_split = 16 << 10;
+            }
+            // Özetin son aralığı beklememesi için baştan sırayla iş dağıt.
+            // Uzak önbellekte istek maliyetini büyük parçalarla sınırla.
+            let near = ttfb < Duration::from_millis(10);
+            // Çok büyük, doğrulanabilir aralıklarda ikinci işçi dosyanın
+            // yarısına sıçramasın. Özet okuyucusu ağ ile birlikte ilerlesin.
+            // Önbellek dışındayken If-Range denetimi aynen korunur.
+            let large_remote = size >= 512 << 20
+                && ((cached && probe.protocol == "HTTP/2")
+                    || (startup.compare()
+                        && probe.url.scheme() == "https"
+                        && probe.etag.as_deref().is_some_and(usable_in_if_range)));
+            if pipeline
+                && size >= 64 << 20
+                && head_limit == AUTO_HEAD
+                && conns > 1
+                && (near || large_remote)
+                && fan.is_none()
+            {
+                plan.sequential = true;
+                plan.chunk = if near { 32 << 20 } else { 64 << 20 };
+            }
+            let planner = Arc::new(Mutex::new(Planner::new(size, plan, &resume)));
             let ctx = Ctx {
                 head: Arc::new(Mutex::new(probe.head_body.take())),
+                head_limit,
+                fan,
+                spares: Arc::new(Mutex::new(spares.into())),
+                finished: Arc::default(),
+                seg_seen: Arc::default(),
+                hedged: Arc::default(),
+                pace: Arc::default(),
+                raced: Arc::default(),
+                // Denemede ikinci işçi bağımsız bir bağlantı kullanmalı.
+                share_h2: share_h2 && !startup.compare() && fan.is_none(),
+                startup,
+                recent_speed: if startup.compare()
+                    && probe.protocol == "HTTP/2"
+                    && probe.url == url
+                    && Http::can_reuse_inspection(&opts, &url)
+                    && ttfb <= 2 * RAMP_FAR
+                {
+                    opts.network.recent_speed(&url)
+                } else {
+                    None
+                },
                 wake: Arc::new(tokio::sync::Notify::new()),
+                hash_ready: pipeline.then(|| Arc::new(tokio::sync::Notify::new())),
                 cap: Arc::new(AtomicUsize::new(usize::MAX)),
                 http: http.clone(),
                 network: opts.network.clone(),
@@ -1217,6 +2177,8 @@ pub async fn run(
                 live: Arc::default(),
                 peak: Arc::default(),
                 limit_hit: Arc::default(),
+                wait_for_range: Arc::new(AtomicBool::new(wait_for_range)),
+                whole_shared,
                 sole: Arc::default(),
                 running: Arc::default(),
                 started: Instant::now(),
@@ -1228,11 +2190,16 @@ pub async fn run(
                 report: opts.report.clone(),
                 ramp: opts.ramp,
                 ramp_jump: opts.ramp_jump,
-                auto_max: opts.auto_max.map(|n| n.min(max)).filter(|n| *n > conns),
+                auto_max,
                 ttfb,
                 limiter: opts.limiter.clone(),
+                multiplexed: probe.protocol == "HTTP/2",
+                on_spare: false,
+                lossy: Arc::default(),
             };
+            let checkpoint = Arc::new(Checkpoint::new(part.clone(), state_path.clone()));
             let reporter = {
+                let waiting = ctx.wait_for_range.clone();
                 let (planner, received, name, protocol) = (
                     planner.clone(),
                     received.clone(),
@@ -1240,8 +2207,8 @@ pub async fn run(
                     probe.protocol.clone(),
                 );
                 let tx = progress.clone();
+                let checkpoint = checkpoint.clone();
                 let state = (
-                    state_path.clone(),
                     probe.url.to_string(),
                     probe.etag.clone(),
                     probe.last_modified.clone(),
@@ -1288,7 +2255,7 @@ pub async fn run(
                                 detail: Some(LiveDetail {
                                     items: None,
                                     stage: None,
-                                    resumable: true,
+                                    resumable: !whole_shared || !waiting.load(Ordering::SeqCst),
                                     protocol: protocol.clone(),
                                     done_ranges: ranges.clone(),
                                     conns,
@@ -1296,24 +2263,50 @@ pub async fn run(
                             });
                         }
                         tick += 1;
-                        if tick.is_multiple_of(8) {
-                            save_resume(
-                                &state.0,
-                                &ResumeState {
-                                    url: state.1.clone(),
-                                    size,
-                                    etag: state.2.clone(),
-                                    last_modified: state.3.clone(),
-                                    done: ranges,
-                                },
-                            );
+                        if tick.is_multiple_of(4) {
+                            checkpoint.start(ResumeState {
+                                url: state.0.clone(),
+                                size,
+                                etag: state.1.clone(),
+                                last_modified: state.2.clone(),
+                                done: ranges,
+                            });
                         }
                     }
                 })
             };
-            let result = drive(&ctx, conns).await;
+            let (result, hash) = if let Some(ready) = ctx.hash_ready.as_deref() {
+                with_prefix_hash(drive(&ctx, conns), ctx.part.path(), ready, || {
+                    ctx.planner.lock().unwrap().written_prefix()
+                })
+                .await
+            } else {
+                (drive(&ctx, conns).await, None)
+            };
+            // İptal, sıradaki beklemede etkili olur: o ana dek yeni kayıt başlatabilir.
             reporter.abort();
+            let _ = reporter.await;
+            checkpoint.finish().await;
+            drop(checkpoint);
             ctx.finish_report();
+            if whole_shared {
+                probe.ranges = !ctx.wait_for_range.load(Ordering::SeqCst);
+            }
+            // Paylaşılan ilk yanıt yarıda bırakıldı. HTTP/1.1'de o bağlantı kapanır; sıradaki
+            // indirmeye, isteği tam biten bağlantı kalsın.
+            if probe.protocol == "HTTP/1.1" {
+                let mut done: Vec<_> = std::mem::take(&mut *ctx.finished.lock().unwrap())
+                    .into_values()
+                    .collect();
+                done.sort_by_key(|f| f.carried);
+                // En çok taşıyanın penceresi en geniştir: sıradaki ilk istek ondan gider.
+                if let Some(best) = done.pop() {
+                    http.tcp = best.client;
+                    http.stash = best.stash;
+                    carried = best.carried;
+                    mates = done;
+                }
+            }
             let done_ranges = planner.lock().unwrap().done_ranges();
             let rs = ResumeState {
                 url: probe.url.to_string(),
@@ -1323,10 +2316,31 @@ pub async fn run(
                 done: done_ranges,
             };
             if let Err(e) = result {
-                save_resume(&state_path, &rs);
+                // Paylaşımı kendimiz denedik: sunucu ek isteğe başka yanıt verdi diye tek
+                // bağlantıyla inecek dosya düşmesin. Baştan, tek yanıttan alınır.
+                if ctx.sharing_small()
+                    && matches!(
+                        e,
+                        DownloadError::Changed | DownloadError::BadRange | DownloadError::Status(_)
+                    )
+                {
+                    opts.report.lock().unwrap().fan_refused = true;
+                    part.set_len(0)?;
+                    let _ = std::fs::remove_file(&state_path);
+                    drop(ctx);
+                    drop(part);
+                    let _ = std::fs::remove_file(
+                        opts.dir
+                            .join(format!("{file_name}{}", storage::PART_SUFFIX)),
+                    );
+                    return Err(e);
+                }
+                if part.order_writes().is_ok() {
+                    save_resume(&state_path, &rs);
+                }
                 return Err(e);
             }
-            size
+            (size, hash)
         }
         _ => {
             if !opts.mirrors.is_empty() {
@@ -1343,12 +2357,18 @@ pub async fn run(
                     })
                     .collect();
             }
+            // Düz 200 yanıtında ilk denemenin yazılan kısmı doğrulanabilir.
+            let pipeline = head == FirstRange::Adaptive
+                && !probe.packed
+                && probe.size.is_some_and(|n| n > 1 << 20)
+                && opts.expected_sha256.is_none()
+                && probe.digests.is_empty();
             single_stream(
-                &http,
+                &mut http,
                 &mut probe,
-                &opts.headers,
+                &opts,
                 &part,
-                &received,
+                (&received, pipeline),
                 (&cancel, &opts.keep, opts.limiter.as_deref()),
                 &report,
             )
@@ -1356,6 +2376,8 @@ pub async fn run(
         }
     };
 
+    let transferred = received.load(Ordering::Relaxed);
+    let transfer_time = t0.elapsed().saturating_sub(ttfb);
     // SHA-256 her zaman; sunucu başka özet bildirdiyse o da aynı okumada.
     let mut algos = vec![checksum::Algo::Sha256];
     algos.extend(probe.digests.iter().map(|(a, _)| *a));
@@ -1363,17 +2385,20 @@ pub async fn run(
     // sayfa önbelleğinden okur, ikisi birbirini beklemez (büyük dosyada bitiş beklemesi kısalır).
     let syncing = {
         let part = part.clone();
-        tokio::task::spawn_blocking(move || part.finish())
+        tokio::task::spawn_blocking(move || part.prepare_publish(size))
     };
     let hashing = {
         let path = part.path().to_path_buf();
-        tokio::task::spawn_blocking(move || checksum::hash_file(&path, &algos, None))
+        tokio::task::spawn_blocking(move || match prefix {
+            Some(hash) => hash.finish(size),
+            None => checksum::hash_file(&path, &algos, None),
+        })
     };
     fn joined<T>(r: Result<std::io::Result<T>, tokio::task::JoinError>) -> std::io::Result<T> {
         r.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
     }
     let sums = joined(hashing.await)?;
-    joined(syncing.await)?;
+    let sync = joined(syncing.await)?;
     let sum_of = |a| {
         sums.iter()
             .find(|(x, _)| *x == a)
@@ -1408,8 +2433,77 @@ pub async fn run(
         origin: opts.mark_origin.then_some(probe.url.as_str()),
         time,
     };
-    let path = storage::publish(part.path(), &opts.dir, &file_name, &finish)?;
+    // Onay beklemek hızdan sayılmaz.
+    let took = t0.elapsed();
+    let mut file_name = file_name;
+    if let Some(hold) = &opts.hold {
+        match hold.approved(&cancel).await {
+            Some(chosen) => file_name = chosen.unwrap_or(file_name),
+            None => return Err(DownloadError::Paused),
+        }
+    }
+    let path = storage::publish_synced(
+        part.path(),
+        &opts.dir,
+        &file_name,
+        &finish,
+        sync,
+        opts.record_device,
+    )?;
+    if transferred >= 8 << 20 && !opts.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0) {
+        opts.network
+            .record_line(transferred as f64 / transfer_time.as_secs_f64().max(0.001));
+    }
     let _ = std::fs::remove_file(&state_path);
+    if probe.url == url
+        && http.h3.is_none()
+        && Http::can_reuse_inspection(&opts, &url)
+        && !may_be_single_use(&url)
+    {
+        let policy = if head != FirstRange::Adaptive {
+            IdlePolicy::Standard
+        } else if Http::short_idle(&probe.protocol, cold, size, took) {
+            if !opts.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0) {
+                opts.network
+                    .record_speed(&url, size as f64 / took.as_secs_f64().max(0.001));
+            }
+            IdlePolicy::FastH2 {
+                carried: transferred,
+            }
+        } else if probe.small_http1() {
+            if !probe.ranges || whole_shared || http.small_http1 {
+                IdlePolicy::SmallHttp1
+            } else {
+                IdlePolicy::RangedHttp1
+            }
+        } else {
+            IdlePolicy::Standard
+        };
+        let wary = {
+            let r = opts.report.lock().unwrap();
+            r.limit.is_some() || r.rate_limited || r.fan_refused
+        };
+        if wary || probe.protocol != "HTTP/1.1" || cold < FAN_SETUP {
+            mates.clear();
+        } else if !opts.series
+            && let Some(stash) = &http.stash
+        {
+            opts.network.reserve(&url, stash.clone());
+        }
+        let kept = Finished {
+            client: http.tcp,
+            stash: http.stash,
+            carried,
+            at: Instant::now(),
+        };
+        opts.network.keep_idle(&url, kept, mates, cold, policy);
+        if !wary
+            && !opts.series
+            && matches!(policy, IdlePolicy::FastH2 { carried } if carried >= crate::net::HEAVY_H2)
+        {
+            opts.network.renew_heavy(&url);
+        }
+    }
     report(Progress {
         downloaded: size,
         total: Some(size),
@@ -1461,7 +2555,13 @@ pub async fn check_new_link(
     known_size: Option<u64>,
 ) -> Result<String, DownloadError> {
     let url = check_scheme(opts.url.trim(), opts.allow_insecure_http)?;
-    let p = probe(&Http::new(opts)?, &url, &opts.headers, 0).await?;
+    let p = probe(
+        &Http::new(opts)?,
+        &url,
+        &opts.headers,
+        FirstRange::Bounded(0),
+    )
+    .await?;
     if p.is_html() {
         return Err(DownloadError::Refused(
             "Bu adres dosya yerine bir web sayfası gönderiyor (giriş veya bekleme sayfası olabilir)."
@@ -1603,10 +2703,72 @@ fn load_resume(path: &Path, probe: &Probe, size: u64, ignore_mtime: bool) -> Res
     }
 }
 
+/// Aktarım sürerken devam kaydı. Diski beklemek indirmeyi durdurmasın diye arkada yazılır.
+pub(crate) struct Checkpoint {
+    part: Arc<PartFile>,
+    path: PathBuf,
+    gate: Arc<Mutex<Gate>>,
+}
+
+#[derive(Default)]
+struct Gate {
+    busy: bool,
+    closed: bool,
+    /// Yavaş diskte yazdırma, indirmenin kendi yazmalarının önüne geçmesin.
+    rest_until: Option<Instant>,
+}
+
+impl Checkpoint {
+    pub(crate) fn new(part: Arc<PartFile>, path: PathBuf) -> Self {
+        Self {
+            part,
+            path,
+            gate: Arc::default(),
+        }
+    }
+
+    /// Önceki yazma sürüyorsa ya da az önce uzun sürdüyse atlanır; sıradaki tur daha yenisini
+    /// yazar.
+    pub(crate) fn start(&self, state: ResumeState) {
+        let mut gate = self.gate.lock().unwrap();
+        if gate.busy || gate.closed || gate.rest_until.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        let Ok(file) = self.part.handle() else { return };
+        gate.busy = true;
+        let (path, gate) = (self.path.clone(), self.gate.clone());
+        tokio::task::spawn_blocking(move || {
+            let from = Instant::now();
+            let ordered = storage::order(&file).is_ok();
+            drop(file);
+            let mut gate = gate.lock().unwrap();
+            if ordered && !gate.closed {
+                save_resume(&path, &state);
+            }
+            gate.busy = false;
+            gate.rest_until = Some(Instant::now() + from.elapsed() * 4);
+        });
+    }
+
+    /// Bundan sonra kayıt yazılmaz: geç kalan kayıt, tamamlanan dosyanın yanında kalmasın.
+    /// Süren uzun yazdırma beklenmez, yalnız başlamış kaydın yazılması biter.
+    pub(crate) async fn finish(&self) {
+        let gate = self.gate.clone();
+        let _ = tokio::task::spawn_blocking(move || gate.lock().unwrap().closed = true).await;
+    }
+}
+
+/// Devam kaydı. İçeriği, adı yerine konmadan önce diske iner: yoksa elektrik kesilince ad durur,
+/// içi boş kalır (NTFS) ve indirme baştan başlar.
 pub(crate) fn save_resume(path: &Path, s: &ResumeState) {
+    use std::io::Write as _;
     if let Ok(text) = serde_json::to_vec(s) {
         let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
+        let written = std::fs::File::create(&tmp).and_then(|mut f| {
+            f.write_all(&text)?;
+            storage::order(&f)
+        });
+        if written.is_ok() {
             let _ = std::fs::rename(tmp, path);
         }
     }
@@ -1659,14 +2821,22 @@ async fn probe(
     http: &Http,
     url: &reqwest::Url,
     headers: &[(String, String)],
-    head: u64,
+    first: FirstRange,
 ) -> Result<Probe, DownloadError> {
+    let head = first.head_limit();
     let ask = || http.req(url.clone()).headers(headers);
     let part = |n: u64| ask().header(header::RANGE, format!("bytes=0-{}", n.saturating_sub(1)));
-    let mut resp = if head == OPEN_HEAD {
+    // Bazı HTTP/1.1 sunucuları 0- isteğini yok sayar ama açıkça bitiş
+    // verilince aralık sunar. Eski boyuta güvenme, yeni yanıtı doğrula.
+    let mut resp = if first == FirstRange::Adaptive && http.small_http1 {
+        part(AUTO_HEAD).send().await?
+    } else if !matches!(first, FirstRange::Bounded(_)) {
         let open = ask().header(header::RANGE, "bytes=0-").send().await?;
         // Bazı sunucular açık aralığı "dosyanın tamamı" sayıp 200 döner ama parça da verir.
-        let gives_parts = open.status() == StatusCode::OK
+        // Otomatik kipte 200 zaten kullanılabilir bir gövdedir, onu atıp
+        // yeni bir aralık istemek ilk yanıt gecikmesini ikiye katlardı.
+        let gives_parts = first == FirstRange::SingleUse
+            && open.status() == StatusCode::OK
             && packing(&open).is_none()
             && open.content_length().is_none_or(|n| n > PROBE_HEAD)
             && open
@@ -1744,6 +2914,16 @@ async fn probe(
     }
     .to_string();
     let final_url = resp.url().clone();
+    // Okunmadan bırakılan HTTP/1.1 gövdesi bağlantıyı havuzdan düşürür.
+    // Aralığı yok sayan veya veriyi geciktiren sunucuyu beklemeyiz.
+    if head == 0
+        && status == StatusCode::PARTIAL_CONTENT
+        && resp.version() == reqwest::Version::HTTP_11
+        && resp.content_length() == Some(1)
+        && content_range(&resp) == Some((0, 0))
+    {
+        let _ = tokio::time::timeout(Duration::from_millis(20), resp.chunk()).await;
+    }
     // Başı isteyen yoklamada 206 ve 0'dan başlayan aralık: yanıt ilk parça olarak okunur.
     let head_len = (head > 1 && status == StatusCode::PARTIAL_CONTENT)
         .then(|| content_range(&resp))
@@ -1867,6 +3047,8 @@ async fn with_retry<T, F, Fut>(
     cancel: &AtomicBool,
     report: &Mutex<RunReport>,
     max_wait: Duration,
+    reused: bool,
+    first_timeout: Option<&AtomicBool>,
     mut f: F,
 ) -> Result<T, DownloadError>
 where
@@ -1874,6 +3056,7 @@ where
     Fut: std::future::Future<Output = Result<T, DownloadError>>,
 {
     let mut attempt = 0;
+    let mut waits = BACKOFF.into_iter();
     loop {
         let Some(r) = or_cancel(cancel, f()).await else {
             return Err(DownloadError::Paused);
@@ -1881,7 +3064,22 @@ where
         match r {
             Ok(v) => return Ok(v),
             Err(e) if attempt < BACKOFF.len() && is_transient(&e) => {
-                let mut wait = BACKOFF[attempt];
+                // Sunucu boştaki TCP bağlantısını ilk GET ile aynı anda kapatabilir.
+                // Havuz kopan bağlantıyı atar. İlk denemeyi bekletmeden kullan,
+                // toplam deneme sayısını artırma. HTTP yanıtlarına bu yol uygulanmaz.
+                // İlk kurulum veya aynı küçük dosyanın boştaki bağlantısı için
+                // kısa süre dolduysa en az iki saniye zaten geçti.
+                // Okuma zaman aşımı veya sunucu cevabı bu işareti üretmez.
+                let connect_timeout = matches!(e, DownloadError::Network(Code::Timeout, _))
+                    && first_timeout.is_some_and(|flag| flag.load(Ordering::Acquire));
+                if attempt == 0
+                    && (connect_timeout
+                        || (reused && matches!(e, DownloadError::Network(Code::ConnReset, _))))
+                {
+                    attempt += 1;
+                    continue;
+                }
+                let mut wait = waits.next().expect("yeniden deneme sınırı");
                 if let DownloadError::RateLimited { wait: w, .. } = &e {
                     let mut r = report.lock().unwrap();
                     r.rate_limited = true;
@@ -1968,6 +3166,8 @@ struct Source {
     url: reqwest::Url,
     headers: Vec<(String, String)>,
     if_range: Option<String>,
+    /// Doğrulamayı yerelde yap. Bir yanıtta etiket eksikse tüm işçiler If-Range'e döner.
+    check_etag: AtomicBool,
     mirror: bool,
     dropped: AtomicBool,
     fails: AtomicUsize,
@@ -1987,6 +3187,7 @@ impl Source {
             url,
             headers,
             if_range,
+            check_etag: AtomicBool::new(false),
             mirror,
             dropped: AtomicBool::new(false),
             fails: AtomicUsize::new(0),
@@ -2150,6 +3351,27 @@ async fn check_mirrors(
 struct Ctx {
     /// Yoklamanın getirdiği dosya başı (`[0, n)` yanıtı); ilk işçi yeni istek açmadan okur.
     head: Arc<Mutex<Option<(reqwest::Response, u64)>>>,
+    head_limit: u64,
+    /// Uzak sunucuda hazır bağlantılarla başlangıç: bağlantı sayısı ve küçük dosyada ilk
+    /// yanıtın payı (büyük dosyada 0: eşit).
+    fan: Option<(usize, f64)>,
+    // İşçiler ve kuyruk kurtarma aynı sırayla, önce hazır istemciyi alır.
+    spares: Arc<Mutex<std::collections::VecDeque<SpareTask>>>,
+    /// Segmentlere son verinin geldiği an (`started`'dan ms) ve yanıttaki en uzun aralık (ms);
+    /// kuyruk sigortası bakar.
+    seg_seen: Arc<Mutex<HashMap<SegId, (u64, u64)>>>,
+    /// Kuyruğu ikinci kez istenmiş segmentler: her kuyruk en çok bir kez.
+    hedged: Arc<Mutex<Vec<SegId>>>,
+    /// Son parçaların ölçüm başlangıcı: zaman (ms) ve o andaki konum ([`hedge_tail`]).
+    pace: Arc<Mutex<HashMap<SegId, (u64, u64)>>>,
+    /// Susmadığı hâlde ağır aktığı için ikinci kez istenen bayt; dosyanın 1/200'ünü aşmaz.
+    raced: Arc<AtomicU64>,
+    /// Payını bitirmiş boş bağlantının istemcisi.
+    finished: Arc<Mutex<HashMap<usize, Finished>>>,
+    /// Orta boy dosyada ikinci aralık, yoklamanın açık HTTP/2 bağlantısından hemen istenir.
+    share_h2: bool,
+    startup: Startup,
+    recent_speed: Option<f64>,
     http: Http,
     network: Network,
     trusted_certs: Vec<String>,
@@ -2164,6 +3386,10 @@ struct Ctx {
     peak: Arc<AtomicUsize>,
     /// Sunucu, diğerleri sürerken yeni bağlantıyı reddetti (C06 sınır öğrenme).
     limit_hit: Arc<AtomicBool>,
+    /// Uzantıya devirden bağımsız olarak ek aralığın kabulünü bekle.
+    wait_for_range: Arc<AtomicBool>,
+    /// İlk yanıt 200 ise sınırlı istek kabul edilmeden sürdürme vaat edilmez.
+    whole_shared: bool,
     /// Sunucu ilk yanıttan başka hiçbir isteği kabul etmedi: dosyayı ilk bağlantı bitirir.
     sole: Arc<AtomicBool>,
     /// Bu turda hâlâ çalışan işçiler; sonuncusu sınıra takılsa da çekilmez.
@@ -2182,6 +3408,7 @@ struct Ctx {
     /// Bir segment bitince ya da işi serbest kalınca boşta bekleyen işçileri uyandırır;
     /// sonda yoklama aralığı kadar beklenmez.
     wake: Arc<tokio::sync::Notify>,
+    hash_ready: Option<Arc<tokio::sync::Notify>>,
     started: Instant,
     /// Herhangi bir bağlantıdan son verinin geldiği an (`started`'dan ms).
     last_any_ms: Arc<AtomicU64>,
@@ -2194,6 +3421,12 @@ struct Ctx {
     report: Arc<Mutex<RunReport>>,
     limiter: Option<Arc<crate::manager::throttle::TokenBucket>>,
     max_server_wait: Duration,
+    /// HTTP/2: bırakılan yanıt bağlantıyı kapatmaz.
+    multiplexed: bool,
+    /// Bu işçi ilk isteğini boş duran bağlantıdan gönderiyor.
+    on_spare: bool,
+    /// Bağlantılar kayıp yüzünden açıldı: sayıları sunucuya değil yolun o anki hâline aittir.
+    lossy: Arc<AtomicBool>,
 }
 
 impl Ctx {
@@ -2216,6 +3449,65 @@ impl Ctx {
     /// Çalışan işçi üst sınırın üstünde mi.
     fn over_cap(&self) -> bool {
         self.running.load(Ordering::SeqCst) > self.cap.load(Ordering::SeqCst)
+    }
+
+    /// Bu hızdaki bağlantı veri alan bir başkasından çok hızlı mı. Fazla bağlantılar çekilirken işini
+    /// önce bitiren, yani en iyi olan ayrılmasın: ezilmiş akışların kalanını o alır.
+    fn outpaces(&self, own: f64) -> bool {
+        let rates = self.rates.lock().unwrap();
+        rates.values().any(|r| *r > 0.0 && own >= *r * 4.0)
+    }
+
+    /// İlk yanıt süresi yeni bağlantıda DNS, TCP ve TLS'i de kapsar: gidiş dönüş onun yaklaşık
+    /// dörtte biridir.
+    fn rtt(&self) -> Duration {
+        self.ttfb / 4
+    }
+
+    /// Veri geliyor. Tamamen susan akışı kendi süre sınırları yeniden ister.
+    fn trickling(&self) -> bool {
+        let quiet = self.rtt().max(Duration::from_millis(200)).as_millis() as u64;
+        self.now_ms()
+            .saturating_sub(self.last_any_ms.load(Ordering::Relaxed))
+            < quiet
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Kalan tek parça kısa ve son turdaki hızla (`got` bayt) birkaç turda bitmeyecek kadar uzun.
+    fn short_tail(&self, got: u64) -> bool {
+        self.sources.len() == 1
+            && self
+                .planner
+                .lock()
+                .unwrap()
+                .tails(HEDGE_MAX)
+                .first()
+                .is_some_and(|(_, pos, end)| end - pos > (4 * got).max(FIRST_WINDOW))
+    }
+
+    /// Küçük dosya paylaşılıyor ve dosyanın tamamı ilk yanıttan da gelebilir.
+    fn sharing_small(&self) -> bool {
+        self.fan.is_some_and(|(_, head)| head > 0.0)
+    }
+
+    // Tek bağlantıya dönerken yararlı ilk yanıtı koru. Yeni açılan
+    // bağlantı çekilsin, böylece sıradaki boşluk aynı yanıttan okunabilir.
+    fn shed_stream(&self, first: bool) -> bool {
+        self.over_cap()
+            && !(first && self.startup.compare() && self.cap.load(Ordering::SeqCst) == 1)
+    }
+
+    fn end_trial(&self, previous: usize) {
+        if previous == 1 && self.startup.compare() {
+            // Kullanıcının sıralı kipi ölçüme girmez. Burada yalnızca
+            // otomatik olarak seçilen 32/64 MiB dağıtımını kapatıyoruz.
+            self.planner.lock().unwrap().finish_contiguous();
+        }
+        self.cap.store(previous, Ordering::SeqCst);
+        self.wake.notify_waiters();
     }
 
     fn now_ms(&self) -> u64 {
@@ -2243,6 +3535,9 @@ impl Ctx {
             r.limit = Some(self.limit());
         }
         r.peak = Some(self.peak.load(Ordering::Relaxed)).filter(|n| *n > 0);
+        if self.lossy.load(Ordering::Relaxed) {
+            r.best = None;
+        }
         r.reopened = self.reopens.load(Ordering::Relaxed) + self.retried.load(Ordering::Relaxed);
         for s in self.sources.iter().filter(|s| s.mirror) {
             if let Some(m) = r.mirrors.iter_mut().find(|m| m.used && m.url == s.label) {
@@ -2272,6 +3567,361 @@ impl Drop for Live<'_> {
     }
 }
 
+/// Yalnızca ilk turun kararı. Hız örneği gerçek dosyadan gelir, ayrı bir
+/// ölçüm isteği, kopya veri veya kullanıcı onayı gerekmez.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Startup {
+    Immediate,
+    Sample,
+    Compare { preferred_one: bool },
+}
+
+impl Startup {
+    fn eligible(opts: &DownloadOptions) -> bool {
+        opts.connections == DEFAULT_CONNECTIONS
+            && opts.auto_max.is_some_and(|n| n >= DEFAULT_CONNECTIONS)
+            && opts
+                .best_connections
+                .is_none_or(|n| n < DEFAULT_CONNECTIONS)
+    }
+
+    fn for_transfer(
+        opts: &DownloadOptions,
+        protocol: &str,
+        scheme: &str,
+        size: u64,
+        ttfb: Duration,
+    ) -> Self {
+        if !Self::eligible(opts) {
+            return Self::Immediate;
+        }
+        if matches!(protocol, "HTTP/2" | "HTTP/3") || (protocol == "HTTP/1.1" && scheme == "https")
+        {
+            return Self::Compare {
+                preferred_one: opts.best_connections == Some(1),
+            };
+        }
+        // Yakın, hızlı yerel kaynakta büyük dosya diske paralel yazılabilir.
+        if ttfb < Duration::from_millis(10)
+            && size >= 64 << 20
+            && !opts.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0)
+        {
+            return Self::Immediate;
+        }
+        Self::Sample
+    }
+
+    fn compare(self) -> bool {
+        matches!(self, Self::Compare { .. })
+    }
+
+    // Aynı bağlantı hâlâ hızlanıyorsa TCP'nin doğal hız artışını
+    // sonraki bağlantının katkısı sanma. Kısa bir paket grubunu da ele.
+    fn accelerating(first: (Duration, u64), second: (Duration, u64)) -> bool {
+        first.0 >= EARLY_CHECK / 4
+            && second.0 >= EARLY_CHECK / 4
+            && second.1 >= 64 << 10
+            && second.1 as f64 * first.0.as_secs_f64()
+                >= first.1 as f64 * second.0.as_secs_f64() * AUTO_GAIN
+    }
+
+    fn fast_stream(rate: f64) -> bool {
+        rate * AUTO_MEASURE.as_secs_f64() >= AUTO_HEAD as f64
+    }
+
+    // Yeni bağlantı aynı kökende yakın zamanda görülen hızın çok
+    // gerisinde kalırsa bir işçi daha dene. İlk ölçüm tek başına yetmez.
+    fn can_recover_speed(
+        self,
+        recent: Option<f64>,
+        left: u64,
+        rate: f64,
+        ttfb: Duration,
+        limit: u64,
+    ) -> bool {
+        let Some(peak) = recent else { return false };
+        if !matches!(
+            self,
+            Self::Compare {
+                preferred_one: false
+            }
+        ) || limit > 0
+            || !Self::fast_stream(rate)
+            || rate * AUTO_GAIN * AUTO_GAIN >= peak
+        {
+            return false;
+        }
+        let remaining = left as f64 / rate;
+        let best = left as f64 / peak.min(2.0 * rate);
+        remaining > AUTO_MIN_LEFT
+            && remaining - best >= (ttfb + trial_settle(ttfb) + AUTO_MEASURE).as_secs_f64()
+    }
+
+    /// Akış daha ilk andan itibaren yavaşsa önceki tepe hızını aynı
+    /// dosyada göremeyiz. Yalnız yakın zamanda gerçekten ölçülen hatta,
+    /// iki tam pencere ve denemeyi karşılayan süre varsa bir işçi dene.
+    fn below_line(self, measured: Option<f64>, left: u64, speed: f64, ttfb: Duration) -> bool {
+        matches!(
+            self,
+            Self::Compare {
+                preferred_one: false
+            }
+        ) && Self::fast_stream(speed)
+            && measured.is_some_and(|line| speed * AUTO_GAIN < line)
+            && h2_trial_worthwhile(left as f64 / speed, ttfb, trial_settle(ttfb))
+    }
+
+    fn worth_expanding(self, left: u64, rate: f64, ttfb: Duration, limit: u64) -> bool {
+        if left < 1 << 20 || (limit > 0 && rate >= 0.85 * limit as f64) {
+            return false;
+        }
+        if rate <= 0.0 {
+            return true;
+        }
+        let eta = left as f64 / rate;
+        match self {
+            Self::Compare { preferred_one } => {
+                // Bir ölçüm penceresinde başlangıç parçasını dolduran akışı
+                // bölmek pahalıdır: hız artmazsa ikinci işçiyi kapatıp yarım
+                // kalan aralığı da yeniden istemek gerekir.
+                let settle = trial_settle(ttfb);
+                // Aynı sunucuda önceki deneme kazandırmadıysa bu bilgi
+                // hızlı akışta da ek denemenin eşiğini yükseltsin.
+                let cost = 1 + u8::from(preferred_one) + u8::from(Self::fast_stream(rate));
+                let budget = eta / f64::from(cost);
+                h2_trial_worthwhile(budget, ttfb, settle)
+            }
+            _ => eta > (ttfb.as_secs_f64() * 3.0).max(0.5),
+        }
+    }
+}
+
+/// Kısa ilk örnekle sonraki uzun pencereyi bayt sayısıyla değil hızla
+/// karşılaştır. İki zayıf pencere öncesindeki iyi hız üçüncüde unutulur.
+#[derive(Default)]
+struct StartupRates {
+    last: Option<(Duration, u64)>,
+    older: f64,
+    stable: f64,
+    limited: bool,
+}
+
+impl StartupRates {
+    fn rate((span, bytes): (Duration, u64)) -> f64 {
+        bytes as f64 / span.as_secs_f64().max(0.001)
+    }
+
+    // İki tam pencerenin daha düşük hızı gerçek bir dayanak sağlar.
+    // Tek paket patlaması veya kullanıcı sınırı hız kaybı sayılmaz.
+    fn record_stable(&mut self, sample: (Duration, u64), limit: u64) {
+        if limit != 0 {
+            self.stable = 0.0;
+            self.limited = true;
+        } else if self.limited {
+            self.limited = false;
+        } else if let Some(prev) = self.last
+            && prev.0 >= AUTO_MEASURE
+            && sample.0 >= AUTO_MEASURE
+        {
+            self.stable = self.stable.max(Self::rate(prev).min(Self::rate(sample)));
+        }
+    }
+
+    /// Tamamlanmış iki pencerenin daha hızlısı. Hâlâ hızlanan akışı ve
+    /// kullanıcının koyduğu sınırı ağdaki yavaşlama sanma.
+    fn steady_rate(&self, sample: (Duration, u64), limit: u64) -> Option<f64> {
+        let last = self.last?;
+        if limit != 0
+            || self.limited
+            || last.0 < AUTO_MEASURE
+            || sample.0 < AUTO_MEASURE
+            || Startup::accelerating(last, sample)
+        {
+            return None;
+        }
+        let current = Self::rate(sample).max(Self::rate(last));
+        (current > 0.0).then_some(current)
+    }
+
+    fn sustained_drop(&self, sample: (Duration, u64), limit: u64) -> Option<f64> {
+        self.steady_rate(sample, limit)
+            .filter(|&rate| rate * AUTO_GAIN * AUTO_GAIN < self.stable)
+    }
+
+    /// Son iki pencerenin iyisi.
+    fn peak(&self) -> f64 {
+        self.older.max(self.last.map_or(0.0, Self::rate))
+    }
+
+    fn observe(&mut self, sample: (Duration, u64)) -> Option<f64> {
+        let last = self.last.replace(sample)?;
+        let previous = Self::rate(last);
+        let peak = self.older.max(previous).max(Self::rate(sample));
+        self.older = previous;
+        // İlk hızlanma ikinci pencereye de taşabilir. Bu sırada yeni
+        // bağlantı açarsak doğal hız artışını ona mal etmiş oluruz.
+        (!Startup::accelerating(last, sample)).then_some(peak)
+    }
+}
+
+/// Beklemenin ardından veri yeniden hızla akıyorsa eski sessizlik yüzünden
+/// işi bölme. Yalnız zaten eldeki örnekleri kullan, ek bir tur bekleme.
+fn recovered(
+    samples: &std::collections::VecDeque<(Instant, u64)>,
+    window: Duration,
+    peak: f64,
+) -> bool {
+    let Some(&(now, total)) = samples.back() else {
+        return false;
+    };
+    samples
+        .iter()
+        .rev()
+        .find(|(time, _)| now - *time >= window)
+        .is_some_and(|&(time, base)| {
+            StartupRates::rate((now - time, total.saturating_sub(base))) >= peak * 0.5
+        })
+}
+
+/// İlk işçi bu sırada yazmaya devam eder. Kısa iş bitince zamanlayıcıyı
+/// bekleme. Hız sonradan düşerse veya kullanıcı sınırı kaldırırsa tekrar bak.
+/// Dönen: akışın hızı ve çöküp çökmediği ([`flow_collapsed`]).
+async fn sample_first(
+    ctx: &Ctx,
+    first: &tokio::task::JoinHandle<Result<(), DownloadError>>,
+) -> Option<(f64, bool)> {
+    let size = ctx.planner.lock().unwrap().size();
+    let mut from = Instant::now();
+    let mut base = 0;
+    let mut warming = true;
+    let mut window = EARLY_CHECK;
+    let mut midpoint = None;
+    let mut rates = StartupRates::default();
+    let mut recent: std::collections::VecDeque<(Instant, u64)> = Default::default();
+    let quick = RAMP_CHECK.max(ctx.rtt() * 2);
+    let mut growth = Growth::new(ctx.rtt());
+    let line = ctx.network.line_speed();
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(RAMP_POLL) => {}
+            _ = ctx.wake.notified() => {}
+        }
+        if first.is_finished()
+            || ctx.cancel.load(Ordering::Relaxed)
+            || ctx.limit_hit.load(Ordering::Relaxed)
+            || ctx.sole.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        let now = Instant::now();
+        let bytes = ctx.received.load(Ordering::Relaxed);
+        let left = size.saturating_sub(bytes);
+        if left < 1 << 20 || ctx.planner.lock().unwrap().is_complete() {
+            return None;
+        }
+        // Akış çöktü (kayıptan sonra tek paketten yeniden başlayan gönderici): kalan süreyi
+        // geçmişteki iyi hızla hesaplayıp ölçümün bitmesini beklemek saniyelere mal olur.
+        recent.push_back((now, bytes));
+        while recent.get(1).is_some_and(|(at, _)| now - *at >= quick) {
+            recent.pop_front();
+        }
+        if ctx.startup.compare()
+            && ctx.limiter.as_ref().is_none_or(|l| l.rate_bps() == 0)
+            && ctx.ttfb >= RAMP_FAR
+            && let Some(rate) = growth.stunted(bytes, left, line, now)
+        {
+            return Some((rate, true));
+        }
+        if ctx.startup.compare()
+            && ctx.limiter.as_ref().is_none_or(|l| l.rate_bps() == 0)
+            && let Some(&(at, had)) = recent.front()
+            && now - at >= quick
+            && ctx.trickling()
+        {
+            let rate = StartupRates::rate((now - at, bytes - had));
+            let peak = rates.peak();
+            if flow_collapsed(rate, peak, left) && !recovered(&recent, quick / 2, peak) {
+                return Some((rate.max(1.0), true));
+            }
+        }
+        let span = now - from;
+        if warming && span >= STARTUP_WARMUP && bytes < ctx.head_limit / 2 {
+            warming = false;
+            from = now;
+            base = bytes;
+            continue;
+        }
+        if rates.last.is_none() && span >= EARLY_CHECK / 2 && midpoint.is_none() {
+            midpoint = Some((span, bytes));
+        }
+        // İlk parça erken bittiyse kuyruk için gecikmeden karar ver.
+        // İlk ölçümden sonra tek bir paket arası boşluğu kalıcı bir
+        // yavaşlama sayma. Özellikle ilk aralığın devamı bir RTT sürebilir.
+        if span < window && (rates.last.is_some() || bytes < ctx.head_limit) {
+            continue;
+        }
+        let sample = (span, bytes.saturating_sub(base));
+        let rate = StartupRates::rate(sample);
+        let limit = ctx.limiter.as_ref().map_or(0, |l| l.rate_bps());
+        window = AUTO_MEASURE.max(ctx.ttfb.min(Duration::from_secs(2)));
+        if ctx.startup.compare() && rates.last.is_none() {
+            let rising = midpoint.is_some_and(|(half, at)| {
+                Startup::accelerating((half, at - base), (span - half, bytes - at))
+            });
+            // Kararlı ve yavaş akışta bağlantı başına sınır olasılığı
+            // yüksek. İkinci ölçüm için tüm saniyeyi bekleme.
+            if rate > 0.0 && !Startup::fast_stream(rate) && !rising {
+                window = RAMP_CHECK.max(ctx.ttfb.min(window));
+            }
+        }
+        let reference = if ctx.startup.compare() {
+            // Sürekli düşüşte de deneme maliyeti, kalan süre, kullanıcı
+            // sınırı ve öğrenilmiş tek bağlantı tercihi kontrol edilir.
+            if let Some(speed) = rates.sustained_drop(sample, limit)
+                && ctx
+                    .startup
+                    .can_recover_speed(Some(rates.stable), left, speed, ctx.ttfb, limit)
+            {
+                return Some((speed, false));
+            }
+            if let Some(speed) = rates.steady_rate(sample, limit)
+                && ctx
+                    .startup
+                    .below_line(ctx.network.measured_line(), left, speed, ctx.ttfb)
+            {
+                return Some((speed, false));
+            }
+            rates.record_stable(sample, limit);
+            rates.observe(sample)
+        } else {
+            let previous = rates.last.replace(sample).map_or(rate, StartupRates::rate);
+            Some(previous.max(rate))
+        };
+        if let Some(speed) = reference
+            && (ctx.startup.worth_expanding(left, speed, ctx.ttfb, limit)
+                || (span >= AUTO_MEASURE
+                    && ctx.startup.can_recover_speed(
+                        ctx.recent_speed
+                            .into_iter()
+                            .chain((rates.stable > 0.0).then_some(rates.stable))
+                            .reduce(f64::max),
+                        left,
+                        speed,
+                        ctx.ttfb,
+                        limit,
+                    )))
+        {
+            return Some((speed, false));
+        }
+        if !ctx.startup.compare() && limit == 0 {
+            return None;
+        }
+        warming = false;
+        from = now;
+        base = bytes;
+    }
+}
+
 /// Bağlantı görevlerini çalıştırır; hepsi bitince dosya tamamlanmadıysa yeniden dener.
 async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
     let mut rounds = 0usize;
@@ -2286,52 +3936,139 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
         // Yoklama küçük dosyanın tamamını getirdiyse başka bağlantı açılmaz.
         let whole = {
             let size = ctx.planner.lock().unwrap().size();
-            matches!(&*ctx.head.lock().unwrap(), Some((_, n)) if *n >= size && size <= PROBE_HEAD)
+            matches!(&*ctx.head.lock().unwrap(), Some((_, n)) if *n >= size && size <= ctx.head_limit)
         };
-        let conns = if whole { 1 } else { conns };
-        let ramping = ctx.ramp && !ctx.limit_hit.load(Ordering::Relaxed) && conns > RAMP_START;
+        let allowed = conns;
+        let fan = self::first_round(ctx.fan, rounds);
+        let small = fan.is_some() && ctx.sharing_small();
+        let conns = match fan {
+            Some((n, _)) if small => n,
+            _ if whole => 1,
+            _ => conns,
+        };
+        let ramping = !small
+            && !ctx.limit_hit.load(Ordering::Relaxed)
+            && ((ctx.ramp && conns > RAMP_START)
+                || (conns == RAMP_START && ctx.auto_max.is_some()));
+        let observe = rounds == 0 && conns > 1 && ctx.startup != Startup::Immediate;
+        let compare = observe && ctx.startup.compare();
         let start = match ramping {
+            _ if compare => 2,
+            _ if small => fan.map_or(1, |(n, _)| n).min(conns),
+            // Büyük dosya: hazır bağlantılar ilk işçilerindir, basamak onlar yüzünden küçülmez.
+            _ if fan.is_some() => fan.map_or(1, |(n, _)| n).max(RAMP_START_FAR).min(conns),
             // Sunucu bu sayıyı daha önce kaldırdı: basamak beklenmez, ceza denetimi sürer.
             true if ctx.ttfb >= RAMP_FAR && ctx.ramp_jump => conns,
             true if ctx.ttfb >= RAMP_FAR => RAMP_START_FAR.min(conns),
             true => RAMP_START,
             false => conns,
         };
-        ctx.running.store(start, Ordering::SeqCst);
+        let launch = if observe { 1 } else { start };
+        ctx.running.store(launch, Ordering::SeqCst);
         let initial = {
             let mut p = ctx.planner.lock().unwrap();
             // Yoklama dosyanın başını getirdiyse o kısım ilk işçinin: istek beklemeden akar.
             let head = ctx.head.lock().unwrap().take();
             let head_seg = head.as_ref().and_then(|(_, n)| {
-                let own = p.head_share(PROBE_HEAD, start).min(*n);
+                // Tüm dosyayı taşıyan ilk yanıtı varsayımsal bir işçi için
+                // bölme. Gerekirse Planner::next kalan işi ölçülen hızla böler.
+                let shares = if compare && *n == p.size() {
+                    launch
+                } else {
+                    start
+                };
+                let own = match fan {
+                    Some((_, head)) if small => ((p.size() as f64 * head) as u64)
+                        .next_multiple_of(4096)
+                        .min(*n),
+                    _ => p.head_share(ctx.head_limit, shares).min(*n),
+                };
                 p.reserve_head(own, start)
             });
-            // Baş bağlantısının payı ayrıldıysa kalan alan diğerlerinindir.
-            let own = usize::from(p.has_follow());
+            // Yoklama ilk işçiyi zaten meşgul eder. Kalan alanı yalnız boş
+            // işçilere böl, fazladan parça ayırıp sonra geri bırakma.
+            let own = usize::from(head_seg.is_some());
             // Sonra açılacak bağlantılar işi bunlardan böler ([`Planner::grow`]).
-            let mut v = p.initial(start - own);
+            let mut v = p.initial(launch - own);
             if let Some(h) = head_seg {
                 *ctx.head.lock().unwrap() = head;
                 v.insert(0, h);
-                // İşçi sayısı değişmez: fazla kalan parça boşluğa döner, sonra alınır.
-                while v.len() > start {
-                    if let Some(a) = v.pop() {
-                        p.abort(a.seg);
-                    }
-                }
             }
             v
         };
-        let mut tasks: Vec<_> = (0..start)
+        let mut tasks: Vec<_> = (0..launch)
             .map(|i| spawn_worker(ctx, i, initial.get(i).copied()))
             .collect();
-        if ramping {
-            ramp(ctx, &mut tasks, start, conns).await;
+        let sample = if observe {
+            sample_first(ctx, &tasks[0]).await
+        } else {
+            None
+        };
+        // Akışı çökerten yolda (kayıp) tek bir yeni bağlantı da çökebilir: basamak 4'ten.
+        let start = match sample {
+            Some((_, true)) => RAMP_START.min(conns),
+            _ => start,
+        };
+        if let Some((rate, _)) = sample {
+            // Başın sonuna bu arada gelinmiş olabilir. Yalnız boş alanı
+            // dağıt; tamamı atanmışsa yeni işçi süren parçayı güvenle böler.
+            let extra = {
+                let mut p = ctx.planner.lock().unwrap();
+                p.grow(rate);
+                p.initial(start - 1)
+            };
+            ctx.running.fetch_add(start - 1, Ordering::SeqCst);
+            tasks.extend((1..start).map(|i| spawn_worker(ctx, i, extra.get(i - 1).copied())));
         }
+        let stunted = sample.is_some_and(|(_, stunted)| stunted);
+        if stunted {
+            ctx.lossy.store(true, Ordering::Relaxed);
+        }
+        let mut fresh = Vec::new();
+        {
+            let watch = refresh(ctx, &mut fresh);
+            let steer = async {
+                if tasks.len() == 1 && rounds == 0 {
+                    guard_single(ctx, &mut tasks, allowed).await;
+                }
+                if compare && let Some((rate, _)) = sample {
+                    ramp(ctx, &mut tasks, conns, Some(rate), stunted).await;
+                } else if ramping && (!observe || sample.is_some()) {
+                    ramp(ctx, &mut tasks, conns, None, stunted).await;
+                }
+            };
+            tokio::pin!(watch, steer);
+            tokio::select! {
+                _ = &mut steer => {
+                    // Tek akışta gözlenecek yeni bağlantı kalmadı.
+                    if rounds == 0 && ctx.running.load(Ordering::SeqCst) > 1 {
+                        watch.await;
+                    }
+                }
+                _ = &mut watch, if rounds == 0 => steer.await,
+            }
+        }
+        tasks.append(&mut fresh);
         let mut first_error = None;
-        for t in tasks {
-            if let Ok(Err(e)) = t.await {
-                first_error.get_or_insert(e);
+        for mut t in tasks {
+            loop {
+                // Bütün baytlar yazıldıysa susan bir bağlantı ya da yeniden denemeden önce
+                // bekleyen bir işçi indirmenin bitişini geciktirmez.
+                let woken = ctx.wake.notified();
+                tokio::pin!(woken);
+                woken.as_mut().enable();
+                if !t.is_finished() && ctx.planner.lock().unwrap().is_complete() {
+                    t.abort();
+                }
+                tokio::select! {
+                    r = &mut t => {
+                        if let Ok(Err(e)) = r {
+                            first_error.get_or_insert(e);
+                        }
+                        break;
+                    }
+                    _ = woken => {}
+                }
             }
         }
         if ctx.cancel.load(Ordering::Relaxed) {
@@ -2356,6 +4093,381 @@ async fn drive(ctx: &Ctx, conns: usize) -> Result<(), DownloadError> {
     }
 }
 
+/// Uzak sunucudan tek akışla inen dosya sustuysa (kayıptan sonra sunucunun beklemesi saniyelere
+/// uzayabilir) kalan kısmı hazır bekleyen bağlantı ister. Akış toparlanırsa kendi payını
+/// bitirir; toparlanmazsa payını kuyruk sigortası kurtarır.
+async fn guard_single(
+    ctx: &Ctx,
+    tasks: &mut Vec<tokio::task::JoinHandle<Result<(), DownloadError>>>,
+    allowed: usize,
+) {
+    // Yakın sunucuda hazır bağlantı yoktur; bodur akış orada da görülür ve yenileri açılır.
+    let ready = !ctx.spares.lock().unwrap().is_empty();
+    let more = match ctx.auto_max {
+        Some(_) if !ctx.limit_hit.load(Ordering::Relaxed) => RAMP_START - 1,
+        _ => RAMP_START.min(allowed).saturating_sub(1),
+    };
+    if !ready && (more == 0 || ctx.sources[0].if_range.is_none()) {
+        return;
+    }
+    let limit = (ctx.rtt() * 3).max(Duration::from_millis(400)).as_millis() as u64;
+    let mut flow = Flow::new(ctx.rtt());
+    let mut growth = Growth::new(ctx.rtt());
+    let line = ctx.network.line_speed();
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(HEDGE_POLL) => {}
+            _ = ctx.wake.notified() => {}
+        }
+        if tasks[0].is_finished()
+            || ctx.cancelled()
+            || ctx.retried.load(Ordering::Relaxed) > 0
+            || ctx.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0)
+            || ctx.planner.lock().unwrap().is_complete()
+        {
+            return;
+        }
+        let quiet = ctx
+            .now_ms()
+            .saturating_sub(ctx.last_any_ms.load(Ordering::Relaxed));
+        let received = ctx.received.load(Ordering::Relaxed);
+        let collapsed = flow.collapsed(received, Instant::now());
+        if received == 0 {
+            continue;
+        }
+        if collapsed.is_some_and(|got| ctx.short_tail(got)) {
+            race_tail(ctx).await;
+            return;
+        }
+        let left = ctx.planner.lock().unwrap().size().saturating_sub(received);
+        if let Some(rate) = growth.stunted(received, left, line, Instant::now()) {
+            // Bölünemeyecek kadar az iş kaldı: yeni işçiler boşta beklerdi.
+            if ready && left <= HEDGE_MAX {
+                race_tail(ctx).await;
+                return;
+            }
+            ctx.lossy.store(true, Ordering::Relaxed);
+            // Hazır bağlantıların hepsi işi paylaşır; her biri kendi yavaş başlangıcını yapar.
+            let n = ctx.spares.lock().unwrap().len().max(more);
+            ctx.planner.lock().unwrap().grow(rate);
+            ctx.running.fetch_add(n, Ordering::SeqCst);
+            tasks.extend((1..=n).map(|i| spawn_worker(ctx, i, None)));
+            return;
+        }
+        if !ready {
+            continue;
+        }
+        // Baştan beri ağır akan bağlantı da (kayıptan sonra penceresi küçük kalmış) beklenmez.
+        let slow = slow_tail(
+            Duration::from_millis(ctx.now_ms()),
+            received,
+            ctx.planner.lock().unwrap().size(),
+        );
+        if quiet < limit && !slow {
+            continue;
+        }
+        let rest = {
+            let mut p = ctx.planner.lock().unwrap();
+            let Some(id) = p.segments().first().map(|s| s.id) else {
+                return;
+            };
+            p.split_after(id, HEDGE_MAX / 4)
+        };
+        if let Some(rest) = rest {
+            ctx.running.fetch_add(1, Ordering::SeqCst);
+            tasks.push(spawn_worker(ctx, 1, Some(rest)));
+        }
+        return;
+    }
+}
+
+/// Bodur akış: ilk pencerede paket yitiren gönderici yavaş başlangıçtan erken çıkar, tur başına
+/// birkaç paketle sürünür ve saniyelerce hızlanmaz. Sağlıklı akış her gidiş dönüşte ikiye
+/// katlanır; art arda turlar katlanmıyor ve küçük kalıyorsa beklemek boşunadır.
+struct Growth {
+    span: Duration,
+    /// Tur sınırlarındaki toplam bayt; ilk veriyle başlar.
+    marks: [u64; 3],
+    last_rate: f64,
+    at: Option<Instant>,
+}
+
+impl Growth {
+    /// Bu gidişle en az bu kadar saniyelik iş kalmış olmalı.
+    const WORTH: f64 = 1.2;
+
+    fn new(rtt: Duration) -> Self {
+        Self {
+            // Tıkalı hatta ölçülen ilk yanıt gidiş dönüşü olduğundan uzun gösterir.
+            span: rtt.clamp(Duration::from_millis(100), Duration::from_millis(250)),
+            marks: [0; 3],
+            last_rate: 0.0,
+            at: None,
+        }
+    }
+
+    /// Bodursa akışın hızı (bayt/sn). `line`: hattın bilinen hızı; onun yanında yavaş kalmayan
+    /// akışa ve kısa sürede bitecek işe karışılmaz.
+    fn stunted(&mut self, received: u64, left: u64, line: f64, now: Instant) -> Option<f64> {
+        if received == 0 {
+            return None;
+        }
+        let at = *self.at.get_or_insert(now);
+        if self.marks[2] == 0 {
+            self.marks[2] = received;
+            return None;
+        }
+        if now.duration_since(at) < self.span {
+            return None;
+        }
+        let span = now.duration_since(at);
+        self.at = Some(now);
+        let [oldest, before, current] = self.marks;
+        self.marks = [before, current, received];
+        let last = received.saturating_sub(current);
+        let rate = last as f64 / span.as_secs_f64();
+        let previous = std::mem::replace(&mut self.last_rate, rate);
+        // Hızlı bağlantıda bir paket aralığı tek başına kalıcı kayıp sayılmaz.
+        // Üç tam tur ölç, önceki tur da yavaşsa kurtarma bağlantılarını aç.
+        if oldest == 0 || previous > line / 4.0 {
+            return None;
+        }
+        // Veri tur başına bir küme hâlinde gelir ve tur, `span`'den uzun olabilir: tek pencere bir
+        // kümeyi kaçırıp sağlıklı akışı durmuş gösterir. İki pencereye ise en az bir küme düşer ve
+        // yavaş başlangıçta her küme o ana dek gelenin hepsinden büyüktür.
+        let flat = u128::from(received) * 5 < u128::from(before) * 9;
+        // Sıfır tur susmadır; onun kendi sınırları var.
+        (last > 0 && flat && rate <= line / 8.0 && left as f64 >= rate * Self::WORTH)
+            .then_some(rate)
+    }
+}
+
+/// Yolda kısa süren yoğun kayıp aynı anda açılan bağlantıların hepsini bodur bırakabilir. Eski
+/// bağlantı kaybı saniyelerce unutmaz, yenisi temiz başlar: toplam hız da büyümüyorsa bir kez
+/// birkaç taze bağlantı açılır. Sürenler kesilmez; taze olan işi onlardan böler.
+async fn refresh(ctx: &Ctx, fresh: &mut Vec<tokio::task::JoinHandle<Result<(), DownloadError>>>) {
+    if ctx.auto_max.is_none()
+        || ctx.ttfb < RAMP_FAR
+        || ctx.sources.len() != 1
+        || ctx.sources[0].if_range.is_none()
+    {
+        return;
+    }
+    let line = ctx.network.line_speed();
+    let mut began: Option<Instant> = None;
+    // Yalnız açılanlardan sonra gelen veri sayılır: önceki akışın getirdiği, büyümeyi gizler.
+    let mut growth: Option<(Growth, u64)> = None;
+    loop {
+        // Denetimle bekleyiş arasında biten dosya bir yoklama aralığı kadar bekletilmez.
+        let woken = ctx.wake.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        let have = ctx.running.load(Ordering::SeqCst);
+        if ctx.cancelled()
+            || have == 0
+            || ctx.limit_hit.load(Ordering::Relaxed)
+            || ctx.sole.load(Ordering::Relaxed)
+            || ctx.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0)
+            || ctx.planner.lock().unwrap().is_complete()
+        {
+            return;
+        }
+        if have > 1 {
+            let spent = began.get_or_insert_with(Instant::now).elapsed();
+            if spent > REFRESH_WATCH {
+                return;
+            }
+            // Ölçüm, açılanlar da veri alırken başlar.
+            let settled = ctx.live.load(Ordering::SeqCst) >= have
+                || spent >= ctx.ttfb.max(Duration::from_millis(400));
+            if settled || growth.is_some() {
+                let received = ctx.received.load(Ordering::Relaxed);
+                let left = ctx.planner.lock().unwrap().size().saturating_sub(received);
+                let (growth, base) =
+                    growth.get_or_insert_with(|| (Growth::new(ctx.rtt()), received));
+                let stunted = growth.stunted(received - *base, left, line, Instant::now());
+                if let Some(rate) = stunted {
+                    ctx.lossy.store(true, Ordering::Relaxed);
+                    ctx.planner.lock().unwrap().relieve(rate / have as f64);
+                    let n = REFRESH_TOTAL.saturating_sub(have).max(REFRESH);
+                    ctx.running.fetch_add(n, Ordering::SeqCst);
+                    fresh.extend((have..have + n).map(|i| spawn_worker(ctx, i, None)));
+                    return;
+                }
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(RAMP_POLL) => {}
+            _ = woken => {}
+        }
+    }
+}
+
+/// Akışın son gidiş dönüşte getirdiği veri; eskisinin yanında çok azsa hız çökmüştür.
+struct Flow {
+    span: Duration,
+    seen: std::collections::VecDeque<(Instant, u64)>,
+    best: u64,
+}
+
+impl Flow {
+    fn new(rtt: Duration) -> Self {
+        Self {
+            // Yavaş başlangıçta turlar arasında bir gidiş dönüşe yakın sessizlik olağandır.
+            // Yakında TCP kaybı ~200 ms'de kendisi yeniler; o duraklama çökme değildir.
+            span: (rtt * 5 / 4).max(Duration::from_millis(250)),
+            seen: [(Instant::now(), 0)].into(),
+            best: 0,
+        }
+    }
+
+    /// Kayıptan sonra gönderici yeniden tek paketten başlar: saniyede megabaytlar akarken tur
+    /// başına birkaç KB'a düşer. Çöktüyse son turda gelen bayt.
+    fn collapsed(&mut self, received: u64, now: Instant) -> Option<u64> {
+        self.seen.push_back((now, received));
+        while self.seen.len() > 2 && now.duration_since(self.seen[1].0) >= self.span {
+            self.seen.pop_front();
+        }
+        let (at, before) = self.seen[0];
+        if now.duration_since(at) < self.span {
+            return None;
+        }
+        let got = received.saturating_sub(before);
+        self.best = self.best.max(got);
+        (self.best >= 16 * FIRST_WINDOW && got <= self.best / 16 && got <= 2 * FIRST_WINDOW)
+            .then_some(got)
+    }
+}
+
+/// Tek akışın çöken kısa kuyruğunu hazır bağlantılar parça parça ikinci kez ister; asıl akış da
+/// sürer, önce bitiren yazılır. Parçalar bellekte toplanır, eksiksiz değilse hiçbiri yazılmaz.
+async fn race_tail(ctx: &Ctx) {
+    let spares = std::mem::take(&mut *ctx.spares.lock().unwrap());
+    let Some((seg, from, end)) = ctx.planner.lock().unwrap().tails(HEDGE_MAX).pop() else {
+        return;
+    };
+    let src = &ctx.sources[0];
+    let Some(tag) = src.if_range.as_deref() else {
+        return;
+    };
+    let n = (spares.len() as u64).min((end - from).div_ceil(FIRST_WINDOW));
+    let part = (end - from).div_ceil(n.max(1));
+    let jobs = futures_util::future::try_join_all(spares.into_iter().zip(0..n).map(
+        |(spare, i)| async move {
+            let Ok(Some(spare)) = spare.await else {
+                return Err(String::new());
+            };
+            let (a, b) = (from + i * part, (from + (i + 1) * part).min(end));
+            let http = ctx.http.with_spare(spare);
+            let bytes = get_range(&http, &src.url, &src.headers, Some(tag), (a, b)).await?;
+            (bytes.len() as u64 == b - a)
+                .then_some(bytes)
+                .ok_or_else(String::new)
+        },
+    ));
+    tokio::pin!(jobs);
+    let parts = loop {
+        tokio::select! {
+            r = &mut jobs => break r,
+            _ = ctx.wake.notified() => {}
+            _ = tokio::time::sleep(CANCEL_POLL) => {}
+        }
+        // Asıl akış toparlandı ya da indirme durdu: ikinci yanıtlar bırakılır.
+        if ctx.cancelled() || ctx.planner.lock().unwrap().remaining(seg).is_none() {
+            return;
+        }
+    };
+    if let Ok(parts) = parts {
+        commit_tail(ctx, seg, from, end, &parts.concat());
+    }
+}
+
+/// İkinci kez istenen kuyruğu, asıl bağlantının henüz almadığı yerinden sonuna dek yazar.
+fn commit_tail(ctx: &Ctx, seg: SegId, from: u64, end: u64, bytes: &[u8]) -> bool {
+    ctx.received
+        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+    if let Some(l) = &ctx.limiter {
+        l.reserve(bytes.len());
+    }
+    if bytes.len() as u64 != end - from {
+        return false;
+    }
+    let Some(acc) = ctx.planner.lock().unwrap().rescue(seg, end) else {
+        return false;
+    };
+    let at = (acc.offset - from) as usize;
+    let written = ctx.part.write_at(&bytes[at..], acc.offset);
+    ctx.planner
+        .lock()
+        .unwrap()
+        .finish_write(acc, written.is_ok());
+    if let Some(ready) = &ctx.hash_ready {
+        ready.notify_one();
+    }
+    ctx.retried.fetch_add(1, Ordering::Relaxed);
+    ctx.wake.notify_waiters();
+    true
+}
+
+/// Okuyucuyu yeni bir denemeye geçmeden önce durdur ve bekle.
+async fn with_prefix_hash<T>(
+    job: impl std::future::Future<Output = T>,
+    path: &std::path::Path,
+    ready: &tokio::sync::Notify,
+    written: impl Fn() -> u64,
+) -> (T, Option<checksum::PrefixHash>) {
+    let (done, stop) = tokio::sync::oneshot::channel();
+    tokio::join!(
+        async {
+            let result = job.await;
+            let _ = done.send(());
+            result
+        },
+        hash_during_transfer(path, ready, written, stop)
+    )
+}
+
+/// Tek okuyucu, en fazla 1 MiB tampon. Boşta ağ beklerken disk iş parçacığı
+/// tutmaz. Arka planda okuma başarısız olursa normal tam dosya denetimi yapılır.
+async fn hash_during_transfer(
+    path: &std::path::Path,
+    ready: &tokio::sync::Notify,
+    written: impl Fn() -> u64,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> Option<checksum::PrefixHash> {
+    let mut state: Option<checksum::PrefixHash> = None;
+    let mut pos = 0;
+    loop {
+        if stop.try_recv().is_ok() {
+            return state;
+        }
+        let end = written();
+        if end.saturating_sub(pos) < 1 << 20 {
+            tokio::select! {
+                _ = &mut stop => return state,
+                _ = ready.notified() => {}
+            }
+            continue;
+        }
+        // İptal edilirse uzun bir kuyruk okuması yüzünden beklenmesin.
+        let to = end.min(pos + (32 << 20));
+        let path = path.to_owned();
+        state = tokio::task::spawn_blocking(move || {
+            let mut hash = match state {
+                Some(hash) => hash,
+                None => checksum::PrefixHash::open(&path).ok()?,
+            };
+            hash.advance(to).ok()?;
+            Some(hash)
+        })
+        .await
+        .ok()
+        .flatten();
+        state.as_ref()?;
+        pos = to;
+    }
+}
+
 /// İş çalma eşikleri sunucuya uzaklığa göre: kesilen bağlantı yeniden bağlanır (TCP + TLS +
 /// istek, ilk yanıt süresi kadar) ve yavaş başlar. Yakın sunucuda (yerel ağ) çalma sık ve
 /// küçük olabilir; uzak sunucuda kalan süre en az 3 × ilk yanıt süresi (en çok 2 sn) olmalı,
@@ -2369,6 +4481,111 @@ fn plan_for(mut cfg: PlanConfig, ttfb: Duration) -> PlanConfig {
     cfg
 }
 
+/// Yeni TCP bağlantıları kurup hızlarını ölçmek zaman alır. Dört bağlantıyla
+/// başlayan HTTP/2 indirmesinde sırf denemek için süren istekleri bölmeyelim.
+/// %25 hız artışı kalan sürenin %20'sini kazandırır. Bu kazanç ölçüm süresini
+/// karşılamalı ve denemeden sonra da iş kalmalı.
+fn h2_trial_worthwhile(remaining_secs: f64, ttfb: Duration, settle: Duration) -> bool {
+    let trial_secs = (ttfb + settle + AUTO_MEASURE).as_secs_f64();
+    let saving = (remaining_secs - AUTO_MIN_LEFT) * (1.0 - 1.0 / AUTO_GAIN);
+    saving >= trial_secs
+}
+
+fn trial_settle(ttfb: Duration) -> Duration {
+    (ttfb * 5).clamp(Duration::from_millis(500), Duration::from_secs(2))
+}
+
+/// İlk denemeden sonra hat koşulları değişebilir. Bir hızlı patlama
+/// veya bir yavaş aralık yeniden denemeye yetmez. İki tam pencereyi
+/// önceki iki pencerenin birlikte gördüğü hızla karşılaştır.
+#[derive(Default)]
+struct SustainedRate {
+    last: Option<f64>,
+    best: f64,
+}
+impl SustainedRate {
+    fn retry(&mut self, rate: f64, left: u64) -> Option<f64> {
+        let prev = self.last.replace(rate)?;
+        self.best = self.best.max(prev.min(rate));
+        let current = prev.max(rate);
+        (current > 0.0
+            && current < self.best * 0.60
+            && left >= 64 << 20
+            && left as f64 >= current * 12.0)
+            .then_some(current)
+    }
+}
+
+/// Hız, az önceki iyi hızın çok altına indi ve bu gidişle kalan iş yeni bir bağlantının
+/// kurulmasına değecek kadar uzun sürecek.
+fn flow_collapsed(rate: f64, peak: f64, left: u64) -> bool {
+    peak > 0.0 && rate < peak * FLOW_COLLAPSED && left as f64 >= rate * AUTO_MIN_LEFT
+}
+
+/// Büyük indirmede ikinci deneme yalnızca açık bir ilk akışta yapılır. Çöken akışta
+/// ([`flow_collapsed`], dayanak `peak`) dosya küçük de olsa yapılır; `big` değilse yalnız o.
+/// Düşüş sırasında bağlantı kopmuşsa kurtarmayı normal yeniden denemeye bırak.
+async fn recovery_rate(
+    ctx: &Ctx,
+    tasks: &[tokio::task::JoinHandle<Result<(), DownloadError>>],
+    mut peak: f64,
+    big: bool,
+) -> Option<f64> {
+    let mut history = SustainedRate::default();
+    let mut second: Option<(Instant, u64)> = None;
+    let mut sample = None;
+    loop {
+        tokio::select! {
+            _=tokio::time::sleep(Duration::from_millis(200))=>{},
+            _=ctx.wake.notified()=>{}
+        }
+        if ctx.cancel.load(Ordering::Relaxed)
+            || ctx.limit_hit.load(Ordering::SeqCst)
+            || ctx.sole.load(Ordering::SeqCst)
+            || tasks.iter().all(|t| t.is_finished())
+            || ctx.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0)
+            || ctx.retried.load(Ordering::Relaxed) > 0
+            || ctx.reopens.load(Ordering::Relaxed) > 0
+        {
+            return None;
+        }
+        let left = {
+            let plan = ctx.planner.lock().unwrap();
+            plan.size().saturating_sub(plan.done_bytes())
+        };
+        if left < 1 << 20 {
+            return None;
+        }
+        if ctx.running.load(Ordering::SeqCst) != 1 || ctx.live.load(Ordering::SeqCst) != 1 {
+            sample = None;
+            second = None;
+            history = SustainedRate::default();
+            continue;
+        }
+        let now = Instant::now();
+        let total = ctx.received.load(Ordering::Relaxed);
+        let (from, base) = *second.get_or_insert((now, total));
+        if now - from >= AUTO_MEASURE {
+            let speed = total.saturating_sub(base) as f64 / (now - from).as_secs_f64();
+            if ctx.trickling() && flow_collapsed(speed, peak, left) {
+                // Sıfır hız "ölçülmedi" demektir.
+                return Some(speed.max(1.0));
+            }
+            peak = peak.max(speed);
+            second = Some((now, total));
+        }
+        let (start, bytes) = *sample.get_or_insert((now, total));
+        let elapsed = now - start;
+        if elapsed >= 2 * AUTO_MEASURE {
+            let speed = total.saturating_sub(bytes) as f64 / elapsed.as_secs_f64();
+            if big && let Some(rate) = history.retry(speed, left) {
+                return Some(rate);
+            }
+            sample = Some((now, total));
+        }
+    }
+}
+
 /// Kademeli açılış (bkz. `docs/ENGINE.md`). İlk `start` bağlantının toplam hızı `RAMP_DWELL`
 /// boyunca ölçülür (dayanak), sonra açılanların hepsi veri alır oldukça bağlantılar beklemeden
 /// ikiye katlanır. Tam sayıda `RAMP_CHECK` boyunca yeniden ölçülür: hız dayanağın yarısının
@@ -2379,9 +4596,11 @@ fn plan_for(mut cfg: PlanConfig, ttfb: Duration) -> PlanConfig {
 async fn ramp(
     ctx: &Ctx,
     tasks: &mut Vec<tokio::task::JoinHandle<Result<(), DownloadError>>>,
-    start: usize,
     conns: usize,
+    first_rate: Option<f64>,
+    stunted: bool,
 ) {
+    let start = tasks.len();
     enum Phase {
         Reference,
         Grow,
@@ -2399,14 +4618,28 @@ async fn ramp(
             early: bool,
         },
     }
-    let settle = (ctx.ttfb * 5).clamp(Duration::from_millis(500), Duration::from_secs(2));
-    let mut phase = Phase::Reference;
+    let settle = trial_settle(ctx.ttfb);
+    // Dört bağlantı zaten ilk basamakta. Doğrudan otomatik kipin hız ölçümüyle başla.
+    let mut phase = if let Some(base) = first_rate.filter(|r| *r > 0.0) {
+        Phase::Trial {
+            prev: 1,
+            base,
+            at: Instant::now(),
+            early: false,
+        }
+    } else if conns == RAMP_START || first_rate.is_some() {
+        Phase::Base
+    } else {
+        Phase::Reference
+    };
     let mut spawned = start;
+    let mut retried_slowdown = false;
     let mut level = conns;
     let mut reference: f64 = 0.0;
     // Tek bağlantının hızı: ilk örnek ve ölçülen değer.
     let mut alone: Option<(Instant, u64)> = None;
     let mut single: f64 = 0.0;
+    let mut connecting_rate: f64 = 0.0;
     // İlk `start` bağlantının hızı; `reference`'tan farkı sonradan yükselmemesi.
     let mut first: f64 = 0.0;
     let reference_dwell = if ctx.ttfb >= RAMP_FAR {
@@ -2461,11 +4694,17 @@ async fn ramp(
             let (t, n) = *alone.get_or_insert(samples[samples.len() - 1]);
             if now - t >= RAMP_FAR / 2 {
                 single = (samples[samples.len() - 1].1 - n) as f64 / (now - t).as_secs_f64();
+                if now - t >= EARLY_CHECK {
+                    connecting_rate = single;
+                }
             }
         }
         // Ölçüm, hedef sayıdaki bağlantıların hepsi veri alır olunca başlar.
         let ready = match phase {
             Phase::Down { .. } => ctx.running.load(Ordering::SeqCst) <= level,
+            Phase::Trial { prev: 1, .. } if retried_slowdown => {
+                ctx.live.load(Ordering::SeqCst) >= 2
+            }
             _ => ctx.peak.load(Ordering::SeqCst) >= ctx.running.load(Ordering::SeqCst),
         };
         if let Phase::Trial { at, .. } = phase
@@ -2579,13 +4818,22 @@ async fn ramp(
                     continue;
                 }
                 let have = ctx.running.load(Ordering::SeqCst);
-                let max = ctx.auto_max.unwrap_or(have);
+                let max = ctx.auto_max.unwrap_or(conns);
                 let left = {
                     let p = ctx.planner.lock().unwrap();
                     p.size() - p.done_bytes()
                 };
                 if have >= max || rate <= 0.0 || (left as f64) < rate * AUTO_MIN_LEFT {
                     return;
+                }
+                if have == RAMP_START {
+                    if rate < single * AUTO_GAIN {
+                        ctx.report.lock().unwrap().best = Some(have);
+                        return;
+                    }
+                    if !h2_trial_worthwhile(left as f64 / rate, ctx.ttfb, settle) {
+                        return;
+                    }
                 }
                 spawn_up_to(tasks, &mut spawned, (have * 2).min(max), rate);
                 phase = Phase::Trial {
@@ -2596,16 +4844,69 @@ async fn ramp(
                 };
             }
             Phase::Trial { prev, base, .. } => {
+                if ctx.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0) {
+                    // Kullanıcı ölçüm sırasında sınır koydu. Sunucuya bu
+                    // kısıtlı hızı öğretmeden deneme öncesi sayıya dön.
+                    ctx.end_trial(prev);
+                    return;
+                }
+                // İkinci bağlantı henüz veri almamışken görülen hız da
+                // ilkine aittir. TCP'nin hızlanmasını denemeye yazma.
+                let base = if prev == 1 {
+                    base.max(connecting_rate)
+                } else {
+                    base
+                };
                 if rate >= base * AUTO_GAIN {
                     ctx.report.lock().unwrap().best = Some(ctx.running.load(Ordering::SeqCst));
                     phase = Phase::Base;
                     continue;
                 }
+                // Tek başına kalacak akış kaybın ezdiği akıştır: ötekiler kesilirse dosyayı saniyelerce
+                // o sürükler. Ölçüm sunucuyu değil yolu gösterdi; sayı da öğrenilmez.
+                if prev == 1 && stunted && rate <= ctx.network.line_speed() / 8.0 {
+                    return;
+                }
                 // Fazlası işe yaramadı: eklenenler çekilir, sunucu boşuna meşgul edilmez.
                 ctx.report.lock().unwrap().best = Some(prev);
-                ctx.cap.store(prev, Ordering::SeqCst);
-                ctx.wake.notify_waiters();
-                if rate < base * RAMP_WORSE {
+                // Uzak sunucuda akan bağlantıyı kesmek pahalıdır: yoldaki veri atılır, kalanı
+                // yeniden hızlanan bağlantılar taşır (gcc 92 MB: 10 → 3 MB/sn). Zararı
+                // görülmediyse eklenenler işlerini bitirir; öğrenilen sayı yine `prev`'dir.
+                if prev > 1 && ctx.ttfb >= RAMP_FAR && !ctx.multiplexed && rate >= base * 0.9 {
+                    return;
+                }
+                ctx.end_trial(prev);
+                let size = ctx.planner.lock().unwrap().size();
+                // Deneme kendi başına hızı çökertmişse yalnız akış ondan sonra da çökükse.
+                let big = size >= 128 << 20
+                    && rate >= base * RAMP_WORSE
+                    && matches!(
+                        ctx.startup,
+                        Startup::Compare {
+                            preferred_one: false
+                        }
+                    );
+                if prev == 1
+                    && !retried_slowdown
+                    && ctx.startup.compare()
+                    && let Some(slower) = recovery_rate(ctx, tasks, base.max(rate), big).await
+                {
+                    retried_slowdown = true;
+                    connecting_rate = 0.0;
+                    samples.clear();
+                    ctx.cap.store(usize::MAX, Ordering::SeqCst);
+                    spawn_up_to(tasks, &mut spawned, RAMP_START.min(conns), slower);
+                    phase = Phase::Trial {
+                        prev: 1,
+                        base: slower,
+                        at: Instant::now(),
+                        early: false,
+                    };
+                    continue;
+                }
+                // Tek örnekte düşen hız kalıcı bir sunucu sınırı değildir.
+                // Açık retler (429/503) işçinin kendi yolunda öğrenilir.
+                if prev > 1 && rate < base * RAMP_WORSE {
                     ctx.hit_limit();
                 }
                 return;
@@ -2637,7 +4938,29 @@ fn spawn_worker(
 ) -> tokio::task::JoinHandle<Result<(), DownloadError>> {
     let mut ctx = ctx.clone();
     tokio::spawn(async move {
-        if i > 0 {
+        let spare = (i > 0)
+            .then(|| ctx.spares.lock().unwrap().pop_front())
+            .flatten();
+        if let Some(spare) = spare {
+            ctx.on_spare = true;
+            match spare.await {
+                Ok(Some(c)) => ctx.http = ctx.http.with_spare(c),
+                // Kurulamadı: küçük dosyada payı ilk yanıt getirir.
+                _ if ctx.sharing_small() => {
+                    if let Some(a) = first {
+                        ctx.planner.lock().unwrap().abort(a.seg);
+                    }
+                    ctx.running.fetch_sub(1, Ordering::SeqCst);
+                    ctx.wake.notify_waiters();
+                    return Ok(());
+                }
+                _ => {
+                    if let Ok(c) = ctx.network.client_stepwise(&ctx.trusted_certs) {
+                        ctx.http = ctx.http.with_tcp(c);
+                    }
+                }
+            }
+        } else if i > 0 && !(i == 1 && ctx.share_h2) {
             // Ayarlar başta denetlendi; burada kurulamazsa ortak istemciyle devam edilir.
             if let Ok(c) = ctx.network.client_stepwise(&ctx.trusted_certs) {
                 ctx.http = ctx.http.with_tcp(c);
@@ -2645,6 +4968,11 @@ fn spawn_worker(
         }
         worker(ctx, i, first).await
     })
+}
+
+/// Boş bağlantılar yalnızca ilk turda vardır.
+fn first_round(fan: Option<(usize, f64)>, rounds: usize) -> Option<(usize, f64)> {
+    fan.filter(|_| rounds == 0)
 }
 
 /// `fetch`'in başarısızlık türleri.
@@ -2704,8 +5032,16 @@ impl Drop for Running {
     }
 }
 
-async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<(), DownloadError> {
+async fn worker(
+    mut ctx: Ctx,
+    index: usize,
+    mut next: Option<Assignment>,
+) -> Result<(), DownloadError> {
     let mut failures = 0usize;
+    // Son isteği sorunsuz bitti: bağlantısı açık ve hızlanmış.
+    let mut warm = false;
+    // Son işteki hızı (bayt/sn).
+    let mut own = 0.0f64;
     let mut running = Running {
         n: ctx.running.clone(),
         retired: false,
@@ -2714,7 +5050,10 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
         if ctx.cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
-        if ctx.over_cap() && running.try_retire(ctx.cap.load(Ordering::SeqCst)) {
+        if ctx.over_cap()
+            && !ctx.outpaces(own)
+            && running.try_retire(ctx.cap.load(Ordering::SeqCst))
+        {
             if let Some(a) = next.take() {
                 ctx.planner.lock().unwrap().abort(a.seg);
             }
@@ -2731,15 +5070,24 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
                 let rates = ctx.rates.lock().unwrap().clone();
                 let (asg, waiting) = {
                     let mut p = ctx.planner.lock().unwrap();
-                    let a = p.next(|id| rates.get(&id).copied().unwrap_or(0.0));
+                    let rate = |id| rates.get(&id).copied().unwrap_or(0.0);
+                    let a = if warm {
+                        p.next_open(ctx.rtt().as_secs_f64(), own, rate)
+                    } else {
+                        p.next(rate)
+                    };
                     (a, !p.is_complete() && p.active_segments() > 0)
                 };
                 match asg {
                     Some(a) => a,
                     // Bölünecek iş henüz yok ama segmentler sürüyor: hızlar ölçülünce tekrar bak.
                     None if waiting => {
+                        if warm && hedge_tail(&ctx, index).await {
+                            continue;
+                        }
+                        let poll = if warm { HEDGE_POLL } else { IDLE_POLL };
                         tokio::select! {
-                            _ = tokio::time::sleep(IDLE_POLL) => {}
+                            _ = tokio::time::sleep(poll) => {}
                             _ = ctx.wake.notified() => {}
                         }
                         continue;
@@ -2749,12 +5097,51 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
             }
         };
         let source = ctx.pick(index);
+        let from_start = asg.start == 0;
         // Açık duran yanıt yeni parçalara geçebilir: yarım kalırsa son parçası bırakılır.
         let mut seg = asg.seg;
-        let result = fetch(&ctx, source, asg, &mut seg).await;
+        let got = AtomicU64::new(0);
+        let asked = Instant::now();
+        // Yarıda kalan istek bağlantıyı kapatır; ancak bitince yeniden saklanır.
+        let before = ctx
+            .finished
+            .lock()
+            .unwrap()
+            .remove(&index)
+            .map_or(0, |f| f.carried);
+        let mut result = fetch(&ctx, source, asg, &mut seg, &got).await;
+        // Boş bağlantı istekten önce kapanmış ya da sunucu paylaşımı istemiyor olabilir. Küçük
+        // dosyada ilk yanıt zaten hepsini taşıyor; büyükte bir kez yeni bağlantıyla denenir.
+        if std::mem::take(&mut ctx.on_spare) && got.load(Ordering::Relaxed) == 0 {
+            result = match result {
+                Err(Fail::Error(e, _)) if ctx.sharing_small() && !ctx.cancelled() => {
+                    Err(Fail::Refused(e))
+                }
+                Err(Fail::Error(DownloadError::Network(..), _)) if !ctx.cancelled() => {
+                    Err(Fail::Reopen)
+                }
+                r => r,
+            };
+        }
         if result.is_err() {
             ctx.planner.lock().unwrap().abort(seg);
             ctx.rates.lock().unwrap().remove(&seg);
+        }
+        // HTTP/1.1'de yanıtı yarıda bırakılan bağlantı kapanır: dosyanın tamamını isteyen ilk
+        // yanıt ve sonu başkasına verilen parçalar.
+        let cut = ctx.planner.lock().unwrap().was_cut(seg);
+        let whole = index == 0 && from_start;
+        let open = result.is_ok() && (ctx.multiplexed || !(whole || cut));
+        if index > 0 && open {
+            ctx.finished.lock().unwrap().insert(
+                index,
+                Finished {
+                    client: ctx.http.tcp.clone(),
+                    stash: ctx.http.stash.clone(),
+                    carried: before + got.load(Ordering::Relaxed),
+                    at: Instant::now(),
+                },
+            );
         }
         ctx.wake.notify_waiters();
         // Sınır: işçi çekilir, işi diğerlerine kalır; canlı akış zirvesi sınır olarak öğrenilir.
@@ -2762,6 +5149,10 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
             ctx.hit_limit();
             return Ok(());
         }
+        warm = open;
+        // Kısa parçada isteğin gidiş dönüşü ağır basar; ölçülmüş hız birden unutulmaz.
+        let speed = got.load(Ordering::Relaxed) as f64 / asked.elapsed().as_secs_f64().max(1e-3);
+        own = speed.max(own * 0.7);
         match result {
             Ok(()) => failures = 0,
             Err(Fail::Reopen | Fail::Shed) => {}
@@ -2769,7 +5160,7 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
                 if !running.try_retire(1) {
                     return Err(e);
                 }
-                if ctx.report.lock().unwrap().unconfirmed {
+                if ctx.wait_for_range.load(Ordering::SeqCst) {
                     ctx.sole.store(true, Ordering::SeqCst);
                     ctx.wake.notify_waiters();
                 }
@@ -2793,6 +5184,106 @@ async fn worker(ctx: Ctx, index: usize, mut next: Option<Assignment>) -> Result<
             }
         }
     }
+}
+
+/// Kuyruk sigortası. Atanacak iş kalmadı ve bir segmentin son parçası, ağ bir gidiş dönüşte
+/// getirebilecekken susuyor (son paketin kaybı saniyelere mal olabilir). Boştaki açık bağlantı
+/// kalan aralığı yeniden ister; önce hangisi gelirse o yazılır. Yanıt bellekte toplanır ve tam
+/// doğrulanmadan diske dokunmaz; dosya başına fazladan en çok birkaç yüz KB iner.
+async fn hedge_tail(ctx: &Ctx, index: usize) -> bool {
+    if ctx.limit_hit.load(Ordering::Relaxed)
+        || ctx.sources.len() != 1
+        || ctx.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0)
+    {
+        return false;
+    }
+    let rtt = ctx.rtt();
+    // Yavaş başlangıçta turlar arasında bir gidiş dönüşe yakın sessizlik olağandır.
+    // Yakında TCP kaybı en geç ~200 ms'de kendisi yeniler; daha erken davranmak boşa trafiktir.
+    let quiet_for = (rtt * 5 / 4).max(HEDGE_QUIET).as_millis() as u64;
+    let Some((seg, from, end)) = ({
+        let (tails, size) = {
+            let p = ctx.planner.lock().unwrap();
+            (p.tails(HEDGE_MAX), p.size())
+        };
+        let seen = ctx.seg_seen.lock().unwrap();
+        let mut hedged = ctx.hedged.lock().unwrap();
+        let now = ctx.now_ms();
+        let mut pace = ctx.pace.lock().unwrap();
+        let span = (rtt * 4).max(Duration::from_millis(500)).as_millis() as u64;
+        let found = tails.into_iter().find(|&(id, pos, end)| {
+            if hedged.contains(&id) {
+                return false;
+            }
+            // İsteği ya da yanıtı yolda kaybolmuş parça: hiç veri gelmediği için bölünemez, sahibi
+            // de saniyelerce bekler.
+            // Kayıp görülmediyse yanıtsızlık sunucunun bağlantı sınırıdır (OVH) ve öğrenilmelidir.
+            if !seen.contains_key(&id) && ctx.lossy.load(Ordering::Relaxed) {
+                let (at, _) = *pace.entry(id).or_insert((now, pos));
+                return now.saturating_sub(at) >= span * 3 / 2;
+            }
+            // Yavaş ama düzenli akan bağlantının olağan aralığı susma değildir.
+            if seen
+                .get(&id)
+                .is_some_and(|(at, gap)| now.saturating_sub(*at) >= quiet_for.max(gap * 3 / 2))
+            {
+                return true;
+            }
+            // Damla damla akan son parça: bu gidişle bir ölçüm süresinden uzun sürecekse yarışılır.
+            let (at, from) = *pace.entry(id).or_insert((now, pos));
+            let took = now.saturating_sub(at);
+            if took < span {
+                return false;
+            }
+            pace.insert(id, (now, pos));
+            let left = end - pos;
+            let slow = left.saturating_mul(took) > (pos - from).saturating_mul(2 * span);
+            let raced = ctx.raced.load(Ordering::Relaxed);
+            // `hedged` kilidi tutulurken: bütçe iki işçiye birden verilmez.
+            let allowed = slow && raced + left <= size / 200;
+            if allowed {
+                ctx.raced.store(raced + left, Ordering::Relaxed);
+            }
+            allowed
+        });
+        if let Some((id, ..)) = found {
+            hedged.push(id);
+        }
+        found
+    }) else {
+        return false;
+    };
+    let src = &ctx.sources[ctx.pick(index)];
+    let Some(tag) = src.if_range.as_deref() else {
+        return false;
+    };
+    let mine = ctx.finished.lock().unwrap().remove(&index);
+    let job = get_range(&ctx.http, &src.url, &src.headers, Some(tag), (from, end));
+    tokio::pin!(job);
+    let asked = Instant::now();
+    let bytes = loop {
+        tokio::select! {
+            r = &mut job => break r,
+            _ = ctx.wake.notified() => {}
+            _ = tokio::time::sleep(CANCEL_POLL) => {}
+        }
+        // Kurtarma isteği de kayba uğrayabilir: bağlantı başka işe döner.
+        if asked.elapsed() >= HEDGE_LIMIT {
+            return false;
+        }
+        // Asıl bağlantı toparlandı ya da indirme durdu: ikinci yanıt bırakılır.
+        if ctx.cancelled() || ctx.planner.lock().unwrap().remaining(seg).is_none() {
+            return false;
+        }
+    };
+    bytes.is_ok_and(|bytes| {
+        if let Some(mut f) = mine {
+            f.carried += bytes.len() as u64;
+            f.at = Instant::now();
+            ctx.finished.lock().unwrap().insert(index, f);
+        }
+        commit_tail(ctx, seg, from, end, &bytes)
+    })
 }
 
 /// Aynada bir sorun: üst üste `MIRROR_MAX_FAILS` olursa bırakılır; indirme sürer.
@@ -2834,11 +5325,19 @@ fn may_be_single_use(url: &reqwest::Url) -> bool {
 /// Sunucu henüz hiçbir ek isteği kabul etmediyse kararı beklenir; reddederse o alan boşalır.
 async fn carry_on(ctx: &Ctx, at: u64, end: u64) -> Option<Assignment> {
     let from = Instant::now();
-    while at < end && !ctx.cancel.load(Ordering::Relaxed) && !ctx.over_cap() {
-        if let Some(a) = ctx.planner.lock().unwrap().take_at(at, end) {
-            return Some(a);
+    while at < end && !ctx.cancel.load(Ordering::Relaxed) && !ctx.shed_stream(true) {
+        {
+            let mut p = ctx.planner.lock().unwrap();
+            if let Some(a) = p.take_at(at, end) {
+                return Some(a);
+            }
+            if ctx.sharing_small()
+                && let Some(a) = p.take_unstarted(at, end)
+            {
+                return Some(a);
+            }
         }
-        if !ctx.report.lock().unwrap().unconfirmed || from.elapsed() >= FIRST_BYTE_LIMIT {
+        if !ctx.wait_for_range.load(Ordering::SeqCst) || from.elapsed() >= FIRST_BYTE_LIMIT {
             break;
         }
         tokio::select! {
@@ -2849,7 +5348,21 @@ async fn carry_on(ctx: &Ctx, at: u64, end: u64) -> Option<Assignment> {
     None
 }
 
-async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result<(), Fail> {
+// Yalnız hızlı, doğrulanabilir ilk akış için daha kısa sessizlik eşiği.
+// Bir kez yeniden açıldıktan sonra standart beklemeler geçerlidir.
+fn fast_idle_window(ttfb: Duration, gap: Duration) -> Duration {
+    Duration::from_millis(750)
+        .max(ttfb.saturating_mul(8))
+        .max(gap.saturating_mul(8))
+}
+
+async fn fetch(
+    ctx: &Ctx,
+    si: usize,
+    asg: Assignment,
+    seg: &mut SegId,
+    total: &AtomicU64,
+) -> Result<(), Fail> {
     let src = &ctx.sources[si];
     // Yoklamanın getirdiği dosya başı: bu parça için istek zaten yapıldı ve yanıt yolda.
     let head = (si == 0 && asg.start == 0 && !src.mirror)
@@ -2865,7 +5378,14 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
             header::RANGE,
             format!("bytes={}-{}", asg.start, asg.end - 1),
         );
-        if let Some(v) = &src.if_range {
+        // Karar bu isteğe aittir. Başka işçi kip değiştirirse yoldaki yanıt yine denetlenir.
+        let local_tag = src
+            .if_range
+            .as_deref()
+            .filter(|_| src.check_etag.load(Ordering::Relaxed));
+        if local_tag.is_none()
+            && let Some(v) = &src.if_range
+        {
             rb = rb.header(header::IF_RANGE, v);
         }
         // Yanıt beklenirken: sunucu bu indirmede veri verdiyse ek bağlantı en çok EXTRA_CONN_WAIT
@@ -2968,7 +5488,49 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
             if !starts_right {
                 return Err(DownloadError::BadRange.into());
             }
-            ctx.report.lock().unwrap().unconfirmed = false;
+            if let Some(expected) = local_tag {
+                let mut tags = resp.headers().get_all(header::ETAG).iter();
+                let Some(tag) = tags.next() else {
+                    // Gövdeyi yazmadan koşullu isteğe dön. Bu kaynağın diğer istekleri de
+                    // bundan sonra sunucuda doğrulanır.
+                    src.check_etag.store(false, Ordering::Relaxed);
+                    return Err(Fail::Reopen);
+                };
+                if tag.as_bytes() != expected.as_bytes() || tags.next().is_some() {
+                    return Err(DownloadError::Changed.into());
+                }
+            } else if ctx.whole_shared {
+                // If-Range ile gelen 206 etiket içermeyebilir. Varsa aynı olmalı.
+                let mut tags = resp.headers().get_all(header::ETAG).iter();
+                if tags.next().is_some_and(|tag| {
+                    Some(tag.as_bytes()) != src.if_range.as_deref().map(str::as_bytes)
+                }) || tags.next().is_some()
+                {
+                    return Err(DownloadError::Changed.into());
+                }
+            }
+            if local_tag.is_some() || ctx.whole_shared {
+                if resp.url() != &src.url
+                    || total_from_range(&resp) != Some(ctx.planner.lock().unwrap().size())
+                {
+                    return Err(DownloadError::Changed.into());
+                }
+                if resp.headers().get_all(header::CONTENT_RANGE).iter().count() != 1
+                    || content_range(&resp) != Some((asg.start, asg.end - 1))
+                    || resp
+                        .content_length()
+                        .is_some_and(|n| n != asg.end - asg.start)
+                    || packing(&resp).is_some()
+                {
+                    return Err(DownloadError::BadRange.into());
+                }
+            }
+            ctx.wait_for_range.store(false, Ordering::SeqCst);
+            let mut report = ctx.report.lock().unwrap();
+            report.unconfirmed = false;
+            if ctx.whole_shared {
+                report.ranges = Some(true);
+            }
         }
         resp
     };
@@ -2978,18 +5540,24 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
     let mut first_byte: Option<(Instant, u64)> = None;
     let mut got = 0u64;
     let mut longest_gap = Duration::ZERO;
-    let mut last = Instant::now();
-    let mut last_slow_check = Instant::now();
+    let mut last = requested;
+    let mut last_slow_check = requested;
     let mut last_rate: Option<Instant> = None;
     let mut stream = resp.bytes_stream();
+    // Her ağ bloğu için ayrı zamanlayıcı kurma. Gelen veri öncelikli,
+    // sessizlik süresi en son tamamlanan yazmadan itibaren hesaplanır.
+    let poll = tokio::time::sleep(STREAM_POLL);
+    tokio::pin!(poll);
     loop {
-        let item = match tokio::time::timeout(STREAM_POLL, stream.next()).await {
-            Ok(i) => i,
-            Err(_) => {
+        let item = tokio::select! {
+            biased;
+            item = stream.next() => item,
+            _ = &mut poll => {
+                poll.as_mut().reset(tokio::time::Instant::now() + STREAM_POLL);
                 if ctx.cancel.load(Ordering::Relaxed) {
                     return Err(DownloadError::Paused.into());
                 }
-                if ctx.over_cap() {
+                if ctx.shed_stream(open_to.is_some()) {
                     return Err(Fail::Shed);
                 }
                 let quiet = last.elapsed();
@@ -3020,7 +5588,23 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
                             .min(Duration::from_secs(60))
                 };
                 if !stalled {
-                    continue;
+                    let fast_idle = quiet >= fast_idle_window(ctx.ttfb, longest_gap)
+                        && open_to.is_some()
+                        && got >= AUTO_HEAD
+                        && ctx.startup.compare()
+                        && src.check_etag.load(Ordering::Relaxed)
+                        && src.if_range.as_deref().is_some_and(usable_in_if_range)
+                        && ctx.running.load(Ordering::SeqCst) == 1
+                        && ctx.retried.load(Ordering::Relaxed) == 0
+                        && ctx.reopens.load(Ordering::Relaxed) == 0
+                        && !ctx.limit_hit.load(Ordering::SeqCst)
+                        && !ctx.sole.load(Ordering::SeqCst)
+                        && !ctx.limiter.as_ref().is_some_and(|l| l.rate_bps() > 0)
+                        && Startup::fast_stream(got as f64 /
+                            last.saturating_duration_since(requested).as_secs_f64().max(0.001));
+                    if !fast_idle {
+                        continue;
+                    }
                 }
                 if src.mirror {
                     return Err(mirror_trouble(ctx, si, "bağlantı takıldı".into()));
@@ -3079,13 +5663,28 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
             ctx.received
                 .fetch_add(piece.len() as u64, Ordering::Relaxed);
             got += piece.len() as u64;
+            total.store(got, Ordering::Relaxed);
             let mut piece = piece;
             let done = loop {
-                let acc = ctx.planner.lock().unwrap().accept(*seg, piece.len() as u64);
+                let acc = ctx
+                    .planner
+                    .lock()
+                    .unwrap()
+                    .begin_write(*seg, piece.len() as u64);
                 if acc.len > 0 {
-                    ctx.part
-                        .write_at(&piece[..acc.len as usize], acc.offset)
-                        .map_err(|e| Fail::Error(e.into(), None))?;
+                    let result = ctx.part.write_at(&piece[..acc.len as usize], acc.offset);
+                    ctx.planner
+                        .lock()
+                        .unwrap()
+                        .finish_write(acc, result.is_ok());
+                    result.map_err(|e| Fail::Error(e.into(), None))?;
+                    // notify_one izin saklar. Okuyucu aradaki bildirimler
+                    // birleşse de uyandığında tüm bitişik yazıları görür.
+                    if let Some(ready) = &ctx.hash_ready
+                        && (acc.stop || acc.offset >> 20 != (acc.offset + acc.len) >> 20)
+                    {
+                        ready.notify_one();
+                    }
                     src.bytes.fetch_add(acc.len, Ordering::Relaxed);
                 }
                 if !acc.stop {
@@ -3116,16 +5715,25 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
         }
         // Disk yazması susma sayılmaz: zaman yazmadan sonra alınır.
         last = Instant::now();
-        ctx.last_any_ms.store(ctx.now_ms(), Ordering::Relaxed);
+        let now_ms = ctx.now_ms();
+        ctx.last_any_ms.store(now_ms, Ordering::Relaxed);
+        if !stopped {
+            ctx.seg_seen
+                .lock()
+                .unwrap()
+                .insert(*seg, (now_ms, longest_gap.as_millis() as u64));
+        }
         // Hız ilk bayttan itibaren ve en az RATE_WINDOW sonra bildirilir; ilk yanıt gecikmesi
         // hızı düşük gösterip gereksiz bölmeye yol açmasın.
-        let (t0, base) = *first_byte.get_or_insert((Instant::now(), got));
-        let span = t0.elapsed();
+        let (t0, base) = *first_byte.get_or_insert((last, got));
+        let span = last.saturating_duration_since(t0);
         let own = (got - base) as f64 / span.as_secs_f64().max(1e-3);
         // Ortak hız tablosu en çok RATE_PUBLISH'te bir güncellenir: her parçada kilit almak
         // hızlı bağlantıda 16 işçiyi aynı kilitte sıraya sokuyordu.
-        if span >= RATE_WINDOW && last_rate.is_none_or(|t: Instant| t.elapsed() >= RATE_PUBLISH) {
-            last_rate = Some(Instant::now());
+        if span >= RATE_WINDOW
+            && last_rate.is_none_or(|t| last.saturating_duration_since(t) >= RATE_PUBLISH)
+        {
+            last_rate = Some(last);
             ctx.rates.lock().unwrap().insert(*seg, own);
         }
         if stopped {
@@ -3133,7 +5741,7 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
             src.fails.store(0, Ordering::Relaxed);
             if span >= RATE_WINDOW {
                 let mut r = ctx.recent.lock().unwrap();
-                r.push_back((Instant::now(), own));
+                r.push_back((last, own));
                 while r.len() > 16 {
                     r.pop_front();
                 }
@@ -3143,12 +5751,14 @@ async fn fetch(ctx: &Ctx, si: usize, asg: Assignment, seg: &mut SegId) -> Result
         if ctx.cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::Paused.into());
         }
-        if ctx.over_cap() {
+        if ctx.shed_stream(open_to.is_some()) {
             return Err(Fail::Shed);
         }
         // Diğerlerinden çok yavaş bağlantı bırakılıp yeniden açılır (C07).
-        if span >= SLOW_MIN_AGE && last_slow_check.elapsed() >= Duration::from_secs(1) {
-            last_slow_check = Instant::now();
+        if span >= SLOW_MIN_AGE
+            && last.saturating_duration_since(last_slow_check) >= Duration::from_secs(1)
+        {
+            last_slow_check = last;
             if is_far_slower(ctx, *seg, own) {
                 return Err(Fail::Reopen);
             }
@@ -3193,24 +5803,257 @@ const SINGLE_QUIET_UNSIZED: Duration = Duration::from_secs(60);
 /// Takılan ya da kopan tek akış en çok bu kadar kez baştan istenir.
 const SINGLE_RETRIES: usize = 2;
 
+struct StreamMeter<'a> {
+    received: &'a AtomicU64,
+    written: AtomicU64,
+    ready: Option<tokio::sync::Notify>,
+    recover: bool,
+    /// Yardım isteklerinden gelen bayt.
+    helped: AtomicU64,
+    /// Gidiş dönüş kestirimi (ilk yanıt / 4).
+    rtt: Duration,
+    /// Aynısı, açık bulunmuş bağlantıda ilk yanıtın tek tur olduğu sayılarak.
+    turn: Duration,
+    /// Hattın bilinen hızı (bayt/sn).
+    line: f64,
+    /// Dosyayı bitiren yanıtın geldiği hazır bağlantı: ilk yanıt yarıda bırakıldığından
+    /// sonraki indirmeye bu kalır.
+    finisher: Mutex<Option<Spare>>,
+}
+
+// Birkaç yavaş başlangıç paketi için ikinci istek açma. En az iki
+// saniye gözle ve belirgin bir kazanç olasılığı yoksa hiç deneme.
+fn slow_tail(elapsed: Duration, offset: u64, size: u64) -> bool {
+    let remaining = size.saturating_sub(offset);
+    elapsed >= Duration::from_secs(2)
+        && remaining >= 1 << 20
+        && offset as f64 <= (256 << 10) as f64 * elapsed.as_secs_f64()
+        && remaining as f64 * elapsed.as_secs_f64() >= offset as f64 * 8.0
+}
+
+/// Tek akışla inen küçük dosyanın sonu takıldı mı: hız baştan beri çok düşük, birden çökmüş ya
+/// da son kurtarma da ilerletmemiş.
+struct TailWatch {
+    flow: Flow,
+    /// Son kurtarma isteği: zamanı, o andaki konum ve bütün bağlantılardan gelen bayt.
+    last: Option<(Instant, u64, u64)>,
+    left: usize,
+}
+
+impl TailWatch {
+    const POLL: Duration = Duration::from_millis(50);
+    /// Aynı anda en çok bu kadar kurtarma isteği (ilk akışın yanında).
+    const AT_ONCE: usize = 2;
+    /// Kurtarma da kayba uğrayabilir: bu süre sonra akış hâlâ uzaksa bir istek daha.
+    const AGAIN: Duration = Duration::from_millis(1500);
+
+    fn new(rtt: Duration) -> Self {
+        Self {
+            flow: Flow::new(rtt),
+            last: None,
+            left: 3,
+        }
+    }
+
+    fn stuck(&mut self, elapsed: Duration, offset: u64, size: u64, received: u64) -> bool {
+        let collapsed = self.flow.collapsed(offset, Instant::now());
+        let rest = size.saturating_sub(offset);
+        if self.left == 0 || rest == 0 {
+            return false;
+        }
+        let stuck = match self.last {
+            None => {
+                slow_tail(elapsed, offset, size)
+                    || collapsed.is_some_and(|got| rest > (4 * got).max(FIRST_WINDOW))
+            }
+            // Bu gidişle en az iki `AGAIN` daha sürecek ve kurtarma da akmıyor: hepsinden gelen,
+            // bir zamanlar tek turda gelenden az. Hattı yavaş olana boşa istek gönderilmez.
+            Some((at, from, before)) => {
+                at.elapsed() >= Self::AGAIN
+                    && rest > 2 * (offset - from)
+                    && received.saturating_sub(before) < self.flow.best
+            }
+        };
+        if stuck {
+            self.helped(offset, received);
+        }
+        stuck
+    }
+
+    /// Bir yardım isteği gitti; sonraki, bunun da akmadığı görülünce.
+    fn helped(&mut self, offset: u64, received: u64) {
+        self.left = self.left.saturating_sub(1);
+        self.last = Some((Instant::now(), offset, received));
+    }
+}
+
+/// Dosyanın `start`tan başlayan kısmı, eksiksiz.
+struct Tail {
+    start: u64,
+    bytes: Vec<u8>,
+    client: Option<Spare>,
+}
+
+impl Tail {
+    fn end(&self) -> u64 {
+        self.start + self.bytes.len() as u64
+    }
+
+    /// Sonuna ulaşan iki kısımdan uzunu; arayı dolduran kısım hazır kuyruğa eklenir.
+    fn join(mut self, ready: Option<Self>) -> Self {
+        match ready {
+            Some(t) if self.end() == t.start => {
+                self.bytes.extend_from_slice(&t.bytes);
+                self
+            }
+            Some(mut t) if t.end() == self.start => {
+                t.bytes.extend_from_slice(&self.bytes);
+                t
+            }
+            Some(t) if t.start <= self.start => t,
+            _ => self,
+        }
+    }
+}
+
+/// Bodur akış `rate` hızıyla sürerken kalanın neresinden sonrasını taze bağlantı istesin ki ikisi
+/// birlikte bitsin: taze olan bir tur sonra başlar ve her turda ikiye katlanır.
+fn split_stunted(offset: u64, size: u64, rate: f64, rtt: Duration) -> u64 {
+    let left = size.saturating_sub(offset);
+    (1..=30u32)
+        .find_map(|k| {
+            let fresh = ((1u64 << k) - 1) * FIRST_WINDOW;
+            let slow = (rate * rtt.as_secs_f64() * f64::from(k + 1)) as u64;
+            (fresh + slow >= left).then(|| offset + slow.min(left))
+        })
+        .unwrap_or(offset)
+}
+
+/// İlk 200 yanıtı yazılmaya devam eder. İkinci yanıt tamamen doğrulanmadan
+/// diske dokunmaz. Yalnız aynı adresten, ilk istekle aynı başlıklarla; yönlendirilen yanıt atılır.
+///
+/// `spare`: ilk yanıt beklenirken kurulmuş boş bağlantı; TCP ve TLS turları beklenmez.
+async fn recover_tail(
+    http: &Http,
+    spare: Option<SpareTask>,
+    probe: &Probe,
+    headers: &[(String, String)],
+    // Dosyanın sonu ya da hazır kuyruğun başı.
+    (offset, end): (u64, u64),
+    // Bütün bağlantılardan ve yalnız yardımdan gelen bayt.
+    (received, helped): (&AtomicU64, &AtomicU64),
+    limiter: Option<&crate::manager::throttle::TokenBucket>,
+) -> Option<Tail> {
+    let size = probe
+        .size
+        .filter(|&n| offset < end && end <= n && n <= AUTO_HEAD)?;
+    let etag = probe.etag.as_deref().filter(|v| usable_in_if_range(v))?;
+    let ready = match spare {
+        Some(task) => task.await.ok().flatten(),
+        None => None,
+    };
+    let tcp = ready.as_ref().map_or(&http.tcp, |s| &s.client);
+    let mut r = apply_headers(tcp.get(probe.url.clone()), headers)
+        .header(header::ACCEPT_ENCODING, "identity")
+        .header(header::RANGE, format!("bytes={offset}-{}", end - 1))
+        .header(header::IF_RANGE, etag)
+        .send()
+        .await
+        .ok()?;
+    if r.status() != StatusCode::PARTIAL_CONTENT
+        || r.url() != &probe.url
+        || packing(&r).is_some()
+        || is_html(&r)
+        || r.headers().get_all(header::ETAG).iter().count() != 1
+        || r.headers().get(header::ETAG)?.as_bytes() != etag.as_bytes()
+        || r.headers().get_all(header::CONTENT_RANGE).iter().count() != 1
+        || content_range(&r) != Some((offset, end - 1))
+        || total_from_range(&r) != Some(size)
+        || r.content_length() != Some(end - offset)
+    {
+        return None;
+    }
+    let target = (end - offset) as usize;
+    let mut bytes = Vec::with_capacity(target);
+    while let Some(chunk) = r.chunk().await.ok()? {
+        received.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        helped.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        if let Some(lim) = limiter
+            && (!lim.reserve(chunk.len()).is_zero() || !lim.unlimited())
+        {
+            return None;
+        }
+        if chunk.len() > target - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    (bytes.len() == target).then_some(Tail {
+        start: offset,
+        bytes,
+        client: ready,
+    })
+}
+
 /// Aralık desteklemeyen veya boyutu bilinmeyen sunucular: tek akış, baştan sona. Boyutu bilinen
 /// dosyada geçici hata indirmeyi düşürmez: sunucu kaldığı yerden veremediği için baştan istenir.
 async fn single_stream(
-    http: &Http,
+    http: &mut Http,
     probe: &mut Probe,
-    headers: &[(String, String)],
+    opts: &DownloadOptions,
     part: &PartFile,
-    received: &AtomicU64,
+    (received, pipeline): (&AtomicU64, bool),
     flags: (
         &AtomicBool,
         &AtomicBool,
         Option<&crate::manager::throttle::TokenBucket>,
     ),
     report: &impl Fn(Progress),
-) -> Result<u64, DownloadError> {
+) -> Result<(u64, Option<checksum::PrefixHash>), DownloadError> {
     let mut tries = 0;
     loop {
-        match single_stream_once(http, probe, headers, part, received, flags, report).await {
+        let first = pipeline && tries == 0;
+        let ttfb = Duration::from_millis(opts.report.lock().unwrap().ttfb_ms.unwrap_or(400));
+        let meter = StreamMeter {
+            received,
+            written: AtomicU64::new(0),
+            ready: first.then(tokio::sync::Notify::new),
+            rtt: ttfb / 4,
+            helped: AtomicU64::new(0),
+            recover: first
+                && probe.small_http1()
+                && opts.best_connections != Some(1)
+                && probe.url.as_str() == opts.url
+                && !may_be_single_use(&probe.url)
+                && probe.url.username().is_empty()
+                && probe.url.password().is_none()
+                && probe.etag.as_deref().is_some_and(usable_in_if_range)
+                && probe
+                    .full_body
+                    .as_ref()
+                    .is_some_and(|r| r.headers().get_all(header::ETAG).iter().count() == 1),
+            turn: ttfb
+                / match &http.fan {
+                    Some(fan) if fan.reused.is_some_and(|r| r.open(ttfb)) => 1,
+                    _ => 4,
+                },
+            line: opts.network.line_speed(),
+            finisher: Mutex::default(),
+        };
+        let job = single_stream_once(http, probe, &opts.headers, part, &meter, flags, report);
+        let (result, hash) = if let Some(ready) = &meter.ready {
+            with_prefix_hash(job, part.path(), ready, || {
+                meter.written.load(Ordering::Acquire)
+            })
+            .await
+        } else {
+            (job.await, None)
+        };
+        if let Some(spare) = meter.finisher.into_inner().unwrap() {
+            http.tcp = spare.client;
+            http.stash = Some(spare.stash);
+        }
+        match result {
             Err(e) if probe.size.is_some() && tries < SINGLE_RETRIES && is_transient(&e) => {
                 sleep_or_cancel(BACKOFF[tries], flags.0).await;
                 if flags.0.load(Ordering::Relaxed) {
@@ -3218,7 +6061,7 @@ async fn single_stream(
                 }
                 tries += 1;
             }
-            r => return r,
+            r => return r.map(|size| (size, hash)),
         }
     }
 }
@@ -3228,7 +6071,7 @@ async fn single_stream_once(
     probe: &mut Probe,
     headers: &[(String, String)],
     part: &PartFile,
-    received: &AtomicU64,
+    meter: &StreamMeter<'_>,
     // Duraklatma, "durdur ve sakla" bayrakları ve canlı hız sınırlayıcı.
     (cancel, keep, limiter): (
         &AtomicBool,
@@ -3255,6 +6098,7 @@ async fn single_stream_once(
     part.set_len(0)?;
     let mut offset = 0u64;
     let mut speed = SpeedWindow::new(0);
+    let mut last_progress: Option<Instant> = None;
     let mut unpack = Unpack::new(packing(&resp).filter(|_| probe.packed));
     let broken = |e: std::io::Error| {
         DownloadError::Network(
@@ -3262,17 +6106,213 @@ async fn single_stream_once(
             format!("sıkıştırılmış yanıt açılamadı: {e}"),
         )
     };
-    let mut stream = resp.bytes_stream();
+    let mut stream = Some(resp.bytes_stream());
     let quiet = if probe.size.is_some() {
         SINGLE_QUIET
     } else {
         SINGLE_QUIET_UNSIZED
     };
+    let started = Instant::now();
+    let mut tail = meter.recover.then(|| TailWatch::new(meter.rtt));
+    let mut spares = match &http.fan {
+        Some(fan) if meter.recover => fan.take(&probe.url),
+        _ => Vec::new(),
+    }
+    .into_iter();
+    let mut rescue = futures_util::stream::FuturesUnordered::new();
+    // Uzaktaki sunucuda bodur kalan akış da izlenir; bir kez bölünür.
+    let far = meter.recover && meter.rtt * 4 >= RAMP_FAR;
+    let mut growth = far.then(|| Growth::new(meter.turn));
+    // Eksiksiz gelen kuyruk; ilk akış başına varınca dosya tamamlanır.
+    let mut waiting: Option<Tail> = None;
+    let whole = probe.size.unwrap_or(0);
+    // İlk akıştan beklenen kısmın sonu: ötesi istendi ya da geldi, ikinci kez istenmez.
+    let mut edge = whole;
+    let mut flowing = (Instant::now(), 0);
+    let mut again = 2;
+    let mut waiting_since = None;
+    let mut quiet_since = Instant::now();
     loop {
-        let next = tokio::time::timeout(quiet, stream.next());
+        if let Some(watch) = &mut tail
+            && offset > 0
+            && rescue.len() < TailWatch::AT_ONCE
+            && limiter.is_none_or(|lim| lim.unlimited())
+            && probe.size.is_some_and(|n| {
+                watch.stuck(
+                    started.elapsed(),
+                    offset,
+                    edge.min(n),
+                    meter.received.load(Ordering::Relaxed),
+                )
+            })
+        {
+            rescue.push(recover_tail(
+                http,
+                spares.next(),
+                probe,
+                headers,
+                (offset, edge),
+                (meter.received, &meter.helped),
+                limiter,
+            ));
+        }
+        if let (Some(watch), Some(size)) = (&mut growth, probe.size)
+            && rescue.is_empty()
+            && waiting.is_none()
+            && limiter.is_none_or(|lim| lim.unlimited())
+            && let Some(rate) = watch.stunted(
+                offset,
+                size.saturating_sub(offset),
+                meter.line,
+                Instant::now(),
+            )
+        {
+            growth = None;
+            let start = split_stunted(offset, size, rate, meter.turn);
+            edge = start;
+            if let Some(watch) = &mut tail {
+                watch.helped(offset, meter.received.load(Ordering::Relaxed));
+            }
+            rescue.push(recover_tail(
+                http,
+                spares.next(),
+                probe,
+                headers,
+                (start, size),
+                (meter.received, &meter.helped),
+                limiter,
+            ));
+        }
+        // Kuyruk hazır, ilk akış bir turdan uzundur başına varamadı: arayı, penceresi açılmış
+        // olan ikinci bağlantı da ister.
+        // Yavaş hatta ilk akış ilerliyordur; onun getireceği yeniden istenmez.
+        if waiting_since.is_some_and(|(t, from): (Instant, u64)| {
+            let gap = waiting
+                .as_ref()
+                .map_or(0, |w| w.start.saturating_sub(offset));
+            t.elapsed() > meter.turn * 5 / 4 && gap <= HEDGE_MAX && gap > 2 * (offset - from)
+        }) && rescue.is_empty()
+            && limiter.is_none_or(|lim| lim.unlimited())
+            && let Some((start, client)) = waiting
+                .as_ref()
+                .filter(|t| t.end() == whole)
+                .and_then(|t| Some((t.start, t.client.clone()?)))
+            && offset < start
+        {
+            waiting_since = None;
+            rescue.push(recover_tail(
+                http,
+                Some(tokio::spawn(async move { Some(client) })),
+                probe,
+                headers,
+                (offset, start),
+                (meter.received, &meter.helped),
+                limiter,
+            ));
+        }
+        if waiting
+            .as_ref()
+            .is_some_and(|t| t.start <= offset && t.end() == whole)
+            && !cancel.load(Ordering::Relaxed)
+            && let Some(tail) = waiting.take()
+        {
+            // Yalnız hâlâ eksik kısım. Yazılmış ön ek değişmez.
+            let skip = (offset - tail.start) as usize;
+            part.write_at(&tail.bytes[skip..], offset)?;
+            let end = tail.end();
+            *meter.finisher.lock().unwrap() = tail.client;
+            return Ok(end);
+        }
+        // Bundan ötesini yardım getiriyor: o aktıkça ilk akış okunmaz, aynı veri ikinci kez inmez.
+        // Yardım susar ya da düşerse ilk akış kaldığı yerden sürer.
+        let helped = meter.helped.load(Ordering::Relaxed);
+        if helped != flowing.1 {
+            flowing = (Instant::now(), helped);
+        }
+        let rest = offset >= edge
+            && edge < whole
+            && !rescue.is_empty()
+            && helped > 0
+            && flowing.0.elapsed() < TailWatch::AGAIN
+            && !cancel.load(Ordering::Relaxed);
+        if rest {
+            quiet_since = Instant::now();
+            // Yardım tutunduysa ilk yanıt bırakılır; durdurulan akış çekirdek tamponlarını
+            // doldurmayı sürdürürdü.
+            if helped >= 2 * FIRST_WINDOW {
+                stream = None;
+            }
+        }
+        if stream.is_none() {
+            if cancel.load(Ordering::Relaxed) {
+                return if keep.load(Ordering::Relaxed) && offset > 0 {
+                    Ok(offset)
+                } else {
+                    Err(DownloadError::Paused)
+                };
+            }
+            // Yardım yarıda kaldı: kalan kısım yeniden istenir.
+            if rescue.is_empty() && waiting.as_ref().is_none_or(|t| t.end() < whole) {
+                waiting = None;
+                if again == 0 {
+                    return Err(DownloadError::Network(
+                        Code::Stalled,
+                        "bağlantı takıldı".into(),
+                    ));
+                }
+                again -= 1;
+                edge = whole;
+                rescue.push(recover_tail(
+                    http,
+                    spares.next(),
+                    probe,
+                    headers,
+                    (offset, whole),
+                    (meter.received, &meter.helped),
+                    limiter,
+                ));
+            }
+        }
+        let item = async {
+            match &mut stream {
+                Some(s) => {
+                    let left = quiet.saturating_sub(quiet_since.elapsed());
+                    or_cancel(cancel, tokio::time::timeout(left, s.next())).await
+                }
+                None => std::future::pending().await,
+            }
+        };
+        let next = tokio::select! {
+            biased;
+            item = item, if !rest => item,
+            Some(result) = rescue.next(), if !rescue.is_empty() => {
+                if let Some(tail) = result {
+                    waiting_since = waiting.is_none().then(|| (Instant::now(), offset));
+                    waiting = Some(tail.join(waiting.take()));
+                } else if far
+                    && rescue.is_empty()
+                    && waiting.is_none()
+                    && meter.helped.load(Ordering::Relaxed) > 0
+                    && tail.as_ref().is_some_and(|w| w.left > 0)
+                {
+                    // Veri getiren yardım koptu; reddedilmedi. İlk akış hâlâ bodursa kalan yeniden
+                    // bölünür, yoksa dosyayı saniyelerce o tek başına bitirir.
+                    growth = Some(Growth::new(meter.turn));
+                }
+                if rescue.is_empty() {
+                    edge = waiting
+                        .as_ref()
+                        .filter(|t| t.end() == whole)
+                        .map_or(whole, |t| t.start);
+                }
+                continue;
+            }
+            // Akış susarken de bakılır.
+            _ = tokio::time::sleep(TailWatch::POLL), if tail.is_some() => continue,
+        };
         // "Durdur ve sakla": gelen kısım dosya olur (hiç veri yoksa yalnızca duraklar).
         let kept = |offset: u64| keep.load(Ordering::Relaxed) && offset > 0;
-        let Some(item) = or_cancel(cancel, next).await else {
+        let Some(item) = next else {
             if kept(offset) {
                 return Ok(offset);
             }
@@ -3296,30 +6336,42 @@ async fn single_stream_once(
             };
             let data = unpack.feed(piece).map_err(broken)?;
             part.write_at(&data, offset)?;
+            let before = offset;
             offset += data.len() as u64;
-            received.fetch_add(piece.len() as u64, Ordering::Relaxed);
-            let bps = speed.update(offset);
-            report(Progress {
-                downloaded: offset,
-                total: probe.size,
-                bytes_per_sec: bps,
-                connections: 1,
-                name: None,
-                detail: Some(LiveDetail {
-                    items: None,
-                    stage: None,
-                    resumable: false,
-                    protocol: probe.protocol.clone(),
-                    done_ranges: vec![(0, offset)],
-                    conns: vec![LiveConn {
-                        id: 0,
-                        start: 0,
-                        pos: offset,
-                        end: probe.size.unwrap_or(offset),
-                        bps,
-                    }],
-                }),
-            });
+            meter
+                .received
+                .fetch_add(piece.len() as u64, Ordering::Relaxed);
+            if let Some(ready) = &meter.ready
+                && before >> 20 != offset >> 20
+            {
+                meter.written.store(offset, Ordering::Release);
+                ready.notify_one();
+            }
+            if paused || last_progress.is_none_or(|t| t.elapsed() >= RATE_PUBLISH) {
+                last_progress = Some(Instant::now());
+                let bps = speed.update(offset);
+                report(Progress {
+                    downloaded: offset,
+                    total: probe.size,
+                    bytes_per_sec: bps,
+                    connections: 1 + rescue.len(),
+                    name: None,
+                    detail: Some(LiveDetail {
+                        items: None,
+                        stage: None,
+                        resumable: false,
+                        protocol: probe.protocol.clone(),
+                        done_ranges: vec![(0, offset)],
+                        conns: vec![LiveConn {
+                            id: 0,
+                            start: 0,
+                            pos: offset,
+                            end: probe.size.unwrap_or(offset),
+                            bps,
+                        }],
+                    }),
+                });
+            }
             if paused {
                 if kept(offset) {
                     return Ok(offset);
@@ -3333,6 +6385,7 @@ async fn single_stream_once(
             }
             return Err(DownloadError::Paused);
         }
+        quiet_since = Instant::now();
     }
     let rest = unpack.finish().map_err(broken)?;
     part.write_at(&rest, offset)?;
@@ -3346,6 +6399,647 @@ async fn single_stream_once(
         ));
     }
     Ok(offset)
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn silent_reused_get_reconnects_once_before_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url: reqwest::Url = format!("http://{}/tiny.bin", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let mut opts = DownloadOptions::new(url.as_str(), root.path());
+        opts.network = opts.network.with_proxy(crate::net::Proxy::None);
+        opts.allow_insecure_http = true;
+        let server = tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 2048];
+            assert!(first.read(&mut buf).await.unwrap() > 0);
+            first
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1")
+                .await
+                .unwrap();
+            assert!(first.read(&mut buf).await.unwrap() > 0);
+            // Bu bağlantı başlık göndermeden açık kalır.
+            let (mut second, _) = listener.accept().await.unwrap();
+            assert!(second.read(&mut buf).await.unwrap() > 0);
+            second
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let tcp = opts.network.client_stepwise(&[]).unwrap();
+        let warm = tcp
+            .get(url.clone())
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(&warm[..], b"1");
+        opts.network.put_idle(
+            &url,
+            tcp,
+            Duration::from_millis(100),
+            IdlePolicy::RangedHttp1,
+        );
+        let out = tokio::time::timeout(Duration::from_secs(6), run(opts, None, Arc::default()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(out.path).unwrap(), b"ok");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pooled_header_watch_needs_the_same_anonymous_resource() {
+        let mut opts = DownloadOptions::new("https://example.org/tiny", ".");
+        let url = reqwest::Url::parse(&opts.url).unwrap();
+        let tcp = opts.network.client_stepwise(&[]).unwrap();
+        for (prior, next, watch) in [
+            ("tiny", "tiny", true),
+            ("tiny", "other", false),
+            ("tiny?x=1", "tiny?x=1", false),
+        ] {
+            opts.network.put_idle(
+                &url.join(prior).unwrap(),
+                tcp.clone(),
+                Duration::from_millis(300),
+                IdlePolicy::RangedHttp1,
+            );
+            let (h, _) = Http::start(&opts, &url.join(next).unwrap(), true).unwrap();
+            assert_eq!(h.idle_watch.is_some(), watch);
+            assert!(!h.small_http1);
+        }
+        opts.network.put_idle(
+            &url,
+            tcp,
+            Duration::from_millis(300),
+            IdlePolicy::SmallHttp1,
+        );
+        opts.headers.push(("Cookie".into(), "a=b".into()));
+        let (h, _) = Http::start(&opts, &url, true).unwrap();
+        assert!(h.idle_watch.is_none());
+    }
+
+    #[test]
+    fn a_flow_that_never_doubles_is_stunted() {
+        let t = Instant::now();
+        let run = |totals: &[u64], left: u64| {
+            let mut g = Growth::new(Duration::from_millis(165));
+            totals.iter().enumerate().find_map(|(i, n)| {
+                let now = t + Duration::from_millis(170 * i as u64);
+                g.stunted(*n, left, 8e6, now).map(|_| i)
+            })
+        };
+        // Hızlı akışta yalnızca bir duraksama ve ardından gerçek hız kaybı.
+        assert_eq!(
+            run(
+                &[1_700_000, 3_400_000, 5_100_000, 5_150_000, 6_850_000],
+                100_000_000
+            ),
+            None
+        );
+        assert_eq!(
+            run(
+                &[1_700_000, 3_400_000, 5_100_000, 5_150_000, 5_200_000],
+                100_000_000
+            ),
+            Some(4)
+        );
+        // sqlite.org'da ölçülen akış: 3. turda anlaşılır.
+        assert_eq!(
+            run(&[25_000, 36_000, 48_000, 62_000, 76_000], 2_800_000),
+            Some(3)
+        );
+        // Sağlıklı yavaş başlangıç, kalan işi az olan ve susan akış.
+        assert_eq!(
+            run(&[14_000, 42_000, 98_000, 210_000, 434_000], 2_800_000),
+            None
+        );
+        assert_eq!(run(&[25_000, 36_000, 48_000, 62_000], 60_000), None);
+        assert_eq!(
+            run(&[25_000, 25_000, 25_000, 25_000, 25_000], 2_800_000),
+            None
+        );
+        // Gidiş dönüş ölçüm aralığından uzun: kümeler pencerelerin arasında kayar (geos, 221 ms).
+        for rtt in (100..=290).step_by(7) {
+            for phase in (0..rtt).step_by(11) {
+                let mut g = Growth::new(Duration::from_millis(200));
+                for ms in (0..rtt * 7).step_by(25) {
+                    let got = 14_000 * ((1u64 << ((ms + phase) / rtt + 1)) - 1);
+                    let now = t + Duration::from_millis(ms);
+                    assert_eq!(
+                        g.stunted(got, 50_000_000, 8e6, now),
+                        None,
+                        "{rtt} {phase} {ms}"
+                    );
+                }
+            }
+        }
+        // Tam pencereye ulaşmış akış turdan tura aynı kalır.
+        assert_eq!(
+            run(&[90_000, 290_000, 690_000, 1_090_000, 1_490_000], 5_000_000),
+            None
+        );
+    }
+
+    #[test]
+    fn stunted_stream_leaves_most_of_the_rest_to_a_fresh_connection() {
+        let rtt = Duration::from_millis(155);
+        // Yavaş akış az, hızlı akış çok pay alır; bölünme noktası hep dosyanın içindedir.
+        let slow = split_stunted(300_000, 2_826_319, 100e3, rtt);
+        let fast = split_stunted(300_000, 2_826_319, 900e3, rtt);
+        assert!((300_001..600_000).contains(&slow), "{slow}");
+        assert!(slow < fast && fast < 2_826_319, "{fast}");
+        assert!(split_stunted(2_800_000, 2_826_319, 900e3, rtt) <= 2_826_319);
+    }
+
+    #[test]
+    fn a_gap_filler_joins_the_waiting_tail() {
+        let part = |start: u64, n: usize, b: u8| Tail {
+            start,
+            bytes: vec![b; n],
+            client: None,
+        };
+        let whole = part(10, 5, 1).join(Some(part(15, 5, 2)));
+        assert_eq!((whole.start, whole.end()), (10, 20));
+        assert_eq!(whole.bytes, [1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+        // Dosyanın sonuna ulaşan iki kısımdan uzunu kalır.
+        let early = part(15, 5, 2).join(Some(part(10, 5, 1)));
+        assert_eq!((early.start, early.end(), early.bytes[0]), (10, 20, 1));
+        assert_eq!(part(10, 10, 1).join(Some(part(15, 5, 2))).start, 10);
+        assert_eq!(part(15, 5, 1).join(Some(part(10, 10, 2))).start, 10);
+    }
+
+    #[test]
+    fn slow_tail_leaves_normal_ramp_and_nearly_finished_files_alone() {
+        let size = 2_826_319;
+        assert!(!slow_tail(Duration::from_millis(1550), 163840, size));
+        assert!(slow_tail(Duration::from_millis(2100), 212992, size));
+        assert!(!slow_tail(Duration::from_secs(2), 1 << 20, size));
+        assert!(!slow_tail(Duration::from_secs(20), size - 500_000, size));
+    }
+
+    #[tokio::test]
+    async fn slow_whole_body_uses_one_validated_tail_without_replacing_written_bytes() {
+        let body = akis_lab::content(2_826_319);
+        let lab = akis_lab::start(
+            body.clone(),
+            akis_lab::Faults {
+                slow_every: 2,
+                slow_rate: 128 << 10,
+                ..Default::default()
+            },
+        )
+        .await;
+        // İkinci soket yavaş, üçüncü soket sınırsız.
+        let _first = tokio::net::TcpStream::connect(lab.addr).await.unwrap();
+        let dir = crate::test_support::fixture("slow-whole");
+        let mut opts = DownloadOptions::new(lab.url("data.bin"), dir.path());
+        opts.allow_insecure_http = true;
+        let mut http = Http::new(&opts).unwrap();
+        let url = reqwest::Url::parse(&opts.url).unwrap();
+        // İlk istekte aralığı yok sayan sunucunun 200 yanıtını üret.
+        let mut p = probe(
+            &http,
+            &url,
+            &[("If-Range".into(), "\"old\"".into())],
+            FirstRange::Adaptive,
+        )
+        .await
+        .unwrap();
+        assert!(!p.ranges && p.full_body.is_some());
+        let part = PartFile::claim(dir.path(), "data.bin").unwrap().unwrap();
+        let received = AtomicU64::new(0);
+        let cancel = AtomicBool::new(false);
+        let job = single_stream(
+            &mut http,
+            &mut p,
+            &opts,
+            &part,
+            (&received, true),
+            (&cancel, &cancel, None),
+            &|_| {},
+        );
+        let (size, _) = tokio::time::timeout(Duration::from_secs(8), job)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(size, body.len() as u64);
+        assert_eq!(std::fs::read(part.path()).unwrap(), body);
+        assert!(received.load(Ordering::Relaxed) >= size);
+        let reqs = lab.requests();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[1].header("if-range"), Some("\"lab-1\""));
+        assert!(!reqs[1].header("range").unwrap().starts_with("bytes=0-"));
+        p.etag = Some("\"changed\"".into());
+        assert!(
+            recover_tail(
+                &http,
+                None,
+                &p,
+                &[],
+                (size / 2, size),
+                (&received, &received),
+                None
+            )
+            .await
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn small_http1_reuse_checks_new_length_even_when_the_file_grows() {
+        for size in [2 << 20, AUTO_HEAD + 777] {
+            let lab = akis_lab::start(akis_lab::content(size), Default::default()).await;
+            let mut opts = DownloadOptions::new(lab.url("small.zip"), ".");
+            opts.allow_insecure_http = true;
+            let url = reqwest::Url::parse(&opts.url).unwrap();
+            let tcp = opts.network.client_stepwise(&[]).unwrap();
+            opts.network.put_idle(
+                &url,
+                tcp,
+                Duration::from_millis(600),
+                IdlePolicy::SmallHttp1,
+            );
+            let (http, _) = Http::start(&opts, &url, true).unwrap();
+            let p = probe(&http, &url, &[], FirstRange::Adaptive).await.unwrap();
+            assert!(p.ranges);
+            assert_eq!(p.size, Some(size));
+            assert_eq!(p.small_http1(), size <= AUTO_HEAD);
+            assert_eq!(p.head_body.unwrap().1, size.min(AUTO_HEAD));
+            let reqs = lab.requests();
+            assert_eq!(reqs.len(), 1);
+            assert_eq!(reqs[0].header("range"), Some("bytes=0-4194303"));
+        }
+    }
+
+    #[test]
+    fn shorten_h2_reuse_only_when_reconnecting_is_cheap() {
+        let quick = Duration::from_millis(75);
+        let elapsed = Duration::from_secs(4);
+        let size = 48 << 20;
+        assert!(Http::short_idle("HTTP/2", quick, size, elapsed));
+        assert!(!Http::short_idle("HTTP/1.1", quick, size, elapsed));
+        assert!(!Http::short_idle("HTTP/2", quick, 1 << 20, quick));
+        assert!(!Http::short_idle(
+            "HTTP/2",
+            Duration::from_millis(250),
+            size,
+            elapsed
+        ));
+        assert!(!Http::short_idle(
+            "HTTP/2",
+            quick,
+            size,
+            Duration::from_secs(24)
+        ));
+    }
+
+    #[tokio::test]
+    async fn only_the_first_pre_request_timeout_skips_backoff() {
+        let cancel = AtomicBool::new(false);
+        let report = Mutex::new(RunReport::default());
+        let setup = AtomicBool::new(true);
+        let mut calls = 0;
+        let task = with_retry(
+            &cancel,
+            &report,
+            MAX_SERVER_WAIT,
+            false,
+            Some(&setup),
+            || {
+                calls += 1;
+                std::future::ready(Err::<(), _>(DownloadError::Network(
+                    Code::Timeout,
+                    String::new(),
+                )))
+            },
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), task)
+                .await
+                .is_err()
+        );
+        assert_eq!(calls, 2);
+    }
+
+    #[tokio::test]
+    async fn immediate_reconnect_is_only_for_the_first_pooled_reset() {
+        for (reused, code, expected) in [
+            (false, Code::ConnReset, 1),
+            (true, Code::Timeout, 1),
+            (true, Code::ConnReset, 2),
+        ] {
+            let mut calls = 0;
+            let cancel = AtomicBool::new(false);
+            let report = Mutex::new(RunReport::default());
+            let retry = with_retry(&cancel, &report, MAX_SERVER_WAIT, reused, None, || {
+                calls += 1;
+                std::future::ready(Err::<(), _>(DownloadError::Network(code, String::new())))
+            });
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), retry)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(calls, expected);
+        }
+        let report = Mutex::new(RunReport::default());
+        let mut calls = 0;
+        let result = with_retry(
+            &AtomicBool::new(false),
+            &report,
+            Duration::from_secs(1),
+            true,
+            None,
+            || {
+                calls += 1;
+                std::future::ready(Err::<(), _>(DownloadError::RateLimited {
+                    status: 429,
+                    wait: Some(Duration::from_secs(30)),
+                }))
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(DownloadError::RateLimited { .. })));
+        assert_eq!(calls, 1);
+        assert_eq!(report.lock().unwrap().retry_after_secs, Some(30));
+    }
+
+    #[test]
+    fn startup_waits_for_rising_throughput_not_sparse_or_flat_samples() {
+        let t = EARLY_CHECK / 2;
+        assert!(Startup::accelerating((t, 200_000), (t, 400_000)));
+        assert!(!Startup::accelerating((t, 200_000), (t * 2, 400_000)));
+        assert!(!Startup::accelerating((t, 20), (t, 2_000)));
+        assert!(!Startup::accelerating((t, 0), (Duration::ZERO, 100_000)));
+    }
+
+    #[test]
+    fn long_steady_transfer_requires_an_observed_faster_line() {
+        let net = Network::default();
+        let auto = Startup::Compare {
+            preferred_one: false,
+        };
+        let one = Startup::Compare {
+            preferred_one: true,
+        };
+        let left = 150 << 20;
+        let rtt = Duration::from_millis(80);
+        let speed = 8_200_000.0;
+        assert!(!auto.below_line(net.measured_line(), left, speed, rtt));
+        net.record_line(11_500_000.0);
+        let line = net.measured_line();
+        assert!(auto.below_line(line, left, speed, rtt));
+        assert!(!auto.below_line(line, left, 10_500_000.0, rtt));
+        assert!(!auto.below_line(line, 45 << 20, speed, rtt));
+        assert!(!one.below_line(line, left, speed, rtt));
+        assert!(!Startup::Immediate.below_line(line, left, speed, rtt));
+        let mut rates = StartupRates::default();
+        let sample = (AUTO_MEASURE, 8_200_000);
+        assert!(rates.steady_rate(sample, 0).is_none());
+        rates.observe(sample);
+        assert_eq!(rates.steady_rate(sample, 0), Some(speed));
+        assert_eq!(rates.steady_rate(sample, 9_000_000), None);
+        assert_eq!(rates.steady_rate((AUTO_MEASURE, 11_000_000), 0), None);
+        assert_eq!(rates.steady_rate((RAMP_CHECK, 2_000_000), 0), None);
+    }
+
+    #[test]
+    fn sustained_drop_requires_two_real_windows_and_a_useful_trial() {
+        let mut r = StartupRates::default();
+        let sample = |n| (AUTO_MEASURE, n);
+        for n in [11_600_000, 11_500_000, 6_100_000] {
+            assert!(r.sustained_drop(sample(n), 0).is_none());
+            r.record_stable(sample(n), 0);
+            r.observe(sample(n));
+        }
+        let slow = sample(5_900_000);
+        let speed = r.sustained_drop(slow, 0).unwrap();
+        assert_eq!(speed, 6_100_000.0);
+        let plan = Startup::Compare {
+            preferred_one: false,
+        };
+        let latency = Duration::from_millis(70);
+        assert!(plan.can_recover_speed(Some(r.stable), 90 << 20, speed, latency, 0));
+        assert!(!plan.can_recover_speed(Some(r.stable), 2 << 20, speed, latency, 0));
+        assert!(r.sustained_drop(sample(11_500_000), 0).is_none());
+        assert!(r.sustained_drop((RAMP_CHECK, 2_000_000), 0).is_none());
+        assert!(r.sustained_drop(slow, 8_000_000).is_none());
+        r.record_stable(slow, 8_000_000);
+        assert!(r.sustained_drop(slow, 0).is_none());
+    }
+
+    #[test]
+    fn do_not_split_a_fast_stream_based_on_tcp_startup() {
+        let plan = Startup::Compare {
+            preferred_one: false,
+        };
+        let left = 166 << 20;
+        let latency = Duration::from_millis(70);
+        // İlk ağ penceresi tek başına yanlış bir artış kararı verirdi.
+        assert!(plan.worth_expanding(left, 6_400_000.0, latency, 0));
+        assert!(!plan.worth_expanding(left, 11_500_000.0, latency, 0));
+        assert!(plan.worth_expanding(1024 << 20, 11_500_000.0, latency, 0));
+    }
+
+    #[test]
+    fn compare_rechecks_acceleration_and_recovers_from_a_short_dip() {
+        let plan = Startup::Compare {
+            preferred_one: false,
+        };
+        let mut rates = StartupRates::default();
+        let mut expand = |span, bytes| {
+            rates.observe((span, bytes)).is_some_and(|rate| {
+                plan.worth_expanding(158 << 20, rate, Duration::from_millis(70), 0)
+            })
+        };
+        // 2,5 → 5,8 → 11,6 MB/sn: ilk iki örneğin büyüğüyle erken açılırdı.
+        assert!(!expand(EARLY_CHECK, 500_000));
+        assert!(!expand(RAMP_CHECK, 2_320_000));
+        assert!(!expand(AUTO_MEASURE, 11_600_000));
+        assert!(!expand(AUTO_MEASURE, 6_000_000));
+        assert!(!expand(AUTO_MEASURE, 6_000_000));
+        assert!(!expand(AUTO_MEASURE, 11_600_000));
+        // Düşüş kalıcıysa önceki hızlı örnek kararı engellememeli.
+        assert!(!expand(AUTO_MEASURE, 6_000_000));
+        assert!(!expand(AUTO_MEASURE, 6_000_000));
+        assert!(expand(AUTO_MEASURE, 6_000_000));
+    }
+
+    #[test]
+    fn compare_respects_an_unprofitable_trial_even_on_fast_servers() {
+        let plan = Startup::Compare {
+            preferred_one: true,
+        };
+        let latency = Duration::from_millis(70);
+        assert!(!plan.worth_expanding(166 << 20, 6_400_000.0, latency, 0));
+        assert!(plan.worth_expanding(1024 << 20, 6_400_000.0, latency, 0));
+        let mut rates = StartupRates::default();
+        assert_eq!(rates.observe((EARLY_CHECK, 200_000)), None);
+        assert_eq!(rates.observe((RAMP_CHECK, 400_000)), Some(1_000_000.0));
+    }
+
+    #[test]
+    fn big_transfer_retries_only_after_two_stable_high_and_two_low_windows() {
+        let mut h = SustainedRate::default();
+        let left = 300 << 20;
+        for rate in [12e6, 5e6, 5e6, 5e6, 10e6, 10e6, 4e6, 10e6, 5e6] {
+            assert_eq!(h.retry(rate, left), None);
+        }
+        assert_eq!(h.retry(5e6, left), Some(5e6));
+        assert_eq!(h.retry(5e6, 50 << 20), None);
+        assert_eq!(h.retry(0.0, 0), None);
+        assert_eq!(h.retry(0.0, left), None);
+    }
+    #[test]
+    fn sustained_slowdown_uses_the_current_file_without_trusting_a_burst() {
+        let mut rates = StartupRates::default();
+        let strategy = Startup::Compare {
+            preferred_one: false,
+        };
+        let mut step = |span, bytes, limit| {
+            let sample = (span, bytes);
+            rates.record_stable(sample, limit);
+            let speed = rates.observe(sample);
+            speed.is_some_and(|rate| {
+                strategy.can_recover_speed(Some(rates.stable), 100 << 20, rate, RAMP_FAR, limit)
+            })
+        };
+        assert!(!step(EARLY_CHECK, 6_000_000, 0));
+        for _ in 0..4 {
+            assert!(!step(AUTO_MEASURE, 6_000_000, 0));
+        }
+        for _ in 0..2 {
+            assert!(!step(AUTO_MEASURE, 11_000_000, 0));
+        }
+        for _ in 0..2 {
+            assert!(!step(AUTO_MEASURE, 6_000_000, 0));
+        }
+        assert!(step(AUTO_MEASURE, 6_000_000, 0));
+        assert!(!step(AUTO_MEASURE, 6_000_000, 6_000_000));
+        for _ in 0..4 {
+            assert!(!step(AUTO_MEASURE, 6_000_000, 0));
+        }
+    }
+
+    #[test]
+    fn steady_slowdown_reacts_only_if_a_second_stream_can_pay_for_itself() {
+        let plan = Startup::Compare {
+            preferred_one: false,
+        };
+        let test = |p: Startup, prior, left, rate, limit| {
+            p.can_recover_speed(prior, left, rate, RAMP_FAR, limit)
+        };
+        let recent = Some(10_900_000.0);
+        let left = 39_000_000;
+        assert!(!plan.worth_expanding(left, 6_100_000.0, RAMP_FAR, 0));
+        assert!(test(plan, recent, left, 6_100_000.0, 0));
+        assert!(!test(plan, None, left, 6_100_000.0, 0));
+        assert!(!test(plan, recent, left, 9_000_000.0, 0));
+        assert!(!test(plan, recent, 12_000_000, 6_100_000.0, 0));
+        assert!(!test(plan, recent, left, 6_100_000.0, 8_000_000));
+        assert!(!test(
+            Startup::Compare {
+                preferred_one: true
+            },
+            recent,
+            left,
+            6_100_000.0,
+            0
+        ));
+    }
+
+    #[test]
+    fn fast_idle_accounts_for_latency_and_packet_gaps() {
+        let ms = Duration::from_millis;
+        assert_eq!(fast_idle_window(ms(22), ms(45)), ms(750));
+        assert_eq!(fast_idle_window(ms(150), ms(40)), ms(1200));
+        assert_eq!(fast_idle_window(ms(70), ms(275)), ms(2200));
+    }
+
+    #[test]
+    fn adaptive_start_uses_actual_rate_cost_and_caps() {
+        let mut opts = DownloadOptions::new("https://example.org/file", ".");
+        let mib = 1 << 20;
+        let decide =
+            |o: &DownloadOptions| Startup::for_transfer(o, "HTTP/2", "https", 48 * mib, RAMP_FAR);
+        assert_eq!(decide(&opts), Startup::Immediate);
+        opts.auto_max = Some(16);
+        let plan = decide(&opts);
+        assert!(plan.compare());
+        assert!(!plan.worth_expanding(44 * mib, 10e6, RAMP_FAR, 0));
+        assert!(plan.worth_expanding(44 * mib, 1e6, RAMP_FAR, 0));
+        assert!(!plan.worth_expanding(44 * mib, 1e6, RAMP_FAR, 1_000_000));
+        assert!(!plan.worth_expanding(mib - 1, 0.0, RAMP_FAR, 0));
+        assert!(plan.worth_expanding(20 * mib, 1e6, RAMP_FAR, 0));
+        assert!(!plan.worth_expanding(20 * mib, 1e6, Duration::from_secs(2), 0));
+        opts.best_connections = Some(1);
+        assert!(!decide(&opts).worth_expanding(20 * mib, 1e6, RAMP_FAR, 0));
+        assert!(decide(&opts).worth_expanding(1024 * mib, 1e6, RAMP_FAR, 0));
+        opts.connections = 3;
+        assert_eq!(decide(&opts), Startup::Immediate);
+        opts.connections = DEFAULT_CONNECTIONS;
+        opts.auto_max = Some(2);
+        assert_eq!(decide(&opts), Startup::Immediate);
+    }
+
+    #[test]
+    fn h2_does_not_split_short_transfers_just_to_test_more_connections() {
+        let ttfb = Duration::from_millis(170);
+        let settle = ttfb * 5;
+        assert!(!h2_trial_worthwhile(11.0, ttfb, settle));
+        assert!(h2_trial_worthwhile(20.0, ttfb, settle));
+        assert!(!h2_trial_worthwhile(
+            20.0,
+            Duration::from_millis(400),
+            Duration::from_secs(2)
+        ));
+    }
+
+    #[test]
+    fn only_small_cached_h2_uses_two_streams_and_respects_limits() {
+        let mut opts = DownloadOptions::new("https://example.org/file", ".");
+        opts.auto_max = Some(16);
+        assert_eq!(opts.initial_streams(4, 4 * AUTO_HEAD, true), 2);
+        assert_eq!(opts.initial_streams(1, 4 * AUTO_HEAD, true), 1);
+        assert_eq!(opts.initial_streams(4, 4 * AUTO_HEAD + 1, true), 4);
+        assert_eq!(opts.initial_streams(4, 2 * AUTO_HEAD, false), 4);
+        opts.best_connections = Some(4);
+        assert_eq!(opts.initial_streams(4, 2 * AUTO_HEAD, true), 4);
+        opts.best_connections = None;
+        opts.auto_max = None;
+        assert_eq!(opts.initial_streams(8, 2 * AUTO_HEAD, true), 8);
+    }
+
+    #[test]
+    fn remote_h2_measures_four_first_without_exceeding_the_learned_limit() {
+        let mut opts = DownloadOptions::new("https://example.org/file", ".");
+        opts.auto_max = Some(16);
+        assert_eq!(opts.connection_plan("HTTP/2", RAMP_FAR), (4, Some(16)));
+        assert_eq!(opts.connection_plan("HTTP/1.1", RAMP_FAR), (8, Some(16)));
+        assert_eq!(
+            opts.connection_plan("HTTP/2", Duration::ZERO),
+            (8, Some(16))
+        );
+        opts.auto_max = Some(8);
+        assert_eq!(opts.connection_plan("HTTP/2", RAMP_FAR), (4, Some(8)));
+        opts.best_connections = Some(8);
+        assert_eq!(opts.connection_plan("HTTP/2", RAMP_FAR), (8, None));
+        opts.best_connections = None;
+        opts.auto_max = None;
+        assert_eq!(opts.connection_plan("HTTP/2", RAMP_FAR), (8, None));
+        opts.connections = 2;
+        assert_eq!(opts.connection_plan("HTTP/2", RAMP_FAR), (2, None));
+    }
 }
 
 #[cfg(test)]
@@ -3371,5 +7065,195 @@ mod single_use_tests {
         ] {
             assert!(!one(u), "{u}");
         }
+    }
+}
+
+#[cfg(test)]
+mod fan_tests {
+    use super::*;
+
+    #[test]
+    fn fan_shares_only_when_a_round_trip_is_saved() {
+        // İlk pencereye sığan dosyada ikinci istek boşunadır.
+        const LINE: f64 = 1.7e6;
+        const COLD: (u64, u64) = (FIRST_WINDOW, FIRST_WINDOW);
+        assert_eq!(fan_plan(FIRST_WINDOW, 4, 1, COLD, LINE), None);
+        for size in (1..400u64).map(|i| i * 40_000) {
+            if let Some((n, share)) = fan_plan(size, 4, 1, COLD, LINE) {
+                // Öteki bağlantılar iki tur geriden gelince ilkinin payı büyür.
+                assert!(
+                    fan_plan(size, n, 2, COLD, LINE).is_none_or(|(m, late)| m < n || late > share)
+                );
+                assert!((2..=4).contains(&n), "{size}: {n}");
+                // İlk bağlantı bir tur önde: payı eşit paydan büyük, ama tamamı değil.
+                assert!(share > 1.0 / n as f64 && share < 1.0, "{size}: {share}");
+            }
+        }
+        assert!(fan_plan(1_500_000, 4, 1, COLD, LINE).is_some());
+        assert!(fan_plan(1_500_000, 4, 2, COLD, LINE).is_some());
+        assert_eq!(fan_plan(1_500_000, 1, 1, COLD, LINE), None);
+        // Hattı dolduramayan dosyada ötekiler ilkiyle birlikte biter, payları küçülmez.
+        let (n, near) = fan_plan(56_748, 4, 1, COLD, 450e3).unwrap();
+        assert_eq!(n, 3, "dördüncü bağlantı 0,14 tur kazandırır");
+        let (_, full) = fan_plan(56_748, 4, 1, COLD, 50e3).unwrap();
+        assert!(near < 0.66 && full > 0.72, "{near} {full}");
+        // Ötekiler ilk bağlantıdan önce biter: payının ardından gelen gereksiz veri onların son
+        // paketlerini düşürmesin.
+        let (n, share) = fan_plan(2_826_319, 4, 1, COLD, LINE).unwrap();
+        let turns = |bytes: f64| (bytes / FIRST_WINDOW as f64 + 1.0).log2();
+        let own = turns(2_826_319.0 * share);
+        let others = 1.0 + turns(2_826_319.0 * (1.0 - share) / (n - 1) as f64);
+        assert!(
+            n == 4 && (own - others - FAN_EARLY).abs() < 0.01,
+            "{n} {own} {others}"
+        );
+        // Isınmış bağlantılar aynı dosyayı daha az turda, hepsi birlikte taşır.
+        let (n, share) = fan_plan(1_500_000, 5, 1, (75_000, 75_000), LINE).unwrap();
+        assert!(n == 5 && share > 0.2 && share < 0.5, "{n} {share}");
+        assert_eq!(fan_plan(300_000, 5, 1, (300_000, 300_000), LINE), None);
+        // İki turluk iş: ilkinin payı kendi iki turuna (penceresinin üç katı), ötekilerinki birer
+        // pencereye sığar.
+        let (n, share) = fan_plan(1_500_000, 4, 1, (380_000, 250_000), LINE).unwrap();
+        let (first, other) = (1_500.0 * share, 1_500.0 * (1.0 - share) / 3.0);
+        assert!(
+            n == 4 && first > 750.0 && first <= 1140.0 && other <= 250.0,
+            "{n} {first} {other}"
+        );
+    }
+
+    #[test]
+    fn idle_connections_cool_by_halves() {
+        let ms = Duration::from_millis;
+        let after = |gap| cooled(383_000, ms(gap) + ms(215), ms(215)) / 1000;
+        assert_eq!([150, 300, 600, 1000].map(after), [383, 191, 191, 95]);
+        assert_eq!(
+            cooled(383_000, Duration::from_secs(60), ms(215)),
+            FIRST_WINDOW
+        );
+    }
+
+    #[test]
+    fn sharing_follows_the_measured_line_and_round_trip() {
+        let fan = |us: u64| Fan {
+            network: Network::default(),
+            trusted: Vec::new(),
+            extra: 3,
+            far: None,
+            resolved: None,
+            connect_us: Some(Arc::new(AtomicU64::new(us))),
+            reused: None,
+            warm: false,
+            whole: false,
+            mates: Mutex::default(),
+            open: Mutex::default(),
+        };
+        let url = reqwest::Url::parse("https://a.example/f").unwrap();
+        let ms = Duration::from_millis;
+        let far = fan(400_000);
+        assert!(far.worthwhile() && far.shares(1_500_000, &url, ms(620)));
+        assert!(far.shares(4_500_000, &url, ms(620)) && !far.shares(5_500_000, &url, ms(620)));
+        // Hızlı hatta aynı uzaklıkta daha büyük dosya da turlarla sınırlıdır.
+        far.network.record_line(50e6);
+        assert!(far.shares(15_000_000, &url, ms(620)));
+        assert!(!far.shares(FAN_SMALL + 1, &url, ms(6200)));
+        assert!(!fan(30_000).worthwhile());
+        // Penceresi açık bağlantı soğuklarla paylaşmaz.
+        let mut hot = fan(400_000);
+        hot.connect_us = None;
+        hot.reused = Some(Reused {
+            cold: ms(620),
+            idle: ms(150),
+            carried: 300_000,
+            mates: 0,
+            shared: (300_000, ms(150)),
+        });
+        assert!(!hot.shares(1_500_000, &url, ms(210)));
+        // Bölünen dosyadan kalan bağlantı yalnız kendi payı kadar ısınmıştır; ötekiler de
+        // bekliyorsa sıradaki dosyayı hepsi taşır.
+        let r = hot.reused.as_mut().unwrap();
+        r.mates = 3;
+        assert_eq!(hot.windows(ms(210)), (4, 1, (300_000, 150_000)));
+        assert!(hot.shares(1_500_000, &url, ms(210)));
+        assert!(!hot.shares(5_500_000, &url, ms(210)));
+        assert_eq!(
+            hot.windows(ms(620)),
+            (usize::MAX, 1, (FIRST_WINDOW, FIRST_WINDOW))
+        );
+        // Sunucunun öğrenilen üst sınırı 4'ten 8'e çıktı. İlk yanıttan önce
+        // dört gereksiz el sıkışma başlatma. Soğukta plan geçerliliğini korur.
+        hot.extra = 7;
+        assert_eq!(hot.fresh_count(3), 0);
+        assert_eq!(hot.fresh_count(1), 6);
+        assert_eq!(hot.fresh_count(0), 7);
+        hot.reused.as_mut().unwrap().shared = (FIRST_WINDOW, ms(10));
+        assert_eq!(hot.fresh_count(3), 4);
+        hot.reused.as_mut().unwrap().shared = (300_000, IDLE_WINDOW);
+        assert_eq!(hot.fresh_count(3), 4);
+        hot.extra = 3;
+        // Bağlantıların TCP penceresi kapansa da TLS zaten hazır.
+        hot.reused.as_mut().unwrap().shared = (100_000, ms(1_500));
+        assert_eq!(hot.windows(ms(210)).1, 1);
+        hot.reused.as_mut().unwrap().mates = 1;
+        assert_eq!(hot.windows(ms(210)).1, 2);
+        hot.reused.as_mut().unwrap().mates = 0;
+        // Sunucu boş bağlantıyı kapatmış: yeniden kurulan soğuktur.
+        assert!(hot.shares(1_500_000, &url, ms(620)));
+        assert!(!hot.ready(ms(620)) && hot.ready(ms(210)));
+        // Uzun süre boş kalan bağlantı açık olsa da yeniden yavaş başlar.
+        hot.reused.as_mut().unwrap().idle = ms(600);
+        assert!(hot.shares(1_500_000, &url, ms(210)));
+        // Tıklamadan önce kurulan, hiç kullanılmamış bağlantı da soğuktur.
+        let mut warm = fan(400_000);
+        warm.warm = true;
+        assert!(warm.shares(1_500_000, &url, ms(210)));
+        hot.whole = true;
+        assert!(!hot.shares(1_500_000, &url, ms(620)));
+    }
+
+    #[test]
+    fn one_late_answer_does_not_make_the_server_far() {
+        let ms = Duration::from_millis;
+        assert_eq!(cold_setup(ms(64), ms(21)), ms(64));
+        assert_eq!(cold_setup(ms(64), ms(237)), ms(64));
+        assert_eq!(cold_setup(ms(237), ms(150)), ms(150));
+    }
+
+    #[test]
+    fn recovered_flow_does_not_split_after_a_brief_pause() {
+        let t = Instant::now();
+        let half = Duration::from_millis(200);
+        let mut samples =
+            std::collections::VecDeque::from([(t, 0), (t + half, 0), (t + half * 2, 1_100_000)]);
+        let peak = 10e6;
+        assert!(flow_collapsed(2.75e6, peak, 64 << 20));
+        assert!(recovered(&samples, half, peak));
+        samples[1].1 = 1_000_000;
+        assert!(!recovered(&samples, half, peak));
+    }
+
+    #[test]
+    fn collapse_is_a_sharp_fall_not_a_slow_server() {
+        let rtt = Duration::from_millis(200);
+        let t = Instant::now();
+        let run = |steps: &[u64]| {
+            let (mut f, mut sum) = (Flow::new(rtt), 0);
+            (steps.iter().enumerate())
+                .map(|(i, n)| {
+                    sum += n;
+                    f.collapsed(sum, t + Duration::from_millis(50 * i as u64))
+                })
+                .collect::<Vec<_>>()
+        };
+        // Baştan beri yavaş sunucu.
+        assert!(run(&[8000; 60]).iter().all(Option::is_none));
+        // Hızlanırken turlar arasındaki olağan boşluk (tur başına bir küme).
+        let mut burst = Vec::new();
+        for k in 0..8 {
+            burst.extend([14_000u64 << k, 0, 0, 0]);
+        }
+        assert!(run(&burst).iter().all(Option::is_none));
+        // Megabaytlardan tur başına 8 KB'a düşüş.
+        burst.extend([0, 0, 8000, 0, 0, 0, 8000, 0]);
+        assert!(run(&burst).last().unwrap().is_some_and(|got| got <= 16_000));
     }
 }

@@ -21,6 +21,8 @@ pub mod rules;
 pub mod safety;
 pub mod schedule;
 pub mod secrets;
+#[cfg_attr(fjall, path = "state/mod.rs")]
+#[cfg_attr(not(fjall), path = "state.rs")]
 pub mod state;
 pub mod storage;
 pub mod tcp;

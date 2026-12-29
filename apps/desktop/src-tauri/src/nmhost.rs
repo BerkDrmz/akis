@@ -18,7 +18,8 @@ use crate::ipc::{IpcResponse, MAX_FRAME};
 pub const SWITCH: &str = "--native-host";
 /// Uygulama kapalıyken başlatma bekleme üst sınırı (L11: ≈ 20 sn).
 const LAUNCH_WAIT: Duration = Duration::from_secs(20);
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Yerel sokete bağlanmayı denemek ucuzdur; uzun aralık her devre gecikme eklerdi.
+const POLL_INTERVAL: Duration = Duration::from_millis(40);
 
 /// Çağıran uzantı kökeni izinli mi? (§10: native host manifest kökenini ayrıca denetler.)
 pub fn caller_allowed(args: &[String], cfg: &BrowserConfig) -> bool {
@@ -44,6 +45,10 @@ fn should_auto_launch(raw_json: &[u8]) -> bool {
     let Ok(val) = serde_json::from_slice::<serde_json::Value>(raw_json) else {
         return false;
     };
+    // Tıklama anındaki deneme uygulamayı açmaz; tarayıcı onaylayınca olağan istek açar.
+    if val.get("hold").and_then(|v| v.as_bool()) == Some(true) {
+        return false;
+    }
     matches!(
         val.get("op").and_then(|v| v.as_str()),
         Some("add_download" | "add_batch" | "add_video" | "open_video" | "launch")

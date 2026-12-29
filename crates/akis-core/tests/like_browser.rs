@@ -12,11 +12,13 @@ use tokio::net::TcpListener;
 
 mod support;
 
-/// İstek: yol, `Range` ve `Cookie`.
+/// İstek yolu, aralık, sürüm koşulu ve çerez.
 #[derive(Clone, Debug)]
 struct Ask {
+    peer: std::net::SocketAddr,
     path: String,
     range: Option<(usize, Option<usize>)>,
+    if_range: Option<String>,
     cookie: String,
     /// Bu yola gelen kaçıncı istek (1'den).
     nth: usize,
@@ -59,7 +61,7 @@ async fn serve(f: impl Fn(&Ask) -> Reply + Send + Sync + 'static) -> (String, Lo
     let (f, log) = (Arc::new(f), Log::default());
     let seen = log.clone();
     tokio::spawn(async move {
-        while let Ok((sock, _)) = listener.accept().await {
+        while let Ok((sock, peer)) = listener.accept().await {
             let (f, seen) = (f.clone(), seen.clone());
             tokio::spawn(async move {
                 let mut s = BufReader::new(sock);
@@ -85,18 +87,24 @@ async fn serve(f: impl Fn(&Ask) -> Reply + Send + Sync + 'static) -> (String, Lo
                     let q = {
                         let mut all = seen.lock().unwrap();
                         let q = Ask {
+                            peer,
                             nth: all.iter().filter(|o: &&Ask| o.path == path).count() + 1,
                             path,
                             range: get("range").and_then(|r| {
                                 let (a, b) = r.strip_prefix("bytes=")?.split_once('-')?;
                                 Some((a.parse().ok()?, b.parse().ok()))
                             }),
+                            if_range: get("if-range"),
                             cookie: get("cookie").unwrap_or_default(),
                         };
                         all.push(q.clone());
                         q
                     };
                     let r = f(&q);
+                    // Sıfır, istek okunduktan sonra başlık göndermeden kapatır.
+                    if r.status == 0 {
+                        return;
+                    }
                     let mut out = format!(
                         "HTTP/1.1 {} X\r\nContent-Length: {}\r\n",
                         r.status,
@@ -133,6 +141,14 @@ fn gz(body: &[u8]) -> Vec<u8> {
 
 /// İndirir; biten kaydı ve dosyanın içeriğini döndürür.
 async fn get(url: String) -> (Record, Vec<u8>, Arc<Manager>, support::Fixture) {
+    get_after_inspect(url, None, false).await
+}
+
+async fn get_after_inspect(
+    url: String,
+    inspect_url: Option<&str>,
+    custom_header: bool,
+) -> (Record, Vec<u8>, Arc<Manager>, support::Fixture) {
     let fixture = support::fixture("like-browser");
     let m = Manager::new(
         Arc::new(Store::in_memory().unwrap()),
@@ -140,14 +156,21 @@ async fn get(url: String) -> (Record, Vec<u8>, Arc<Manager>, support::Fixture) {
     )
     .unwrap();
     m.allow_insecure_http.store(true, Ordering::Relaxed);
+    if let Some(link) = inspect_url {
+        m.inspect(link, Default::default(), None).await.unwrap();
+    }
     let mut rx = m.subscribe();
-    let id = m
-        .add(AddRequest {
-            url,
-            ..Default::default()
-        })
-        .unwrap()
-        .id;
+    let mut request = AddRequest {
+        url,
+        ..Default::default()
+    };
+    if custom_header {
+        request
+            .settings
+            .headers
+            .push(("X-Test".into(), "yes".into()));
+    }
+    let id = m.add(request).unwrap().id;
     let rec = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             if let Ok(Event::Updated { record }) = rx.recv().await
@@ -169,12 +192,220 @@ async fn get(url: String) -> (Record, Vec<u8>, Arc<Manager>, support::Fixture) {
     (rec, body, m, fixture)
 }
 
+#[tokio::test]
+async fn closed_idle_connection_retries_once_without_the_two_second_delay() {
+    use akis_core::download::{DownloadOptions, run};
+    let dir = support::fixture("closed-idle");
+    let (root, log) = serve(|q| {
+        if q.path == "/second" && q.nth == 1 {
+            return reply(0, &[], &[]);
+        }
+        ranged(q, q.path.as_bytes())
+    })
+    .await;
+    let mut opts = DownloadOptions::new(format!("{root}/first"), dir.path());
+    opts.allow_insecure_http = true;
+    run(opts.clone(), None, Arc::default()).await.unwrap();
+    opts.url = format!("{root}/second");
+    let out = tokio::time::timeout(Duration::from_millis(1500), run(opts, None, Arc::default()))
+        .await
+        .expect("boştaki bağlantı kapanınca ilk yeniden deneme gecikmemeli")
+        .unwrap();
+    assert_eq!(std::fs::read(out.path).unwrap(), b"/second");
+    let asks = log.lock().unwrap();
+    assert_eq!(asks.len(), 3);
+    assert_eq!(asks[0].peer, asks[1].peer);
+    assert_ne!(asks[1].peer, asks[2].peer);
+    assert_eq!(asks[1].range, asks[2].range);
+}
+
+#[tokio::test]
+async fn completed_public_download_reuses_transport_but_never_cookies_or_old_bytes() {
+    use akis_core::download::{DownloadOptions, run};
+    let dir = support::fixture("idle-connection");
+    let (root, log) = serve(|q| {
+        let mut r = ranged(q, q.path.as_bytes());
+        r.headers.push(("Set-Cookie", b"id=one; Path=/".to_vec()));
+        r
+    })
+    .await;
+    let mut opts = DownloadOptions::new("", dir.path());
+    opts.allow_insecure_http = true;
+    for path in ["/first", "/second", "/private", "/third", "/new-network"] {
+        if path == "/new-network" {
+            opts.network = opts.network.with_interface(None);
+        }
+        let mut job = opts.clone();
+        job.url = format!("{root}{path}");
+        if path == "/private" {
+            job.headers
+                .push(("Authorization".into(), "Bearer local-test".into()));
+        }
+        let out = run(job, None, Arc::default()).await.unwrap();
+        assert_eq!(std::fs::read(out.path).unwrap(), path.as_bytes());
+    }
+    let asks = log.lock().unwrap();
+    assert_eq!(asks.len(), 5);
+    assert!(asks.iter().all(|q| q.cookie.is_empty()));
+    assert_eq!(asks[0].peer, asks[1].peer);
+    assert_ne!(asks[1].peer, asks[2].peer);
+    assert_eq!(asks[1].peer, asks[3].peer);
+    assert_ne!(asks[3].peer, asks[4].peer);
+}
+
+#[tokio::test]
+async fn inspection_reuses_only_the_connection_for_the_same_public_request() {
+    for (path, custom_header, reuse) in [
+        ("file.bin", false, true),
+        ("other.bin", false, false),
+        ("file.bin", true, false),
+    ] {
+        let (root, log) = serve(|q| {
+            if q.range == Some((0, Some(0))) {
+                let mut r = ranged(q, b"old");
+                r.headers
+                    .push(("Set-Cookie", b"preview=1; Path=/".to_vec()));
+                r
+            } else {
+                ranged(q, b"updated")
+            }
+        })
+        .await;
+        let link = format!("{root}/file.bin");
+        let (_, body, ..) =
+            get_after_inspect(format!("{root}/{path}"), Some(&link), custom_header).await;
+        assert_eq!(body, b"updated");
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        assert!(log[1].cookie.is_empty());
+        assert_eq!(log[0].peer == log[1].peer, reuse, "{log:?}");
+    }
+}
+
 async fn arrives(url: String, want: &[u8]) -> Record {
     let (rec, body, ..) = get(url.clone()).await;
     assert_eq!(rec.status, Status::Done, "{url}: {:?}", rec.error);
     assert!(body == want, "{url}: {} bayt", body.len());
     assert_eq!(rec.size, Some(want.len() as u64), "{url}");
     rec
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hash_of_large_ranged_download_matches_the_final_bytes() {
+    let want = Arc::new(data((64 << 20) + 773));
+    let body = want.clone();
+    let (root, log) = serve(move |q| ranged(q, &body)).await;
+    let rec = arrives(format!("{root}/large.bin"), &want).await;
+    assert!(log.lock().unwrap().len() > 1);
+    let sum = ring::digest::digest(&ring::digest::SHA256, &want);
+    let expected: String = sum.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(rec.sha256.as_deref(), Some(expected.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_probe_finishes_small_files_and_only_requests_the_tail() {
+    let limit = 4 << 20;
+    for size in [3 << 20, limit, limit + 1] {
+        let want = data(size);
+        let body = want.clone();
+        let (root, log) = serve(move |q| ranged(q, &body)).await;
+        arrives(format!("{root}/arsiv.zip"), &want).await;
+        let asks = log.lock().unwrap();
+        assert_eq!(asks[0].range, Some((0, Some(limit - 1))));
+        if size <= limit {
+            assert_eq!(asks.len(), 1);
+        } else {
+            assert_eq!(asks.len(), 2);
+            assert_eq!(asks[1].range, Some((limit, Some(limit))));
+        }
+    }
+}
+
+/// Önbellekteki parçalar If-Range olmadan istenir, sürüm yanıtta denetlenir.
+#[tokio::test(flavor = "multi_thread")]
+async fn cached_ranges_use_response_validators_and_fall_back_when_missing() {
+    let want = data(5 << 20);
+    let body = want.clone();
+    let (root, log) = serve(move |q| {
+        let mut r = ranged(q, &body);
+        if q.path != "/origin" {
+            r.headers.push(("CF-Cache-Status", b"HIT".to_vec()));
+        }
+        if q.path == "/weak" {
+            r.headers.push(("ETag", b"W/\"one\"".to_vec()));
+            r.headers
+                .push(("Last-Modified", b"Fri, 04 Oct 2013 23:20:24 GMT".to_vec()));
+        } else if q.path == "/missing" && q.nth > 1 && q.if_range.is_none() {
+            // Bu gövde yazılmamalı. Koşullu yeniden istek doğru veriyi döndürür.
+            r.body.fill(0);
+        } else {
+            r.headers.push(("ETag", b"\"one\"".to_vec()));
+        }
+        r
+    })
+    .await;
+    for path in ["/cached", "/missing", "/origin", "/weak"] {
+        arrives(format!("{root}{path}"), &want).await;
+        let all = log.lock().unwrap();
+        let parts: Vec<_> = all.iter().filter(|q| q.path == path && q.nth > 1).collect();
+        assert!(!parts.is_empty());
+        match path {
+            "/cached" => assert!(parts.iter().all(|q| q.if_range.is_none())),
+            "/weak" => assert!(
+                parts
+                    .iter()
+                    .all(|q| q.if_range.as_deref() == Some("Fri, 04 Oct 2013 23:20:24 GMT"))
+            ),
+            "/missing" => {
+                assert!(parts[0].if_range.is_none());
+                assert!(
+                    parts
+                        .iter()
+                        .any(|q| q.if_range.as_deref() == Some("\"one\""))
+                );
+            }
+            _ => assert!(
+                parts
+                    .iter()
+                    .all(|q| q.if_range.as_deref() == Some("\"one\""))
+            ),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_cached_ranges_are_never_published() {
+    use akis_core::{DownloadError, DownloadOptions, download};
+    let body = data(4 << 20);
+    let (root, _) = serve(move |q| {
+        let mut r = ranged(q, &body);
+        r.headers.push(("Age", b"12".to_vec()));
+        let tag = if q.nth == 1 || q.path == "/wrong.bin" {
+            "\"one\""
+        } else {
+            "\"two\""
+        };
+        r.headers.push(("ETag", tag.as_bytes().to_vec()));
+        if q.path == "/wrong.bin" && q.nth > 1 {
+            // Aynı sürüm anahtarı doğru aralığın yerini tutmaz.
+            r.headers[0].1 = b"bytes 2097152-3145727/4194304".to_vec();
+        }
+        r
+    })
+    .await;
+    let dir = support::fixture("changed-cache");
+    let mut o = DownloadOptions::new(format!("{root}/test.bin"), dir.path());
+    o.allow_insecure_http = true;
+    o.connections = 2;
+    let result = download::run(o, None, Arc::default()).await;
+    assert!(matches!(result, Err(DownloadError::Changed)));
+    assert!(!dir.path().join("test.bin").exists());
+    let mut o = DownloadOptions::new(format!("{root}/wrong.bin"), dir.path());
+    o.allow_insecure_http = true;
+    o.connections = 2;
+    let result = download::run(o, None, Arc::default()).await;
+    assert!(matches!(result, Err(DownloadError::BadRange)));
+    assert!(!dir.path().join("wrong.bin").exists());
 }
 
 /// Aralıklı isteği reddeden sunucuda ve boş dosyada aralıksız istenir.

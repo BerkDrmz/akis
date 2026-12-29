@@ -10,7 +10,9 @@
 
 import {
   DEFAULT_CONFIG,
+  RACE_LIMIT,
   HOST_NAME,
+  canStartEarly,
   chunkBatch,
   classifyMedia,
   filterImages,
@@ -22,6 +24,7 @@ import {
   shouldCaptureDownload,
   shouldCaptureInline,
   splitRemoteDownloads,
+  stalled,
   tr,
   videoPage,
   videoTarget,
@@ -53,6 +56,11 @@ let altBypassUntil = 0;
 let handoffs = 0;
 const redirectChains = new Map();
 const posted = new Map();
+/** Tıklanınca başlatılan, tarayıcının onayını bekleyen indirmeler: adres → `{ at, tab, reply }`. */
+const early = new Map();
+const EARLY_LIMIT = 20_000;
+/** Akış'a az önce bağlantı hazırlatılan sunucular. */
+const warmed = new Map();
 
 /** Son kararlar panelde görünür; betik kapanınca da kalsın. */
 async function logEvent(msg) {
@@ -150,13 +158,15 @@ async function changeConfig(payload) {
 async function cookiesFor(url, incognito) {
   if (!api.cookies || !(await has({ permissions: ["cookies"] }))) return null;
   try {
-    const stores = await api.cookies.getAllCookieStores();
     // Gizli sekmenin deposu olağan depodan ayrıdır; bulunamazsa olağan çerezler gizliye karışmasın.
-    const storeId = incognito ? stores.find((s) => s.incognito || s.id === "1" || s.id === "firefox-private")?.id : undefined;
+    const stores = incognito ? await api.cookies.getAllCookieStores() : [];
+    const storeId = stores.find((s) => s.incognito || s.id === "1" || s.id === "firefox-private")?.id;
     if (incognito && !storeId) return null;
     const pairs = new Map();
-    for (const extra of [{}, { partitionKey: {} }]) {
-      const list = await api.cookies.getAll({ url, ...(storeId ? { storeId } : {}), ...extra }).catch(() => []);
+    const lists = await Promise.all([{}, { partitionKey: {} }].map((extra) =>
+      api.cookies.getAll({ url, ...(storeId ? { storeId } : {}), ...extra }).catch(() => [])
+    ));
+    for (const list of lists) {
       for (const c of list) pairs.set(c.name, c.value);
     }
     return pairs.size ? [...pairs].map(([k, v]) => `${k}=${v}`).join("; ") : null;
@@ -177,22 +187,38 @@ async function browserProxy(cfg) {
   }
 }
 
-async function addDownload({ url, referrer = null, filename = null, incognito = false, trialSize = null }) {
-  const remote = await getRemote();
+// Yakalamada seçilen hedef ve ayarlar onaylanana kadar aynı kalır.
+// Bağlantı sayısını ilk gerçek yanıta göre Akış belirler.
+async function addDownload({ url, referrer = null, filename = null, incognito = false, trialSize = null, hold = false, adopt = null }, handoff) {
+  const remote = handoff?.remote ?? await getRemote();
   if (remote.enabled) return callRemote(remote, "/api/add", { method: "POST", body: { url, name: filename, queue: false } });
-  const cfg = await getConfig();
+  const cfg = handoff?.cfg ?? await getConfig();
+  const [cookies, proxy] = await Promise.all([cookiesFor(url, incognito), browserProxy(cfg)]);
   return sendNative({
     op: "add_download",
     url,
     referrer,
     user_agent: navigator.userAgent || null,
-    cookies: await cookiesFor(url, incognito),
+    cookies,
     filename,
-    proxy: await browserProxy(cfg),
+    proxy,
     incognito,
     trial_size: trialSize,
+    ...(hold ? { hold } : {}),
+    ...(adopt ? { adopt } : {}),
   });
 }
+
+/** Tıklanınca başlatılanı alır (yalnız bir kez); yoksa ya da eskiyse `null`. */
+async function takeEarly(url) {
+  const e = early.get(url);
+  early.delete(url);
+  if (!e || Date.now() - e.at > EARLY_LIMIT) return null;
+  const r = await e.reply;
+  return r?.ok && r.data?.id != null ? r.data : null;
+}
+/** Tarayıcı onaylamadı: kayıt ve yarım dosya silinir. Kullanıcının önceden eklediğine dokunulmaz. */
+const dropEarly = (e) => (e && !e.existing ? sendNative({ op: "settle", id: e.id, approve: false }) : null);
 
 /**
  * Akış'taki kayıt gerçekten iniyor mu? En çok ~6 sn bakılır; hâlâ hazırlanıyorsa Akış'a güvenilir.
@@ -202,17 +228,39 @@ async function addDownload({ url, referrer = null, filename = null, incognito = 
 async function reallyStarted(id, expectedSize) {
   const began = Date.now();
   for (;;) {
-    const r = await sendNative({ op: "download_state", id });
+    const r = await sendNative({ op: "download_state", id, wait_ms: 1000 });
     const v = handoffVerdict(r.ok ? r.data : null, expectedSize);
     if (v !== "wait") return v === "ok";
     const onlyHead = r.data.confirmed === false;
     if (Date.now() - began > (onlyHead ? 12_000 : 6000)) return !onlyHead;
-    await sleep(250);
+    // Karar çıkana kadar tarayıcı aynı dosyayı aynı hattan çekiyor: ilk anlarda sık bakılır.
+    await sleep(Date.now() - began < 1500 ? 60 : 250);
   }
 }
 
+/** Sunucuya boş bağlantı hazırlatır; istek gitmez, dosyanın adresi verilmez. */
+async function warmOrigin({ origin, protocol }) {
+  if (protocol !== "https:" || Date.now() - (warmed.get(origin) || 0) < 8000) return { ok: false };
+  remember(warmed, origin, Date.now());
+  return sendNative({ op: "warm", url: `${origin}/` });
+}
+
 /** Yakalama kararı ve devir (L02, L03, L10, L11, B16). Akış aldıysa `true`. */
-async function takeOver(item) {
+async function takeOver(item, keep) {
+  const begun = await takeEarly(item.url);
+  let used = false;
+  try {
+    return await decide(item, begun, () => (used = true), keep);
+  } finally {
+    if (begun && !used) void dropEarly(begun);
+  }
+}
+
+/**
+ * `begun`: tıklanınca başlatılan indirme; kullanılırsa `use()` çağrılır. `keep()`: tarayıcı dosyayı
+ * beklemeden kaydetsin.
+ */
+async function decide(item, begun, use, keep) {
   const url = item.finalUrl || item.url;
   const name = item.filename ? item.filename.split(/[\\/]/).pop() : null;
   const label = name || url;
@@ -238,7 +286,29 @@ async function takeOver(item) {
     return false;
   }
   const incognito = Boolean(item.incognito);
-  const resp = await addDownload({ url, referrer: item.referrer || null, filename: name, incognito, trialSize: Math.max(0, item.totalBytes ?? 0) });
+  const remote = await getRemote();
+  const size = Math.max(0, item.totalBytes ?? 0);
+  if (begun && !remote.enabled && !incognito) {
+    const ok = begun.existing || (await sendNative({ op: "settle", id: begun.id, approve: true, filename: name, trial_size: size })).ok;
+    if (ok) {
+      use();
+      if (await reallyStarted(begun.id, item.totalBytes ?? -1)) {
+        void logEvent(`${label}: ${t("Akış'a verildi", "handed to Akış")}`);
+        badgeOk();
+        return true;
+      }
+      // Tıklama anındaki istek tutmadı (ör. sunucu geldiği sayfayı görmek istiyor): olağan yoldan denenir.
+      if (!begun.existing) await sendNative({ op: "action", kind: "discard", id: begun.id });
+    }
+  }
+  if (!begun && keep && !remote.enabled && !incognito && size > 0 && size <= RACE_LIMIT && !(await browserAsks())) {
+    keep();
+    if (await browserFirst(item, { url, name, size, label }, { cfg, remote })) return false;
+  }
+  const resp = await addDownload(
+    { url, referrer: item.referrer || null, filename: name, incognito, trialSize: size },
+    { cfg, remote },
+  );
   if (!resp.ok) {
     const why = resp.fallback || !resp.error ? t("Akış'a ulaşılamadı", "Akış not reachable") : resp.error;
     void logEvent(`${label}: ${t("tarayıcıda kaldı", "left in the browser")} (${why})`);
@@ -246,8 +316,7 @@ async function takeOver(item) {
     return false;
   }
   const id = resp.data?.id;
-  const { enabled: isRemote } = await getRemote();
-  if (!isRemote && id != null && !(await reallyStarted(id, item.totalBytes ?? -1))) {
+  if (!remote.enabled && id != null && !(await reallyStarted(id, item.totalBytes ?? -1))) {
     // Kullanıcının önceden eklediği kayıt silinmez.
     if (!resp.data.existing) await sendNative({ op: "action", kind: "discard", id });
     void logEvent(`${label}: ${t("site dosyayı yalnızca tarayıcıya veriyor; tarayıcıda kaldı", "the site only serves it to the browser; left in the browser")}`);
@@ -256,6 +325,77 @@ async function takeOver(item) {
   void logEvent(`${label}: ${t("Akış'a verildi", "handed to Akış")}`);
   badgeOk();
   return true;
+}
+
+/** Tarayıcı her indirmede kayıt yerini soruyorsa dosya ona bırakılmaz; Akış sormadan indirir. */
+const ASKS_FOR = 30 * 24 * 3600_000;
+async function browserAsks() {
+  const { akisAsks = 0 } = await api.storage.local.get("akisAsks").catch(() => ({}));
+  return Date.now() - akisAsks < ASKS_FOR;
+}
+
+/**
+ * Küçük dosya. Uzantı haberi aldığında tarayıcı veriyi çekmeye başlamıştır; Akış aynı anda baştan
+ * başlarsa iki kopya hattı bölüşür ve ikisi de geç biter. Bu yüzden önce yalnız tarayıcı iner:
+ * bitirirse dosya Akış'ın listesine alınır, takılırsa Akış devralır.
+ * `true`: iş tarayıcıda kaldı. `false`: Akış olağan yoldan indirsin.
+ */
+async function browserFirst(item, { url, name, size, label }, handoff) {
+  const began = Date.now();
+  const track = [[0, item.bytesReceived || 0]];
+  let known = false, full = 0;
+  // Listede zaten varsa ikinci kez indirilmez.
+  void sendNative({ op: "known", url }).then((r) => (known = Boolean(r.ok && r.data?.known)));
+  for (;;) {
+    const [now] = await api.downloads.search({ id: item.id }).catch(() => []);
+    if (!now || (now.state === "interrupted" && /^USER_/.test(now.error || ""))) return true;
+    if (now.state === "interrupted" || known) return false;
+    if (now.state === "complete") {
+      await adopt(now, { url, name, size, label }, handoff);
+      return true;
+    }
+    const age = Date.now() - began, got = now.bytesReceived || 0;
+    if (got === size) {
+      // Dosya indi ama tarayıcı kaydetmedi: kullanıcıya bir şey soruyor. Seçtiği yer onundur.
+      full ||= age;
+      if (age - full > 3000) {
+        if (!now.danger || now.danger === "safe") await api.storage.local.set({ akisAsks: Date.now() }).catch(() => {});
+        void logEvent(`${label}: ${t("tarayıcı kullanıcıya soruyor; tarayıcıda kaldı", "the browser is asking you; left in the browser")}`);
+        return true;
+      }
+    } else if (got > size) {
+      // Sunucu sıkıştırıp göndermiş: açılan veri bildirilen boyu aşar, kalan süre bilinemez.
+    } else if (got !== track.at(-1)[1] || age - track.at(-1)[0] > 1500) {
+      track.push([age, got]);
+      if (stalled(track, size)) return false;
+    }
+    await sleep(40);
+  }
+}
+
+/** Tarayıcının bitirdiği dosyayı Akış'ın listesine alır. Olmazsa dosya tarayıcıda, yerinde kalır. */
+async function adopt(now, { url, name, size: told, label }, handoff) {
+  const size = now.fileSize > 0 ? now.fileSize : told;
+  const resp = await addDownload(
+    { url, referrer: now.referrer || null, filename: name, trialSize: size, adopt: { path: now.filename, size } },
+    handoff,
+  );
+  const id = resp.data?.id;
+  for (let i = 0; resp.ok && id != null && i < 100; i++) {
+    const r = await sendNative({ op: "download_state", id });
+    if (r.ok && r.data.status === "done") {
+      await api.downloads.erase({ id: now.id }).catch(() => {});
+      void logEvent(`${label}: ${t("tarayıcı hızlıca bitirdi, Akış listesine alındı", "the browser finished it quickly; added to the Akış list")}`);
+      badgeOk();
+      return;
+    }
+    if (!r.ok || r.data.status !== "running") {
+      await sendNative({ op: "action", kind: "discard", id });
+      break;
+    }
+    await sleep(50);
+  }
+  void logEvent(`${label}: ${t("tarayıcıda kaldı", "left in the browser")}`);
 }
 
 async function dropFromBrowser(id) {
@@ -276,10 +416,10 @@ async function settled(item) {
   return item.state === "interrupted" ? null : item;
 }
 
-async function guarded(item) {
+async function guarded(item, keep = null) {
   handoffs++;
   try {
-    return await takeOver(item);
+    return await takeOver(item, keep);
   } catch (e) {
     void logEvent(String(e));
     return false;
@@ -292,13 +432,19 @@ if (api.downloads?.onDeterminingFilename) {
   // Chromium: dosyanın gerçek adı ancak burada bellidir (`/download?id=5` gibi adresler) ve tarayıcı
   // yanıtı beklerken dosyayı kaydetmez.
   api.downloads.onDeterminingFilename.addListener((item, suggest) => {
-    void guarded(item).then(async (taken) => {
-      if (taken) await dropFromBrowser(item.id);
+    let told = false;
+    const keep = () => {
+      if (told) return;
+      told = true;
       try {
         suggest();
       } catch {
         // Tarayıcı beklemeyi bırakmış; indirme zaten sürüyor ya da iptal edildi.
       }
+    };
+    void guarded(item, keep).then(async (taken) => {
+      if (taken) await dropFromBrowser(item.id);
+      keep();
     });
     return true;
   });
@@ -350,6 +496,9 @@ function watchRequests() {
     }, filter);
     api.webRequest.onBeforeRedirect.addListener((d) => {
       remember(redirectChains, d.redirectUrl, [...(redirectChains.get(d.url) || []), d.url].slice(-12));
+      // Basılan bağlantı başka sunucuya yönlendi (ör. sürüm sayfası → CDN): dosya oradan inecek.
+      const here = warmed.get(new URL(d.url).origin);
+      if (d.type === "main_frame" && here && Date.now() - here < 8000) void warmOrigin(new URL(d.redirectUrl));
     }, filter);
     api.webRequest.onHeadersReceived.addListener(
       (d) => {
@@ -482,6 +631,27 @@ const HANDLERS = {
     const rules = [...config.video_site_rules];
     return { ok: true, config, button_off: Boolean(url && rules.some((r) => matchesPattern(r, url))), click_capture: !api.downloads };
   },
+  /** Akış'a yalnız sunucunun kökü gider; dosyayı indirip indirmeyeceği sonra belli olur. */
+  async warm({ url, filename }, sender) {
+    const [config, remote] = await Promise.all([getConfig(), getRemote()]);
+    if (sender.tab?.incognito || remote.enabled) return { ok: false };
+    if (!shouldCaptureDownload({ config, browserId: BROWSER_ID, url, finalUrl: url, filename }).capture) return { ok: false };
+    return warmOrigin(new URL(url));
+  },
+  /** Tıklanan dosya bağlantısı: tarayıcı yanıtı beklerken Akış da inmeye başlar. */
+  async early({ url, filename, download, referrer }, sender) {
+    if (sender.tab?.incognito || early.has(url) || Date.now() < altBypassUntil || !canStartEarly({ url, filename, download })) return { ok: false };
+    const entry = { at: Date.now() };
+    entry.reply = (async () => {
+      const [cfg, remote] = await Promise.all([getConfig(), getRemote()]);
+      if (remote.enabled || !shouldCaptureDownload({ config: cfg, browserId: BROWSER_ID, url, finalUrl: url, filename }).capture) return { ok: false };
+      return addDownload({ url, referrer, hold: true, trialSize: 0 }, { cfg, remote });
+    })().catch(() => ({ ok: false }));
+    remember(early, url, entry);
+    // Tarayıcı indirmeyi hiç bildirmezse Akış da süre dolunca siler; burada yalnız kayıt düşer.
+    setTimeout(() => early.get(url) === entry && early.delete(url), EARLY_LIMIT);
+    return { ok: (await entry.reply).ok };
+  },
   /** Safari: sayfada tıklanan dosya bağlantısı. `taken` değilse sayfa bağlantıyı kendisi açar. */
   async click_download({ url, filename }, sender) {
     if (api.downloads) return { ok: true, taken: false };
@@ -572,7 +742,7 @@ const HANDLERS = {
   },
 };
 /** Web sayfasına yerleşen betiğin isteyebildikleri; ayar ve silme işleri yalnızca panelden gelir. */
-const FROM_PAGE = new Set(["alt_bypass", "get_config", "click_download", "add_url", "video_page", "video_target", "video_info", "video_open", "video_get"]);
+const FROM_PAGE = new Set(["alt_bypass", "warm", "early", "get_config", "click_download", "add_url", "video_page", "video_target", "video_info", "video_open", "video_get"]);
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const run = Object.hasOwn(HANDLERS, msg?.type) ? HANDLERS[msg.type] : null;

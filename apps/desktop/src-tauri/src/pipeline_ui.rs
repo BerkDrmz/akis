@@ -504,6 +504,8 @@ pub async fn import_manager_file(
                 ..Default::default()
             };
             m.add(AddRequest {
+                hold: false,
+                adopt: None,
                 url: task.url.clone(),
                 // Reddedilen klasörde `None`: kullanıcının varsayılan (ya da kategori) klasörü.
                 dir,

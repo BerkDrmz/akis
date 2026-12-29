@@ -18,6 +18,8 @@ pub struct Faults {
     pub rate: u64,
     /// Her yanıt öncesi gecikme.
     pub latency: Duration,
+    /// TLS el sıkışması bu kadar geç başlar: uzak sunucunun bağlantı kurma süresi.
+    pub accept_delay: Duration,
     /// Her `slow_every`'inci bağlantı `slow_rate` hızında.
     pub slow_every: usize,
     pub slow_rate: u64,
@@ -40,10 +42,16 @@ pub struct Faults {
     /// Her `stall_every`'inci bağlantı `stall_after` bayttan sonra susar (bağlantı açık kalır).
     pub stall_every: usize,
     pub stall_after: u64,
-    /// Kopma ve susma yalnızca ilk bu kadar bağlantıda olur. 0 = hepsinde.
+    /// Bağlantı bu kadar bayttan sonra `collapse_rate` hızına düşer: kayıptan sonra tek paketten
+    /// yeniden başlayan gönderici. 0 = kapalı.
+    pub collapse_after: u64,
+    pub collapse_rate: u64,
+    /// Kopma, susma ve çökme yalnızca ilk bu kadar bağlantıda olur. 0 = hepsinde.
     pub faults_first: usize,
     /// Range başlığını yok say (200 ile tamamını gönder).
     pub ignore_ranges: bool,
+    /// Yalnız açık uçlu aralığı (`bytes=0-`) yok say: 200 ile tamamı gider (althttpd).
+    pub ignore_open_range: bool,
     /// Dosya yerine HTML sayfası döndür (ör. süresi dolmuş bağlantının giriş sayfası).
     pub html: bool,
     /// ETag (boşsa `"lab-1"`); `no_etag` ile hiç gönderilmez.
@@ -208,6 +216,7 @@ async fn launch_on(
                 let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                 match tls {
                     Some(acc) => {
+                        tokio::time::sleep(shared.faults.accept_delay).await;
                         if let Ok(s) = acc.accept(sock).await {
                             let _ = serve(s, n, now, &shared).await;
                         }
@@ -357,12 +366,14 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         let size = body.len() as u64;
         // RFC 9110: `If-Range` tırnaklı ETag'le ya da tarihle birebir tutmazsa tüm dosya gider.
         let tag = f.etag.as_deref().unwrap_or("\"lab-1\"");
-        let range = range.filter(|_| {
-            if_range.is_none_or(|v: String| {
-                (!f.no_etag && tag.starts_with('"') && v == tag)
-                    || f.last_modified.as_ref() == Some(&v)
-            })
-        });
+        let range = range
+            .filter(|(_, end)| end.is_some() || !f.ignore_open_range)
+            .filter(|_| {
+                if_range.is_none_or(|v: String| {
+                    (!f.no_etag && tag.starts_with('"') && v == tag)
+                        || f.last_modified.as_ref() == Some(&v)
+                })
+            });
         let (start, end, head) = match range {
             Some((a, b)) if !f.ignore_ranges && a < size => {
                 let end = b.map(|b| b + 1).unwrap_or(size).min(size);
@@ -410,6 +421,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             every > 0 && n.is_multiple_of(every) && (f.faults_first == 0 || n <= f.faults_first)
         };
         let drop_at = faulty(f.drop_every).then_some(f.drop_after);
+        let collapse_at = faulty(usize::from(f.collapse_after > 0)).then_some(f.collapse_after);
         let stall_at = faulty(f.stall_every).then_some(f.stall_after);
         let t0 = tokio::time::Instant::now();
         let mut off = start;
@@ -438,7 +450,12 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 tokio::time::sleep(Duration::from_secs(600)).await;
                 return Ok(());
             }
-            if f.crowd_over > 0 && sh.streaming.load(Ordering::SeqCst) > f.crowd_over {
+            if collapse_at.is_some_and(|d| this >= d) {
+                tokio::time::sleep(Duration::from_secs_f64(
+                    chunk as f64 / f.collapse_rate.max(1) as f64,
+                ))
+                .await;
+            } else if f.crowd_over > 0 && sh.streaming.load(Ordering::SeqCst) > f.crowd_over {
                 tokio::time::sleep(Duration::from_secs_f64(
                     chunk as f64 / f.crowd_rate.max(1) as f64,
                 ))

@@ -1,5 +1,5 @@
 //! Akış masaüstü kabuğu: arayüz ile `akis_core::Manager` arasındaki ince köprü.
-//! Tüm durum çekirdekte ve SQLite'tadır; arayüze tek olay kanalı (`akis://event`) açılır.
+//! Kalıcı durumu çekirdek yönetir; arayüze tek olay kanalı (`akis://event`) açılır.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -143,6 +143,8 @@ fn list_downloads(
 #[tauri::command]
 async fn add_download(m: State<'_, Mgr>, req: AddArgs) -> Result<Record, AddError> {
     m.add(AddRequest {
+        hold: false,
+        adopt: None,
         url: req.url,
         dir: req.dir,
         name: req.name.filter(|n| !n.trim().is_empty()),
@@ -653,6 +655,19 @@ fn main() {
     if extension::take_quiet_launch() && cmd.is_empty() {
         cmd.startup = true;
     }
+    // Profil açılışı ile web görünümünün kurulması birbirini beklemez.
+    // İndirme kurtarma ve yöneticiyi başlatma tek örnek denetiminden sonra yapılır.
+    #[cfg(any(target_os = "macos", windows))]
+    let opening = akis_core::default_db_path().and_then(|path| {
+        std::thread::Builder::new()
+            .name("akis-profile".into())
+            .spawn(move || {
+                let result = Store::open(&path);
+                perf::mark("profile-ready");
+                result
+            })
+            .ok()
+    });
     tauri::Builder::default()
         // Akış zaten çalışıyorsa komut ona gider; bu süreç hemen kapanır.
         .plugin(tauri_plugin_single_instance::init(
@@ -695,11 +710,26 @@ fn main() {
             browsers::restore(app.handle());
             cnl::restore(app.handle());
             extract_ui::restore(app.handle());
+            perf::mark("profile-needed");
+            #[cfg(any(target_os = "macos", windows))]
+            let opened = match opening {
+                Some(task) => task.join().map_err(|_| "Profil açma görevi başarısız")?,
+                None => {
+                    let path = akis_core::default_db_path()
+                        .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.fjall")))
+                        .ok_or("veritabanı konumu bulunamadı")?;
+                    Store::open(&path)
+                }
+            };
+            perf::mark("profile-joined");
+            #[cfg(not(any(target_os = "macos", windows)))]
             let db = akis_core::default_db_path()
                 .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("akis.db")))
                 .ok_or("veritabanı konumu bulunamadı")?;
             let downloads = downloads_dir(app.handle());
-            let store = Store::open(&db).map_err(|e| match portable::dir() {
+            #[cfg(not(any(target_os = "macos", windows)))]
+            let opened = Store::open(&db);
+            let store = opened.map_err(|e| match portable::dir() {
                 Some(d) => format!(
                     "Taşınabilir veri klasörüne yazılamıyor ({}): {e}",
                     d.display()

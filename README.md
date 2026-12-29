@@ -7,7 +7,7 @@
 **Mac için sade ve hızlı indirme yöneticisi.**
 Dosyalar, videolar, müzikler ve torrentler tek listede.
 
-[**Son sürümü indir**](../../releases/latest) · macOS 13 ve sonrası · Apple işlemcili ve Intel Mac'ler
+[**Akış 0.8.13’ü indir**](https://github.com/BerkDrmz/akis/releases/tag/v0.8.13) · macOS 13 ve sonrası · Apple işlemcili ve Intel Mac'ler
 
 </div>
 
@@ -57,7 +57,9 @@ Süre, programın ilk isteğinden dosyanın yerine konmasına kadardır. Ayrınt
 
 ## Kurulum
 
-1. [Son sürüm](../../releases/latest) sayfasından `.dmg` dosyasını indirin.
+**0.8.4’ten güncelliyorsanız** önce [geçmişinizi aktarın](docs/MACOS-GECIS.md). İlk kez kuruyorsanız veya zaten Fjall kullanıyorsanız bu adımı atlayın.
+
+1. [Sürüm sayfasından](https://github.com/BerkDrmz/akis/releases/tag/v0.8.13) `Akis-0.8.13-macos-universal.dmg` dosyasını indirin.
 2. Dosyayı açın, **Akış** simgesini **Applications** (Uygulamalar) klasörüne sürükleyin.
 3. Uygulamalar'dan Akış'ı açın. macOS ilk seferde açmayı reddeder; uyarıyı **Bitti** ile kapatın.
 4. **Sistem Ayarları → Gizlilik ve Güvenlik** sayfasını açın, aşağı inin ve Akış'ın yanındaki **Yine de Aç** düğmesine basın. Mac parolanızı sorar.
@@ -87,7 +89,9 @@ Firefox ve Safari'de de çalışır, ama bağlantı kalıcı olmaz:
 
 ## Güncelleme
 
-Akış kendini güncellemez. Yeni sürüm çıkınca `.dmg` dosyasını yeniden indirip eskisinin üstüne sürükleyin; listeniz ve ayarlarınız yerinde kalır.
+Akış otomatik güncellenmez. İndirmeleri durdurup uygulamadan tamamen çıkın. 0.8.13, Mac’te geçmişi ve ayarları Fjall’da tutar. Eski `akis.db` dosyanız varsa ve henüz `akis.fjall` klasörünüz yoksa [çevrimdışı aktarım adımlarını](docs/MACOS-GECIS.md) izleyin. Geçiş tamamlanmadan Akış boş bir profil açmaz.
+
+0.8.13 ile tarayıcı eklentisi 0.9.6 gelir. Chrome’da uzantıyı daha önce yüklediyseniz Akış’ı açın, ardından `chrome://extensions` sayfasında Akış kartını yenileyip sürümü kontrol edin.
 
 ## Bilmeniz iyi olur
 

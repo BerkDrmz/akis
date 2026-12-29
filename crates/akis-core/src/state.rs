@@ -412,6 +412,34 @@ fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+#[cfg(any(windows, all(test, target_os = "macos")))]
+/// Bütün kayıtlar, silinmeyi bekleyenler dâhil.
+pub(super) struct Export {
+    pub jobs: Vec<(Record, Option<(i64, bool)>)>,
+    pub events: Vec<(DownloadId, LogEntry)>,
+    pub queues: Vec<Queue>,
+    pub hosts: Vec<HostProfile>,
+    pub settings: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+impl Store {
+    /// Ölçümde Fjall'ın Mac'teki kalıcılığıyla eşitlemek için: her değişiklik diske iner.
+    pub(super) fn full_sync(&self) {
+        self.with(|c| {
+            c.pragma_update(None, "synchronous", "FULL")?;
+            c.pragma_update(None, "fullfsync", "ON")
+        })
+        .unwrap();
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+pub(super) fn first_schema(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(MIGRATIONS[0])?;
+    c.pragma_update(None, "user_version", 1)
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
     path: Option<PathBuf>,
@@ -433,6 +461,60 @@ impl Store {
         self.path.as_deref()
     }
 
+    #[cfg(any(windows, all(test, target_os = "macos")))]
+    /// `old`'un tutarlı kopyasını (günlüğündekiler dâhil) `copy`'ye alıp onu açar. Şema
+    /// yükseltmeleri yalnız kopyada yapılır.
+    pub(super) fn open_copy(old: &Path, copy: &Path) -> Result<Self, StoreError> {
+        use rusqlite::OpenFlags;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let c = Connection::open_with_flags(old, flags)?;
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
+        c.execute("VACUUM INTO ?1", [path_text(copy)])?;
+        Self::open(copy)
+    }
+
+    #[cfg(any(windows, all(test, target_os = "macos")))]
+    pub(super) fn export(&self) -> Result<Export, StoreError> {
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS}, deleting_at, delete_file FROM downloads ORDER BY id"
+            ))?;
+            let jobs = st.query_map([], |r| {
+                let at: Option<i64> = r.get("deleting_at")?;
+                let file: bool = r.get("delete_file")?;
+                Ok((record(r)?, at.map(|at| (at, file))))
+            })?;
+            let jobs = jobs.collect::<rusqlite::Result<_>>()?;
+            let mut st =
+                c.prepare("SELECT download_id, at, kind, detail FROM events ORDER BY id")?;
+            let events = st.query_map([], |r| {
+                let entry = LogEntry {
+                    at: r.get(1)?,
+                    kind: r.get(2)?,
+                    detail: r.get(3)?,
+                };
+                Ok((r.get(0)?, entry))
+            })?;
+            let events = events.collect::<rusqlite::Result<_>>()?;
+            let mut st = c.prepare(
+                "SELECT id, name, kind, max_active, running, schedule FROM queues ORDER BY id",
+            )?;
+            let queues = st.query_map([], queue)?.collect::<rusqlite::Result<_>>()?;
+            let mut st = c.prepare(&format!("SELECT {HOST_COLUMNS} FROM hosts"))?;
+            let hosts = (st.query_map([], host_profile)?).collect::<rusqlite::Result<_>>()?;
+            let mut st = c.prepare("SELECT key, value FROM settings")?;
+            let settings = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let settings = settings.collect::<rusqlite::Result<_>>()?;
+            Ok(Export {
+                jobs,
+                events,
+                queues,
+                hosts,
+                settings,
+            })
+        })
+    }
+
     /// Testler için bellek içi depo.
     pub fn in_memory() -> Result<Self, StoreError> {
         Self::setup(Connection::open_in_memory()?)
@@ -442,6 +524,7 @@ impl Store {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         // WAL: okuyucular yazarı beklemez; CLI ve uygulama aynı dosyayı paylaşabilir.
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        // Tek tek değişiklikler diski beklemez; bitti kaydını [`Self::settle`] kalıcılaştırır.
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let found: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -470,6 +553,22 @@ impl Store {
 
     pub fn schema_version(&self) -> Result<i64, StoreError> {
         self.with(|c| c.pragma_query_value(None, "user_version", |r| r.get(0)))
+    }
+
+    pub(crate) fn insert_soon(
+        &self,
+        d: &NewDownload,
+        status: Status,
+    ) -> Result<Record, StoreError> {
+        self.insert(d, status)
+    }
+
+    pub(crate) fn confirm(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    pub(crate) fn device(&self) -> Option<u64> {
+        None
     }
 
     pub fn insert(&self, d: &NewDownload, status: Status) -> Result<Record, StoreError> {
@@ -1135,6 +1234,12 @@ impl Store {
             .iter()
             .filter_map(|v| serde_json::from_str(v).ok())
             .collect())
+    }
+
+    /// Şimdiye dek yazılan kayıtlar diske iner (WAL yazdırılıp aktarılır). Yavaş diskte sürer:
+    /// arkadan çağrılır.
+    pub(crate) fn settle(&self) {
+        let _ = self.with(|c| c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())));
     }
 
     pub fn remove_setting(&self, key: &str) -> Result<(), StoreError> {

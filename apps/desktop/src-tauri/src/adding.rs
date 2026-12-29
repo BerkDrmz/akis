@@ -597,6 +597,8 @@ pub async fn grab_add_packages(
 
         for item in pkg.items {
             let req = AddRequest {
+                hold: false,
+                adopt: None,
                 url: item.url.clone(),
                 dir: pkg_dir.clone(),
                 name: item.name.filter(|s| !s.trim().is_empty()),

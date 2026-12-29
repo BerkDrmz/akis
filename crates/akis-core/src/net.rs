@@ -265,6 +265,265 @@ impl reqwest::dns::Resolve for Hickory {
 pub struct Network {
     cfg: NetworkConfig,
     resolver: Option<Arc<BoundResolver>>,
+    inspected: Arc<Mutex<Option<InspectedClient>>>,
+    idle: Arc<Mutex<Vec<IdleClient>>>,
+    /// Şu an hazırlanan boş bağlantılar.
+    warming: Arc<Mutex<Vec<Warming>>>,
+    recent_speed: Arc<Mutex<Option<OriginSpeed>>>,
+    /// Son büyük indirmelerde görülen en yüksek hız: hattın kapasitesinin alt sınırı.
+    line_speed: Arc<Mutex<LineSpeed>>,
+    // Ağ isteği yapmadan, ekleme kaydı yazılırken hazırlanmış boş istemci.
+    prepared: Arc<Mutex<Option<PreparedClient>>>,
+}
+
+#[derive(Default)]
+struct LineSpeed {
+    peak: Option<(std::time::Instant, f64)>,
+    last: Option<(std::time::Instant, f64)>,
+}
+
+struct PreparedClient {
+    started: std::time::Instant,
+    client: Arc<std::sync::OnceLock<FirstClient>>,
+}
+
+// İlk bekleme zaten normal ilk yeniden deneme aralığını karşılar.
+const FIRST_CONNECT: Duration = Duration::from_secs(2);
+
+#[derive(Clone)]
+pub(crate) struct FirstClient {
+    pub(crate) client: reqwest::Client,
+    pub(crate) timed_out: Arc<std::sync::atomic::AtomicBool>,
+    /// Adres çözüldüğü hâlde bağlantı [`FAR_CONNECT`] içinde kurulamadı: sunucu uzak.
+    pub(crate) far: Arc<tokio::sync::Notify>,
+    /// IP adresli sunucuda çözümleme yoktur: süre bununla başlatılır.
+    pub(crate) resolved: Arc<tokio::sync::Notify>,
+    /// Son bağlantının TCP + TLS süresi (µs, DNS hariç; 0 = ölçülmedi). En az iki gidiş dönüş.
+    pub(crate) connect_us: Arc<std::sync::atomic::AtomicU64>,
+    /// Yedek bağlantının yeri ([`Network::reserve`]).
+    pub(crate) stash: Stashed,
+}
+
+struct FirstConnect {
+    limit: Duration,
+    timed_out: Arc<std::sync::atomic::AtomicBool>,
+    far: Arc<tokio::sync::Notify>,
+    resolved: Arc<tokio::sync::Notify>,
+    connect_us: Arc<std::sync::atomic::AtomicU64>,
+    stash: Stashed,
+}
+
+/// TCP + TLS bundan uzun sürüyorsa gidiş dönüş uzundur ve küçük dosyanın süresini hattın hızı
+/// değil TCP'nin yavaş başlangıcı belirler. DNS süresi sayılmaz.
+const FAR_CONNECT: Duration = Duration::from_millis(50);
+
+/// İstek göndermeden kurulan bağlantıyı ilk gerçek isteğe kadar saklar. İlk çağrı bağlantıyı
+/// kurup saklar ve hata döner (istek hiç yazılmaz), ikinci çağrı saklananı verir.
+#[derive(Clone)]
+struct StashLayer {
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    slot: Stashed,
+}
+
+/// Kurulmuş, üzerinden istek geçmemiş bağlantının yeri. İstemci yeni bağlantı kuracağı anda dolu
+/// bulursa kurmaz, bunu kullanır.
+pub(crate) type Stashed = Arc<Mutex<Option<Box<dyn std::any::Any + Send>>>>;
+
+#[derive(Clone)]
+struct Stash<S> {
+    inner: S,
+    layer: StashLayer,
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+impl<S> tower::Layer<S> for StashLayer {
+    type Service = Stash<S>;
+    fn layer(&self, inner: S) -> Stash<S> {
+        Stash {
+            inner,
+            layer: self.clone(),
+        }
+    }
+}
+
+impl<S, R> tower::Service<R> for Stash<S>
+where
+    S: tower::Service<R, Error = BoxError>,
+    S::Response: Send + 'static,
+    S::Future: Send + 'static,
+{
+    type Response = S::Response;
+    type Error = BoxError;
+    type Future = Pin<Box<dyn Future<Output = Result<S::Response, BoxError>> + Send>>;
+
+    fn poll_ready(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), BoxError>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: R) -> Self::Future {
+        use std::sync::atomic::Ordering;
+        if self.layer.armed.swap(false, Ordering::AcqRel) {
+            let connecting = self.inner.call(req);
+            let slot = self.layer.slot.clone();
+            return Box::pin(async move {
+                let conn = connecting.await?;
+                *slot.lock().unwrap() = Some(Box::new(conn));
+                Err("bağlantı hazır, istek gönderilmedi".into())
+            });
+        }
+        let kept = self.layer.slot.lock().unwrap().take();
+        match kept.and_then(|c| c.downcast::<S::Response>().ok()) {
+            Some(conn) => Box::pin(std::future::ready(Ok(*conn))),
+            None => Box::pin(self.inner.call(req)),
+        }
+    }
+}
+
+/// İsteğini tam bitirmiş bağlantı ve taşıdığı veri: göndericinin penceresi en az o kadar açıktır.
+#[derive(Clone)]
+pub(crate) struct Finished {
+    pub client: reqwest::Client,
+    pub stash: Option<Stashed>,
+    pub carried: u64,
+    /// Son isteğin bittiği an.
+    pub at: std::time::Instant,
+}
+
+/// Bağlantısı hazır istemci ve yedeğinin yeri.
+#[derive(Clone)]
+pub(crate) struct Spare {
+    pub client: reqwest::Client,
+    pub stash: Stashed,
+}
+
+/// Çözümleme bitince haber verir; çözümlemenin kendisi reqwest'in varsayılanıyla aynıdır.
+struct MarkedDns {
+    inner: Option<Hickory>,
+    resolved: Arc<tokio::sync::Notify>,
+}
+
+impl reqwest::dns::Resolve for MarkedDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let resolved = self.resolved.clone();
+        let inner = self.inner.as_ref().map(|h| h.resolve(name_copy(&name)));
+        Box::pin(async move {
+            let addrs = match inner {
+                Some(f) => f.await?,
+                None => {
+                    let found: Vec<SocketAddr> =
+                        tokio::net::lookup_host((name.as_str(), 0)).await?.collect();
+                    Box::new(found.into_iter()) as reqwest::dns::Addrs
+                }
+            };
+            resolved.notify_one();
+            Ok(addrs)
+        })
+    }
+}
+
+fn name_copy(name: &reqwest::dns::Name) -> reqwest::dns::Name {
+    name.as_str()
+        .parse()
+        .expect("çözümleyiciye gelen ad zaten geçerli")
+}
+const PREPARE_TTL: Duration = Duration::from_secs(1);
+
+// Yalnız son hızlı köken. Bağlantı yenilenince de kısa süre geçerli.
+struct OriginSpeed {
+    origin: url::Origin,
+    at: std::time::Instant,
+    bytes_per_second: f64,
+}
+
+/// Yalnızca bitmiş, kimliksiz indirmelerin taşıma katmanı. Burada
+/// dosya yolu, sorgu, yanıt gövdesi ve çerez deposu tutulmaz.
+/// Kurulmakta olan bağlantının kökeni ve bitişi.
+type Warming = (url::Origin, tokio::sync::watch::Receiver<()>);
+
+struct IdleClient {
+    origin: url::Origin,
+    small_resource: Option<[u8; 32]>,
+    bounded: bool,
+    /// Üzerinden hiç istek geçmedi.
+    unused: bool,
+    at: std::time::Instant,
+    ttl: Duration,
+    setup: Duration,
+    client: reqwest::Client,
+    stash: Option<Stashed>,
+    carried: u64,
+    /// Aynı indirmeyi paylaşan, işini tam bitirmiş öteki bağlantılar.
+    mates: Vec<Finished>,
+}
+
+/// Havuzdan alınan bağlantı.
+pub(crate) struct TakenIdle {
+    pub client: reqwest::Client,
+    /// İlk kurulduğundaki yanıt süresi.
+    pub setup: Duration,
+    pub small_http1: bool,
+    pub same_small: bool,
+    pub unused: bool,
+    /// Ne kadardır boştaydı.
+    pub idle: Duration,
+    pub stash: Option<Stashed>,
+    pub carried: u64,
+    pub mates: Vec<Finished>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IdlePolicy {
+    Standard,
+    FastH2 {
+        /// Bağlantının az önce taşıdığı veri (bayt).
+        carried: u64,
+    },
+    SmallHttp1,
+    RangedHttp1,
+    /// Önceden hazırlandı; üzerinden istek geçmedi.
+    Unused {
+        ttl: Duration,
+    },
+}
+
+/// Hazırlanmakta olan bağlantı en çok bu kadar beklenir.
+const WARM_WAIT: Duration = Duration::from_millis(700);
+const IDLE_TTL: Duration = Duration::from_secs(60);
+// Aynı kökendeki kısa bir indirme araya girse de anonim HTTP/2
+// bağlantısını kullanabil. Uzun süre boş kalan akışları taşımıyoruz.
+const FAST_H2_IDLE_TTL: Duration = Duration::from_secs(10);
+/// Bu kadar veri taşıyan bağlantının penceresi büyüktür: kısa bir boşluktan sonra gönderici hepsini
+/// birden yollar, kayıp yeni bağlantının kurulumundan pahalıdır.
+pub(crate) const HEAVY_H2: u64 = 16 << 20;
+const HEAVY_H2_IDLE_TTL: Duration = Duration::from_secs(1);
+/// Ağır bağlantının yerine kurulan boş bağlantı ([`Network::renew_heavy`]) bu kadar bekler. İlk
+/// yanıt hep ~40 ms erken gelir, ama 10 sn'den uzun beklemiş bağlantıda aktarım yavaşlıyor:
+/// nodejs.org'da 47 MB 11 sn boşluktan sonra 4,34, yeni bağlantıyla 4,16 sn (n=8).
+const RENEWED_TTL: Duration = Duration::from_secs(8);
+const IDLE_ORIGINS: usize = 8;
+/// Yedek bağlantı kullanılmazsa bu kadar sonra kapatılır.
+/// Apache istek gelmeyen bağlantıyı 10 sn dolmadan kapatıyor (zlib.net: 6 sn'de açık, 11'de kapalı).
+const RESERVE_TTL: Duration = Duration::from_secs(8);
+/// Yalnız işini bitirmiş, aynı kökene ait yardımcılar. Art arda iki
+/// indirme arasında birkaç saniye varsa yeniden TLS kurmak gerekmeyebilir.
+/// Kapalı soketi istemci olağan bağlantı yoluyla yeniler.
+const MATES_TTL: Duration = Duration::from_secs(2);
+/// Ölçülen hat hızı bu kadar geçerli: dizüstü başka ağa geçmiş olabilir.
+const LINE_TTL: Duration = Duration::from_secs(30 * 60);
+const LAST_LINE_TTL: Duration = Duration::from_secs(120);
+
+/// Dosya bilgisi penceresinden indirmeye tek seferlik bağlantı devri.
+/// URL (imzalı olabilir), çerezler ve yanıt gövdesi burada tutulmaz.
+struct InspectedClient {
+    key: [u8; 32],
+    small_http1: bool,
+    at: std::time::Instant,
+    latency: Duration,
+    client: reqwest::Client,
 }
 
 impl std::fmt::Debug for Network {
@@ -303,7 +562,16 @@ impl Network {
             }
             None => None,
         };
-        Ok(Self { cfg, resolver })
+        Ok(Self {
+            cfg,
+            resolver,
+            inspected: Arc::default(),
+            idle: Arc::default(),
+            warming: Arc::default(),
+            recent_speed: Arc::default(),
+            line_speed: Arc::default(),
+            prepared: Arc::default(),
+        })
     }
 
     pub fn config(&self) -> &NetworkConfig {
@@ -329,6 +597,12 @@ impl Network {
     /// ayarı). Genel "proxy'siz adresler" listesi burada uygulanmaz: seçim zaten siteye özeldir.
     pub fn with_proxy(&self, proxy: Proxy) -> Network {
         let mut n = self.clone();
+        n.inspected = Arc::default();
+        n.idle = Arc::default();
+        n.warming = Arc::default();
+        n.recent_speed = Arc::default();
+        n.line_speed = Arc::default();
+        n.prepared = Arc::default();
         n.cfg.proxy = proxy;
         n.cfg.no_proxy.clear();
         n
@@ -337,8 +611,232 @@ impl Network {
     /// Aynı ayarlarla, başka bir çıkış bağdaştırıcısıyla (ör. torrent'e özel bağdaştırıcı).
     pub fn with_interface(&self, interface: Option<String>) -> Network {
         let mut n = self.clone();
+        n.inspected = Arc::default();
+        n.idle = Arc::default();
+        n.warming = Arc::default();
+        n.recent_speed = Arc::default();
+        n.line_speed = Arc::default();
+        n.prepared = Arc::default();
         n.cfg.interface = interface;
         n
+    }
+
+    /// Hattın bilinen hızı (bayt/sn). Ölçülmemişse ölçülü bir varsayım; ölçülen değer yavaş bir
+    /// sunucudan gelmiş olabileceği için varsayımın altına inmez.
+    pub(crate) fn line_speed(&self) -> f64 {
+        const ASSUMED: f64 = 8e6;
+        self.line_speed
+            .lock()
+            .unwrap()
+            .peak
+            .filter(|(at, _)| at.elapsed() < LINE_TTL)
+            .map_or(ASSUMED, |(_, v)| v.max(ASSUMED))
+    }
+
+    /// İkinci akışı denerken varsayımsal veya eski hat hızını dayanak alma.
+    pub(crate) fn measured_line(&self) -> Option<f64> {
+        self.line_speed
+            .lock()
+            .unwrap()
+            .last
+            .filter(|(at, _)| at.elapsed() < LAST_LINE_TTL)
+            .map(|(_, rate)| rate)
+    }
+
+    pub(crate) fn record_line(&self, bytes_per_second: f64) {
+        let mut line = self.line_speed.lock().unwrap();
+        // Önceki zirve daha yüksek olsa da yeni ölçüm ikinci akışın
+        // maliyetini değerlendirmek için güncel bir dayanak sağlar.
+        line.last = Some((std::time::Instant::now(), bytes_per_second));
+        if line
+            .peak
+            .is_none_or(|(at, v)| at.elapsed() >= LINE_TTL || v <= bytes_per_second)
+        {
+            line.peak = line.last;
+        }
+    }
+
+    pub(crate) fn record_speed(&self, url: &reqwest::Url, bytes_per_second: f64) {
+        let mut recent = self.recent_speed.lock().unwrap();
+        let origin = url.origin();
+        if recent.as_ref().is_some_and(|s| {
+            s.origin == origin && s.at.elapsed() < IDLE_TTL && s.bytes_per_second > bytes_per_second
+        }) {
+            return;
+        }
+        *recent = Some(OriginSpeed {
+            origin,
+            at: std::time::Instant::now(),
+            bytes_per_second,
+        });
+    }
+
+    pub(crate) fn recent_speed(&self, url: &reqwest::Url) -> Option<f64> {
+        self.recent_speed
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|s| s.origin == url.origin() && s.at.elapsed() < IDLE_TTL)
+            .map(|s| s.bytes_per_second)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn put_idle(
+        &self,
+        url: &reqwest::Url,
+        client: reqwest::Client,
+        setup: Duration,
+        policy: IdlePolicy,
+    ) {
+        let kept = Finished {
+            client,
+            stash: None,
+            carried: 0,
+            at: std::time::Instant::now(),
+        };
+        self.keep_idle(url, kept, Vec::new(), setup, policy);
+    }
+
+    /// Biten indirmenin bağlantısı sıradakine kalır. `mates`: dosyayı paylaşan ötekiler; kısa süre
+    /// sonra kapatılırlar.
+    pub(crate) fn keep_idle(
+        &self,
+        url: &reqwest::Url,
+        kept: Finished,
+        mates: Vec<Finished>,
+        setup: Duration,
+        policy: IdlePolicy,
+    ) {
+        let origin = url.origin();
+        let at = std::time::Instant::now();
+        if !mates.is_empty()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            let (idle, origin) = (Arc::downgrade(&self.idle), origin.clone());
+            rt.spawn(async move {
+                tokio::time::sleep(MATES_TTL).await;
+                let Some(idle) = idle.upgrade() else { return };
+                let mut idle = idle.lock().unwrap();
+                if let Some(e) = idle.iter_mut().find(|e| e.at == at && e.origin == origin) {
+                    e.mates.clear();
+                }
+            });
+        }
+        let mut idle = self.idle.lock().unwrap();
+        idle.retain(|e| e.at.elapsed() < e.ttl && e.origin != origin);
+        if idle.len() >= IDLE_ORIGINS {
+            idle.remove(0);
+        }
+        idle.push(IdleClient {
+            origin,
+            bounded: policy == IdlePolicy::SmallHttp1,
+            unused: matches!(policy, IdlePolicy::Unused { .. }),
+            small_resource: matches!(policy, IdlePolicy::SmallHttp1 | IdlePolicy::RangedHttp1)
+                .then(|| Sha256::digest(url.as_str()).into()),
+            at,
+            ttl: match policy {
+                IdlePolicy::FastH2 { carried } if carried >= HEAVY_H2 => HEAVY_H2_IDLE_TTL,
+                IdlePolicy::FastH2 { .. } => FAST_H2_IDLE_TTL,
+                IdlePolicy::Unused { ttl } => ttl,
+                _ => IDLE_TTL,
+            },
+            setup,
+            client: kept.client,
+            stash: kept.stash,
+            carried: kept.carried,
+            mates,
+        });
+    }
+
+    /// Çok veri taşımış HTTP/2 bağlantısı kısa süre sonra bırakılır ([`HEAVY_H2`]). O ana dek yeni
+    /// indirme gelmediyse yerine boş, taze bir bağlantı kurulur: sıradaki dosya kurulumu beklemez.
+    pub(crate) fn renew_heavy(&self, url: &reqwest::Url) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let origin = url.origin();
+        let find = |idle: &[IdleClient]| idle.iter().find(|e| e.origin == origin).map(|e| e.at);
+        let Some(at) = find(&self.idle.lock().unwrap()) else {
+            return;
+        };
+        let (net, url) = (self.clone(), url.clone());
+        rt.spawn(async move {
+            tokio::time::sleep(HEAVY_H2_IDLE_TTL).await;
+            {
+                let mut idle = net.idle.lock().unwrap();
+                let n = idle.len();
+                idle.retain(|e| e.at != at || e.origin != url.origin());
+                if idle.len() == n {
+                    return;
+                }
+            }
+            net.warm_for(&url, RENEWED_TTL);
+        });
+    }
+
+    pub(crate) fn take_idle(&self, url: &reqwest::Url) -> Option<TakenIdle> {
+        let origin = url.origin();
+        let mut idle = self.idle.lock().unwrap();
+        idle.retain(|e| e.at.elapsed() < e.ttl);
+        let i = idle.iter().position(|e| e.origin == origin)?;
+        let mut entry = idle.remove(i);
+        // Erken biten bir parça ana indirmeden daha uzun süredir boşta olabilir.
+        // Önce en fazla veri taşımış hazır bağlantıyı kullan, eşitlikte en yeniyi.
+        entry.mates.retain(|m| m.at.elapsed() < MATES_TTL);
+        entry
+            .mates
+            .sort_unstable_by_key(|m| std::cmp::Reverse((m.carried, m.at)));
+        let same_small = entry
+            .small_resource
+            .is_some_and(|key| key == <[u8; 32]>::from(Sha256::digest(url.as_str())));
+        Some(TakenIdle {
+            client: entry.client,
+            setup: entry.setup,
+            small_http1: same_small && entry.bounded,
+            same_small,
+            unused: entry.unused,
+            idle: entry.at.elapsed(),
+            stash: entry.stash,
+            carried: entry.carried,
+            mates: if entry.at.elapsed() < MATES_TTL {
+                entry.mates
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    pub(crate) fn remember_inspection(
+        &self,
+        url: &reqwest::Url,
+        client: reqwest::Client,
+        latency: Duration,
+        small_http1: bool,
+    ) {
+        *self.inspected.lock().unwrap() = Some(InspectedClient {
+            key: Sha256::digest(url.as_str()).into(),
+            small_http1,
+            at: std::time::Instant::now(),
+            latency,
+            client,
+        });
+    }
+
+    pub(crate) fn take_inspection(
+        &self,
+        url: &reqwest::Url,
+    ) -> Option<(reqwest::Client, Duration, bool)> {
+        let mut slot = self.inspected.lock().unwrap();
+        let entry = slot.as_ref()?;
+        if entry.at.elapsed() > Duration::from_secs(15) {
+            *slot = None;
+            return None;
+        }
+        if entry.key != <[u8; 32]>::from(Sha256::digest(url.as_str())) {
+            return None;
+        }
+        slot.take()
+            .map(|entry| (entry.client, entry.latency, entry.small_http1))
     }
 
     /// Akış'ın tüm istekleri için istemci. Her çağrı yeni bağlantı havuzu (yeni TCP) demektir;
@@ -362,8 +860,334 @@ impl Network {
     /// Yönlendirmeyi kendisi izlemeyen istemci: indirme adım adım izler ve aradaki sunucuların
     /// verdiği çerezleri taşır (`download::Req`).
     pub(crate) fn client_stepwise(&self, trusted: &[String]) -> Result<reqwest::Client, NetError> {
-        let none = reqwest::redirect::Policy::none();
-        self.build_with(none, trusted, None, READ_LIMIT)
+        self.stepwise(trusted, None)
+    }
+
+    /// İstemcinin TLS ve sistem proxy ayarlarını kalıcı kayıtla paralel hazırla.
+    /// İşçiye URL, çerez veya istek verilmez. Bağlantı yalnız indirmenin
+    /// izinleri denetlendikten sonra Http::start tarafından kullanılır.
+    pub(crate) fn prepare_download(&self, url: &reqwest::Url) {
+        if url.scheme() != "https"
+            || !matches!(self.cfg.proxy, Proxy::System | Proxy::None)
+            || self
+                .idle
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.origin == url.origin() && e.at.elapsed() < e.ttl)
+        {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut slot = self.prepared.lock().unwrap();
+        if slot
+            .as_ref()
+            .is_some_and(|p| p.started.elapsed() < PREPARE_TTL)
+        {
+            return;
+        }
+        let client = Arc::new(std::sync::OnceLock::new());
+        *slot = Some(PreparedClient {
+            started: std::time::Instant::now(),
+            client: client.clone(),
+        });
+        drop(slot);
+        let net = self.clone();
+        rt.spawn_blocking(move || {
+            if let Ok(ready) = net.first_download_client(FIRST_CONNECT, &[]) {
+                let _ = client.set(ready);
+            }
+        });
+    }
+
+    /// Bu sunucuya [`Self::warm`] ile kurulmuş, hiç kullanılmamış bağlantı var mı?
+    pub(crate) fn has_warm(&self, url: &reqwest::Url) -> bool {
+        let origin = url.origin();
+        self.idle
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.unused && e.origin == origin && e.at.elapsed() < e.ttl)
+    }
+
+    /// Bu sunucuya bağlantı hazırlanıyorsa bitmesi beklenir: önce başladığı için yenisinden erken
+    /// biter. Paketi kaybolan kurulum indirmeyi tutmasın diye süre sınırlıdır.
+    pub(crate) async fn join_warming(&self, url: &reqwest::Url) {
+        let origin = url.origin();
+        let waiting = self
+            .warming
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|w| w.0 == origin)
+            .map(|w| w.1.clone());
+        if let Some(mut done) = waiting {
+            let _ = tokio::time::timeout(WARM_WAIT, done.changed()).await;
+        }
+    }
+
+    /// Kullanıcı bir dosya bağlantısına bastı: tarayıcı yanıtı beklerken sunucuya boş bir bağlantı
+    /// kurulur ve indirme eklenirse ilk isteği oradan çıkar. İstek gönderilmez; adresin yalnız
+    /// kökü kullanılır. İndirme gelmezse bağlantı kısa sürede bırakılır.
+    pub(crate) fn warm(&self, url: &reqwest::Url) {
+        self.warm_for(url, FAST_H2_IDLE_TTL);
+    }
+
+    /// [`Self::warm`]; bağlantı kullanılmazsa `ttl` sonra bırakılır.
+    fn warm_for(&self, url: &reqwest::Url, ttl: Duration) {
+        if url.scheme() != "https"
+            || !matches!(self.cfg.proxy, Proxy::System | Proxy::None)
+            || self.has_warm(url)
+            || self
+                .warming
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|w| w.0 == url.origin())
+        {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut root = url.clone();
+        root.set_path("/");
+        root.set_query(None);
+        root.set_fragment(None);
+        let _ = root.set_username("");
+        let _ = root.set_password(None);
+        let net = self.clone();
+        // Görev biter, düşer ya da çökerse bekleyen indirme `closed` ile uyanır.
+        let (open, done) = tokio::sync::watch::channel(());
+        self.warming.lock().unwrap().push((root.origin(), done));
+        rt.spawn(async move {
+            let _open = open;
+            let began = std::time::Instant::now();
+            if let Some(Spare { client, stash }) = net.spare_client(root.clone(), &[]).await {
+                // Planlayıcı kurulumun ilk yanıta kadarki süresini bekler; burada yanıtın gidiş
+                // dönüşü yok.
+                let setup = began.elapsed() * 3 / 2;
+                let kept = Finished {
+                    client,
+                    stash: Some(stash),
+                    carried: 0,
+                    at: std::time::Instant::now(),
+                };
+                net.keep_idle(&root, kept, Vec::new(), setup, IdlePolicy::Unused { ttl });
+            }
+            net.warming.lock().unwrap().retain(|w| w.0 != root.origin());
+        });
+    }
+
+    pub(crate) fn take_download_client(&self, trusted: &[String]) -> Result<FirstClient, NetError> {
+        if !trusted.is_empty() {
+            return self.first_download_client(FIRST_CONNECT, trusted);
+        }
+        let slot = self.prepared.lock().unwrap().take();
+        if let Some(p) = slot
+            && p.started.elapsed() < PREPARE_TTL
+            && let Some(client) = p.client.get()
+        {
+            return Ok(client.clone());
+        }
+        self.first_download_client(FIRST_CONNECT, &[])
+    }
+
+    fn first_download_client(
+        &self,
+        first: Duration,
+        trusted: &[String],
+    ) -> Result<FirstClient, NetError> {
+        let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let far = Arc::new(tokio::sync::Notify::new());
+        let resolved = Arc::new(tokio::sync::Notify::new());
+        let connect_us = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let stash = Stashed::default();
+        let client = self.stepwise(
+            trusted,
+            Some(FirstConnect {
+                limit: first,
+                timed_out: timed_out.clone(),
+                far: far.clone(),
+                resolved: resolved.clone(),
+                connect_us: connect_us.clone(),
+                stash: stash.clone(),
+            }),
+        )?;
+        Ok(FirstClient {
+            client,
+            timed_out,
+            far,
+            resolved,
+            connect_us,
+            stash,
+        })
+    }
+
+    /// `url`'nin sunucusuna boş bir bağlantı (TCP, TLS, varsa proxy tüneli) kurar; istek
+    /// gönderilmez. İstemcinin ilk isteği bu bağlantıdan çıkar. Kurulamazsa `None`.
+    pub(crate) async fn spare_client(
+        &self,
+        url: reqwest::Url,
+        trusted: &[String],
+    ) -> Option<Spare> {
+        let stash = Stashed::default();
+        let client = self.spare_in(url, trusted, stash.clone()).await?;
+        Some(Spare { client, stash })
+    }
+
+    /// Bir indirme bitti. Uzak sunucuların çoğu boş kalan bağlantıyı birkaç saniyede kapatır ve
+    /// sıradaki dosya kurulumu (üç gidiş dönüş) baştan bekler. Yerine tek bir yedek kurulur:
+    /// bitmiş bağlantı açıksa o kullanılır, kapanmışsa istemci yedeği alır. İstek gönderilmez;
+    /// kullanılmayan yedek `ttl` sonra kapanır.
+    fn reserve_for(
+        &self,
+        url: &reqwest::Url,
+        trusted: &[String],
+        stash: Stashed,
+        ttl: Duration,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        if url.scheme() != "https"
+            || !matches!(self.cfg.proxy, Proxy::System | Proxy::None)
+            || stash.lock().unwrap().is_some()
+        {
+            return None;
+        }
+        let rt = tokio::runtime::Handle::try_current().ok()?;
+        let mut root = url.clone();
+        root.set_path("/");
+        root.set_query(None);
+        root.set_fragment(None);
+        let _ = root.set_username("");
+        let _ = root.set_password(None);
+        let (net, trusted) = (self.clone(), trusted.to_vec());
+        Some(rt.spawn(async move {
+            let fresh = Stashed::default();
+            let ready = net.spare_in(root, &trusted, fresh.clone()).await;
+            let conn = fresh.lock().unwrap().take();
+            if ready.is_none() || conn.is_none() {
+                return;
+            }
+            *stash.lock().unwrap() = conn;
+            tokio::time::sleep(ttl).await;
+            stash.lock().unwrap().take();
+        }))
+    }
+
+    pub(crate) fn reserve(&self, url: &reqwest::Url, stash: Stashed) {
+        self.reserve_for(url, &[], stash, RESERVE_TTL);
+    }
+
+    async fn spare_in(
+        &self,
+        url: reqwest::Url,
+        trusted: &[String],
+        slot: Stashed,
+    ) -> Option<reqwest::Client> {
+        let layer = StashLayer {
+            armed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            slot: slot.clone(),
+        };
+        let builder = Self::stepwise_builder().connector_layer(layer);
+        let client = self
+            .build_with(builder, trusted, None, READ_LIMIT, None)
+            .ok()?;
+        let _ = client.get(url).send().await;
+        let ready = slot.lock().unwrap().is_some();
+        ready.then_some(client)
+    }
+
+    fn stepwise_builder() -> reqwest::ClientBuilder {
+        // Hyper'ın uyarlanır HTTP/2 penceresi her yeni TCP bağlantısında 65.535 bayttan
+        // başlar. Kısa aralıklar büyümesini beklemesin. Pencere önceden bellek ayırmaz.
+        const WINDOW: u32 = 8 << 20;
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .http2_initial_stream_window_size(WINDOW)
+            .http2_initial_connection_window_size(WINDOW)
+    }
+
+    fn stepwise(
+        &self,
+        trusted: &[String],
+        first: Option<FirstConnect>,
+    ) -> Result<reqwest::Client, NetError> {
+        let builder = Self::stepwise_builder();
+        let mut mark = None;
+        // Yalnız ilk bağlantı kuruluşuna sınır koy. Katman HTTP isteği
+        // gönderilmeden önce biter. Okuma, Retry-After ve ikinci bağlantının
+        // normal süresi değişmez. Klonlar aynı ilk deneme hakkını paylaşır.
+        let builder = if let Some(FirstConnect {
+            limit,
+            timed_out,
+            far,
+            resolved,
+            connect_us,
+            stash,
+        }) = first
+        {
+            let used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            mark = Some(resolved.clone());
+            let kept = StashLayer {
+                armed: Arc::default(),
+                slot: stash,
+            };
+            let builder = builder.connector_layer(tower::ServiceBuilder::new().map_future(
+                move |connection| {
+                    let first = !used.swap(true, std::sync::atomic::Ordering::Relaxed);
+                    let timed_out = timed_out.clone();
+                    let (resolved, far, connect_us) =
+                        (resolved.clone(), far.clone(), connect_us.clone());
+                    let connection = async move {
+                        tokio::pin!(connection);
+                        let mut from = None;
+                        let slow = async {
+                            resolved.notified().await;
+                            from = Some(tokio::time::Instant::now());
+                            tokio::time::sleep(FAR_CONNECT).await;
+                        };
+                        let early = tokio::select! {
+                            biased;
+                            r = &mut connection => Some(r),
+                            _ = slow => {
+                                far.notify_one();
+                                None
+                            }
+                        };
+                        let result = match early {
+                            Some(r) => r,
+                            None => connection.await,
+                        };
+                        let us = from.map_or(0, |t| t.elapsed().as_micros() as u64);
+                        connect_us.store(us, std::sync::atomic::Ordering::Release);
+                        result
+                    };
+                    async move {
+                        if !first {
+                            return connection.await;
+                        }
+                        match tokio::time::timeout(limit, connection).await {
+                            Ok(result) => result,
+                            Err(_) => {
+                                timed_out.store(true, std::sync::atomic::Ordering::Release);
+                                Err(std::io::Error::new(
+                                    std::io::ErrorKind::TimedOut,
+                                    "initial connection timed out",
+                                )
+                                .into())
+                            }
+                        }
+                    }
+                },
+            ));
+            // En dışta: yedek varsa ne kurulum ne de kurulum ölçümü olur.
+            builder.connector_layer(kept)
+        } else {
+            builder
+        };
+        self.build_with(builder, trusted, None, READ_LIMIT, mark)
     }
 
     /// Eşleşmiş cihaza dosya gönderen istemci: yanıtı uzun sürebilir.
@@ -400,24 +1224,24 @@ impl Network {
                 a.follow()
             }
         });
-        self.build_with(policy, trusted, seen, read_limit)
+        let builder = reqwest::Client::builder()
+            .redirect(policy)
+            .http2_adaptive_window(true);
+        self.build_with(builder, trusted, seen, read_limit, None)
     }
 
     fn build_with(
         &self,
-        policy: reqwest::redirect::Policy,
+        builder: reqwest::ClientBuilder,
         trusted: &[String],
         seen: Option<Seen>,
         read_limit: Duration,
+        resolved: Option<Arc<tokio::sync::Notify>>,
     ) -> Result<reqwest::Client, NetError> {
-        let mut b = reqwest::Client::builder()
-            .redirect(policy)
+        let mut b = builder
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(20))
-            .read_timeout(read_limit)
-            // HTTP/2 akış penceresi bağlantının hızına ve gecikmesine göre büyür (BDP tahmini);
-            // sabit 2 MB pencere uzak ve hızlı sunucuda bağlantı başına hızı kısıyordu.
-            .http2_adaptive_window(true);
+            .read_timeout(read_limit);
         b = match &self.cfg.proxy {
             Proxy::None => b.no_proxy(),
             // reqwest varsayılanı: sistem ayarı ve ortam değişkenleri.
@@ -437,8 +1261,14 @@ impl Network {
                 b.no_proxy().proxy(p)
             }
         };
-        if let Some(r) = &self.resolver {
-            b = b.dns_resolver(Arc::new(Hickory(r.clone())));
+        let own = self.resolver.clone().map(Hickory);
+        if let Some(resolved) = resolved {
+            b = b.dns_resolver(Arc::new(MarkedDns {
+                inner: own,
+                resolved,
+            }));
+        } else if let Some(h) = own {
+            b = b.dns_resolver(Arc::new(h));
         }
         // Her zaman kendi TLS ayarımız: reqwest'in kendisi her istemcide sistem anahtar zincirini
         // yeniden okur (macOS'ta ~80 ms; 8 bağlantıda indirme başına ~0,6 sn ve iş parçacığı
@@ -527,8 +1357,34 @@ mod tls {
     #[allow(deprecated)] // reqwest de ring sağlayıcısını kullanır; aynısı.
     fn provider() -> Arc<rustls::crypto::CryptoProvider> {
         static P: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
-        P.get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
-            .clone()
+        P.get_or_init(|| {
+            let mut provider = rustls::crypto::ring::default_provider();
+            // rustls 0.23 ilk gruba ait anahtarı ilk ClientHello ile gönderir.
+            // X25519 isteyen sunucularda ikinci gidiş dönüşü önle. Kalan
+            // grupları ve sağlayıcının doğrulama ayarlarını koru.
+            provider
+                .kx_groups
+                .sort_by_key(|g| g.name() != rustls::NamedGroup::X25519);
+            Arc::new(provider)
+        })
+        .clone()
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn first_share_preserves_every_supported_group() {
+        let provider = provider();
+        let default = rustls::crypto::ring::default_provider();
+        assert_eq!(provider.kx_groups[0].name(), rustls::NamedGroup::X25519);
+        assert_eq!(provider.kx_groups.len(), default.kx_groups.len());
+        for g in default.kx_groups {
+            assert!(
+                provider
+                    .kx_groups
+                    .iter()
+                    .any(|other| g.name() == other.name())
+            );
+        }
     }
 
     fn roots() -> Arc<RootCertStore> {
@@ -760,13 +1616,382 @@ pub async fn test(network: &Network, url: &str) -> Result<TestReport, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn latest_line_measurement_is_independent_of_old_peak() {
+        let net = super::Network::default();
+        assert_eq!(net.measured_line(), None);
+        net.record_line(14e6);
+        {
+            let mut speeds = net.line_speed.lock().unwrap();
+            speeds.last.as_mut().unwrap().0 -= super::LAST_LINE_TTL;
+            speeds.peak = speeds.last;
+        }
+        assert_eq!(net.measured_line(), None);
+        assert_eq!(net.line_speed(), 14e6);
+        net.record_line(11.5e6);
+        assert_eq!(net.measured_line(), Some(11.5e6));
+        assert_eq!(net.line_speed(), 14e6);
+    }
+
     use super::*;
+
+    #[test]
+    fn peak_speed_is_short_lived_and_scoped_to_one_origin_and_network() {
+        let net = Network::default();
+        let url = reqwest::Url::parse("https://example.org/a").unwrap();
+        net.record_speed(&url, 11e6);
+        net.record_speed(&url, 6e6);
+        assert_eq!(net.recent_speed(&url.join("b").unwrap()), Some(11e6));
+        assert!(
+            net.recent_speed(&url.join("https://other.org/b").unwrap())
+                .is_none()
+        );
+        assert!(net.with_proxy(Proxy::None).recent_speed(&url).is_none());
+        assert!(net.with_interface(None).recent_speed(&url).is_none());
+        net.recent_speed.lock().unwrap().as_mut().unwrap().at -= IDLE_TTL;
+        assert!(net.recent_speed(&url).is_none());
+        net.record_speed(&url, 7e6);
+        assert_eq!(net.recent_speed(&url), Some(7e6));
+    }
+
+    #[tokio::test]
+    async fn small_http1_hint_follows_only_the_exact_url_and_expires() {
+        let net = Network::default();
+        let url = reqwest::Url::parse("https://example.org/file?rev=1").unwrap();
+        let other = url.join("?rev=2").unwrap();
+        let tcp = net.client_stepwise(&[]).unwrap();
+        let setup = Duration::from_millis(610);
+        net.remember_inspection(&url, tcp.clone(), setup, true);
+        assert!(net.take_inspection(&other).is_none());
+        assert!(net.take_inspection(&url).unwrap().2);
+        for (next, expected) in [(&url, true), (&other, false)] {
+            net.put_idle(&url, tcp.clone(), setup, IdlePolicy::SmallHttp1);
+            assert_eq!(net.take_idle(next).unwrap().small_http1, expected);
+        }
+        net.put_idle(&url, tcp, setup, IdlePolicy::SmallHttp1);
+        net.idle.lock().unwrap()[0].at -= IDLE_TTL;
+        assert!(net.take_idle(&url).is_none());
+    }
+
+    #[tokio::test]
+    async fn idle_transports_expire_and_stay_within_one_origin_and_network() {
+        let net = Network::default();
+        let url = |s: &str| reqwest::Url::parse(s).unwrap();
+        let src = url("https://example.org/one");
+        let tcp = net.client_stepwise(&[]).unwrap();
+        let setup = Duration::from_millis(180);
+        net.put_idle(&src, tcp.clone(), setup, IdlePolicy::Standard);
+        for other in [
+            "https://example.net/",
+            "http://example.org/",
+            "https://example.org:444/",
+        ] {
+            assert!(net.take_idle(&url(other)).is_none());
+        }
+        assert!(net.with_proxy(Proxy::None).take_idle(&src).is_none());
+        assert_eq!(
+            net.take_idle(&url("https://example.org/two"))
+                .unwrap()
+                .setup,
+            setup
+        );
+        assert!(net.take_idle(&src).is_none());
+        net.put_idle(&src, tcp.clone(), setup, IdlePolicy::Standard);
+        net.idle.lock().unwrap()[0].at -= IDLE_TTL;
+        assert!(net.take_idle(&src).is_none());
+        for n in 0..=IDLE_ORIGINS {
+            net.put_idle(
+                &url(&format!("https://{n}.example.org/")),
+                tcp.clone(),
+                setup,
+                IdlePolicy::Standard,
+            );
+        }
+        assert_eq!(net.idle.lock().unwrap().len(), IDLE_ORIGINS);
+        assert!(net.take_idle(&url("https://0.example.org/")).is_none());
+    }
+
+    /// Ağır bağlantı bırakılınca yerine tazesi kurulur; arada indirme geldiyse kurulmaz.
+    #[tokio::test(start_paused = true)]
+    async fn a_heavy_connection_is_replaced_only_when_unused() {
+        let net = Network::default();
+        // Bağlantıyı alır ama TLS'e yanıt vermez: kurulum, bakılana dek sürer.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let src = format!("https://{}/one", silent.local_addr().unwrap());
+        let src = reqwest::Url::parse(&src).unwrap();
+        let heavy = IdlePolicy::FastH2 {
+            carried: HEAVY_H2 + 1,
+        };
+        let warming = || net.warming.lock().unwrap().len();
+        for taken in [true, false] {
+            let client = net.client_stepwise(&[]).unwrap();
+            net.put_idle(&src, client, Duration::from_millis(60), heavy);
+            net.renew_heavy(&src);
+            assert_eq!(taken, taken && net.take_idle(&src).is_some());
+            tokio::time::sleep(HEAVY_H2_IDLE_TTL - Duration::from_millis(5)).await;
+            assert_eq!(warming(), 0);
+            tokio::time::sleep(Duration::from_millis(6)).await;
+            assert_eq!(warming(), usize::from(!taken));
+            assert!(net.idle.lock().unwrap().is_empty());
+        }
+    }
+
+    /// Dosyayı paylaşan bağlantılar sıradaki indirmeye kısa süre kalır, sonra kapatılır.
+    #[tokio::test(start_paused = true)]
+    async fn mates_are_handed_over_briefly_then_dropped() {
+        let net = Network::default();
+        let src = reqwest::Url::parse("https://example.org/one").unwrap();
+        let part = |carried| Finished {
+            client: net.client_stepwise(&[]).unwrap(),
+            stash: None,
+            carried,
+            at: std::time::Instant::now(),
+        };
+        let setup = Duration::from_millis(600);
+        let keep = || {
+            let mates = vec![part(200), part(300)];
+            net.keep_idle(&src, part(500), mates, setup, IdlePolicy::Standard);
+        };
+        keep();
+        let t = net.take_idle(&src).unwrap();
+        assert_eq!((t.carried, t.mates.len()), (500, 2));
+        assert_eq!(t.mates[0].carried, 300);
+        // Kayıt yeni, ancak ilk parça aktarım bitmeden çok önce tamamlanmış.
+        let mut early = part(400);
+        early.at -= MATES_TTL + Duration::from_millis(10);
+        net.keep_idle(
+            &src,
+            part(500),
+            vec![early, part(100), part(300)],
+            setup,
+            IdlePolicy::Standard,
+        );
+        let t = net.take_idle(&src).unwrap();
+        assert_eq!(
+            t.mates.iter().map(|m| m.carried).collect::<Vec<_>>(),
+            [300, 100]
+        );
+        keep();
+        tokio::time::sleep(MATES_TTL + Duration::from_millis(10)).await;
+        assert!(net.idle.lock().unwrap()[0].mates.is_empty());
+        let t = net.take_idle(&src).unwrap();
+        assert_eq!((t.carried, t.mates.len()), (500, 0));
+    }
+
+    #[tokio::test]
+    async fn idle_expiry_is_per_origin_and_keeps_back_to_back_reuse() {
+        let net = Network::default();
+        let fast = reqwest::Url::parse("https://fast.example/a").unwrap();
+        let slow = reqwest::Url::parse("https://slow.example/b").unwrap();
+        let tcp = net.client_stepwise(&[]).unwrap();
+        let setup = Duration::from_millis(70);
+        let light = IdlePolicy::FastH2 { carried: 8 << 20 };
+        net.put_idle(&fast, tcp.clone(), setup, light);
+        net.idle.lock().unwrap()[0].at -= Duration::from_secs(6);
+        let taken = net.take_idle(&fast).unwrap();
+        assert_eq!(taken.setup, setup);
+        assert!(taken.idle >= Duration::from_secs(6));
+        // Çok veri taşıyan bağlantı aynı boşluktan sonra bırakılır, art arda indirmede kalır.
+        let heavy = IdlePolicy::FastH2 { carried: 47 << 20 };
+        net.put_idle(&fast, tcp.clone(), setup, heavy);
+        assert!(net.take_idle(&fast).is_some());
+        net.put_idle(&fast, tcp.clone(), setup, heavy);
+        net.idle.lock().unwrap()[0].at -= Duration::from_secs(3);
+        assert!(net.take_idle(&fast).is_none());
+        net.put_idle(&fast, tcp.clone(), setup, light);
+        net.put_idle(&slow, tcp, setup, IdlePolicy::Standard);
+        for e in net.idle.lock().unwrap().iter_mut() {
+            e.at -= FAST_H2_IDLE_TTL;
+        }
+        assert!(net.take_idle(&fast).is_none());
+        assert!(net.take_idle(&slow).is_some());
+        // Ağır bağlantının yerine kurulan boş bağlantı 10 sn dolmadan bırakılır.
+        let tcp = net.client_stepwise(&[]).unwrap();
+        let renewed = IdlePolicy::Unused { ttl: RENEWED_TTL };
+        for (idle, kept) in [(6, true), (9, false)] {
+            net.put_idle(&fast, tcp.clone(), setup, renewed);
+            net.idle.lock().unwrap()[0].at -= Duration::from_secs(idle);
+            assert_eq!(net.take_idle(&fast).is_some_and(|t| t.unused), kept);
+        }
+    }
+
+    /// İstemci gövdeyi okumadan sunucu ilk parçayı yollayabilmeli. Süreye bağlı
+    /// ölçüm yerine iki HTTP/2 penceresinin birlikte izin verdiği baytı denetle.
+    #[tokio::test]
+    async fn download_can_receive_probe_without_waiting_for_window_updates() {
+        let (tls, der) = akis_lab::self_signed_acceptor();
+        let mut config = tls.config().as_ref().clone();
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        let tls = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/file", listener.local_addr().unwrap());
+        let net = Network::new(NetworkConfig {
+            proxy: Proxy::None,
+            ..Default::default()
+        })
+        .unwrap();
+        let client = net
+            .client_stepwise(&[hex::encode(Sha256::digest(der))])
+            .unwrap();
+        let server = async {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let socket = tls.accept(tcp).await.unwrap();
+            let probe = 2 << 20;
+            let mut h2 = h2::server::Builder::new()
+                .max_send_buffer_size(probe)
+                .handshake::<_, bytes::Bytes>(socket)
+                .await
+                .unwrap();
+            let (_, mut reply) = h2.accept().await.unwrap().unwrap();
+            let mut body = reply.send_response(http::Response::new(()), false).unwrap();
+            body.reserve_capacity(probe);
+            assert_eq!(body.capacity(), probe);
+        };
+        tokio::select! {
+            _ = server => {}
+            result = client.get(url).send() => panic!("beklenmeyen yanıt: {result:?}"),
+            _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("HTTP/2 isteği gelmedi"),
+        }
+    }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn lists_loopback_interface() {
         let all = interfaces();
         assert!(all.iter().any(|i| i == "lo0" || i == "lo"), "{all:?}");
+    }
+
+    #[tokio::test]
+    async fn preparing_a_client_never_connects_or_crosses_network_settings() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url =
+            reqwest::Url::parse(&format!("https://{}/", listener.local_addr().unwrap())).unwrap();
+        let net = Network::default();
+        net.prepare_download(&url);
+        let client = net
+            .prepared
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .client
+            .clone();
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while client.get().is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            net.with_proxy(Proxy::None)
+                .prepared
+                .lock()
+                .unwrap()
+                .is_none()
+        );
+        assert!(net.with_interface(None).prepared.lock().unwrap().is_none());
+        let _unused = net.take_download_client(&[]).unwrap();
+        assert!(net.prepared.lock().unwrap().is_none());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(40), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn first_connect_budget_ends_before_http_and_is_used_only_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let net = Network::new(NetworkConfig {
+            proxy: Proxy::None,
+            ..Default::default()
+        })
+        .unwrap();
+        let budget = Duration::from_millis(250);
+        let FirstClient {
+            client: tcp,
+            timed_out,
+            ..
+        } = net.first_download_client(budget, &[]).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}/x", listener.local_addr().unwrap());
+        let fail = tokio::time::timeout(Duration::from_secs(4), tcp.get(&url).send())
+            .await
+            .expect("ilk TLS bağlantısı zamanında kesilmedi")
+            .unwrap_err();
+        assert_eq!(
+            crate::download::error_code(&fail),
+            crate::explain::Code::Timeout
+        );
+        assert!(timed_out.load(std::sync::atomic::Ordering::Acquire));
+        let clone = tcp.clone();
+        assert!(
+            tokio::time::timeout(budget * 2, clone.get(url).send())
+                .await
+                .is_err()
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            s.read_exact(&mut [0; 3]).await.unwrap();
+            tokio::time::sleep(budget * 2).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let FirstClient {
+            client, timed_out, ..
+        } = net.first_download_client(budget, &[]).unwrap();
+        let body = client.get(url).send().await.unwrap().bytes().await.unwrap();
+        assert_eq!(&body[..], b"ok");
+        assert!(!timed_out.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    /// Kapanmış bağlantının yerine yedek geçer: yeni bağlantı kurulmaz. Kullanılmazsa kapanır.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reserve_takes_over_when_the_kept_connection_is_gone() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let body = akis_lab::content(1000);
+        let lab = akis_lab::start_tls(body.clone(), Default::default()).await;
+        let trusted = vec![hex::encode(Sha256::digest(&lab.cert_der))];
+        let net = Network::new(NetworkConfig {
+            proxy: Proxy::None,
+            ..Default::default()
+        })
+        .unwrap();
+        let url = reqwest::Url::parse(&lab.url("a.bin")).unwrap();
+        let ttl = Duration::from_millis(400);
+        let first = net.first_download_client(FIRST_CONNECT, &trusted).unwrap();
+        // Bölünen dosyada sıradaki indirmeye yardımcı bağlantının istemcisi kalır.
+        let helper = net.spare_client(url.clone(), &trusted).await.unwrap();
+        assert!(helper.stash.lock().unwrap().take().is_some());
+        for (client, stash) in [(first.client, first.stash), (helper.client, helper.stash)] {
+            let ready = || stash.lock().unwrap().is_some();
+            net.reserve_for(&url, &trusted, stash.clone(), ttl).unwrap();
+            for _ in 0..100 {
+                if ready() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            assert!(ready());
+            let (opened, asked) = (lab.connections.load(SeqCst), lab.requests().len());
+            assert!(
+                net.reserve_for(&url, &trusted, stash.clone(), ttl)
+                    .is_none()
+            );
+            let got = client.get(url.clone()).send().await.unwrap();
+            assert_eq!(got.bytes().await.unwrap(), body);
+            assert_eq!(lab.connections.load(SeqCst), opened);
+            assert_eq!(lab.requests().len(), asked + 1, "yedek istek göndermemeli");
+            assert!(!ready());
+            let unused = net.reserve_for(&url, &trusted, stash.clone(), ttl).unwrap();
+            unused.await.unwrap();
+            assert!(!ready());
+        }
     }
 
     /// Yarıda susan sunucu, kendi süresi olmayan bir okumayı bile sonsuza dek asmamalı.

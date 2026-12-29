@@ -1875,3 +1875,45 @@ async fn utp_probe(t: &TorrentRecord) {
     }
     eprintln!("GERCEK doğrudan uTP denemesi: {counts:?}");
 }
+
+/// Listedeki eşlerin çoğu yanıt vermiyor: her biri 10 sn yer tutar, sağlam eş sırada beklememeli.
+/// Yeni eklenen torrent motorun saniyelik turunu da beklemez.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dead_peers_do_not_hold_back_the_good_one() {
+    let f = support::fixture("bt-olu");
+    let root = f.path();
+    let (src, files) = make_source(root);
+    let (bytes, meta) = create_torrent(&src, &[], Some(16 * 1024), false, None).unwrap();
+    let order: Vec<String> = meta.files.iter().map(|f| f.rel_path.clone()).collect();
+    let content = Arc::new(concat(&files, &order));
+    let ih = hash20(&meta.info_hash);
+    let (good, _) = fake_seeder(ih, content, meta.piece_length as usize, false).await;
+    let mut silent = Vec::new();
+    for _ in 0..30 {
+        silent.push(TcpListener::bind("127.0.0.1:0").await.unwrap());
+    }
+    let dl = root.join("indirilen");
+    fs::create_dir_all(&dl).unwrap();
+    let m = manager(&dl, local_hooks(true), false);
+    m.run_torrent_engine();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let t0 = Instant::now();
+    let r = m
+        .add_torrent_bytes(&bytes, TorrentAddOptions::default())
+        .unwrap();
+    add_peer_when_running(&m, r.id, silent[0].local_addr().unwrap()).await;
+    assert!(
+        t0.elapsed() < Duration::from_millis(600),
+        "{:?}",
+        t0.elapsed()
+    );
+    for l in &silent[1..] {
+        m.add_torrent_peer(r.id, l.local_addr().unwrap()).unwrap();
+    }
+    m.add_torrent_peer(r.id, good).unwrap();
+    // Aynı anda 8 eş denenirken sağlam olana ancak ~30 sn sonra sıra geliyordu.
+    wait_for(&m, r.id, 16, "ölü eşlerin arkasındaki eş", |t| {
+        t.state == TorrentState::Done
+    })
+    .await;
+}

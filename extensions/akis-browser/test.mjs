@@ -8,6 +8,7 @@ import vm from "node:vm";
 import {
   DEFAULT_CONFIG,
   VIDEO_HOSTS,
+  canStartEarly,
   chunkBatch,
   classifyMedia,
   filterImages,
@@ -19,6 +20,8 @@ import {
   shouldCaptureDownload,
   shouldCaptureInline,
   splitRemoteDownloads,
+  stalled,
+  timeLeft,
   videoPage,
   videoTarget,
 } from "./src/shared.js";
@@ -81,6 +84,150 @@ test("L02 yakalama koşulları: tür, boyut, duraklatma, alt alan adı, yönlend
   assert.equal(take({ url: "https://site.org/download?id=5", filename: "rapor.docx" }), true);
   assert.equal(take({ url: "https://site.org/download?id=5" }), false);
   assert.equal(matchesPattern("*.internal.corp", "https://files.internal.corp/a.iso"), true);
+});
+
+test("devir tek ayar ve hedef kullanır, bağlantı sayısını motora bırakır", async (t) => {
+  // Küçük dosya önce tarayıcıda iner (ayrı test); burada doğrudan devir denenir.
+  const BIG = 80_000_000;
+  const calls = [], removed = [], reads = [], cookies = [];
+  let determine, message, allow = true, stores = 0, known = false, adopted = "done";
+  let steps = [], erased = [], saved = {}, small = false;
+  const event = { addListener() {} };
+  const old = globalThis.chrome;
+  t.after(() => { if (old) globalThis.chrome = old; else delete globalThis.chrome; });
+  globalThis.chrome = {
+    runtime: {
+      getManifest: () => ({ version: "test" }), getURL: () => "chrome-extension://test/",
+      onInstalled: event, onMessage: { addListener(fn) { message = fn; } },
+      sendNativeMessage(_name, msg, reply) {
+        if (msg.op === "get_config") return reply({ ok: false });
+        if (msg.op === "known") return reply({ ok: true, data: { known } });
+        calls.push(msg);
+        if (small) return reply({ ok: true, data: msg.op === "add_download" ? { id: 9 } : { status: msg.adopt ? "running" : adopted, downloaded: 8000, size: 8000 } });
+        if (msg.op === "add_download") return reply({ ok: true, data: { id: 7 } });
+        reply({ ok: true, data: { status: allow ? "done" : "failed", downloaded: BIG, size: BIG } });
+      },
+    },
+    storage: {
+      local: { get: async (k) => { reads.push(k); return { akisConfigAt: Date.now(), ...saved }; }, set: async (v) => Object.assign(saved, v) },
+      session: { get: async () => ({}), set: async () => {} },
+    },
+    action: { setBadgeBackgroundColor() {}, setBadgeText() {} },
+    permissions: { contains: async () => true },
+    cookies: {
+      getAllCookieStores: async () => { stores++; return [{ id: "0" }]; },
+      getAll: async (q) => { cookies.push(q); return [{ name: "id", value: q.partitionKey ? "two" : "one" }]; },
+    },
+    downloads: {
+      onDeterminingFilename: { addListener(fn) { determine = fn; } },
+      cancel: async (id) => removed.push(id), removeFile: async () => {}, erase: async (q) => erased.push(q.id),
+      search: async () => { const s = steps.length > 1 ? steps.shift() : steps[0]; return s ? [{ id: 50, filename: "/in/test.zip", danger: "safe", ...s }] : []; },
+    },
+  };
+  await import("./src/background.js");
+  const capture = (incognito) => new Promise((resolve) => determine({
+    id: 42, url: "https://example.org/test.zip", filename: "test.zip", totalBytes: BIG, incognito,
+  }, resolve));
+  await capture(false);
+  assert.deepEqual(reads, [["akisConfig", "akisConfigAt"], "akisRemote"]);
+  assert.equal(stores, 0);
+  assert.equal(cookies.length, 2);
+  assert.equal(calls[0].cookies, "id=two");
+  assert.equal(calls[0].trial_size, BIG);
+  assert.ok(!Object.hasOwn(calls[0], "connections"));
+  assert.deepEqual(calls.map((c) => c.op), ["add_download", "download_state"]);
+  assert.deepEqual(removed, [42]);
+  // Gizli depo bulunamazsa normal çerezler gönderilmez. İndirme
+  // başarısız olursa tarayıcının dosyası korunur.
+  allow = false;
+  await capture(true);
+  assert.equal(stores, 1);
+  assert.equal(cookies.length, 2);
+  assert.equal(calls[2].cookies, null);
+  assert.deepEqual(removed, [42]);
+  assert.equal(calls.at(-1).kind, "discard");
+
+  // Tıklanınca başlayan: tarayıcı onaylayınca aynı kayıt sürer, ikinci kez eklenmez.
+  allow = true;
+  calls.length = 0;
+  const say = (msg, sender = { tab: { id: 1 } }) => new Promise((resolve) => message(msg, sender, resolve));
+  const click = { type: "early", url: "https://example.org/test.zip", filename: "test.zip", referrer: null };
+  assert.deepEqual(await say(click), { ok: true });
+  assert.equal(calls[0].hold, true);
+  await capture(false);
+  assert.deepEqual(calls.map((c) => c.op), ["add_download", "settle", "download_state"]);
+  assert.deepEqual([calls[1].approve, calls[1].filename, calls[1].trial_size], [true, "test.zip", BIG]);
+  assert.deepEqual(removed, [42, 42]);
+  // Tarayıcı dosyayı tehlikeli bulursa Akış'taki de silinir, tarayıcının uyarısı kalır.
+  calls.length = 0;
+  await say(click);
+  await new Promise((resolve) => determine({ id: 43, url: click.url, filename: "test.zip", totalBytes: BIG, danger: "url" }, resolve));
+  assert.deepEqual(calls.map((c) => [c.op, c.approve]), [["add_download", undefined], ["settle", false]]);
+  assert.deepEqual(removed, [42, 42]);
+  // Gizli sekmede ve sekmede açılabilen türde başlamaz.
+  calls.length = 0;
+  assert.equal((await say(click, { tab: { id: 1, incognito: true } })).ok, false);
+  assert.equal((await say({ ...click, url: "https://example.org/a.pdf", filename: "a.pdf" })).ok, false);
+  assert.deepEqual(calls, []);
+
+  // Küçük dosya: tarayıcı beklemeden kaydeder, bitince Akış'ın listesine alınır; dosyası silinmez.
+  small = true;
+  const run = async (list, until) => {
+    calls.length = removed.length = erased.length = 0;
+    steps = list;
+    await new Promise((resolve) => determine({ id: 50, url: click.url, filename: "test.zip", totalBytes: 8000, bytesReceived: 0 }, resolve));
+    const early = calls.length;
+    for (let i = 0; i < 1000 && !until(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(until());
+    return early;
+  };
+  const going = { state: "in_progress", bytesReceived: 4000 }, complete = { state: "complete", bytesReceived: 8000 };
+  assert.equal(await run([going, complete], () => erased.length), 0);
+  assert.deepEqual(calls.map((c) => c.op), ["add_download", "download_state"]);
+  assert.deepEqual(calls[0].adopt, { path: "/in/test.zip", size: 8000 });
+  assert.deepEqual([removed, erased], [[], [50]]);
+  // Sıkıştırılmış gelen dosyada diskteki boy geçerlidir.
+  await run([{ ...going, bytesReceived: 9000 }, { ...complete, bytesReceived: 9500, fileSize: 9500 }], () => erased.length);
+  assert.deepEqual([calls[0].adopt.size, calls[0].trial_size, saved.akisAsks], [9500, 9500, undefined]);
+  // Alınamazsa kayıt atılır, dosya tarayıcıda kalır.
+  adopted = "failed";
+  await run([complete], () => calls.some((c) => c.kind === "discard"));
+  assert.deepEqual([removed, erased], [[], []]);
+  // Bağlantı koptuysa, tarayıcı takıldıysa ya da adres listede varsa Akış olağan yoldan alır.
+  adopted = "done";
+  for (const [list, listed] of [[[{ state: "interrupted", error: "NETWORK_FAILED" }], false], [[{ ...going, bytesReceived: 100 }], false], [[going], true]]) {
+    known = listed;
+    await run(list, () => erased.length);
+    assert.deepEqual([calls[0].op, calls[0].adopt, removed], ["add_download", undefined, [50]]);
+  }
+  known = false;
+  // Kullanıcı iptal ettiyse iş biter.
+  await run([{ state: "interrupted", error: "USER_CANCELED" }], () => true);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual([calls, removed], [[], []]);
+  // Tarayıcı kayıt yerini soruyor: dosyaya dokunulmaz, sonrakiler yeniden Akış'a gider.
+  await run([{ ...going, bytesReceived: 8000 }], () => saved.akisAsks);
+  assert.deepEqual([calls, removed], [[], []]);
+  await run([going], () => erased.length);
+  assert.deepEqual([calls[0].op, calls[0].adopt, removed], ["add_download", undefined, [50]]);
+});
+
+test("takılan tarayıcı indirmesi son bir saniyeye bakılarak anlaşılır", () => {
+  assert.equal(timeLeft([[0, 0], [500, 500], [1500, 1500]], 2000), 500);
+  assert.equal(timeLeft([[0, 0], [500, 2000]], 2000), 0);
+  // İlk iki saniyede yalnız açıkça takılan bırakılır; hızlanan indirme beklenir, duran beklenmez.
+  assert.equal(stalled([[0, 0], [600, 10]], 1e6), false);
+  assert.equal(stalled([[0, 0], [1100, 1.5e5]], 1e6), false);
+  assert.equal(stalled([[0, 0], [1100, 1e4]], 1e6), true);
+  assert.equal(stalled([[0, 0], [1000, 1e5], [2100, 9e5]], 1e6), false);
+  assert.equal(stalled([[0, 0], [600, 5e5], [2200, 5e5]], 1e6), true);
+});
+
+test("tıklanınca yalnız indirme olduğu belli bağlantı başlatılır", () => {
+  assert.equal(canStartEarly({ url: "https://a.org/x.zip", filename: "x.zip" }), true);
+  assert.equal(canStartEarly({ url: "https://a.org/x.pdf", filename: "x.pdf" }), false);
+  assert.equal(canStartEarly({ url: "https://a.org/x.pdf", filename: "x.pdf", download: true }), true);
+  assert.equal(canStartEarly({ url: "ftp://a.org/x.zip", filename: "x.zip" }), false);
 });
 
 test("tarayıcı kendi kopyasını ancak Akış gerçekten indirirken bırakır", () => {

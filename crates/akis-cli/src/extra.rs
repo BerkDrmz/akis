@@ -362,6 +362,8 @@ fn cmd_add(a: &Args) -> i32 {
         category: a.category.clone(),
         note: None,
         on_duplicate: a.dup,
+        hold: false,
+        adopt: None,
     }) {
         Ok(r) => {
             if a.json {

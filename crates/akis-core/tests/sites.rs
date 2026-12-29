@@ -417,6 +417,238 @@ async fn ramp_backs_off_when_more_connections_slow_down() {
     }
 }
 
+/// İlk parça zaten yeterince hızlıysa tarayıcıdan gelen indirme tek bağlantıyla tamamlanır.
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_tls_download_uses_one_connection_when_already_fast() {
+    let body = content(12 * MB);
+    let lab = start_tls(
+        body.clone(),
+        Faults {
+            rate: 8 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-auto-fast");
+    let m = manager(fixture.path());
+    m.trust_certificate("127.0.0.1", &sha(&lab.cert_der))
+        .unwrap();
+    let mut rx = m.subscribe();
+    let rec = m
+        .add(AddRequest {
+            url: lab.url("fast.zip"),
+            // Tarayıcıdan gelen başlıklar otomatik bağlantı kararını kapatmaz.
+            settings: DownloadSettings {
+                user_agent: Some("Browser".into()),
+                headers: vec![("Referer".into(), "https://example.org/".into())],
+                ..Default::default()
+            },
+            expected_sha256: Some(sha(&body)),
+            ..Default::default()
+        })
+        .unwrap();
+    // İkinci bir istek yok. Uzantı dosyanın tamamlanmasını beklememeli.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Progress {
+                id,
+                downloaded,
+                detail,
+                ..
+            }) = rx.recv().await
+                && id == rec.id
+                && downloaded > 0
+            {
+                assert!(downloaded < 12 * MB);
+                let live = detail.expect("ilk akışın aralığı");
+                assert_eq!(live.conns.len(), 1);
+                assert_eq!(live.conns[0].end, 12 * MB);
+                assert!(m.server_confirmed(id));
+                break;
+            }
+        }
+    })
+    .await
+    .expect("indirme sırasında ilerleme bildirimi gelmedi");
+    let done = finished(&mut rx, rec.id).await;
+    assert_eq!(done.status, Status::Done, "{:?}", done.error);
+    assert_eq!(std::fs::read(done.path.unwrap()).unwrap(), body);
+    assert_eq!(lab.connections.load(Ordering::SeqCst), 1);
+    let asks = lab.requests();
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].header("range"), Some("bytes=0-"));
+    assert_eq!(lab.sent.load(Ordering::Relaxed), 12 * MB);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_full_response_hashes_the_written_stream_without_extra_requests() {
+    let body = content(2 * MB + 333);
+    let lab = start_tls(
+        body.clone(),
+        Faults {
+            ignore_ranges: true,
+            rate: 4 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-auto-hash-whole");
+    let mut o = DownloadOptions::new(lab.url("full.bin"), fixture.path());
+    o.trusted_certs = vec![sha(&lab.cert_der)];
+    o.auto_max = Some(16);
+    let out = download::run(o, None, Arc::default()).await.unwrap();
+    assert_eq!(out.sha256, sha(&body));
+    assert_eq!(std::fs::read(out.path).unwrap(), body);
+    assert_eq!(lab.requests().len(), 1);
+    assert_eq!(lab.sent.load(Ordering::Relaxed), body.len() as u64);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_full_response_discards_prefix_after_a_broken_first_transfer() {
+    let body = content(3 * MB + 777);
+    let lab = start_tls(
+        body.clone(),
+        Faults {
+            ignore_ranges: true,
+            rate: 6 * MB,
+            drop_every: 1,
+            drop_after: 2 * MB,
+            faults_first: 1,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-auto-hash-retry");
+    let mut o = DownloadOptions::new(lab.url("interrupted.bin"), fixture.path());
+    o.trusted_certs = vec![sha(&lab.cert_der)];
+    o.auto_max = Some(16);
+    let out = download::run(o, None, Arc::default()).await.unwrap();
+    assert_eq!(lab.requests().len(), 2);
+    assert_eq!(lab.sent.load(Ordering::Relaxed), 2 * MB + body.len() as u64);
+    assert_eq!(out.sha256, sha(&body));
+    assert_eq!(std::fs::read(out.path).unwrap(), body);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_tls_download_keeps_a_whole_response_when_ranges_are_ignored() {
+    let body = content(6 * MB);
+    let lab = start_tls(
+        body.clone(),
+        Faults {
+            ignore_ranges: true,
+            rate: 12 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-auto-whole");
+    let mut o = DownloadOptions::new(lab.url("whole.bin"), fixture.path());
+    o.trusted_certs = vec![sha(&lab.cert_der)];
+    o.auto_max = Some(16);
+    o.expected_sha256 = Some(sha(&body));
+    let (tx, mut rx) = tokio::sync::watch::channel(akis_core::Progress::default());
+    let observe = async {
+        let mut counts = Vec::new();
+        while rx.changed().await.is_ok() {
+            counts.push(rx.borrow_and_update().downloaded);
+        }
+        counts
+    };
+    let (out, counts) = tokio::join!(download::run(o, Some(tx), Arc::default()), observe);
+    let out = out.unwrap();
+    assert!(counts.iter().any(|n| *n > 0 && *n < 6 * MB));
+    assert_eq!(counts.last(), Some(&(6 * MB)));
+    assert!(counts.len() <= 20, "her blokta bildirim: {}", counts.len());
+    assert_eq!(std::fs::read(out.path).unwrap(), body);
+    assert_eq!(lab.requests().len(), 1);
+    assert_eq!(lab.sent.load(Ordering::Relaxed), 6 * MB);
+}
+
+/// İlk saniyeden sonra yaklaşık 13 saniyelik işi kalan hızlı aktarım,
+/// ikinci bir istek ya da sonradan doldurulması gereken boşluk oluşturmaz.
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_tls_fast_stream_keeps_one_request_and_hashes_the_complete_file() {
+    let body = content(72 * MB);
+    let lab = start_tls(
+        body.clone(),
+        Faults {
+            rate: 5 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-auto-continuous");
+    let mut o = DownloadOptions::new(lab.url("continuous.bin"), fixture.path());
+    o.trusted_certs = vec![sha(&lab.cert_der)];
+    o.auto_max = Some(16);
+    o.ramp = true;
+    let out = download::run(o, None, Arc::default()).await.unwrap();
+    assert_eq!(out.sha256, sha(&body));
+    assert_eq!(std::fs::read(out.path).unwrap(), body);
+    assert_eq!(lab.requests().len(), 1);
+    assert_eq!(lab.sent.load(Ordering::Relaxed), 72 * MB);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn small_auto_tls_hashes_a_partial_final_buffer_in_one_request() {
+    let body = content(2 * MB + 37_019);
+    let lab = start_tls(
+        body.clone(),
+        Faults {
+            rate: 3 * MB,
+            ..Default::default()
+        },
+    )
+    .await;
+    let fixture = support::fixture("sites-small-hash");
+    let mut o = DownloadOptions::new(lab.url("small.bin"), fixture.path());
+    o.trusted_certs = vec![sha(&lab.cert_der)];
+    o.auto_max = Some(16);
+    let out = download::run(o, None, Arc::default()).await.unwrap();
+    assert_eq!(out.sha256, sha(&body));
+    assert_eq!(std::fs::read(out.path).unwrap(), body);
+    assert_eq!(lab.requests().len(), 1);
+    assert_eq!(lab.sent.load(Ordering::Relaxed), 2 * MB + 37_019);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_tls_download_can_expand_or_fall_back_to_one() {
+    // Aynı boy ve ilk hız. Bir sunucu her bağlantıya ayrı hız verirken
+    // diğerinin toplam hızı iki bağlantıyla artmaz.
+    for shared in [false, true] {
+        let body = content(16 * MB);
+        let lab = start_tls(
+            body.clone(),
+            Faults {
+                rate: MB,
+                crowd_over: usize::from(shared),
+                crowd_rate: MB / 2,
+                ..Default::default()
+            },
+        )
+        .await;
+        let fixture = support::fixture("sites-auto-compare");
+        let mut o = DownloadOptions::new(lab.url("large.bin"), fixture.path());
+        o.trusted_certs = vec![sha(&lab.cert_der)];
+        o.auto_max = Some(16);
+        o.ramp = true;
+        o.expected_sha256 = Some(sha(&body));
+        let report = o.report.clone();
+        let out = download::run(o, None, Arc::default()).await.unwrap();
+        assert_eq!(std::fs::read(out.path).unwrap(), body);
+        let sent = lab.sent.load(Ordering::Relaxed);
+        assert!(sent <= 16 * MB * 101 / 100, "{shared}: {sent}");
+        let r = report.lock().unwrap();
+        assert!(r.peak.unwrap_or_default() >= 2, "{r:?}");
+        if shared {
+            assert_eq!(r.best, Some(1), "{r:?}");
+            assert_eq!(r.limit, None);
+        } else {
+            assert!(r.best.is_some_and(|n| n >= 2), "{r:?}");
+        }
+    }
+}
+
 /// Otomatik kip: bağlantı başına sınırlı sunucuda bağlantı eklemek hızı artırır; 8'den 16'ya
 /// çıkılır, sayı hatırlanır ve sonraki indirme 16 ile başlar. Kullanıcının verdiği sayı değişmez.
 #[tokio::test(flavor = "multi_thread")]

@@ -173,12 +173,35 @@ async fn private_download_uses_cookie_in_memory_without_persisting_to_db() {
 
     // Veritabanını kapatıp ham disk baytlarında çerez izinin hiç olmadığını doğrula.
     drop(mgr);
-    let raw_db = std::fs::read(&db).unwrap();
-    let needle = b"secret-tok-987";
+    // SQLite tek dosya, Fjall ise günlük ve veri dosyaları içeren bir klasördür.
+    fn check_files(path: &std::path::Path) -> usize {
+        if path.is_dir() {
+            return std::fs::read_dir(path)
+                .unwrap()
+                .map(|entry| check_files(&entry.unwrap().path()))
+                .sum();
+        }
+        let raw = std::fs::read(path).unwrap();
+        let needle = b"secret-tok-987";
+        assert!(
+            !raw.windows(needle.len()).any(|w| w == needle),
+            "gizli pencere çerezi kalıcı depoya yazılmış!"
+        );
+        raw.len()
+    }
+    assert!(check_files(&db) > 0);
+    let reopened = Store::open(&db).unwrap();
+    let persisted = reopened.get(rec.id).unwrap();
+    assert_eq!(persisted.status, Status::Done);
+    assert!(persisted.settings.private);
     assert!(
-        !raw_db.windows(needle.len()).any(|w| w == needle),
-        "gizli pencere çerezi SQLite dosyasına yazılmış!"
+        !persisted
+            .settings
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("cookie") || v.contains("secret-tok-987"))
     );
+    drop(reopened);
 
     let _ = std::fs::remove_dir_all(&root);
 }

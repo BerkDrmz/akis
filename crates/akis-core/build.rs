@@ -18,6 +18,12 @@ const INPUT: &str = "data/geo-country.bin.gz";
 fn main() {
     println!("cargo:rerun-if-changed={INPUT}");
     println!("cargo:rerun-if-changed=build.rs");
+    // Kalıcı deposu Fjall olan platformlar; ötekiler (Linux) SQLite kullanır.
+    println!("cargo:rustc-check-cfg=cfg(fjall)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if matches!(os.as_str(), "macos" | "windows") {
+        println!("cargo:rustc-cfg=fjall");
+    }
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     let out = Path::new(&out);
     let mut data = Vec::new();
