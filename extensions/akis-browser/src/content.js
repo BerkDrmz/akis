@@ -62,6 +62,12 @@
 
   const YOUTUBE = /(^|\.)youtube\.com$/.test(location.hostname);
   /**
+   * Abonelikli dizi/film ve canlı TV platformları: içerik korumalıdır, düğme yalnız izlemeyi böler
+   * (31 Aralık 2026, kullanıcı isteği). Korumalı (DRM) ve canlı yayın videolarında da düğme çıkmaz.
+   */
+  const STREAMING = /(^|\.)(netflix\.com|tvplus\.com\.tr|primevideo\.com|disneyplus\.com|tv\.apple\.com|max\.com|hbomax\.com|blutv\.com|exxen\.com|gain\.tv|tabii\.com|todtv\.com\.tr|beinconnect\.com\.tr|mubi\.com|hulu\.com|paramountplus\.com|peacocktv\.com|crunchyroll\.com)$/.test(location.hostname);
+  const unwanted = (video) => STREAMING || Boolean(video.mediaKeys) || video.duration === Infinity;
+  /**
    * YouTube'da düğme, beğen düğmesinin hemen yanında durur (Shorts'ta altında). Satır bulunamazsa
    * `null`: düğme her sitedeki gibi videonun üstünde kalır.
    */
@@ -142,7 +148,7 @@
       }
       const r = video.getBoundingClientRect();
       // Yandaki önizlemeler de `video`dur ama sayfanın adresi onlarınki değildir.
-      if (YOUTUBE && location.pathname === "/watch" && !video.closest("#movie_player")) {
+      if ((YOUTUBE && location.pathname === "/watch" && !video.closest("#movie_player")) || unwanted(video)) {
         host.style.display = "none";
         return;
       }
@@ -177,6 +183,8 @@
     };
     const watcher = new ResizeObserver(place);
     watcher.observe(video);
+    // Koruma (EME) ve canlı yayın süresi oynatma başladıktan sonra belli olur.
+    for (const event of ["encrypted", "loadedmetadata", "durationchange"]) video.addEventListener(event, place);
 
     pill.addEventListener("pointerdown", (e) => {
       moved = false;
@@ -296,7 +304,7 @@
       if (asked !== lastUrl) return;
       feed = Boolean(r.site && !r.single);
     }
-    for (const v of document.querySelectorAll("video")) {
+    for (const v of STREAMING ? [] : document.querySelectorAll("video")) {
       const r = v.getBoundingClientRect();
       if (!mounted.has(v) && r.width >= 180 && r.height >= 110) mount(v);
     }

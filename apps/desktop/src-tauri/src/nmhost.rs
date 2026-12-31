@@ -20,6 +20,10 @@ pub const SWITCH: &str = "--native-host";
 const LAUNCH_WAIT: Duration = Duration::from_secs(20);
 /// Yerel sokete bağlanmayı denemek ucuzdur; uzun aralık her devre gecikme eklerdi.
 const POLL_INTERVAL: Duration = Duration::from_millis(40);
+/// Tarayıcı bu kadar süre önce açıldıysa Akış kendiliğinden başlatılmaz: oturum açılışında kendini geri
+/// yükleyen Chrome'un ilettiği indirme Akış'ı bilgisayar açılır açılmaz başlatıyordu (31 Aralık 2026; açılıştan
+/// 7 sn sonra). İndirme tarayıcıda kalır; Akış zaten açıksa istek her zamanki gibi iletilir.
+const BROWSER_STARTUP_QUIET: Duration = Duration::from_secs(45);
 
 /// Çağıran uzantı kökeni izinli mi? (§10: native host manifest kökenini ayrıca denetler.)
 pub fn caller_allowed(args: &[String], cfg: &BrowserConfig) -> bool {
@@ -131,6 +135,13 @@ async fn forward_with_launch(req_bytes: &[u8]) -> Vec<u8> {
     if !should_auto_launch(req_bytes) {
         return serde_json::to_vec(&IpcResponse::err("Akış çalışmıyor", false)).unwrap_or_default();
     }
+    if browser_age().is_some_and(|age| age < BROWSER_STARTUP_QUIET) {
+        return serde_json::to_vec(&IpcResponse::err(
+            "Tarayıcı yeni açıldı; Akış kendiliğinden başlatılmadı, indirme tarayıcıda bırakıldı.",
+            true,
+        ))
+        .unwrap_or_default();
+    }
     launch_akis_background();
     let deadline = Instant::now() + LAUNCH_WAIT;
     while Instant::now() < deadline {
@@ -144,6 +155,35 @@ async fn forward_with_launch(req_bytes: &[u8]) -> Vec<u8> {
         true,
     ))
     .unwrap_or_default()
+}
+
+/// Native host'u başlatan tarayıcı sürecinin yaşı (başlatıcı betik `exec` ettiği için üst süreç tarayıcıdır).
+#[cfg(target_os = "macos")]
+fn browser_age() -> Option<Duration> {
+    let parent = unsafe { libc::getppid() };
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            parent,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    if read != size {
+        return None;
+    }
+    let started = std::time::UNIX_EPOCH
+        + Duration::from_secs(info.pbi_start_tvsec)
+        + Duration::from_micros(info.pbi_start_tvusec);
+    std::time::SystemTime::now().duration_since(started).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn browser_age() -> Option<Duration> {
+    None
 }
 
 /// L12 teşhis: gerçek native host başlatıcısını alt süreç olarak çalıştırıp `ping` sınar.
@@ -179,6 +219,13 @@ pub fn self_test_host(launcher: &Path, _cfg: &BrowserConfig) -> Result<String, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn browser_age_reads_the_parent_process() {
+        let age = browser_age().expect("üst sürecin başlangıcı okunamadı");
+        assert!(age < Duration::from_secs(7 * 24 * 3600));
+    }
 
     #[test]
     fn caller_validation_accepts_allowlisted_and_rejects_unknown() {
